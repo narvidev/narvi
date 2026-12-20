@@ -1672,8 +1672,9 @@ confirmation is decided in the verdict's own transaction, before the tally its c
 lapses there too: a verdict posted at a head where a verdict stated the finding returns it to `open`,
 whatever the verdict's kind, as a restatement does through the upsert, so a head that returns to
 stated code is judged before anything can merge on it (every merge needs a verdict at the current
-head). Only the newest attempt's verdict confirms or ends a fix (§22.1.2): an older attempt's verdict
-posted late moves nothing. An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
+head). Only the newest attempt's verdict ends a fix, and only the newest review attempt created
+confirms one (§22.1.2): an older attempt's verdict posted late moves nothing, and one posted after a
+newer review was asked for confirms nothing. An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
 rule. That is the whole change to what may merge: a pull request with no finding confirmed, applied or
 merged answers every criterion as before, and the policy version is not bumped, since no input of the
 class or floor changes. The decisions are recorded in `docs/DECISIONS.md`.
@@ -1840,7 +1841,8 @@ finding moves to a status of its own, `fixed`, which no longer blocks, when a wh
 (`review_verdicts.kind`, never `unknown` or NULL) states the outcome `fixed` for it (so its turn was
 given it), does not also report it, finds it `open`, `rebutted` or `fix_recorded`, finds its history
 complete (a row of it records its first publication, §21.5), is posted at a known head where no
-verdict stated it, is the pull request's newest, and the code under it changed: its file, read through
+verdict stated it, is the pull request's newest, comes from the newest review attempt created, and the
+code under it changed: its file, read through
 the code host (`SourceControl.GetFileContent`, the bot credential, a per-read timeout, a few reads at
 once), differs by blob at the verdict's head from every baseline -- every head where a verdict stated
 it, the head where it was last raised (`last_seen_head_sha`) and, for a rebutted finding, the head the
@@ -1853,7 +1855,14 @@ and an unread fact never confirms. The newest verdict is the one the latest-verd
 it is recorded, read under the per-pull-request lock every verdict post takes first: two attempts can
 be in flight (§21.1b), and an older one posting late judges a head a newer review already judged, so
 it neither confirms a finding the newer review restated nor ends a fix at a head the newer review
-moved past. The reads are made before the verdict's transaction; inside it, the
+moved past. A confirmation also needs no other review attempt of the session created at or after the
+verdict's (a tie counting as created, a turn ended for a reason of its own, §24.9, not counting): an
+attempt created since was given the finding as it stood then, not fixed, and told to state nothing
+while the defect holds, so its silence, at a head that may have brought the defect back, would keep a
+fix it was never told to check; it states `fixed` itself when it finds the fix. A lapse does not need
+it. One window remains: a newer attempt's prompt is composed just before its turn is recorded, so a
+confirmation committed between the two, a few milliseconds, reaches an attempt told the finding is
+open. The reads are made before the verdict's transaction; inside it, the
 decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's status and
 baselines are those it was judged for, and each write is guarded on them, so a rebuttal landing in
 between changes nothing it did not decide. The confirming head is recorded

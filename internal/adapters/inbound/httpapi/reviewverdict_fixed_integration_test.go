@@ -634,6 +634,67 @@ func TestPostReviewVerdict_OlderAttemptPostedLateConfirmsNothing(t *testing.T) {
 	}
 }
 
+// TestPostReviewVerdict_ConfirmationOnlyFromTheNewestAttemptCreated: only
+// the newest review attempt created confirms a fix. The review of sha-2
+// (attempt v2) is given F and still running when the author pushes sha-3,
+// which brings back sha-1's code, and asks for a review: attempt v3 is
+// created at sha-3, given F while F is open, and told to state nothing
+// while the defect holds. v2 then posts at sha-2 stating F fixed, before
+// any verdict of v3 is recorded: F stays open. v3 posts at sha-3 stating
+// nothing for F: the latest verdict is v3's at the current head, it is not
+// auto, and the live tally counts F. A turn created since that is no
+// review attempt (a follow-up mention) does not stop the confirmation.
+func TestPostReviewVerdict_ConfirmationOnlyFromTheNewestAttemptCreated(t *testing.T) {
+	for i, tc := range []struct {
+		name          string
+		reviewAttempt bool
+		want          fixedRow
+	}{
+		{"a review attempt created since", true, fixedRow{"open", "<nil>"}},
+		{"an ordinary turn created since", false, fixedRow{"fixed", "sha-2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newFixScene(ctx, t, fmt.Sprintf("acme/newest-attempt-created-%d", i), int32(2460+i))
+			s.reader.blobs[fixedFilePath+"@sha-2"] = "blob-2"
+			s.reader.blobs[fixedFilePath+"@sha-3"] = "blob-1"
+			seedRefoundTurn(ctx, t, s.rig, s.session, "sha-2", "v2", true)
+			setGiven(ctx, t, s.rig, s.session, "v2", []string{s.hash})
+			seedRefoundTurn(ctx, t, s.rig, s.session, "sha-3", "v3", tc.reviewAttempt)
+			setGiven(ctx, t, s.rig, s.session, "v3", []string{s.hash})
+			if status, _ := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", "v2", s.statesFixed()); status != http.StatusCreated {
+				t.Fatalf("v2's post: status %d", status)
+			}
+			if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != tc.want {
+				t.Errorf("after v2's post, F = %+v, want %+v", got, tc.want)
+			}
+			if !tc.reviewAttempt {
+				return
+			}
+			status, resp := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", "v3", validVerdictRequestJSON())
+			if status != http.StatusCreated {
+				t.Fatalf("v3's post: status %d", status)
+			}
+			latest, err := narvipg.NewReviewVerdictStore(s.rig.pool).GetLatest(ctx, s.repo, s.pr)
+			if err != nil {
+				t.Fatalf("read the latest verdict: %v", err)
+			}
+			if latest.HeadSha != "sha-3" {
+				t.Fatalf("the latest verdict is at %s, want v3's at sha-3", latest.HeadSha)
+			}
+			if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != (fixedRow{"open", "<nil>"}) {
+				t.Errorf("after v3's post, F = %+v, want open, no confirming head", got)
+			}
+			if open := liveTally(ctx, t, s.rig, s.repo, s.pr).Open.High; open != 1 {
+				t.Errorf("the live tally counts %d high findings, want F", open)
+			}
+			if resp.Shippable == restdtos.PostReviewVerdictResponseShippableAuto {
+				t.Errorf("v3's class is %q with F open", resp.Shippable)
+			}
+		})
+	}
+}
+
 // TestPostReviewVerdict_ConfirmationComparesEveryStatedHead: a finding's
 // code is compared against every head where a verdict stated it. F is
 // stated at sha-1 (blob-1) and again at sha-2 (blob-2); a whole review at

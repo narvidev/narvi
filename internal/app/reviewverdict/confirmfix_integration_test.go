@@ -23,13 +23,17 @@ import (
 // moved since, or that misses a head stated since, reads unread and
 // confirms nothing; a verdict that is not whole confirms nothing; a fix
 // applied at a head where the finding was stated lapses whatever the
-// verdict's kind; and a verdict whose attempt is older than one already
-// recorded neither confirms nor lapses anything.
+// verdict's kind, even when a review attempt was created since; a verdict
+// whose attempt is older than one already recorded neither confirms nor
+// lapses anything; and one whose session holds a review attempt created
+// since confirms nothing.
 func TestApplyFindingStatuses(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	findings := narvipg.NewReviewFindingStore(pool)
 	verdicts := narvipg.NewReviewVerdictStore(pool)
+	sessions := narvipg.NewSessionStore(pool)
+	turns := narvipg.NewTurnStore(pool)
 	const repo = "acme/apply-statuses"
 	stateAt := func(t *testing.T, pr int32, hash, head string, first bool) {
 		t.Helper()
@@ -55,22 +59,42 @@ func TestApplyFindingStatuses(t *testing.T) {
 	// in 2000 is older than every one of them.
 	newest := pgtype.Timestamptz{Time: time.Now().Add(time.Hour), Valid: true}
 	older := pgtype.Timestamptz{Time: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}
-	applyAs := func(t *testing.T, pr int32, attempt pgtype.Timestamptz, whole bool, head string, reads map[string]appreviewverdict.CodeRead, hash string) []reviewpost.StatusChange {
+	// createdSince is a review attempt created after everything seeded so
+	// far, read at its own creation time, in a session where another review
+	// attempt is created after it.
+	createdSince := pgtype.Timestamptz{}
+	// attempt is a review attempt in a session of its own, read as created
+	// at createdAt, or, for createdSince, as created when it was with a
+	// newer attempt in its session.
+	attempt := func(t *testing.T, createdAt pgtype.Timestamptz) sqlcgen.Turn {
+		t.Helper()
+		session, err := sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb})
+		if err != nil {
+			t.Fatalf("create the session: %v", err)
+		}
+		a, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusPending, IsReviewAttempt: true})
+		if err != nil {
+			t.Fatalf("create the attempt: %v", err)
+		}
+		if createdAt.Valid {
+			a.CreatedAt = createdAt
+		} else if _, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusPending, IsReviewAttempt: true}); err != nil {
+			t.Fatalf("create the newer attempt: %v", err)
+		}
+		return a
+	}
+	applyAs := func(t *testing.T, pr int32, createdAt pgtype.Timestamptz, whole bool, head string, reads map[string]appreviewverdict.CodeRead, hash string) []reviewpost.StatusChange {
 		t.Helper()
 		stored, err := appreviewverdict.ReadStoredFindings(ctx, findings, repo, pr)
 		if err != nil {
 			t.Fatalf("read: %v", err)
 		}
-		changes, err := appreviewverdict.ApplyFindingStatuses(ctx, findings, verdicts, repo, pr, attempt, whole, head, stored, nil,
+		changes, err := appreviewverdict.ApplyFindingStatuses(ctx, findings, verdicts, turns, repo, pr, attempt(t, createdAt), whole, head, stored, nil,
 			[]reviewpost.MatchedOutcome{{IdentityHash: hash, Outcome: reviewpost.OutcomeFixed}}, reads)
 		if err != nil {
 			t.Fatalf("ApplyFindingStatuses: %v", err)
 		}
 		return changes
-	}
-	apply := func(t *testing.T, pr int32, whole bool, head string, reads map[string]appreviewverdict.CodeRead, hash string) []reviewpost.StatusChange {
-		t.Helper()
-		return applyAs(t, pr, newest, whole, head, reads, hash)
 	}
 	status := func(t *testing.T, pr int32, hash string) string {
 		t.Helper()
@@ -100,6 +124,7 @@ func TestApplyFindingStatuses(t *testing.T) {
 		{"a head stated since the read", true, "sha-0", newest, changed("sha-1"), "open"},
 		{"read against every stated head", true, "sha-0", newest, changed("sha-0", "sha-1"), "fixed"},
 		{"an older attempt than a recorded verdict", true, "", older, changed("sha-1"), "open"},
+		{"a review attempt created since", true, "", createdSince, changed("sha-1"), "open"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := int32(10 + i)
@@ -130,7 +155,7 @@ func TestApplyFindingStatuses(t *testing.T) {
 		if changes := applyAs(t, pr, older, false, "sha-1", nil, "f"); changes != nil || status(t, pr, "f") != "fix_applied" {
 			t.Errorf("an older attempt: changes %+v, status %s; want nothing moved", changes, status(t, pr, "f"))
 		}
-		if changes := apply(t, pr, false, "sha-1", nil, "f"); len(changes) != 1 || status(t, pr, "f") != "open" {
+		if changes := applyAs(t, pr, createdSince, false, "sha-1", nil, "f"); len(changes) != 1 || status(t, pr, "f") != "open" {
 			t.Errorf("changes %+v, status %s; want the lapse to open", changes, status(t, pr, "f"))
 		}
 	})
@@ -214,5 +239,90 @@ func TestIsNewestAttempt(t *testing.T) {
 	}
 	if got, err := verdicts.WithTx(tx).IsNewestAttempt(ctx, repo, 6, postedAt); err != nil || got {
 		t.Errorf("a tie on both keys reads as the newest (%v, %v)", got, err)
+	}
+}
+
+// TestReviewAttemptCreatedSince pins the read the confirmation's newest
+// created attempt rests on: another review attempt of the session created
+// after the attempt, or at the same instant, counts; the attempt itself, an
+// earlier attempt, a turn that is no review attempt, an attempt ended for a
+// reason of its own and an attempt of another session do not; an attempt
+// with no session, id or creation time reads as one created since.
+func TestReviewAttemptCreatedSince(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	sessions := narvipg.NewSessionStore(pool)
+	turns := narvipg.NewTurnStore(pool)
+	newSession := func(t *testing.T) pgtype.UUID {
+		t.Helper()
+		s, err := sessions.Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb})
+		if err != nil {
+			t.Fatalf("create a session: %v", err)
+		}
+		return s.ID
+	}
+	create := func(t *testing.T, session pgtype.UUID, reviewAttempt bool) sqlcgen.Turn {
+		t.Helper()
+		turn, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session, Status: sqlcgen.TurnStatusPending, IsReviewAttempt: reviewAttempt})
+		if err != nil {
+			t.Fatalf("create a turn: %v", err)
+		}
+		return turn
+	}
+	since := func(t *testing.T, attempt sqlcgen.Turn) bool {
+		t.Helper()
+		got, err := turns.ReviewAttemptCreatedSince(ctx, attempt)
+		if err != nil {
+			t.Fatalf("ReviewAttemptCreatedSince: %v", err)
+		}
+		return got
+	}
+	for _, tc := range []struct {
+		name  string
+		after func(t *testing.T, attempt sqlcgen.Turn)
+		want  bool
+	}{
+		{"the attempt alone", func(*testing.T, sqlcgen.Turn) {}, false},
+		{"a review attempt created after", func(t *testing.T, a sqlcgen.Turn) { create(t, a.SessionID, true) }, true},
+		{"a review attempt created at the same instant", func(t *testing.T, a sqlcgen.Turn) {
+			tie := create(t, a.SessionID, true)
+			if _, err := pool.Exec(ctx, `UPDATE turns SET created_at = $2 WHERE id = $1`, tie.ID, a.CreatedAt); err != nil {
+				t.Fatalf("tie the creation times: %v", err)
+			}
+		}, true},
+		{"a review attempt created before", func(t *testing.T, a sqlcgen.Turn) {
+			earlier := create(t, a.SessionID, true)
+			if _, err := pool.Exec(ctx, `UPDATE turns SET created_at = $2::timestamptz - interval '1 minute' WHERE id = $1`, earlier.ID, a.CreatedAt); err != nil {
+				t.Fatalf("move the creation time back: %v", err)
+			}
+		}, false},
+		{"a turn that is no review attempt, created after", func(t *testing.T, a sqlcgen.Turn) { create(t, a.SessionID, false) }, false},
+		{"a review attempt ended for a reason of its own, created after", func(t *testing.T, a sqlcgen.Turn) {
+			ended := create(t, a.SessionID, true)
+			if _, err := pool.Exec(ctx, `UPDATE turns SET end_reason = 'context_moved' WHERE id = $1`, ended.ID); err != nil {
+				t.Fatalf("end the attempt: %v", err)
+			}
+		}, false},
+		{"a review attempt of another session, created after", func(t *testing.T, _ sqlcgen.Turn) { create(t, newSession(t), true) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempt := create(t, newSession(t), true)
+			tc.after(t, attempt)
+			if got := since(t, attempt); got != tc.want {
+				t.Errorf("ReviewAttemptCreatedSince = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	attempt := create(t, newSession(t), true)
+	for name, edit := range map[string]func(*sqlcgen.Turn){
+		"no session":       func(a *sqlcgen.Turn) { a.SessionID = pgtype.UUID{} },
+		"no id":            func(a *sqlcgen.Turn) { a.ID = pgtype.UUID{} },
+		"no creation time": func(a *sqlcgen.Turn) { a.CreatedAt = pgtype.Timestamptz{} },
+	} {
+		unknown := attempt
+		edit(&unknown)
+		if !since(t, unknown) {
+			t.Errorf("an attempt with %s reads as the newest created", name)
+		}
 	}
 }

@@ -1,12 +1,14 @@
 package reviewverdict
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -49,9 +51,12 @@ func (f *fakeCodeHost) GetFileContent(_ context.Context, spec ports.GetFileConte
 // token; code back to that of any stated head reads unchanged; a baseline
 // not recorded, more baselines than the bound, a failed read, no head, no
 // token or no reader reads unread without a read; each result carries the
-// status and the baselines it was judged for, sorted.
+// status and the baselines it was judged for, sorted. A finding past the
+// bound is logged.
 func TestReadCodeChanges(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	var logs bytes.Buffer
+	logged := slog.New(slog.NewTextHandler(&logs, nil))
 	fixed := func(hashes ...string) []reviewpost.MatchedOutcome {
 		out := make([]reviewpost.MatchedOutcome, len(hashes))
 		for i, h := range hashes {
@@ -89,7 +94,7 @@ func TestReadCodeChanges(t *testing.T) {
 		"g.go@sha-0": "g0", "g.go@sha-1": "g1", "g.go@sha-2": "g0",
 		"h.go@sha-0": "h0", "h.go@sha-1": "h1", "h.go@sha-2": "h2",
 	}}
-	got := ReadCodeChanges(context.Background(), logger, host, time.Second, "acme", "app", "bot-token", "sha-2", stored, stated,
+	got := ReadCodeChanges(context.Background(), logged, host, time.Second, "acme", "app", "bot-token", "sha-2", stored, stated,
 		fixed("changed", "same-file", "unchanged", "rebutted", "rebutted-no-head", "no-last-seen", "pending", "reverted", "changed-everywhere", "stated-too-often"))
 	want := map[string]CodeRead{
 		"changed":            {Change: reviewpost.CodeChanged, Status: reviewpost.FindingStatusOpen, Baselines: []string{"sha-1"}},
@@ -104,6 +109,9 @@ func TestReadCodeChanges(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ReadCodeChanges =\n%+v\nwant\n%+v", got, want)
+	}
+	if !strings.Contains(logs.String(), "stated at more heads than are compared") || !strings.Contains(logs.String(), "path=i.go heads=9 bound=8") {
+		t.Errorf("the finding past the bound is not logged:\n%s", logs.String())
 	}
 	wantReads := map[string]int{"a.go@sha-1": 1, "a.go@sha-2": 1, "b.go@sha-1": 1, "b.go@sha-2": 1, "c.go@sha-1": 1, "c.go@sha-r": 1, "c.go@sha-2": 1,
 		"g.go@sha-0": 1, "g.go@sha-1": 1, "g.go@sha-2": 1, "h.go@sha-0": 1, "h.go@sha-1": 1, "h.go@sha-2": 1}

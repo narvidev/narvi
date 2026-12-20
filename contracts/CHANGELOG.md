@@ -20,8 +20,9 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   each `/properties/status`, open since 1.55.0): a finding a later whole
   review confirmed fixed, after the code under it changed since the head
   where it was last raised. It no longer blocks, and lapses back to `open`
-  when a verdict restates it or is posted at a head where it was stated. An
-  enum value added to an open enum: MINOR (row 11).
+  when a verdict restates it or when the pull request's newest verdict is
+  posted at a head where it was stated. An enum value added to an open enum:
+  MINOR (row 11).
 - Added: `ReviewReadoutFinding.fixedHeadSha`, optional string or null: the
   head of the review that confirmed the finding fixed, present only while
   its status is `fixed`. A response property added, not required: MINOR

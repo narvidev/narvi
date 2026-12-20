@@ -85,6 +85,13 @@ type FindingStatusInput struct {
 	// neither confirms a fix the newer review restated nor ends one at a
 	// head the newer review moved past.
 	Newest bool
+	// NewestCreated is true when no other review attempt of the pull
+	// request was created since the verdict's. Only such a verdict
+	// confirms: an attempt created since was given the finding as it stood
+	// then, not fixed, and told to state nothing while the defect holds, so
+	// its silence would keep a fix it was never told to check. A lapse does
+	// not need it.
+	NewestCreated bool
 	// Head is the verdict's head, "" when its turn recorded none.
 	Head string
 	// Findings is every stored finding the decision may move, in the
@@ -157,7 +164,8 @@ func confirmableFrom(s FindingStatus) bool {
 //   - (a) a finding whose status is fixed, fix_applied or fix_merged returns
 //     to open when the verdict's head is one where a verdict stated it,
 //     whatever the verdict's kind: the code is back where the finding was;
-//   - (b) a finding is confirmed fixed when the verdict is whole, stated the
+//   - (b) a finding is confirmed fixed when the verdict is whole, no other
+//     review attempt was created since the verdict's, the verdict stated the
 //     outcome fixed for it (so its turn was given it), its status is open,
 //     rebutted or fix_recorded, its code changed against every baseline,
 //     its history is complete, and the verdict's head is known and not one
@@ -187,7 +195,7 @@ func DecideFindingStatuses(in FindingStatusInput) []StatusChange {
 		switch {
 		case stated && lapsesAtAStatedHead(f.Status):
 			changes = append(changes, StatusChange{IdentityHash: f.IdentityHash, From: f.Status, To: FindingStatusOpen})
-		case in.Whole && in.Head != "" && !stated && f.Outcome == OutcomeFixed && confirmableFrom(f.Status) &&
+		case in.Whole && in.NewestCreated && in.Head != "" && !stated && f.Outcome == OutcomeFixed && confirmableFrom(f.Status) &&
 			f.CodeChange == CodeChanged && f.HistoryComplete:
 			changes = append(changes, StatusChange{IdentityHash: f.IdentityHash, From: f.Status, To: FindingStatusFixed})
 		}

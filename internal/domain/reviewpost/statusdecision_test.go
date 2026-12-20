@@ -56,7 +56,9 @@ func TestJudgeCodeChange(t *testing.T) {
 // Rule (a): a finding whose fix was confirmed, applied or merged returns to
 // open at a head where it was stated, whatever the verdict's kind; at an
 // unstated head, and for a finding whose fix has not landed, nothing moves.
-// A verdict that is not its pull request's newest decides nothing.
+// A verdict that is not its pull request's newest decides nothing, and one
+// whose attempt is not the newest created confirms nothing but still ends a
+// fix at a head where the finding was stated.
 func TestDecideFindingStatuses(t *testing.T) {
 	const head, earlier = "sha-head", "sha-earlier"
 	confirmable := func() reviewpost.FindingStatusFacts {
@@ -108,7 +110,7 @@ func TestDecideFindingStatuses(t *testing.T) {
 		{"rebutted at a stated head stays", true, head, reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusRebutted, StatedHeads: []string{head}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: tc.whole, Newest: true, Head: tc.head, Findings: []reviewpost.FindingStatusFacts{tc.facts}})
+			got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: tc.whole, Newest: true, NewestCreated: true, Head: tc.head, Findings: []reviewpost.FindingStatusFacts{tc.facts}})
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("DecideFindingStatuses = %+v, want %+v", got, tc.want)
 			}
@@ -127,14 +129,29 @@ func TestDecideFindingStatuses(t *testing.T) {
 		{"the lapse of an applied suggestion", reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusFixApplied, StatedHeads: []string{head}}},
 	} {
 		t.Run("not the newest: "+tc.name, func(t *testing.T) {
-			if got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Head: head, Findings: []reviewpost.FindingStatusFacts{tc.facts}}); got != nil {
+			if got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, NewestCreated: true, Head: head, Findings: []reviewpost.FindingStatusFacts{tc.facts}}); got != nil {
 				t.Errorf("DecideFindingStatuses = %+v, want nothing", got)
 			}
 		})
 	}
 
+	// A review attempt created since the verdict's was given the finding
+	// as it stood then: the verdict confirms nothing, every other guard
+	// holding, and still ends a fix at a head where the finding was stated.
+	t.Run("an attempt created since: no confirmation", func(t *testing.T) {
+		if got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Newest: true, Head: head, Findings: []reviewpost.FindingStatusFacts{confirmable()}}); got != nil {
+			t.Errorf("DecideFindingStatuses = %+v, want nothing", got)
+		}
+	})
+	t.Run("an attempt created since: the lapse still holds", func(t *testing.T) {
+		lapse := reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusFixed, StatedHeads: []string{head}}
+		if got, want := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Newest: true, Head: head, Findings: []reviewpost.FindingStatusFacts{lapse}}), to(reviewpost.FindingStatusFixed, reviewpost.FindingStatusOpen); !reflect.DeepEqual(got, want) {
+			t.Errorf("DecideFindingStatuses = %+v, want %+v", got, want)
+		}
+	})
+
 	// Several findings: each decided alone, in the input's order.
-	got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Newest: true, Head: head, Findings: []reviewpost.FindingStatusFacts{
+	got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Newest: true, NewestCreated: true, Head: head, Findings: []reviewpost.FindingStatusFacts{
 		{IdentityHash: "lapses", Status: reviewpost.FindingStatusFixApplied, StatedHeads: []string{head}},
 		{IdentityHash: "silent", Status: reviewpost.FindingStatusOpen, CodeChange: reviewpost.CodeChanged, HistoryComplete: true},
 		{IdentityHash: "confirmed", Status: reviewpost.FindingStatusOpen, Outcome: reviewpost.OutcomeFixed, CodeChange: reviewpost.CodeChanged, HistoryComplete: true},

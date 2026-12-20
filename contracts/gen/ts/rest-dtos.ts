@@ -1477,7 +1477,7 @@ export interface ReviewReadoutFinding {
    */
   couldNotRead?: FindingCouldNotRead | null;
   /**
-   * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or is posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
+   * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or the pull request's newest verdict posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
    */
   fixedHeadSha?: string | null;
 }

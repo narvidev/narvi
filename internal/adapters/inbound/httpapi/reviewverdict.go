@@ -1005,7 +1005,9 @@ func PostReviewVerdict(
 		// (reviewpost.DecideFindingStatuses) and written, each guarded on
 		// what was read, before the tally: the class counts the result.
 		// Only the newest attempt's verdict decides, read under the lock
-		// above: an older attempt posting late moves nothing. A
+		// above: an older attempt posting late moves nothing. Only the
+		// newest attempt created confirms: one created since was given the
+		// finding as not fixed and stays silent while the defect holds. A
 		// finding confirmed fixed no longer counts; one whose confirmed,
 		// applied or merged fix lapsed at a head where it was stated counts
 		// again. When anything moved, the rows are read again.
@@ -1013,7 +1015,7 @@ func PostReviewVerdict(
 		for _, h := range findingIdentityHashes {
 			reported[h] = true
 		}
-		statusChanges, applyErr := appreviewverdict.ApplyFindingStatuses(ctx, findingsTx, reviewVerdicts.WithTx(tx), prSession.RepoFullName, prSession.PrNumber, attributed.CreatedAt, kind == reviewverdict.KindWhole, verdictHeadSHA, storedFindings, reported, matchedOutcomes, codeReads)
+		statusChanges, applyErr := appreviewverdict.ApplyFindingStatuses(ctx, findingsTx, reviewVerdicts.WithTx(tx), turns.WithTx(tx), prSession.RepoFullName, prSession.PrNumber, attributed, kind == reviewverdict.KindWhole, verdictHeadSHA, storedFindings, reported, matchedOutcomes, codeReads)
 		if applyErr != nil {
 			logger.Error("httpapi: review-verdict: decide the findings' statuses failed", "error", applyErr)
 			writeError(w, http.StatusInternalServerError, "internal error")

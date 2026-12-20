@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -152,7 +151,12 @@ func ReadCodeChanges(ctx context.Context, logger *slog.Logger, reader FileConten
 		}
 		read := CodeRead{Status: f.Status, Baselines: baselinesOf(f, stated[f.IdentityHash])}
 		out[f.IdentityHash] = read
-		if head == "" || reader == nil || token == "" || slices.Contains(read.Baselines, "") || len(read.Baselines) > maxBaselineHeads {
+		if head == "" || reader == nil || token == "" || slices.Contains(read.Baselines, "") {
+			continue
+		}
+		if len(read.Baselines) > maxBaselineHeads {
+			logger.Warn("reviewverdict: a confirmed fix's finding was stated at more heads than are compared; the fix stays unconfirmed",
+				"repo", owner+"/"+repo, "path", f.FilePath, "heads", len(read.Baselines), "bound", maxBaselineHeads)
 			continue
 		}
 		var added []key
@@ -215,19 +219,22 @@ func ReadCodeChanges(ctx context.Context, logger *slog.Logger, reader FileConten
 // its class reads, which findings change status
 // (reviewpost.DecideFindingStatuses): the confirmations this verdict makes
 // and the lapses its head causes, only when it is the pull request's
-// newest (its attempt, created at attemptCreatedAt, ranks above every
-// verdict already recorded). stored is the pull request's findings read in
-// the transaction after the upserts; reported the identities the verdict
-// reported; matched its outcomes matched against its turn's set; reads
-// what ReadCodeChanges found before the transaction, a read whose status
-// or baselines (the stated heads included) moved since reading unread. It
-// reads whether the verdict is the newest and the verdict history only
-// when a finding could change. Each write is guarded on what the decision
+// newest (attempt, the turn that produced it, ranks above every verdict
+// already recorded), and the confirmations only when no other review
+// attempt was created since attempt (turns.ReviewAttemptCreatedSince).
+// stored is the pull request's findings read in the transaction after the
+// upserts; reported the identities the verdict reported; matched its
+// outcomes matched against its turn's set; reads what ReadCodeChanges
+// found before the transaction, a read whose status or baselines (the
+// stated heads included) moved since reading unread. It reads whether the
+// verdict is the newest and the verdict history only when a finding could
+// change, and the attempts created since only when one could be
+// confirmed. Each write is guarded on what the decision
 // read, and a write that matches no row changes nothing; the changes
 // written are returned, in the store's order. A store error is returned as
 // is: the caller fails the verdict, as it does on every store error in its
 // transaction.
-func ApplyFindingStatuses(ctx context.Context, findings *postgres.ReviewFindingStore, verdicts *postgres.ReviewVerdictStore, repoFullName string, prNumber int32, attemptCreatedAt pgtype.Timestamptz, whole bool, head string, stored []reviewpost.StoredFinding, reported map[string]bool, matched []reviewpost.MatchedOutcome, reads map[string]CodeRead) ([]reviewpost.StatusChange, error) {
+func ApplyFindingStatuses(ctx context.Context, findings *postgres.ReviewFindingStore, verdicts *postgres.ReviewVerdictStore, turns *postgres.TurnStore, repoFullName string, prNumber int32, attempt sqlcgen.Turn, whole bool, head string, stored []reviewpost.StoredFinding, reported map[string]bool, matched []reviewpost.MatchedOutcome, reads map[string]CodeRead) ([]reviewpost.StatusChange, error) {
 	if head == "" {
 		return nil, nil
 	}
@@ -237,10 +244,12 @@ func ApplyFindingStatuses(ctx context.Context, findings *postgres.ReviewFindingS
 	}
 	var candidates []reviewpost.StoredFinding
 	var hashes []string
+	confirming := false
 	for _, f := range stored {
 		switch {
 		case f.Status == reviewpost.FindingStatusFixed || f.Status == reviewpost.FindingStatusFixApplied || f.Status == reviewpost.FindingStatusFixMerged:
 		case whole && outcomeOf[f.IdentityHash] == reviewpost.OutcomeFixed && confirmable(f.Status):
+			confirming = true
 		default:
 			continue
 		}
@@ -250,9 +259,17 @@ func ApplyFindingStatuses(ctx context.Context, findings *postgres.ReviewFindingS
 	if len(candidates) == 0 {
 		return nil, nil
 	}
-	newest, err := verdicts.IsNewestAttempt(ctx, repoFullName, prNumber, attemptCreatedAt)
+	newest, err := verdicts.IsNewestAttempt(ctx, repoFullName, prNumber, attempt.CreatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("reviewverdict: read whether the verdict is the newest: %w", err)
+	}
+	newestCreated := false
+	if confirming {
+		createdSince, err := turns.ReviewAttemptCreatedSince(ctx, attempt)
+		if err != nil {
+			return nil, fmt.Errorf("reviewverdict: read whether a review attempt was created since the verdict's: %w", err)
+		}
+		newestCreated = !createdSince
 	}
 	rows, err := verdicts.ListFindingStatementHistory(ctx, repoFullName, prNumber, hashes)
 	if err != nil {
@@ -262,7 +279,7 @@ func ApplyFindingStatuses(ctx context.Context, findings *postgres.ReviewFindingS
 	for _, r := range rows {
 		history[r.IdentityHash] = r
 	}
-	in := reviewpost.FindingStatusInput{Whole: whole, Newest: newest, Head: head}
+	in := reviewpost.FindingStatusInput{Whole: whole, Newest: newest, NewestCreated: newestCreated, Head: head}
 	byHash := make(map[string]reviewpost.StoredFinding, len(candidates))
 	for _, f := range candidates {
 		byHash[f.IdentityHash] = f

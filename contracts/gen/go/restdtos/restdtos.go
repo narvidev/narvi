@@ -14274,9 +14274,9 @@ type ReviewReadoutFinding struct {
 
 	// Technical plan 22.1.2: the head of the whole review that confirmed this finding
 	// fixed, present only while its status is 'fixed', absent or null otherwise. A
-	// later verdict that restates the finding, or is posted at a head where it was
-	// stated, ends the confirmation, and a rebuttal makes it rebutted again; the
-	// field goes with the status.
+	// later verdict that restates the finding, or the pull request's newest verdict
+	// posted at a head where it was stated, ends the confirmation, and a rebuttal
+	// makes it rebutted again; the field goes with the status.
 	FixedHeadSha ReviewReadoutFindingFixedHeadSha `json:"fixedHeadSha,omitempty,omitzero" yaml:"fixedHeadSha,omitempty" mapstructure:"fixedHeadSha,omitempty"`
 
 	// IdentityHash corresponds to the JSON schema field "identityHash".
@@ -14379,9 +14379,9 @@ func (j *ReviewReadoutFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 
 // Technical plan 22.1.2: the head of the whole review that confirmed this finding
 // fixed, present only while its status is 'fixed', absent or null otherwise. A
-// later verdict that restates the finding, or is posted at a head where it was
-// stated, ends the confirmation, and a rebuttal makes it rebutted again; the field
-// goes with the status.
+// later verdict that restates the finding, or the pull request's newest verdict
+// posted at a head where it was stated, ends the confirmation, and a rebuttal
+// makes it rebutted again; the field goes with the status.
 type ReviewReadoutFindingFixedHeadSha *string
 
 type ReviewReadoutFindingLine *int
