@@ -1520,14 +1520,16 @@ func strPtr(s string) *string { return &s }
 // nullable, non-enum date-time property today (`lastRunAt`).
 //
 // The PopulatedLastRunAt subtest is the regression test for the codegen
-// defect ./tools/contractspatch exists to fix: go-jsonschema emits a DEFINED
-// pointer type for such a property (`type AutomationLastRunAt *time.Time`),
-// whose method set is empty and cannot be extended (Go rejects a pointer
-// receiver base type outright), so encoding/json never dispatched to
-// time.Time.UnmarshalJSON and decoding any non-null timestamp failed with
-// "cannot unmarshal string into Go struct field Plain.lastRunAt of type
-// time.Time". contractspatch rewrites the declaration to an ALIAS
-// (`type AutomationLastRunAt = *time.Time`), which restores that dispatch.
+// defect ./tools/contractspatch was written to fix: go-jsonschema v0.23
+// emitted a DEFINED pointer type for such a property
+// (`type AutomationLastRunAt *time.Time`), whose method set is empty and
+// cannot be extended (Go rejects a pointer receiver base type outright), so
+// encoding/json never dispatched to time.Time.UnmarshalJSON and decoding any
+// non-null timestamp failed with "cannot unmarshal string into Go struct
+// field Plain.lastRunAt of type time.Time". contractspatch rewrote the
+// declaration to an ALIAS (`type AutomationLastRunAt = *time.Time`); since
+// v0.24 the generator types the field as *time.Time itself. Either way the
+// populated value must decode, which is what this subtest pins.
 //
 // The two subtests are deliberately paired: a JSON null needs no method
 // dispatch to leave a pointer nil, so NullLastRunAt passed throughout the
@@ -1569,7 +1571,7 @@ func TestAutomationRoundTrip(t *testing.T) {
 			SandboxMockConfigured: false,
 			SandboxContractsPath:  nil,
 			EnvVars:               []restdtos.AutomationEnvVarElem{},
-			LastRunAt:             restdtos.AutomationLastRunAt(&lastRunAt),
+			LastRunAt:             &lastRunAt,
 			LastRunStatus:         &restdtos.AutomationLastRunStatus{Value: "succeeded"},
 			ArtifactSummary:       restdtos.AutomationArtifactSummary(&artifactSummary),
 			// §40.1: a cap the automation sets for every session it creates.
@@ -1674,7 +1676,7 @@ func TestShadowLedgerSummaryRoundTrip(t *testing.T) {
 		roundTrip(t, sch, restdtos.ShadowLedgerSummary{
 			RepoFullName:          "narvidev/narvi",
 			LiveEgressEnabled:     true,
-			LiveEgressPromotedAt:  restdtos.ShadowLedgerSummaryLiveEgressPromotedAt(&promotedAt),
+			LiveEgressPromotedAt:  &promotedAt,
 			PendingShadowEraCount: 0,
 			Categories:            []restdtos.ShadowLedgerCategory{},
 			TotalCount:            0,

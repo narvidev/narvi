@@ -49,9 +49,10 @@ on every push/PR (`.github/workflows/ci.yml`).
 ### The Go post-generation patch
 
 The Go runs are followed by `go run ./tools/contractspatch`, which rewrites
-the *defined* pointer types go-jsonschema emits for nullable properties into
-type *aliases* — `type AutomationLastRunAt = *time.Time` rather than
-`type AutomationLastRunAt *time.Time`.
+any *defined* pointer type go-jsonschema emits for a nullable property with a
+non-basic pointee into a type *alias*: go-jsonschema v0.23 emitted
+`type AutomationLastRunAt *time.Time`, which the patch turned into
+`type AutomationLastRunAt = *time.Time`.
 
 This is a correctness fix, not cosmetics. A defined type whose underlying
 type is a pointer has an empty method set, and Go will not let one be given
@@ -70,17 +71,16 @@ file identical to go-jsonschema's output, and it is idempotent, so
 `contracts-check`'s regenerate-and-diff stays clean. Pointees that are
 predeclared basic types (`*string`, `*int`, …) are deliberately left as
 defined types: they can never carry methods, so `encoding/json` handles them
-natively — 155 of the 162 generated pointer declarations today. The seven
-that are aliased are the nullable `date-time` fields: `AutomationLastRunAt`,
-`AutomationInvocationClosedAt`, `AutomationRunCompletedAt`,
-`AutomationRunRunningAt`, `ReleaseManifestReadoutComputedAt`,
-`ShadowLedgerSummaryLiveEgressPromotedAt`, and
-`CapabilitiesResponseLicenseExpiresAt`.
+natively; that is every generated pointer declaration today.
+Since go-jsonschema v0.24, a nullable `date-time`, `date` or `time` field gets
+no named type at all: the field itself is a `*time.Time`
+(`LastRunAt *time.Time`), so the patch has nothing to rewrite in today's
+output.
 
-The same rule also covers a case no schema exercises yet: a nullable
-*object* property. There, a defined pointer type would bypass the generated
-struct's own validating `UnmarshalJSON` and skip validation silently rather
-than fail loudly.
+It stays in the pipeline because the same rule also covers a case no schema
+exercises yet: a nullable *object* property. There, a defined pointer type
+would bypass the generated struct's own validating `UnmarshalJSON` and skip
+validation silently rather than fail loudly.
 
 See `tools/contractspatch/main.go`'s package comment for the full writeup
 and `tools/contractspatch/main_test.go` for the classification rule.
