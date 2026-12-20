@@ -14,12 +14,12 @@
 // -- and this codebase has already paid for the identical assumption twice
 // (Member.identities, this same field). stepsToEdges/stepsToNodes below never
 // index `step.edges` without a defensive `?? []` first.
-import { MarkerType } from '@xyflow/react'
 import type { Edge, Node } from '@xyflow/react'
 
 import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
-import { edgeStatusColorVar } from './workflowFormat'
+import type { EdgeStatusLook } from './workflowFormat'
+import { EDGE_STATUSES, edgeStatusLook } from './workflowFormat'
 
 /** AUTO_LAYOUT_X_GAP/AUTO_LAYOUT_Y are the fallback grid this canvas lays a step out on when it has never had a canvasPosition saved (every built-in, and every definition until a canvas first drags one of its nodes -- WorkflowStepDefinition.canvasPosition's own doc comment). */
 export const AUTO_LAYOUT_X_GAP = 260
@@ -61,22 +61,71 @@ export function stepsToNodes(steps: readonly WorkflowStepDefinition[], selectedS
   }))
 }
 
-/** stepsToEdges converts every step's own outgoing edges into React Flow edges, colored/labeled by onStatus (workflowFormat.ts's own edgeStatusColorVar) -- see this file's own top comment for why `step.edges ?? []` guards every read. */
+/** EDGE_STROKE_WIDTH is the width of every edge's line, the mockups' `.wfedges path` stroke-width. */
+export const EDGE_STROKE_WIDTH = 2
+
+/**
+ * EDGE_MARKER is the mockups' own arrowhead (`wf-arrow-ok`, `wf-arrow-fix`):
+ * a filled triangle 6 units long and 6 wide whose tip (refX 6, refY 3) sits
+ * on the end of the line, in an 8 by 8 box. It has no viewBox, so its units
+ * are SVG's default markerUnits, the stroke width of the line it ends: at
+ * EDGE_STROKE_WIDTH the triangle is 12 px. React Flow's built-in closed arrow
+ * is another shape (5 long and 8 wide with round joins, in a 20-unit
+ * viewBox), so WorkflowCanvas draws this one once per look and every edge
+ * names its own by id (edgeMarkerId).
+ */
+export const EDGE_MARKER = { width: 8, height: 8, refX: 6, refY: 3, path: 'M0,0 L6,3 L0,6 Z' } as const
+
+/** edgeMarkerId is the id of the arrowhead drawn in tone's colour. */
+export function edgeMarkerId(tone: EdgeStatusLook['tone']): string {
+  return `wf-arrow-${tone}`
+}
+
+/** EDGE_MARKER_LOOKS is every look an edge can take, one arrowhead each: the closed vocabulary's three and the neutral one an unknown status falls back to ('' stands for any such status). */
+export const EDGE_MARKER_LOOKS: readonly EdgeStatusLook[] = [...EDGE_STATUSES, ''].map(edgeStatusLook)
+
+/**
+ * The edge's label is the mockups' `.flowtag`: monospace at --text-label in
+ * the regular weight, padding 2px 7px, radius 6px, a 1px --line border, and
+ * the canvas's own level, --surface, as its background ("an edge's label
+ * masks the edge with the canvas's own level, never a tint"), opaque. The
+ * text takes the edge's tone.
+ *
+ * React Flow draws the background as an SVG rect around the text's own box
+ * (getBBox, measured once when the label mounts), which differs from the
+ * .flowtag's box twice over. A stroke straddles the rect's edge where a CSS
+ * border lies outside the padding, so half the border is added to each
+ * padding. And SVG text has no line box: the .flowtag's text sits in an
+ * 18 px line (the page's line-height of 1.5 at 12 px), 4 px taller than the
+ * 14 px box of the glyphs, so half of that is added above and below. The
+ * label's text is drawn with geometricPrecision: hinted, its box depended on
+ * the zoom the canvas had when the label mounted (15.5 px at zoom 0.32,
+ * 13.5 px at 0.74), and so did the label's height; unhinted, it is 14 px at
+ * every zoom. The rect then has the .flowtag's outer size, 24 px
+ * high and 16 px wider than its text.
+ */
+export const FLOWTAG = { paddingX: 7, paddingY: 2, border: 1, lineBox: 18, glyphBox: 14 } as const
+export const EDGE_LABEL_PADDING: [number, number] = [FLOWTAG.paddingX + FLOWTAG.border / 2, FLOWTAG.paddingY + FLOWTAG.border / 2 + (FLOWTAG.lineBox - FLOWTAG.glyphBox) / 2]
+export const EDGE_LABEL_RADIUS = 6
+
+/** stepsToEdges converts every step's own outgoing edges into React Flow edges, drawn by onStatus as the mockups draw them (workflowFormat.ts's edgeStatusLook: colour and dash pattern; EDGE_MARKER; the `.flowtag` label) -- see this file's own top comment for why `step.edges ?? []` guards every read. */
 export function stepsToEdges(steps: readonly WorkflowStepDefinition[]): Edge[] {
   const out: Edge[] = []
   for (const step of steps) {
     const edges = step.edges ?? []
     for (const edge of edges) {
-      const color = edgeStatusColorVar(edge.onStatus)
+      const look = edgeStatusLook(edge.onStatus)
       out.push({
         id: `${edge.fromStepId}:${edge.onStatus}:${edge.toStepId}`,
         source: edge.fromStepId,
         target: edge.toStepId,
         label: edge.onStatus,
-        style: { stroke: color, strokeWidth: 1.6 },
-        labelStyle: { fill: color, fontWeight: 600, fontSize: 'var(--text-label)' },
-        labelBgStyle: { fill: 'var(--surface)', fillOpacity: 0.9 },
-        markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+        style: { stroke: look.colorVar, strokeWidth: EDGE_STROKE_WIDTH, strokeDasharray: look.dashArray },
+        markerEnd: edgeMarkerId(look.tone),
+        labelStyle: { fill: look.colorVar, fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', fontWeight: 400, textRendering: 'geometricPrecision' },
+        labelBgStyle: { fill: 'var(--surface)', stroke: 'var(--line)', strokeWidth: 1 },
+        labelBgPadding: EDGE_LABEL_PADDING,
+        labelBgBorderRadius: EDGE_LABEL_RADIUS,
       })
     }
   }
