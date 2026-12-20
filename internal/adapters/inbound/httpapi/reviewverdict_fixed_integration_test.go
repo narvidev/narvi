@@ -393,6 +393,32 @@ func TestPostReviewVerdict_AppliedFixLapsesAtAStatedHead(t *testing.T) {
 // answers for this scenario updates the file on purpose.
 const noConfirmedFixGolden = "testdata/no_confirmed_fix_answers.golden.json"
 
+// noConfirmedFixSummary is the digest summary every verdict of that
+// scenario carries, in place of the shared fixture's.
+const noConfirmedFixSummary = "Adds a retry helper around the flaky payment client and moves every call site onto it."
+
+// withDigestSummary is body with its digest's summary replaced by summary,
+// re-encoded.
+func withDigestSummary(t *testing.T, body, summary string) string {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(body))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("decode the verdict body: %v", err)
+	}
+	digest, ok := m["digest"].(map[string]any)
+	if !ok {
+		t.Fatalf("the verdict body has no digest: %s", body)
+	}
+	digest["summary"] = summary
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("encode the verdict body: %v", err)
+	}
+	return string(out)
+}
+
 // TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore proves this part
 // changes nothing for a pull request with no confirmed fix: the same
 // verdicts, their turns given the same sets, posted to two pull requests --
@@ -460,6 +486,7 @@ func TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore(t *testing.T) {
 			if withMachinery {
 				body = withOutcomes(body, step.ids...)
 			}
+			body = withDigestSummary(t, body, noConfirmedFixSummary)
 			status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", messageID, body)
 			if status != http.StatusCreated {
 				t.Fatalf("%s post %d: status %d", repo, i+1, status)
