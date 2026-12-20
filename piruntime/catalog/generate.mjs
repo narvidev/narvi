@@ -24,8 +24,11 @@ import { getBuiltinModelDataGeneratedAt, getBuiltinModels } from "@earendil-work
 
 const PACKAGE = "@earendil-works/pi-ai";
 
-// The providers Narvi delivers an API key for (technical plan §25.1).
-const PROVIDERS = ["anthropic", "google", "openai"];
+// The providers pi runs a model of: the three Narvi delivers an API key
+// for (technical plan §25.1), and openai-codex, pi-ai's provider for the
+// models a linked ChatGPT account serves, run on the session's openai
+// credential when it is the ChatGPT link (§29, docs/DECISIONS.md).
+const PROVIDERS = ["anthropic", "google", "openai", "openai-codex"];
 
 // The level a turn runs at when it names none, before clamping to the
 // model's own levels.
