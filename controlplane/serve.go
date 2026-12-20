@@ -2916,6 +2916,16 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Get("/", httpapi.GetPlatformAnalytics(platformAnalyticsDeps))
 	})
 
+	// /api/decision-trace/units (technical plan §52.7): each unit's
+	// presence across the deployment's sessions, folded from the step
+	// manifests of the newest turns, filtered by repository -- read-only,
+	// gated by authz.ActionViewAnalytics as the platform analytics above,
+	// bounded by platform.MaxDecisionTraceTurnsFolded and its siblings.
+	router.Route("/api/decision-trace", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/units", httpapi.ListDecisionTraceUnits(turnStore))
+	})
+
 	// /api/repos/{owner}/{repo}/digest-scope ("ui settings +
 	// analytics", §12.2 item 5, §21.3): read-only derived view of which
 	// Slack channels/Linear organizations are in scope for this repo's own

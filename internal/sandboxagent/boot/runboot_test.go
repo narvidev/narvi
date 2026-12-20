@@ -3,7 +3,8 @@ package boot_test
 import (
 	"context"
 	"fmt"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,28 +17,34 @@ import (
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
-// freePort binds to 127.0.0.1:0, reads back the actual ephemeral port, and
-// immediately closes the listener, exactly like
-// internal/sandboxagent/services's own test helper of the same name (a
-// separate package, so duplicated rather than shared -- these are test
-// files, not production code). It is only for a service that does listen
-// on the port: one that must never be reported ready takes neverBoundPort.
-func freePort(t *testing.T) int {
+// fileReadinessURL is a health URL the test serves, answering 200 once path
+// exists and 503 before: the readiness of every service here that must be
+// reported ready, duplicated from internal/sandboxagent/services' own test
+// helper of the same name (a separate package, so duplicated rather than
+// shared -- these are test files, not production code). Only the service
+// that writes path can satisfy it, where a port the test picked and
+// released can be bound by any other socket before the service binds it:
+// the readiness dial then reads that stranger as the service, before the
+// service has done what the test reads. The server listens for the whole
+// test.
+func fileReadinessURL(t *testing.T, path string) string {
 	t.Helper()
-
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("net.Listen: %v", err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := os.Stat(path); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/ready"
 }
 
 // neverBoundPort is the readiness port of every service here that exits
 // without listening, duplicated from internal/sandboxagent/services' own
-// test constant of the same name, which explains it in full. A port
-// freePort released can be handed to another socket the moment it is
-// closed, another parallel test's own freePort listener included; the
+// test constant of the same name, which explains it in full. A port bound
+// to 127.0.0.1:0 and released can be handed to another socket the moment
+// it is closed, another parallel test's own listener included; the
 // readiness dial then reaches that stranger before the exit is reaped, and
 // a crashed primary is reported ready. Port 1 lies below every ephemeral
 // range, so the kernel never hands it out.
@@ -57,19 +64,21 @@ func writeServicesManifest(t *testing.T, repoDir, content string) {
 	}
 }
 
-// fastReadyManifestYAML is a one-service manifest whose service opens a
-// real TCP listener on port almost immediately -- a YAML block scalar (|)
-// is used for cmd specifically so the embedded shell/python quoting needs
-// no YAML-level escaping at all.
-func fastReadyManifestYAML(name string, port int, criticality string) string {
+// fastReadyManifestYAML is a one-service manifest whose service writes a
+// marker almost immediately and stays up, its readiness fileReadinessURL
+// on that marker -- a YAML block scalar (|) is used for cmd specifically so
+// the embedded shell quoting needs no YAML-level escaping at all.
+func fastReadyManifestYAML(t *testing.T, name, criticality string) string {
+	t.Helper()
+	marker := filepath.Join(t.TempDir(), name+"-started")
 	return fmt.Sprintf(`
 services:
   - name: %s
     cmd: |
-      python3 -c "import socket;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1', %d));s.listen(1);import time;time.sleep(30)"
-    readiness: { port: %d }
+      touch '%s' && exec sleep 30
+    readiness: { health: %q }
     criticality: %s
-`, name, port, port, criticality)
+`, name, marker, fileReadinessURL(t, marker), criticality)
 }
 
 // crashingManifestYAML is a one-service manifest whose service exits
@@ -136,8 +145,7 @@ func TestRunBoot_MixedManifestAndHookFallback(t *testing.T) {
 	if err := os.MkdirAll(repoADir, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	port := freePort(t)
-	writeServicesManifest(t, repoADir, fastReadyManifestYAML("web", port, "primary"))
+	writeServicesManifest(t, repoADir, fastReadyManifestYAML(t, "web", "primary"))
 
 	// repo-b: no manifest at all -- falls back to start.sh.
 	repoBMarker := filepath.Join(workspaceDir, "repo-b-marker")

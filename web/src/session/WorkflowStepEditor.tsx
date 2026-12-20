@@ -41,7 +41,7 @@ import { useState } from 'react'
 
 import type { WorkflowEdge, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
-import { BUILT_IN_REQUIRES_OUTCOME_REASON, EDGE_STATUSES, REQUIRES_OUTCOME_HELP } from './workflowFormat'
+import { BUILT_IN_REQUIRES_OUTCOME_REASON, EDGE_STATUSES, REQUIRES_OUTCOME_HELP, edgeStatusTone } from './workflowFormat'
 import { edgeTargetsForStep, usedOnStatusesForStep } from './workflowGraphModel'
 import { truncateForDisplay } from './textSafety'
 
@@ -188,7 +188,7 @@ export function WorkflowStepEditor({ step, allSteps, readOnly, isBuiltIn, canDel
         {edges.length === 0 && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)', margin: 0 }}>No explicit edges -- default routing applies.</p>}
         {edges.map((edge) => (
           <div key={edge.onStatus} className="formrow" style={{ padding: '3px 0' }}>
-            <span className={`chip ${edge.onStatus === 'ok' ? 'ok' : edge.onStatus === 'needs_fix' ? 'warn' : 'crit'}`}>
+            <span className={`chip ${edgeStatusTone(edge.onStatus)}`}>
               <span className="dot" />
               {edge.onStatus}
             </span>

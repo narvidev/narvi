@@ -125,6 +125,7 @@ export function summaryOf(log: SessionLog, input: Partial<SummaryInput> & { read
   const model = input.model ?? buildTimelineModel(log.events)
   return buildSummary({
     historyLoaded: input.historyLoaded ?? true,
+    historyFailed: input.historyFailed ?? false,
     model,
     turnsRead: 'turnsRead' in input ? input.turnsRead : log.read(),
     status,

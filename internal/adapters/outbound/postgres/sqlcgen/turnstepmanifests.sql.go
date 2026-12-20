@@ -11,6 +11,91 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listDecisionTraceTurns = `-- name: ListDecisionTraceTurns :many
+WITH recent AS (
+    SELECT t.id, t.session_id, t.created_at
+    FROM turns AS t
+    JOIN sessions AS s ON s.id = t.session_id
+    WHERE t.end_reason IS NULL
+      AND ($1::text = ''
+           OR EXISTS (
+               SELECT 1
+               FROM jsonb_array_elements(CASE WHEN jsonb_typeof(s.repos) = 'array' THEN s.repos ELSE '[]'::jsonb END) AS r(repo)
+               WHERE lower(regexp_replace(
+                         btrim(substring(r.repo->>'url' from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*([^?#]*)'), '/'),
+                         '\.git$', '')) = lower($1::text)
+           ))
+    ORDER BY t.created_at DESC, t.id DESC
+    LIMIT $2
+)
+SELECT recent.id, recent.session_id, recent.created_at,
+       (SELECT count(*) FROM turn_step_manifests AS m WHERE m.turn_id = recent.id)::integer AS traced,
+       (SELECT count(*)
+        FROM turn_step_costs AS c
+        WHERE c.turn_id = recent.id
+          AND NOT EXISTS (
+              SELECT 1 FROM turn_step_manifests AS m
+              WHERE m.session_id = c.session_id AND m.step_id = c.step_id
+          ))::integer AS untraced
+FROM recent
+ORDER BY recent.created_at DESC, recent.id DESC
+`
+
+type ListDecisionTraceTurnsParams struct {
+	Repo     string `json:"repo"`
+	MaxTurns int32  `json:"max_turns"`
+}
+
+type ListDecisionTraceTurnsRow struct {
+	ID        pgtype.UUID        `json:"id"`
+	SessionID pgtype.UUID        `json:"session_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Traced    int32              `json:"traced"`
+	Untraced  int32              `json:"untraced"`
+}
+
+// Technical plan §52.7: the turns the aggregate of units' presence folds,
+// the newest first, at most max_turns of them: every turn of the
+// deployment, or, when repo is not ”, every turn of a session one of
+// whose repositories is repo ("owner/name", compared without case). A
+// repository is read from its clone URL as reposource.ParseOwnerRepo reads
+// it: the URL's path, its slashes trimmed and one ".git" suffix dropped.
+//
+// Each turn comes with how many of its steps have a manifest (traced) and
+// how many have a cost and no manifest (untraced): every runtime records a
+// step's cost (§25.15), so an OpenCode turn's steps are all untraced, and
+// traced plus untraced is every step of the turn. Both counts run on the
+// turn's indexes (turn_step_manifests_turn, turn_step_costs_turn_id_idx)
+// for the max_turns turns alone; finding them sorts the scope's turns by
+// creation (a top-N sort, no index on turns.created_at). A turn ended for
+// a reason of its own (end_reason, §24.9: context_moved) never ran and has
+// no step, so it takes no place among them.
+func (q *Queries) ListDecisionTraceTurns(ctx context.Context, arg ListDecisionTraceTurnsParams) ([]ListDecisionTraceTurnsRow, error) {
+	rows, err := q.db.Query(ctx, listDecisionTraceTurns, arg.Repo, arg.MaxTurns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListDecisionTraceTurnsRow
+	for rows.Next() {
+		var i ListDecisionTraceTurnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.CreatedAt,
+			&i.Traced,
+			&i.Untraced,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTurnStepManifests = `-- name: ListTurnStepManifests :many
 SELECT step_id, lane, step_index, capture, segmented, rebased, entered, left_ordinals,
        decision, key_id, response_model, effort, stop_reason, input_transformed,

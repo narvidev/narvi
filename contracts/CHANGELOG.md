@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.63.0]
+## [1.64.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -30,6 +30,31 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `decided_in_shadow` too; `SetModelRouterModeRequest` no longer refuses
   `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
   stops answering, no schema change).
+
+## [1.63.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.7): `DecisionTraceUnitsResponse`,
+  `DecisionTraceCoverage`, `DecisionTraceOrigin` and `DecisionTraceVersion`,
+  the response of `GET /api/decision-trace/units`: each unit's presence
+  across the deployment's sessions, by origin (`kind`, `repo`, `origin`)
+  then `version`, as the `steps`, `turns` and `sessions` whose context held
+  it, the steps it `entered` at, and when it was `firstSeen` and
+  `lastSeen`; the `coverage` (every step of the turns folded, on any
+  runtime, those with a manifest, those whose listing was read, and the
+  `share`); and what the bounds left out (`turns`, `since`, `truncated`,
+  `originCount`, `versionCount`). Only units whose origin outlives a request
+  are aggregated, so a `version` is a git id or a sha256 of platform text,
+  never a keyed digest of content. No influence field yet. New `$defs`
+  entries grade MINOR (row 32).
+
+### controlplane/testdata/routes.golden
+
+- Added `GET /api/decision-trace/units`, behind sign-in and
+  `authz.ActionViewAnalytics`. A route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds the aggregate.
 
 ## [1.62.0]
 

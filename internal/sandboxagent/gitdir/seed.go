@@ -1,13 +1,10 @@
 package gitdir
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/internal/domain/reposource"
@@ -27,14 +24,18 @@ import (
 var unsupportedGitDirEntries = []string{"reftable", "shallow"}
 
 // sharedEntries is every path Seed shares between the agent-owned git-dir
-// and the runtime worktree's own .git via a symlink -- data that carries
-// no command (see this package's own top doc comment). isDir distinguishes
-// a directory symlink (objects/refs/logs/info) from a file symlink
-// (packed-refs/index); every symlink Seed creates is ABSOLUTE, never
-// relative, so it resolves correctly regardless of which uid or working
-// directory later reads through it. HEAD is deliberately absent from this
-// list -- git refuses a symlinked HEAD outright, so it is kept as a real,
-// agent-owned file instead, synced by SyncHeadIn/SyncHeadOut (head.go).
+// and the runtime worktree's own .git via a symlink, so that the network
+// commands still run on the agent git-dir (RunNetwork: the boot and
+// checkout fetches, ls-remote, the pushes) read and write the runtime's
+// objects and refs, and nothing else: none of them reads an index or
+// info/ (exclude, attributes, sparse-checkout), which the runtime's own
+// git alone uses now. isDir distinguishes a directory symlink
+// (objects/refs/logs) from a file symlink (packed-refs); every symlink
+// Seed creates is ABSOLUTE, never relative, so it resolves correctly
+// regardless of which uid or working directory later reads through it.
+// HEAD is deliberately absent from this list -- git refuses a symlinked
+// HEAD outright, and no network command reads it: the agent git-dir keeps
+// the HEAD git init gave it.
 var sharedEntries = []struct {
 	name  string
 	isDir bool
@@ -42,59 +43,43 @@ var sharedEntries = []struct {
 	{"objects", true},
 	{"refs", true},
 	{"logs", true},
-	{"info", true},
 	{"packed-refs", false},
-	{"index", false},
 }
 
 // Seed builds repo.GitDir from scratch, idempotent -- safe to call again
 // for an already-seeded repo (e.g. a warm boot reusing the same
 // workspace): the whole function is destructive-then-rebuild
 // (os.RemoveAll(repo.GitDir) at step 0), never an incremental patch, so
-// there is no stale state a second call could leave half-applied. See this
-// package's own top doc comment for the shape this produces; the sequence
-// below is numbered to match that comment's own step list, measured
-// directly against the real git binary rather than assumed.
+// there is no stale state a second call could leave half-applied. It
+// serves the network commands alone (RunNetwork): every local git command
+// runs as the runtime against the runtime's own .git (Runtime.Run), so
+// nothing here reads the runtime's config or HEAD.
 //
 // repoURL is this repo's OWN clone url, from already-validated
 // (reposource.ValidateRepoURL, re-checked here too) TRUSTED session
-// config -- never read back from the runtime's own worktree, which this
-// function exists specifically because the runtime cannot be trusted to
-// have left alone.
-func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, repoURL string, cred *syscall.Credential, timeout, stopGrace time.Duration) error {
+// config -- never read back from the runtime's own worktree.
+func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, repoURL string, timeout, stopGrace time.Duration) error {
 	if err := reposource.ValidateRepoURL(repoURL); err != nil {
 		return fmt.Errorf("gitdir: seed: invalid repo url: %w", err)
 	}
 
 	// (0) Remove any agent git-dir already on repo.GitDir BEFORE any guard
 	// below runs, so that a REFUSED Seed (unsupported layout, symlinked
-	// worktree/.git) never leaves a previous boot's agent git-dir behind.
-	// This is the structural fix for the finding that DiscoverRepoSHAs'
-	// (boot/fingerprint.go) os.Stat(repo.GitDir) gate -- the thing every
-	// caller of boot.CollectFingerprint relies on to skip a repo this exact
-	// call did not vouch for -- cannot distinguish "never seeded" from
-	// "seeded on an earlier boot, refused on this one": on a warm boot
-	// where a repo's Seed is refused, its stale agent git-dir was still on
-	// disk from the PRIOR boot, so the gate found it and let git run
-	// against a SHA this boot never validated. repo.GitDir lives under a
-	// root gitdir.EnsureRoot has already validated (root-owned, 0700, not
+	// worktree/.git) never leaves a previous boot's agent git-dir behind
+	// for a later network command to run against. repo.GitDir lives under
+	// a root gitdir.EnsureRoot has already validated (root-owned, 0700, not
 	// a symlink) and is fully derived state this package owns end to end,
 	// so removing it unconditionally, before even looking at repo.WorkTree,
-	// is always safe -- there is nothing under it a later guard could need
-	// to inspect first. If this fails, Seed returns the error and the repo
-	// is treated as failed, exactly as before.
+	// is always safe. If this fails, Seed returns the error and the repo is
+	// treated as failed.
 	if err := os.RemoveAll(repo.GitDir); err != nil {
 		return fmt.Errorf("gitdir: seed: remove existing agent git-dir %s: %w", repo.GitDir, err)
 	}
 
 	// (0b) wt and wt/.git must both be real directories, never symlinks --
-	// the SAME Lstat guard Run itself re-checks on every later spawn (see
-	// run.go's own correction), checked here too so a Seed call is never
-	// the one place this guard is skipped. Also refuse an unsupported
-	// on-disk .git layout before touching anything else -- the agent
-	// git-dir this repo may have had is already gone (above), so a refusal
-	// past this point leaves nothing for a later CollectFingerprint call to
-	// find.
+	// the SAME Lstat guard RunNetwork re-checks on every later spawn.
+	// Also refuse an unsupported on-disk .git layout before touching
+	// anything else.
 	if err := assertRealDir(repo.WorkTree); err != nil {
 		return fmt.Errorf("gitdir: seed: %w", err)
 	}
@@ -110,18 +95,14 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 
 	// (1) git init -q --bare --template= <agent>. --template= (empty)
 	// suppresses whatever hooks/templates the SYSTEM git-init template
-	// directory would otherwise seed hooks/ with -- a real, if unusual,
-	// exposure were this omitted: a template directory another uid could
-	// plant into.
+	// directory would otherwise seed hooks/ with.
 	if _, err := runAgentGit(ctx, sup, timeout, stopGrace, "init", "-q", "--bare", "--template=", repo.GitDir); err != nil {
 		return fmt.Errorf("gitdir: seed: %w", err)
 	}
 
 	// (2) remove agent/objects, agent/refs -- git init creates both as
 	// real, empty directories; both are about to become directory symlinks
-	// in step (3) below, and removing them first (rather than a
-	// conditional remove-if-exists per shared entry) keeps that step a
-	// single, uniform loop.
+	// in step (3) below.
 	if err := os.RemoveAll(filepath.Join(repo.GitDir, "objects")); err != nil {
 		return fmt.Errorf("gitdir: seed: remove agent objects: %w", err)
 	}
@@ -129,7 +110,7 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 		return fmt.Errorf("gitdir: seed: remove agent refs: %w", err)
 	}
 
-	// (3) six symlinks, ABSOLUTE targets.
+	// (3) the shared entries, symlinks with ABSOLUTE targets.
 	for _, entry := range sharedEntries {
 		target := filepath.Join(runtimeGitDir, entry.name)
 		link := filepath.Join(repo.GitDir, entry.name)
@@ -142,11 +123,8 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 	}
 
 	// (4) mkdir agent/hooks -- agent-owned, empty. core.hooksPath below
-	// also points at /dev/null as defense in depth (githarden's own
-	// hardeningFlags carries the identical -c override per invocation),
-	// but this directory existing at all, empty and agent-owned, is the
-	// structural guarantee: nothing the runtime ever wrote can be a member
-	// of it.
+	// also points at /dev/null (githarden's own hardeningFlags carries the
+	// identical -c override per invocation).
 	if err := os.MkdirAll(filepath.Join(repo.GitDir, "hooks"), 0o700); err != nil {
 		return fmt.Errorf("gitdir: seed: create agent hooks dir: %w", err)
 	}
@@ -166,17 +144,7 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 		}
 	}
 
-	if err := importSparseCheckoutConfig(ctx, sup, repo, cred, timeout, stopGrace); err != nil {
-		return fmt.Errorf("gitdir: seed: %w", err)
-	}
-
-	// (6) SyncHeadIn -- brings the agent-owned HEAD up to date with
-	// whatever the runtime's own worktree currently has checked out.
-	if err := SyncHeadIn(repo); err != nil {
-		return fmt.Errorf("gitdir: seed: %w", err)
-	}
-
-	// (7) agent dir 0700, files 0600.
+	// (6) agent dir 0700, files 0600.
 	if err := tightenPermissions(repo.GitDir); err != nil {
 		return fmt.Errorf("gitdir: seed: %w", err)
 	}
@@ -184,44 +152,9 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 	return nil
 }
 
-// importSparseCheckoutConfig reads core.sparseCheckout/
-// core.sparseCheckoutCone from the RUNTIME's own worktree config (AS THE
-// RUNTIME UID, via RuntimeGit -- these are read-only `git config --get`
-// calls against a directory the runtime owns, so reading them as the
-// runtime's own identity is both correct and the minimum privilege
-// needed) and, when set, writes the SAME value into the agent-owned
-// config -- the reverse direction of MirrorSparseCheckout (run.go), which
-// runs after every later agent-side `sparse-checkout set/disable`. A key
-// that is unset on the runtime side (exit 1) is left unset on the agent
-// side too -- nothing to import.
-func importSparseCheckoutConfig(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, timeout, stopGrace time.Duration) error {
-	for _, key := range []string{"core.sparseCheckout", "core.sparseCheckoutCone"} {
-		var stdout bytes.Buffer
-		result, err := RuntimeGit(ctx, sup, cred, repo.WorkTree, &stdout, nil, timeout, stopGrace, "config", "--type=bool", "--get", key)
-		if err != nil {
-			return fmt.Errorf("read runtime %s: %w", key, err)
-		}
-		switch result.ExitCode {
-		case 0:
-			val := strings.TrimSpace(stdout.String())
-			if val != "true" && val != "false" {
-				return fmt.Errorf("unexpected runtime value for %s: %q", key, val)
-			}
-			if _, err := runAgentGit(ctx, sup, timeout, stopGrace, "--git-dir", repo.GitDir, "config", key, val); err != nil {
-				return fmt.Errorf("set agent %s: %w", key, err)
-			}
-		case 1:
-			// Unset on the runtime side -- nothing to import.
-		default:
-			return fmt.Errorf("git config --get %s exited %d", key, result.ExitCode)
-		}
-	}
-	return nil
-}
-
 // tightenPermissions restricts repo.GitDir itself and the two real,
 // agent-written files directly inside it (config, HEAD) to owner-only --
-// deliberately NOT recursive into the six shared symlinks: a symlink's own
+// deliberately NOT recursive into the shared symlinks: a symlink's own
 // mode is not a meaningful security boundary on Linux, and chmod-ing
 // through one would follow it onto the runtime-owned target, which this
 // function must never touch the permissions of.
