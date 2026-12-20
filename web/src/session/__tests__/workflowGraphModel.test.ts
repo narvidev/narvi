@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs'
+
 import { describe, expect, it } from 'vitest'
 
 import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
-import { autoPositionForOrder, edgeTargetsForStep, stepOrders, stepsToEdges, stepsToNodes, usedOnStatusesForStep } from '../workflowGraphModel'
+import { autoPositionForOrder, EDGE_MARKER, EDGE_MARKER_LOOKS, edgeMarkerId, edgeTargetsForStep, stepOrders, stepsToEdges, stepsToNodes, usedOnStatusesForStep } from '../workflowGraphModel'
 
 function baseStep(overrides: Partial<WorkflowStepDefinition> = {}): WorkflowStepDefinition {
   return {
@@ -78,6 +80,88 @@ describe('stepsToEdges -- the Member.identities/WorkflowStepDefinition.edges DTO
     expect(edge.source).toBe('s1')
     expect(edge.target).toBe('s2')
     expect(edge.label).toBe('ok')
+  })
+})
+
+describe('stepsToEdges -- every edge drawn as the mockups draw it', () => {
+  // One row per onStatus, and one outside the closed vocabulary: a 2 px
+  // line, solid for ok, dashed 5/4 for needs_fix, dotted 2/4 for blocked,
+  // ending on the arrowhead of its own tone; the label a .flowtag in that
+  // tone. The unknown status keeps the neutral tone and a solid line.
+  const cases = [
+    { onStatus: 'ok', color: 'var(--ok)', dash: undefined, marker: 'wf-arrow-ok' },
+    { onStatus: 'needs_fix', color: 'var(--warn)', dash: '5 4', marker: 'wf-arrow-warn' },
+    { onStatus: 'blocked', color: 'var(--crit)', dash: '2 4', marker: 'wf-arrow-crit' },
+    { onStatus: 'retry_later', color: 'var(--neutral)', dash: undefined, marker: 'wf-arrow-neutral' },
+  ]
+  const drawn = new Set(EDGE_MARKER_LOOKS.map((look) => edgeMarkerId(look.tone)))
+
+  for (const c of cases) {
+    it(`draws ${c.onStatus}`, () => {
+      const step = baseStep({ id: 's1', edges: [{ fromStepId: 's1', onStatus: c.onStatus, toStepId: 's2' } as WorkflowStepDefinition['edges'][number]] })
+      const [edge] = stepsToEdges([step])
+      expect(edge.style).toEqual({ stroke: c.color, strokeWidth: 2, strokeDasharray: c.dash })
+      expect(edge.style?.strokeDasharray).toBe(c.dash)
+      expect(edge.markerEnd).toBe(c.marker)
+      // the canvas draws an arrowhead under that id
+      expect(drawn.has(c.marker)).toBe(true)
+      expect(edge.labelStyle).toEqual({ fill: c.color, fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', fontWeight: 400 })
+      // the canvas's own level, opaque: never a tint
+      expect(edge.labelBgStyle).toEqual({ fill: 'var(--surface)', stroke: 'var(--line)', strokeWidth: 1 })
+      // .flowtag's padding 2px 7px, plus half the 1px border (a stroke
+      // straddles the rect's edge) and, vertically, half the 4.5 px between
+      // its 18 px line and the glyphs' 13.5 px SVG box
+      expect(edge.labelBgPadding).toEqual([7.5, 4.75])
+      expect(edge.labelBgBorderRadius).toBe(6)
+    })
+  }
+
+  it('draws one arrowhead per tone, each in its tone\'s colour', () => {
+    expect(EDGE_MARKER_LOOKS.map((look) => [look.tone, look.colorVar])).toEqual([
+      ['ok', 'var(--ok)'],
+      ['warn', 'var(--warn)'],
+      ['crit', 'var(--crit)'],
+      ['neutral', 'var(--neutral)'],
+    ])
+  })
+})
+
+// The mockups' own rules, read from docs/design/mockups.html: the canvas
+// matches them rather than a copy of their numbers.
+describe('the edges against the mockups\' workflow view', () => {
+  const mockups = readFileSync(new URL('../../../../docs/design/mockups.html', import.meta.url), 'utf8')
+  const rule = (selector: string) => {
+    const at = mockups.indexOf(`${selector}{`)
+    if (at < 0) throw new Error(`no rule for ${selector}`)
+    return mockups.slice(at + selector.length + 1, mockups.indexOf('}', at))
+  }
+  const decl = (body: string, name: string) => new RegExp(`(?:^|[;\\s])${name}:([^;]+)`).exec(body)?.[1].trim()
+  const edgeOf = (onStatus: string) => stepsToEdges([baseStep({ id: 's1', edges: [{ fromStepId: 's1', onStatus, toStepId: 's2' } as WorkflowStepDefinition['edges'][number]] })])[0]
+
+  it('has the stroke width and the dash pattern of .wfedges path, e-ok, e-fix and e-blocked', () => {
+    expect(String(edgeOf('ok').style?.strokeWidth)).toBe(decl(rule('.wfedges path'), 'stroke-width'))
+    expect(edgeOf('ok').style?.strokeDasharray).toBe(decl(rule('.wfedges path.e-ok'), 'stroke-dasharray'))
+    expect(edgeOf('needs_fix').style?.strokeDasharray).toBe(decl(rule('.wfedges path.e-fix'), 'stroke-dasharray'))
+    expect(edgeOf('blocked').style?.strokeDasharray).toBe(decl(rule('.wfedges path.e-blocked'), 'stroke-dasharray'))
+  })
+
+  it('ends on the mockups\' arrowhead: its box, its tip and its triangle', () => {
+    const marker = /<marker id="wf-arrow-ok" markerWidth="(\d+)" markerHeight="(\d+)" refX="(\d+)" refY="(\d+)" orient="auto"><path d="([^"]+)"/.exec(mockups)
+    expect(marker).not.toBeNull()
+    const [, width, height, refX, refY, path] = marker!
+    expect({ width: String(EDGE_MARKER.width), height: String(EDGE_MARKER.height), refX: String(EDGE_MARKER.refX), refY: String(EDGE_MARKER.refY), path: EDGE_MARKER.path }).toEqual({ width, height, refX, refY, path })
+  })
+
+  it('labels the edge as a .flowtag: the same font, size, radius, border and background', () => {
+    const tag = rule('.flowtag')
+    const edge = edgeOf('ok')
+    expect(edge.labelStyle?.fontFamily).toBe(decl(tag, 'font-family'))
+    expect(edge.labelStyle?.fontSize).toBe(decl(tag, 'font-size'))
+    expect(`${edge.labelBgBorderRadius}px`).toBe(decl(tag, 'border-radius'))
+    expect(decl(tag, 'border')).toBe(`${edge.labelBgStyle?.strokeWidth}px solid ${edge.labelBgStyle?.stroke}`)
+    expect(decl(tag, 'background')).toBe(edge.labelBgStyle?.fill)
+    expect(decl(tag, 'padding')).toBe('2px 7px')
+    expect(decl(tag, 'font-weight')).toBeUndefined()
   })
 })
 

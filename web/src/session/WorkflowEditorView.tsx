@@ -79,7 +79,7 @@
 // WorkflowCanvas.tsx) are both exported for direct render-safety testing;
 // every read-only render of that text goes through the T/truncateForDisplay
 // path MembersPanel.tsx established, never dangerouslySetInnerHTML.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { CreateWorkflowDefinitionRequest, WorkflowBinding, WorkflowDefinition, WorkflowEdge, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
@@ -344,7 +344,9 @@ export function WorkflowEditorView() {
   const [learnedRefusalMessage, setLearnedRefusalMessage] = useState<string | null>(null)
   const [creatingForLane, setCreatingForLane] = useState<WorkflowLaneValue | null>(null)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
-  const lastSyncedId = useRef<string | null>(null)
+  // The definition `draft` was loaded from, set in the same update as the
+  // draft itself. The canvas is keyed on it (below).
+  const [draftDefinitionId, setDraftDefinitionId] = useState<string | null>(null)
 
   const selectedDefinition = definitions.find((d) => d.id === selectedDefinitionId) ?? null
 
@@ -363,21 +365,23 @@ export function WorkflowEditorView() {
   // landed, ours or someone else's). Step selection/learned-refusal state
   // is only reset on an actual definition SWITCH, never on a same-
   // definition version bump -- see this file's own top comment for why a
-  // background refetch of an UNCHANGED version is safe to leave alone.
+  // background refetch of an UNCHANGED version is safe to leave alone. A
+  // switch loads the other definition's saved document: the draft of the
+  // one left is dropped, there is no unsaved-changes prompt.
   useEffect(() => {
     if (!selectedDefinition) {
       setDraft(null)
       setSelectedStepId(null)
-      lastSyncedId.current = null
+      setDraftDefinitionId(null)
       return
     }
-    const isSwitch = lastSyncedId.current !== selectedDefinition.id
+    const isSwitch = draftDefinitionId !== selectedDefinition.id
     setDraft(draftFromDefinition(selectedDefinition))
     if (isSwitch) {
       setSelectedStepId(null)
       setLearnedRefusalMessage(null)
     }
-    lastSyncedId.current = selectedDefinition.id
+    setDraftDefinitionId(selectedDefinition.id)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDefinition?.id, selectedDefinition?.version])
 
@@ -608,7 +612,22 @@ export function WorkflowEditorView() {
 
           <section className="wfmain">
             {selectedDefinition && draft ? (
-              <WorkflowCanvas steps={draft.steps} selectedStepId={selectedStepId} readOnly={effectiveReadOnly} onSelectStep={setSelectedStepId} onPositionChange={handlePositionChange} />
+              // One canvas per definition: the canvas frames its graph once,
+              // when it mounts (fitView), so the key mounts a new one, framed
+              // on its own steps, each time another definition is shown, and
+              // never for an edit, a drag, a save or a refetch of the same
+              // one. The key is the definition the draft was loaded from,
+              // not the one picked: on the render a pick lands, the draft
+              // still holds the previous definition's steps, and the new
+              // canvas must never mount on them.
+              <WorkflowCanvas
+                key={draftDefinitionId}
+                steps={draft.steps}
+                selectedStepId={selectedStepId}
+                readOnly={effectiveReadOnly}
+                onSelectStep={setSelectedStepId}
+                onPositionChange={handlePositionChange}
+              />
             ) : (
               <div className="session-state">
                 <p>Select a workflow definition from the list to view its graph.</p>
