@@ -27,12 +27,13 @@ import (
 // row, which names github_pr_sessions.head_in_base (headInBaseMigration),
 // after workflow_advance_holds, which GetSessionActivityFacts reads, and
 // the review checkout's columns (reviewCheckoutGenMigration) -- and set to
-// the latest migration of turns (turnUnpricedStepsMigration), which is
+// the latest migration of turns (findingOutcomesMigration,
+// turns.review_given_findings, after turnUnpricedStepsMigration), which is
 // past the latest of sandboxes (sandboxCounterReviewPinMigration), so a
 // statement that returns a whole turn row, as ListTurnsForSession does, or
 // comes to return a whole sandbox row, names only columns that exist. A migration that adds a
 // column to either table moves it.
-const holdPlanLatestVersion = turnUnpricedStepsMigration
+const holdPlanLatestVersion = findingOutcomesMigration
 
 const (
 	// holdReadMaxBuffers bounds what the re-review hold's read
@@ -350,7 +351,9 @@ func TestReviewRetriggerHold_PlansReadTheSessionsOwnTurns(t *testing.T) {
 				_, err := narvipg.NewSessionStore(nil).WithTx(tx).ActivityFacts(ctx, p.sessionID, budget)
 				return err
 			},
-			args: func(p holdPlanProbe) string { return fmt.Sprintf("%d, '%s'::uuid", budget, p.sessionID.String()) },
+			args: func(p holdPlanProbe) string {
+				return fmt.Sprintf("%d, ARRAY['%s'::uuid]", budget, p.sessionID.String())
+			},
 		},
 		{
 			name: "RequestStopOpenTurns", writesTurns: true,

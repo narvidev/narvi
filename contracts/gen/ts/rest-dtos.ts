@@ -22,7 +22,7 @@ export interface RestDtos {
   [k: string]: unknown;
 }
 /**
- * Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (§12.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (§12.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (§12.2 item 3's own "plan-model vs build-model split visible in header") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (§13.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description).
+ * Mirrors the sessions table (migrations/000004_sessions.up.sql). status/failureReason/spawnSource enums match session_status/session_failure_reason/session_spawn_source exactly. repos/sandboxStatus (§12.2 item 1's own GET /api/sessions list endpoint) are two additions to a DTO that otherwise predates them. buildModelId/buildEffort (§12.2 item 3, the plan-mode UI) are a THIRD, read-only addition: sessions.build_model_id/build_effort (migrations/000034_plan_mode.up.sql, 000063_turn_session_effort.up.sql) were write-only via CreateSessionRequest before this -- set once at session-creation time (meaningful only when planMode was true) and never surfaced back on any GET response, which left the plan-mode view (§12.2 item 3's own "plan-model vs build-model split visible in header") with no way to ever read back what CreateSessionRequest.buildModelId/buildEffort had written. This is the exact same shape as createdBy/repos above: an addition to a DTO that predates it, sourced from a column that already existed. creator (§13.3) is a fourth addition, optional: the single read names who started the session, and the other responses leave the key out (see its own description). activity (§43.20) is a fifth, optional: the list carries each row's activity, and the other responses leave the key out (see its own description).
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "Session".
@@ -34,7 +34,7 @@ export interface Session {
    */
   title: string | null;
   /**
-   * Matches Postgres session_status exactly: derived each time a turn reaches a terminal state -- 'created' until one has, 'active' when another turn was still queued or running at that moment, otherwise that turn's outcome: 'completed', 'failed' or 'cancelled'. It is not re-derived when a turn is queued or dispatched, so it does not show queued or running work, and a queued or running turn can sit under any of the five values: a first turn runs its whole life under 'created', and a follow-up under whatever the last derivation left. What the session is doing now is SessionActivity.activity, GET /api/sessions/{sessionID}/status.
+   * Matches Postgres session_status exactly: derived each time a turn reaches a terminal state -- 'created' until one has, 'active' when another turn was still queued or running at that moment, otherwise that turn's outcome: 'completed', 'failed' or 'cancelled'. It is not re-derived when a turn is queued or dispatched, so it does not show queued or running work, and a queued or running turn can sit under any of the five values: a first turn runs its whole life under 'created', and a follow-up under whatever the last derivation left. What the session is doing now is SessionActivity.activity, GET /api/sessions/{sessionID}/status, and on GET /api/sessions each row's activity (Session.activity).
    */
   status: 'created' | 'active' | 'completed' | 'failed' | 'cancelled';
   /**
@@ -95,6 +95,7 @@ export interface Session {
      */
     displayName: string;
   } | null;
+  activity?: SessionListActivity;
 }
 /**
  * Same shape as CreateSessionRequest's own inline repos item (name/url/branch) -- a REAL top-level $def here (unlike CreateSessionRequest.repos' own inline item schema, which go-jsonschema cannot be $ref'd across sibling $defs) so Automation/CreateAutomationRequest can both reference it directly.
@@ -109,6 +110,37 @@ export interface AutomationReposElem {
    * Null means create runs from the repo's default base branch.
    */
   branch: string | null;
+}
+/**
+ * What this session's work is doing now, as GET /api/sessions/{sessionID}/status answers for it at the list's own snapshot (technical plan §43.20, §12.2 item 1): the status chip's inputs, SessionListActivity. Carried by GET /api/sessions and its MCP twin narvi_list_sessions alone, on every row. Every other response that carries a Session leaves the key out: GET /api/sessions/{sessionID} and narvi_get_session, POST /api/sessions and narvi_create_session, a replayed create included; what one session is doing is its status route's to say.
+ */
+export interface SessionListActivity {
+  /**
+   * SessionActivity.activity for this session, by its rule: never Session.status, which is not re-derived when a turn is queued or dispatched.
+   */
+  activity: 'idle' | 'queued' | 'running' | 'delivering' | 'scheduled' | 'awaiting_approval' | 'finished';
+  /**
+   * The human gate open on this session, if any, whatever activity says, as SessionActivity.awaiting reports it, its kind alone; null when SessionActivity.awaiting is null.
+   */
+  awaiting: {
+    /**
+     * SessionActivity.awaiting.kind for this session, by its rule. An OPEN enum (manifest.json's openEnums), as its twin is: a consumer MUST tolerate a value it does not recognise.
+     */
+    kind: 'plan' | 'workflow_step' | 'workflow_escalation';
+  } | null;
+  /**
+   * The session's last run as SessionActivity.lastRun reports it, its outcome and failure reason alone; null when SessionActivity.lastRun is null.
+   */
+  lastRun: {
+    /**
+     * SessionActivity.lastRun.outcome for this session.
+     */
+    outcome: 'completed' | 'failed' | 'cancelled';
+    /**
+     * SessionActivity.lastRun.failureReason for this session, by its rule: the session's recorded reason, given only when it can describe nothing but this run (the run is the session's newest turn, did not complete, and the session's recorded outcome is this run's); null otherwise, and always null when the run completed.
+     */
+    failureReason: 'cancelled' | 'failed' | 'timeout' | 'never_started' | null;
+  } | null;
 }
 /**
  * The one CreateSessionRequest shape used by every ingress surface (§10 Phase-3 milestone: 'atomic dedupe, one CreateSessionRequest').
@@ -850,6 +882,10 @@ export interface PostReviewVerdictRequest {
    * §26.6's amendment: the count of counter-review additions the second fact-check run removed as provably wrong from the diff alone -- self-reported, and 0 or absent unless additionsFactCheck is 'done' (ErrAdditionsFactCheckKilledWithoutRun). Recorded apart from factCheckKilled.
    */
   additionsFactCheckKilled?: number | null;
+  /**
+   * §22.1.2's amendment: what this review states, after checking at its head, about findings its turn's already-answered block listed -- one entry per finding it found fixed, by the 12-character id the block shows it with. OPTIONAL: absent, null or empty states none, and a verdict is never refused for leaving it out. Refused (400) only when malformed (internal/domain/reviewpost.ValidateVerdictInput): an id that is not 12 lowercase hexadecimal characters, an outcome other than 'fixed', an id named twice, or more than 200 entries. The server never takes an identity from this field: each id is matched against the identities the turn was given (turns.review_given_findings, the reminded turn's for a reminder), and an id that names none of them, or two, is ignored and logged. A matched outcome is recorded in the verdict's finding history (review_verdict_findings.outcome); nothing that decides reads it yet: no status, standing, class, count or eligibility answer changes with it.
+   */
+  findingOutcomes?: PostedFindingOutcome[] | null;
 }
 /**
  * One finding's own typed fields, as posted by the verdict-posting tool call (§8.2 -- NEVER carries an identity hash (server-computed, internal/domain/reviewpost.ComputeFindingIdentity, never client-supplied -- the same 'don't trust the model with anything authoritative' discipline as PostReviewVerdictRequest.proposedShippable).
@@ -960,6 +996,22 @@ export interface ArchDecision {
    * How this decision conforms to (or diverges from) the repo's own established conventions.
    */
   conventionConformance?: string | null;
+}
+/**
+ * One entry of PostReviewVerdictRequest.findingOutcomes (§22.1.2's amendment): the outcome a review states for one finding its already-answered block listed. Never an identity hash: the server resolves the id against the set the turn was given.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PostedFindingOutcome".
+ */
+export interface PostedFindingOutcome {
+  /**
+   * The 12 lowercase hexadecimal characters the already-answered block lists the finding with (the leading part of its identity hash). Deliberately unconstrained here, like PostedFinding.sentinelKind: internal/domain/reviewpost.ValidateVerdictInput refuses any other shape with its own 400 message (ErrInvalidFindingOutcomeID).
+   */
+  id: string;
+  /**
+   * The outcome stated: 'fixed', the defect the finding describes is gone at the verdict's head, checked there. The closed list is enforced at the application layer (internal/domain/reviewpost.ValidateVerdictInput's ErrInvalidFindingOutcome), not as a schema enum, like PostReviewVerdictRequest.counterReview; a later value is a MINOR.
+   */
+  outcome: string;
 }
 /**
  * One review_findings row's own REST wire shape (migrations/000046_review_findings.up.sql) -- returned by the rebut and apply-suggestion endpoints (§8.2 so a caller can confirm the resulting state.
@@ -4673,6 +4725,40 @@ export interface SessionActivity {
      */
     waitedMs: number;
   };
+}
+/**
+ * A listed session's activity (technical plan §43.20, §12.2 item 1): the status chip's inputs and nothing else, each with the values and the rule of the SessionActivity field of the same name, and equal to what GET /api/sessions/{sessionID}/status answers for that session at the list's own snapshot. The list reads its page and the activity facts of the page's sessions in one read-only transaction at repeatable read, through the status route's own statement and derivation, two queries whatever the page's size. Its enums are the twins of SessionActivity's: the same values, and awaiting.kind open (manifest.json's openEnums) as its twin is, the other three closed as theirs are. A named definition rather than an inline object: an inline one would generate a type named as SessionActivity's.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "SessionListActivity".
+ */
+export interface SessionListActivity1 {
+  /**
+   * SessionActivity.activity for this session, by its rule: never Session.status, which is not re-derived when a turn is queued or dispatched.
+   */
+  activity: 'idle' | 'queued' | 'running' | 'delivering' | 'scheduled' | 'awaiting_approval' | 'finished';
+  /**
+   * The human gate open on this session, if any, whatever activity says, as SessionActivity.awaiting reports it, its kind alone; null when SessionActivity.awaiting is null.
+   */
+  awaiting: {
+    /**
+     * SessionActivity.awaiting.kind for this session, by its rule. An OPEN enum (manifest.json's openEnums), as its twin is: a consumer MUST tolerate a value it does not recognise.
+     */
+    kind: 'plan' | 'workflow_step' | 'workflow_escalation';
+  } | null;
+  /**
+   * The session's last run as SessionActivity.lastRun reports it, its outcome and failure reason alone; null when SessionActivity.lastRun is null.
+   */
+  lastRun: {
+    /**
+     * SessionActivity.lastRun.outcome for this session.
+     */
+    outcome: 'completed' | 'failed' | 'cancelled';
+    /**
+     * SessionActivity.lastRun.failureReason for this session, by its rule: the session's recorded reason, given only when it can describe nothing but this run (the run is the session's newest turn, did not complete, and the session's recorded outcome is this run's); null otherwise, and always null when the run completed.
+     */
+    failureReason: 'cancelled' | 'failed' | 'timeout' | 'never_started' | null;
+  } | null;
 }
 /**
  * GET /api/sessions/{sessionID}/result (technical plan §43.20, row 182's result): what one session has produced -- its last run, with a bounded summary of it; the pull requests it opened; and each one's review verdict, with that verdict's freshness, or its absence. Everything but freshness is read from what the database already holds, in one snapshot: the session's turns and events, its pull request artifacts, the review verdicts and review attempts on record. Freshness is the one live read: on every call, each assessed verdict's recorded context -- head, base ref and commit, ancestor chain, policy version -- is compared with the pull request as the code host reports it now, by the same comparison the merge path runs, and a read that fails or times out reports the verdict unconfirmed, never current. All of one call's live reads share one time budget (20 seconds as shipped), so the answer never waits on a slow code host past it. A pull request record the session holds that is not a pull request it opened -- one whose creation was suppressed in shadow mode, or one this server cannot read -- is listed in excludedPullRequests with why, never dropped and never failing the result. Verdicts are read as the code-review view reads them (GET /api/sessions/{sessionID}/review). The same gate as GET /api/sessions/{sessionID}: signed in, 400 for a malformed id, 404 for a session that does not exist, no per-session visibility. Carries no events and no transcript: the event history is GET /api/sessions/{sessionID}/events (EventsResponse), a separate, paginated read.

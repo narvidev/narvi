@@ -54,18 +54,19 @@ func newCreatorReadRig(t *testing.T) *creatorReadRig {
 		pool: pool, connStr: connStr,
 		users: postgres.NewUserStore(pool), userSessions: postgres.NewUserSessionStore(pool), sessions: postgres.NewSessionStore(pool),
 	}
-	r.server = httptest.NewServer(r.router(r.sessions, postgres.NewTurnStore(pool)))
+	r.server = httptest.NewServer(r.router(pool))
 	t.Cleanup(r.server.Close)
 	return r
 }
 
-// router mounts the reads over sessions and turns, which may be a pool of
-// the test's own; sign-in always reads the shared pool.
-func (r *creatorReadRig) router(sessions *postgres.SessionStore, turns *postgres.TurnStore) http.Handler {
+// router mounts the reads over db, which may be a pool of the test's own;
+// sign-in always reads the shared pool.
+func (r *creatorReadRig) router(db *pgxpool.Pool) http.Handler {
+	sessions, turns := postgres.NewSessionStore(db), postgres.NewTurnStore(db)
 	router := chi.NewRouter()
 	router.Route("/api/sessions", func(rt chi.Router) {
 		rt.Use(auth.Middleware(r.userSessions, r.users))
-		rt.Get("/", ListSessions(sessions))
+		rt.Get("/", ListSessions(db, sessions, platform.DefaultTimeouts()))
 		rt.Get("/{sessionID}", GetSession(sessions))
 		rt.Get("/{sessionID}/turns", ListSessionTurns(sessions, turns))
 	})
@@ -322,7 +323,7 @@ func TestSessionReadGate_AnswersAsBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	closed.Close()
-	failing := httptest.NewServer(r.router(postgres.NewSessionStore(closed), postgres.NewTurnStore(closed)))
+	failing := httptest.NewServer(r.router(closed))
 	t.Cleanup(failing.Close)
 
 	member := readers[2]
@@ -424,7 +425,7 @@ func TestGetSession_ReadsItsCreatorInOneStatement(t *testing.T) {
 	if err := traced.Ping(ctx); err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(r.router(postgres.NewSessionStore(traced), postgres.NewTurnStore(traced)))
+	server := httptest.NewServer(r.router(traced))
 	t.Cleanup(server.Close)
 
 	for _, tc := range []struct {

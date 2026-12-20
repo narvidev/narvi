@@ -451,7 +451,7 @@ type SessionCoalescer struct {
 // reviewing agent will read, block and all, so the record of what that
 // block actually contained must be captured from the SAME resolution,
 // never recomputed here.
-func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger bool, classifyText string, reviewHeadSHA string, reviewDepth *string, triageModelID *string, triageEffort *string, triageRecordJSON []byte, knowledgeMode *string, knowledgeDecisionJSON []byte, reviewVerdictContextJSON []byte) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
+func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger bool, classifyText string, reviewHeadSHA string, reviewDepth *string, triageModelID *string, triageEffort *string, triageRecordJSON []byte, knowledgeMode *string, knowledgeDecisionJSON []byte, reviewVerdictContextJSON []byte, reviewGivenFindings []string) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
 	var reviewHeadSHAPtr *string
 	if reviewHeadSHA != "" {
 		reviewHeadSHAPtr = &reviewHeadSHA
@@ -717,7 +717,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// should ever move the narvi/review check -- see turns.
 		// is_review_attempt's own migration doc comment for the full
 		// "why" an ordinary follow-up must NOT set this.
-		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, triageModelID, req.PlanMode, false, actor, reviewHeadSHAPtr, &classifyText, triageEffort, reviewDepthPtr, triageRecordJSON, knowledgeMode, knowledgeDecisionJSON, reviewVerdictContextJSON, isLabelRetrigger, requestTrigger, requestText)
+		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, triageModelID, req.PlanMode, false, actor, reviewHeadSHAPtr, &classifyText, triageEffort, reviewDepthPtr, triageRecordJSON, knowledgeMode, knowledgeDecisionJSON, reviewVerdictContextJSON, reviewGivenFindings, isLabelRetrigger, requestTrigger, requestText)
 		if err != nil {
 			// mention_count untouched here too (audit fix): this is the
 			// OTHER denial route the increment used to run ahead of --
@@ -826,7 +826,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// "§31.4 (Defect-1 audit fix)" comment there for the full "why"; a
 	// refusal returned before this branch was ever reached, so it is
 	// always an admitting decision here.
-	created, hasPrompt, cerr := httpapi.CreateSessionOnTx(ctx, tx, c.Sessions, c.Turns, c.Environments, c.AuditLog, req, actor, false, c.RolloutMode, c.RepoSettings, entitlement, httpapi.ChildSessionOptions{ReviewHeadSHA: reviewHeadSHAPtr, ReviewDepth: reviewDepthPtr, ReviewDepthDecision: triageRecordJSON, ReviewKnowledgeMode: knowledgeMode, ReviewKnowledgeDecision: knowledgeDecisionJSON, ReviewVerdictContext: reviewVerdictContextJSON, RequestTrigger: requestTrigger, RequestText: requestText})
+	created, hasPrompt, cerr := httpapi.CreateSessionOnTx(ctx, tx, c.Sessions, c.Turns, c.Environments, c.AuditLog, req, actor, false, c.RolloutMode, c.RepoSettings, entitlement, httpapi.ChildSessionOptions{ReviewHeadSHA: reviewHeadSHAPtr, ReviewDepth: reviewDepthPtr, ReviewDepthDecision: triageRecordJSON, ReviewKnowledgeMode: knowledgeMode, ReviewKnowledgeDecision: knowledgeDecisionJSON, ReviewVerdictContext: reviewVerdictContextJSON, ReviewGivenFindings: reviewGivenFindings, RequestTrigger: requestTrigger, RequestText: requestText})
 	if cerr != nil {
 		if cerr.RolloutRefusal {
 			// §32's own permanent-denial idiom -- see ErrRolloutNotEnrolled's

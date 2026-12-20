@@ -127,6 +127,13 @@ type ChildSessionOptions struct {
 	// for the full "why".
 	ReviewVerdictContext []byte
 
+	// ReviewGivenFindings (§22.1.2's amendment) mirrors
+	// CreateTurnOptions.ReviewGivenFindings (turn.go) for a new review
+	// session's first turn: the identities its already-answered block
+	// lists, set by github/coalesce.go's WINNER branch, nil for every other
+	// caller.
+	ReviewGivenFindings []string
+
 	// RequestTrigger and RequestText (technical plan §24.9) mirror
 	// CreateTurnOptions.RequestTrigger/RequestText (turn.go) for a new
 	// review session's first turn: github/coalesce.go's WINNER branch sets
@@ -1246,6 +1253,7 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 			ReviewKnowledgeMode:     opts.ReviewKnowledgeMode,
 			ReviewKnowledgeDecision: opts.ReviewKnowledgeDecision,
 			ReviewVerdictContext:    opts.ReviewVerdictContext,
+			ReviewGivenFindings:     opts.ReviewGivenFindings,
 			// IsReviewAttempt (finding A4): opts.ReviewHeadSHA != nil is a
 			// safe stand-in for "genuine review attempt" ONLY here --
 			// unlike CreateTurnOptions.IsReviewAttempt's own doc comment

@@ -25,10 +25,11 @@ import (
 // does on its own, so a later repo is never even attempted once an earlier
 // one has fatally failed.
 //
-// A genuine services.Locate error (a real stat failure, not "absent") is
+// A genuine services.Read error (anything but "absent": an entry that
+// cannot be read, one that is not a regular file, a link included) is
 // propagated as a real error, never silently treated as "fall back to
 // hooks" -- mirroring hookScriptPresent's own stat-error distinction. A
-// manifest that IS present but fails services.Load's own YAML-decode or
+// manifest that IS present but fails services.Read's own YAML-decode or
 // servicemanifest.Validate validation is likewise a real, propagated error:
 // a malformed services.yml is an authoring bug worth surfacing loudly, not
 // masking behind a silent fallback to the hook contract.
@@ -122,9 +123,9 @@ func RunBoot(
 	for _, repo := range repos {
 		repoDir := filepath.Join(workspaceDir, repo.Name)
 
-		manifestPath, found, err := services.Locate(repoDir)
+		manifest, found, err := services.Read(workspaceDir, repo.Name)
 		if err != nil {
-			return fmt.Errorf("boot: locate services.yml for %s: %w", repo.Name, err)
+			return fmt.Errorf("boot: load services.yml for %s: %w", repo.Name, err)
 		}
 
 		if !found {
@@ -141,11 +142,6 @@ func RunBoot(
 				return err
 			}
 			continue
-		}
-
-		manifest, err := services.Load(manifestPath)
-		if err != nil {
-			return fmt.Errorf("boot: load services.yml for %s: %w", repo.Name, err)
 		}
 
 		// env is RepoCodeEnv, the hooks' own: a repo's services.yml command
