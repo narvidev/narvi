@@ -12828,6 +12828,20 @@ applies; a sub-agent runs at the turn's resolved model and effort, and one pi re
 which runs the same rule, refuses the same effort `never_started` earlier, so only a catalogue skew
 between the control plane and the agent reaches this refusal (docs/DECISIONS.md).
 
+**Amendment (2026-12-19, Step 272's sixth pull request, docs/DECISIONS.md): a report of every
+stored model and effort pi cannot run.** `control-plane runtime-references [-json]`, a read-only
+subcommand beside `serve`, `seed` and `routes`, reads in one read-only transaction every stored
+model and effort a turn on pi would run on (pending turns, the build model and effort of every
+session not archived, workflow steps, automations' models) and the configured ones
+(`NARVI_PI_DEFAULT_MODEL`, and `NARVI_REVIEW_MODEL_DEEP` at the deep review path's effort), and
+checks each through `CheckModel` against pi as the deployment offers it, read through
+`modelcatalog.Resolver` as the dispatch gate reads it: a reference naming no model is read on pi's
+default model, and an OpenCode effort name pi serves under another passes. It prints each refused
+reference with its table, row id, owner and refusal, as text or one JSON document, applies no
+migration, writes nothing and exits 0 whatever it finds. The operator runs it before pi becomes the
+default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
+met at use, where the gate and the entries refuse the same references and name them.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
