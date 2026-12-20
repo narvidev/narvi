@@ -10,6 +10,34 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.64.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.4): `UpdateRequestStoreRequest`, `{ enabled }`,
+  the body of `PUT /api/repos/{owner}/{repo}/request-store`, which turns a
+  repository's request store on or off; `StepRequestResponse` and
+  `StepRequestSpan`, the answer of
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`: one model step's
+  exact provider request (`body`, base64, with its `sha256`, `bytes` and
+  labelled `spans`), or the `state` that says why it is not here
+  (`not_stored`, `deleted`, `expired`, `unreadable`) and its `reason`, and
+  `expiresAt`. `state`, `reason` and a span's `kind` are strings bound by a
+  pattern, not enums, so a later value is read, never refused. New `$defs`
+  entries grade MINOR (row 32).
+- Added: `RepoSettings.requestStoreEnabled`, optional, set by every route
+  that answers a repository's settings. A property added, not required:
+  MINOR (row 2).
+
+### controlplane/testdata/routes.golden
+
+- Added `PUT /api/repos/{owner}/{repo}/request-store`, behind sign-in and
+  `authz.ActionConfigureRequestStore` (admin and maintainer), and
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`, a session read.
+  A route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds these definitions.
+
 ## [1.63.0]
 
 ### rest/v1/dtos.schema.json

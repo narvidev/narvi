@@ -48,7 +48,11 @@
 //     -- never a null/empty-string entry, and never itself an error: the
 //     overwhelming common case is zero rows configured for any given
 //     session, and this endpoint degrades to an empty {} exactly as
-//     gracefully as a fully-configured one.
+//     gracefully as a fully-configured one. Each credential picked is
+//     recorded first, by gen and provider with its row and scope, in
+//     sandbox_gen_credentials (technical plan §52.4, the served
+//     credential); a record that fails is a 500, never a credential served
+//     unrecorded.
 //
 // sandbox-agent (internal/sandboxagent/credentials' own CPClient.
 // FetchProviderCredentials, and ultimately cmd/sandbox-agent/main.go's own
@@ -188,6 +192,7 @@ func ProviderCredentialsDelivery(
 	prSessions *postgres.GitHubPRSessionStore,
 	providerCredentials *postgres.ProviderCredentialStore,
 	tokenEncryptionKey []byte,
+	served *postgres.RequestStore,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -274,6 +279,16 @@ func ProviderCredentialsDelivery(
 		winners := scope.Winners(rows)
 		credentials := make(map[string]credentialAuthValue, len(winners))
 		for provider, winner := range winners {
+			// §52.4, the served credential: the row and scope served this
+			// gen for provider, recorded before the answer goes out, so a
+			// step a personal credential served is never replayed on the
+			// deployment's (§52.5). A failed record is a 500: never a
+			// credential served unrecorded.
+			if err := served.RecordGenCredential(ctx, sessionID, sandboxRow.Gen, string(provider), winner.ID, winner.Scope); err != nil {
+				logger.Error("httpapi: provider-credentials: record the served credential failed", "error", err, "provider", string(provider))
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
 			plaintext, err := platform.DecryptToken(tokenEncryptionKey, winner.ValueEncrypted)
 			if err != nil {
 				// Never logs the ciphertext/plaintext -- see

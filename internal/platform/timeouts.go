@@ -4771,6 +4771,22 @@ type Timeouts struct {
 	//
 	// Not specified in the plan; chosen as 60min, the ceiling rounded up.
 	BootEvidenceFallback time.Duration
+
+	// RequestStoreRetention is how long a stored request (technical plan
+	// §52.4: a step's provider request, kept where every repository of its
+	// session opted in) is kept after its turn ended; the request store's
+	// sweep then deletes the turn's segments and steps together, and the
+	// manifests stay. A turn that never recorded an end counts from its
+	// creation. 14 days, the owner's decision of 2026-12-18: the smallest
+	// retention that still lets a person ask for a measure the same week.
+	// Validate keeps it at least MinTimeoutMargin above
+	// RequestStoreSweepInterval.
+	RequestStoreRetention time.Duration
+	// RequestStoreSweepInterval is how often the request store's sweep
+	// deletes the requests of turns past RequestStoreRetention. A request
+	// is therefore gone at most one interval after its 14 days. Not
+	// specified in the plan beyond "its own interval"; chosen as one hour.
+	RequestStoreSweepInterval time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5342,6 +5358,9 @@ func DefaultTimeouts() Timeouts {
 		SessionResultDelayCeiling:   300 * time.Second, // §43.20 (182c); most suggestion
 
 		BootEvidenceFallback: 60 * time.Minute, // §3.2; not specified, chosen -- PreEvidenceAgentBootCeiling (54m12s) rounded up, see field doc comment
+
+		RequestStoreRetention:     14 * 24 * time.Hour, // §52.4; the owner's 14 days
+		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
 	}
 }
 
@@ -5494,6 +5513,10 @@ func (t Timeouts) Validate() error {
 	// identical pairwise reasoning.
 	check("UploadPendingSweepAfter > UploadAbandonmentSweepInterval",
 		"UploadPendingSweepAfter", t.UploadPendingSweepAfter, "UploadAbandonmentSweepInterval", t.UploadAbandonmentSweepInterval)
+	// §52.4: a stored request outlives at least one sweep, or a sweep could
+	// delete a request before its retention began.
+	check("RequestStoreRetention > RequestStoreSweepInterval",
+		"RequestStoreRetention", t.RequestStoreRetention, "RequestStoreSweepInterval", t.RequestStoreSweepInterval)
 
 	// (§27.3): CloudIdentitySigningKeyOverlapWindow must stay at
 	// least MinTimeoutMargin above CloudIdentityTokenLifetime, or a token

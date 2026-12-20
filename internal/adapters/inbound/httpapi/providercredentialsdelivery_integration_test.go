@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -590,4 +591,86 @@ func postProviderCredentialsRaw(t *testing.T, r testRig, sessionID, bearer, gen 
 		t.Fatalf("read response body: %v", err)
 	}
 	return resp.StatusCode, string(body)
+}
+
+// TestProviderCredentialsDelivery_RecordsTheServedCredential proves the
+// delivery records, by gen and provider, which credential it served and
+// its scope (technical plan §52.4, the served credential): a personal
+// credential is recorded as the creator's, the deployment's as global, and
+// a second delivery to the same gen records nothing twice.
+func TestProviderCredentialsDelivery_RecordsTheServedCredential(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	user, _ := rig.createAuthenticatedUser(ctx, t)
+	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+		SpawnSource: sqlcgen.SessionSpawnSourceWeb,
+		CreatedBy:   user.ID,
+		Repos:       []byte(providerCredsRepos),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	if _, err := rig.providerCredentials.Create(ctx, sqlcgen.ProviderCredentialScopeGlobal, nil, sqlcgen.ProviderCredentialProviderAnthropic, encryptForTest(t, rig, "deployment-anthropic-key")); err != nil {
+		t.Fatalf("create global credential: %v", err)
+	}
+	blob := []byte(`{"access":"access-token","refresh":"r","expires_ms":1234567890123,"account_id":"acct"}`)
+	if _, err := rig.providerCredentials.UpsertOAuth(ctx, user.ID.String(), sqlcgen.ProviderCredentialProviderOpenai, encryptForTest(t, rig, string(blob)), time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatalf("UpsertOAuth: %v", err)
+	}
+	for range 2 {
+		if status, _ := postProviderCredentials(t, rig, session.ID.String(), "sandbox-bearer-token", "1"); status != http.StatusOK {
+			t.Fatalf("status = %d, want %d", status, http.StatusOK)
+		}
+	}
+	rows, err := narvipg.NewRequestStore(rig.pool).ListGenCredentials(ctx, session.ID, 1)
+	if err != nil {
+		t.Fatalf("ListGenCredentials: %v", err)
+	}
+	got := map[string]sqlcgen.ProviderCredentialScope{}
+	for _, r := range rows {
+		got[r.Provider] = r.Scope
+	}
+	want := map[string]sqlcgen.ProviderCredentialScope{"anthropic": sqlcgen.ProviderCredentialScopeGlobal, "openai": sqlcgen.ProviderCredentialScopeUser}
+	if len(rows) != len(want) || got["anthropic"] != want["anthropic"] || got["openai"] != want["openai"] {
+		t.Fatalf("served credentials = %v (%d rows), want %v, each once", got, len(rows), want)
+	}
+}
+
+// TestProviderCredentialsDelivery_ServesNothingItCannotRecord: a record of
+// the served credential that fails answers 500 with no credential in the
+// body, so no gen runs on a credential the deployment cannot name later
+// (technical plan §52.4, the served credential).
+func TestProviderCredentialsDelivery_ServesNothingItCannotRecord(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	user, _ := rig.createAuthenticatedUser(ctx, t)
+	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+		SpawnSource: sqlcgen.SessionSpawnSourceWeb,
+		CreatedBy:   user.ID,
+		Repos:       []byte(providerCredsRepos),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	if _, err := rig.providerCredentials.Create(ctx, sqlcgen.ProviderCredentialScopeGlobal, nil, sqlcgen.ProviderCredentialProviderAnthropic, encryptForTest(t, rig, "deployment-anthropic-key")); err != nil {
+		t.Fatalf("create global credential: %v", err)
+	}
+	for _, stmt := range []string{
+		`CREATE OR REPLACE FUNCTION served_credential_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected record failure'; END $$`,
+		`CREATE TRIGGER served_credential_test_fail BEFORE INSERT ON sandbox_gen_credentials FOR EACH ROW WHEN (NEW.session_id = '` + session.ID.String() + `') EXECUTE FUNCTION served_credential_test_fail()`,
+	} {
+		if _, err := rig.pool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("inject the record failure: %v", err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = rig.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS served_credential_test_fail ON sandbox_gen_credentials`)
+		_, _ = rig.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS served_credential_test_fail()`)
+	})
+	status, body := postProviderCredentialsRaw(t, rig, session.ID.String(), "sandbox-bearer-token", "1")
+	if status != http.StatusInternalServerError || strings.Contains(body, "deployment-anthropic-key") {
+		t.Fatalf("status = %d, body %q; want 500 and no credential", status, body)
+	}
 }

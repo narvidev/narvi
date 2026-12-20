@@ -3,6 +3,7 @@ package platform_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -105,6 +106,12 @@ func TestWireLimits_Ordered(t *testing.T) {
 			largerName: "FetchHistoryMaxReplyBytes", smallerName: "MaxEventFrameBytes"},
 		{name: "the control plane reads what an agent writes to a peer that states nothing", larger: platform.MaxEventFrameBytes, smaller: platform.DefaultFrameReadLimitBytes,
 			largerName: "MaxEventFrameBytes", smallerName: "DefaultFrameReadLimitBytes"},
+		// A request_segment chunk in base64, with 64 KiB for its envelope,
+		// fits one event.
+		{name: "a request segment's chunk fits one event", larger: platform.MaxEventFrameBytes, smaller: base64.StdEncoding.EncodedLen(platform.MaxRequestSegmentChunkBytes) + 64<<10,
+			largerName: "MaxEventFrameBytes", smallerName: "base64(MaxRequestSegmentChunkBytes) + 64 KiB"},
+		{name: "a turn stores at least one maximal chunk", larger: platform.MaxTurnRequestStoreBytes, smaller: platform.MaxRequestSegmentChunkBytes + platform.RequestStoreChunkChargeBytes,
+			largerName: "MaxTurnRequestStoreBytes", smallerName: "MaxRequestSegmentChunkBytes + RequestStoreChunkChargeBytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
