@@ -44,6 +44,12 @@ import { isPlainObject } from './util'
 // transport reports anything other than 'open' (onStatusChange below):
 // a dropped connection means this client can no longer vouch for
 // completeness until a fresh subscribe + backfill pass proves it again.
+// A pass that fails while the connection stays open (its fetch_history
+// timed out: the server dropped the request, or the socket died without a
+// 'close' yet) ends as 'failed', never 'complete': no pass is reading the
+// gap, and a view must not keep saying it is being read. The next live
+// broadcast, the backfill a reconnect starts, or the view's Read again
+// (readAgain below) runs a new pass.
 export interface SessionStreamSnapshot {
   connectionStatus: ConnectionStatus
   syncState: SyncState
@@ -224,6 +230,18 @@ export class SessionStream {
     this.transport.stop()
   }
 
+  /**
+   * readAgain is the view's Read again on a history whose read stopped short
+   * ('failed'): a new backfill pass from the log's highest id, through the
+   * same serialised path a live broadcast takes. Nothing while a pass is in
+   * flight (it reads on to the end, or fails, on its own), and nothing on a
+   * connection not open (the reconnect's subscribe starts its own pass).
+   */
+  readAgain(): void {
+    if (this.backfillInFlight || this.connectionStatus !== 'open') return
+    void this.runBackfill()
+  }
+
   getSnapshot(): SessionStreamSnapshot {
     if (this.cachedSnapshot === null) {
       this.cachedSnapshot = {
@@ -308,8 +326,13 @@ export class SessionStream {
           // retrying against a connection that is either already
           // reconnecting (transport owns that backoff) or already dead;
           // a fresh 'subscribed' reply, once it arrives, starts a new
-          // backfill pass on its own (handleSubscribed above).
+          // backfill pass on its own (handleSubscribed above), as does
+          // the next live broadcast. A dropped connection has already
+          // forced 'syncing' (onStatusChange above); on a connection
+          // still open, the pass ends as 'failed': the gap stays, and
+          // nothing is reading it.
           this.lastError = err instanceof Error ? err.message : String(err)
+          if (this.connectionStatus === 'open') this.syncState = 'failed'
           this.notify()
           return
         }

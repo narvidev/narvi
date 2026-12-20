@@ -285,20 +285,25 @@ function ResultPanel({ sessionId, result }: { sessionId: string; result: ResultR
   )
 }
 
-export function CostPanel({ cost }: { cost: CostRollup }) {
+/** CostPanel is the rail's Cost; `unread`, while the history is not read to its end, says what the Summary's Cost says in place of figures from the partial log. */
+export function CostPanel({ cost, unread = null }: { cost: CostRollup; unread?: string | null }) {
   return (
     <div>
       <h3>Cost</h3>
-      <dl className="kv">
-        <dt>this turn</dt>
-        <dd>{formatUsd(cost.turnUsd)}</dd>
-        <dt>session</dt>
-        <dd>{formatUsd(cost.sessionUsd)}</dd>
-        <dt>tokens</dt>
-        <dd className="count">
-          {formatTokenCount(cost.sessionInputTokens)} in · {formatTokenCount(cost.sessionOutputTokens)} out
-        </dd>
-      </dl>
+      {unread !== null ? (
+        <p className="rail-empty">{unread}</p>
+      ) : (
+        <dl className="kv">
+          <dt>this turn</dt>
+          <dd>{formatUsd(cost.turnUsd)}</dd>
+          <dt>session</dt>
+          <dd>{formatUsd(cost.sessionUsd)}</dd>
+          <dt>tokens</dt>
+          <dd className="count">
+            {formatTokenCount(cost.sessionInputTokens)} in · {formatTokenCount(cost.sessionOutputTokens)} out
+          </dd>
+        </dl>
+      )}
     </div>
   )
 }
@@ -421,6 +426,7 @@ export function SessionRail({
   session,
   sandbox,
   cost,
+  costUnread = null,
   correlationId,
   result,
   stopControl = null,
@@ -429,6 +435,8 @@ export function SessionRail({
   session: Session
   sandbox: SandboxRailModel
   cost: CostRollup
+  /** While the history is not read to its end, the Summary's words for its Cost, said in place of the rail's figures; null once it is read. */
+  costUnread?: string | null
   correlationId: string | null
   result: ResultRead
   /** Stop session, offered while a turn is open to a reader who may stop (decision 68); null otherwise. */
@@ -440,7 +448,7 @@ export function SessionRail({
   return (
     <aside className={placement === 'details' ? 'rail rail-details' : 'rail'} aria-label="Session details">
       <ResultPanel sessionId={sessionId} result={result} />
-      <CostPanel cost={cost} />
+      <CostPanel cost={cost} unread={costUnread} />
       <PlanPanel sessionId={sessionId} build={{ modelId: session.buildModelId, effort: session.buildEffort }} />
       <TurnsPanel sessionId={sessionId} />
       <SandboxPanel model={sandbox} correlationId={correlationId} sessionRuntime={session.runtime} />
