@@ -1,0 +1,53 @@
+{
+  "responses": [
+    {
+      "findingIdentityHashes": [
+        "d5f7b5accae3a1473fd7a51962edf00f705d9f586c10d7d0015a8f77220d9dcb",
+        "e5637634d5f2f5c3c20c3d9338523344ecb36c3daa098c93e7964b7669f8cfb1"
+      ],
+      "formalReviewEvent": "COMMENT",
+      "shippable": "needs_human",
+      "syncedLabel": "review:high-risk"
+    },
+    {
+      "findingIdentityHashes": [
+        "865d435ee426893057484ce9998c1c056b03dc5b529b0cf95113c8fcf67aafd8"
+      ],
+      "formalReviewEvent": "COMMENT",
+      "shippable": "needs_human",
+      "syncedLabel": "review:high-risk"
+    },
+    {
+      "formalReviewEvent": "COMMENT",
+      "shippable": "needs_human",
+      "syncedLabel": "review:high-risk"
+    }
+  ],
+  "findings": [
+    "865d435ee426893057484ce9998c1c056b03dc5b529b0cf95113c8fcf67aafd8|high|open|-|sha-2|f",
+    "d5f7b5accae3a1473fd7a51962edf00f705d9f586c10d7d0015a8f77220d9dcb|high|rebutted|-|sha-1|f",
+    "e5637634d5f2f5c3c20c3d9338523344ecb36c3daa098c93e7964b7669f8cfb1|medium|fix_applied|-|sha-1|f"
+  ],
+  "classes": [
+    "sha-1|needs_human|high|low|[{\"input\": \"open_findings\", \"level\": \"needs_human\", \"value\": \"1 high, 1 medium\"}]|whole",
+    "sha-2|needs_human|high|low|[{\"input\": \"open_findings\", \"level\": \"needs_human\", \"value\": \"1 high, 1 medium\"}]|whole",
+    "sha-3|needs_human|high|low|[{\"input\": \"open_findings\", \"level\": \"needs_human\", \"value\": \"1 high\"}]|whole"
+  ],
+  "comments": [
+    {
+      "event": "COMMENT",
+      "body": "### Code review verdict\n\n- **Risk**: high (reported low by the reviewer; raised by its open findings)\n- **Premise**: ok\n- **Description adequacy**: ok -- The PR body accurately describes the retry helper this diff adds.\n- **Shippable**: needs_human (server-computed)\n  - Kept above auto by (decided by the server, not asserted by the reviewer):\n    - open findings `1 high, 1 medium` (needs_human)\n\nLooks good overall, one minor nit below.\n\n### What this PR does\n\nAdds a retry helper around the flaky upstream call and swaps every existing call site onto it.\n\n### Architecture choices\n\n_No architecture decisions reported for this review._\n\n### Risks to the stack\n\n_No stack risks reported for this review._\n\n\u003cdetails\u003e\n\u003csummary\u003eFindings, coverage \u0026amp; docs-drift (supporting evidence)\u003c/summary\u003e\n\n- **Test coverage**: adequate\n- **Docs drift**: none\n- **Files changed**: 3\n\n**Findings:**\n\n- [general/high] `internal/auth/token.go`: Logs the refresh token.\n- [general/medium] `internal/queue/queue.go`: Drops a message on shutdown.\n\n\u003c/details\u003e\n\n_Posted via Narvi's server-side verdict tool_ · labels synced: `review:high-risk`\n\nTo ask for another review after pushing changes, comment @narvi-test-bot review on this pull request (or use this deployment's configured re-review label/button).",
+      "risk_level": "high"
+    },
+    {
+      "event": "COMMENT",
+      "body": "### Code review verdict\n\n- **Risk**: high (reported low by the reviewer; raised by its open findings)\n- **Premise**: ok\n- **Description adequacy**: ok -- The PR body accurately describes the retry helper this diff adds.\n- **Shippable**: needs_human (server-computed)\n  - Kept above auto by (decided by the server, not asserted by the reviewer):\n    - open findings `1 high, 1 medium` (needs_human)\n\nLooks good overall, one minor nit below.\n\n### What this PR does\n\nAdds a retry helper around the flaky upstream call and swaps every existing call site onto it.\n\n### Architecture choices\n\n_No architecture decisions reported for this review._\n\n### Risks to the stack\n\n_No stack risks reported for this review._\n\n\u003cdetails\u003e\n\u003csummary\u003eFindings, coverage \u0026amp; docs-drift (supporting evidence)\u003c/summary\u003e\n\n- **Test coverage**: adequate\n- **Docs drift**: none\n- **Files changed**: 3\n\n**Findings:**\n\n- [general/high] `internal/cache/cache.go`: Serves a stale entry after an eviction.\n\n**Still open from earlier reviews (1):**\n\n- [general/medium] `internal/queue/queue.go`: Drops a message on shutdown.\n\n**Dismissed (1):** rebutted by a person; not counted in this verdict. The auto-merge worker will not merge this pull request; a person merges it naming them.\n\n\u003c/details\u003e\n\n_Posted via Narvi's server-side verdict tool_ · labels synced: `review:high-risk`\n\nTo ask for another review after pushing changes, comment @narvi-test-bot review on this pull request (or use this deployment's configured re-review label/button).",
+      "risk_level": "high"
+    },
+    {
+      "event": "COMMENT",
+      "body": "### Code review verdict\n\n- **Risk**: high (reported low by the reviewer; raised by its open findings)\n- **Premise**: ok\n- **Description adequacy**: ok -- The PR body accurately describes the retry helper this diff adds.\n- **Shippable**: needs_human (server-computed)\n  - Kept above auto by (decided by the server, not asserted by the reviewer):\n    - open findings `1 high` (needs_human)\n\nLooks good overall, one minor nit below.\n\n### What this PR does\n\nAdds a retry helper around the flaky upstream call and swaps every existing call site onto it.\n\n### Architecture choices\n\n_No architecture decisions reported for this review._\n\n### Risks to the stack\n\n_No stack risks reported for this review._\n\n\u003cdetails\u003e\n\u003csummary\u003eFindings, coverage \u0026amp; docs-drift (supporting evidence)\u003c/summary\u003e\n\n- **Test coverage**: adequate\n- **Docs drift**: none\n- **Files changed**: 3\n\n**Still open from earlier reviews (1):**\n\n- [general/high] `internal/cache/cache.go`: Serves a stale entry after an eviction.\n\n**Dismissed (1):** rebutted by a person; not counted in this verdict. The auto-merge worker will not merge this pull request; a person merges it naming them.\n\n\u003c/details\u003e\n\n_Posted via Narvi's server-side verdict tool_ · labels synced: `review:high-risk`\n\nTo ask for another review after pushing changes, comment @narvi-test-bot review on this pull request (or use this deployment's configured re-review label/button).",
+      "risk_level": "high"
+    }
+  ]
+}

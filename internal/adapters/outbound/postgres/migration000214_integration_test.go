@@ -27,8 +27,9 @@ const fixedHeadMigration = 214
 // to the version before it (§22.1.2's amendment): a finding that exists
 // before it reads NULL; the previous binary's writes, naming no such column,
 // leave it as it was; the previous binary cannot boot on it; running the up
-// again keeps the values; the down drops the column, guarded, keeping the
-// rows and their statuses, and runs again.
+// again keeps the values; the down sets every fixed finding back to open,
+// keeps every other row and status, drops the column, guarded, and runs
+// again.
 func TestMigrationReviewFindingsFixedHead_UpAndDown(t *testing.T) {
 	ctx := context.Background()
 	previousVersion := versionBefore(t, fixedHeadMigration)
@@ -97,9 +98,21 @@ func TestMigrationReviewFindingsFixedHead_UpAndDown(t *testing.T) {
 	if columns != 0 {
 		t.Errorf("after the down, the column remains")
 	}
-	var status string
-	if err := db.QueryRowContext(ctx, `SELECT status FROM review_findings WHERE identity_hash = 'existing'`).Scan(&status); err != nil || status != "fixed" {
-		t.Errorf("after the down, the confirmed finding reads %q (%v); want fixed kept", status, err)
+	statusOf := func(hash string) string {
+		t.Helper()
+		var status string
+		if err := db.QueryRowContext(ctx, `SELECT status FROM review_findings WHERE identity_hash = $1`, hash).Scan(&status); err != nil {
+			t.Fatalf("read %s after the down: %v", hash, err)
+		}
+		return status
+	}
+	// The previous binary reads fixed as not blocking and never reopens it:
+	// the down hands every confirmed fix back to open, and nothing else.
+	if got := statusOf("existing"); got != "open" {
+		t.Errorf("after the down, the confirmed finding reads %q; want open", got)
+	}
+	if got := statusOf("previous-binary"); got != "rebutted" {
+		t.Errorf("after the down, the rebutted finding reads %q; want rebutted kept", got)
 	}
 	down, err := fs.ReadFile(migrations.FS, fmt.Sprintf("%06d_review_findings_fixed_head.down.sql", fixedHeadMigration))
 	if err != nil {
@@ -228,14 +241,15 @@ func TestReviewFindingStatusWrites_FixedAndItsLapse(t *testing.T) {
 // TestListFindingStatementHistory pins the history read behind the lapse
 // and the confirmation (§22.1.2's amendment): for each identity asked, the
 // heads of the pull request's verdicts that reported it (not those that
-// only carried it over, nor another pull request's), and whether a row
-// holds its first publication; an identity with no row is absent.
+// only carried it over, nor another pull request's, nor those of the pull
+// request with the same number in another repository), and whether one of
+// its rows holds its first publication; an identity with no row is absent.
 func TestListFindingStatementHistory(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	verdicts := narvipg.NewReviewVerdictStore(pool)
 	const repo = "acme/statement-history"
-	verdict := func(pr int32, head string) pgtype.UUID {
+	verdictIn := func(repo string, pr int32, head string) pgtype.UUID {
 		t.Helper()
 		var id pgtype.UUID
 		if err := pool.QueryRow(ctx, `INSERT INTO review_verdicts (repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable)
@@ -244,6 +258,7 @@ func TestListFindingStatementHistory(t *testing.T) {
 		}
 		return id
 	}
+	verdict := func(pr int32, head string) pgtype.UUID { return verdictIn(repo, pr, head) }
 	row := func(v pgtype.UUID, hash, presence string, first bool) {
 		t.Helper()
 		if err := verdicts.InsertFinding(ctx, sqlcgen.InsertReviewVerdictFindingParams{VerdictID: v, IdentityHash: hash, Presence: presence, Severity: "high", FirstPublication: first}); err != nil {
@@ -257,6 +272,11 @@ func TestListFindingStatementHistory(t *testing.T) {
 	row(v3, "a", "reported", false)
 	row(v2, "b", "reported", false)
 	row(other, "a", "reported", false)
+	// The same pull request number in another repository: neither its heads
+	// nor its first publication are this one's.
+	elsewhere := verdictIn("acme/statement-history-elsewhere", 1, "sha-elsewhere")
+	row(elsewhere, "a", "reported", false)
+	row(elsewhere, "b", "reported", true)
 
 	got, err := verdicts.ListFindingStatementHistory(ctx, repo, 1, []string{"a", "b", "c"})
 	if err != nil {

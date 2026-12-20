@@ -35,6 +35,9 @@ func TestJudgeCodeChange(t *testing.T) {
 		{"a rebutted finding, unchanged since the rebuttal", at("b2"), []reviewpost.FileRead{at("b1"), at("b2")}, reviewpost.CodeUnchanged},
 		{"a rebutted finding, unchanged since it was raised", at("b1"), []reviewpost.FileRead{at("b1"), at("b2")}, reviewpost.CodeUnchanged},
 		{"a rebutted finding whose rebuttal head is not read", at("b3"), []reviewpost.FileRead{at("b1"), unread}, reviewpost.CodeChangeUnread},
+		{"a new commit back to the code of an earlier stated head (a revert)", at("b1"), []reviewpost.FileRead{at("b1"), at("b2"), at("b3")}, reviewpost.CodeUnchanged},
+		{"changed against every stated head", at("b4"), []reviewpost.FileRead{at("b1"), at("b2"), at("b3")}, reviewpost.CodeChanged},
+		{"one stated head not read", at("b4"), []reviewpost.FileRead{at("b1"), unread, at("b3")}, reviewpost.CodeChangeUnread},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := reviewpost.JudgeCodeChange(tc.head, tc.baselines); got != tc.want {
@@ -53,6 +56,7 @@ func TestJudgeCodeChange(t *testing.T) {
 // Rule (a): a finding whose fix was confirmed, applied or merged returns to
 // open at a head where it was stated, whatever the verdict's kind; at an
 // unstated head, and for a finding whose fix has not landed, nothing moves.
+// A verdict that is not its pull request's newest decides nothing.
 func TestDecideFindingStatuses(t *testing.T) {
 	const head, earlier = "sha-head", "sha-earlier"
 	confirmable := func() reviewpost.FindingStatusFacts {
@@ -104,15 +108,33 @@ func TestDecideFindingStatuses(t *testing.T) {
 		{"rebutted at a stated head stays", true, head, reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusRebutted, StatedHeads: []string{head}}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: tc.whole, Head: tc.head, Findings: []reviewpost.FindingStatusFacts{tc.facts}})
+			got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: tc.whole, Newest: true, Head: tc.head, Findings: []reviewpost.FindingStatusFacts{tc.facts}})
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("DecideFindingStatuses = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 
+	// An older attempt's verdict, posted after a newer one was recorded,
+	// moves nothing: neither the confirmation every other guard allows, nor
+	// the lapse at a head where the finding was stated.
+	for _, tc := range []struct {
+		name  string
+		facts reviewpost.FindingStatusFacts
+	}{
+		{"a confirmation", confirmable()},
+		{"the lapse of a confirmed fix", reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusFixed, StatedHeads: []string{head}}},
+		{"the lapse of an applied suggestion", reviewpost.FindingStatusFacts{IdentityHash: "f", Status: reviewpost.FindingStatusFixApplied, StatedHeads: []string{head}}},
+	} {
+		t.Run("not the newest: "+tc.name, func(t *testing.T) {
+			if got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Head: head, Findings: []reviewpost.FindingStatusFacts{tc.facts}}); got != nil {
+				t.Errorf("DecideFindingStatuses = %+v, want nothing", got)
+			}
+		})
+	}
+
 	// Several findings: each decided alone, in the input's order.
-	got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Head: head, Findings: []reviewpost.FindingStatusFacts{
+	got := reviewpost.DecideFindingStatuses(reviewpost.FindingStatusInput{Whole: true, Newest: true, Head: head, Findings: []reviewpost.FindingStatusFacts{
 		{IdentityHash: "lapses", Status: reviewpost.FindingStatusFixApplied, StatedHeads: []string{head}},
 		{IdentityHash: "silent", Status: reviewpost.FindingStatusOpen, CodeChange: reviewpost.CodeChanged, HistoryComplete: true},
 		{IdentityHash: "confirmed", Status: reviewpost.FindingStatusOpen, Outcome: reviewpost.OutcomeFixed, CodeChange: reviewpost.CodeChanged, HistoryComplete: true},

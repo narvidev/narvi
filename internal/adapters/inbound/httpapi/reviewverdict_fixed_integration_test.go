@@ -16,7 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -384,25 +384,38 @@ func TestPostReviewVerdict_AppliedFixLapsesAtAStatedHead(t *testing.T) {
 	}
 }
 
+// noConfirmedFixGolden is what main answered, before this part, for the
+// scenario TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore posts:
+// captured on main at 9b0c5d8e by the same three verdicts with no
+// code-host reader (main has none), once with the outcomes stated and
+// once without, which answered byte for byte the same. fixed_head_sha,
+// which main has no column for, reads "-" there. A change to what a verdict
+// answers for this scenario updates the file on purpose.
+const noConfirmedFixGolden = "testdata/no_confirmed_fix_answers.golden.json"
+
 // TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore proves this part
 // changes nothing for a pull request with no confirmed fix: the same
 // verdicts, their turns given the same sets, posted to two pull requests --
 // one with the code-host reader and outcomes stated fixed over code that did
-// not change, the other with no reader and no outcome, as before this
-// part -- with a rebuttal and an applied suggestion at heads where nothing
-// was stated, answer the same responses and leave the same review_findings
-// rows, the same verdict rows (class, risk, blockers, kind) and the same
-// posted comments; the first read the code host.
+// not change, the other with no reader and no outcome -- with a rebuttal
+// and an applied suggestion at heads where nothing was stated, each answer
+// the responses, leave the review_findings rows and the verdict rows
+// (class, risk, blockers, kind) and post the comments main answered,
+// frozen in noConfirmedFixGolden; the first read the code host.
 func TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore(t *testing.T) {
 	ctx := context.Background()
 	f1, h1 := historyFinding("high", "internal/auth/token.go", "Logs the refresh token.")
 	f2, h2 := historyFinding("medium", "internal/queue/queue.go", "Drops a message on shutdown.")
 	f3, h3 := historyFinding("high", "internal/cache/cache.go", "Serves a stale entry after an eviction.")
 	type result struct {
-		responses []restdtos.PostReviewVerdictResponse
-		findings  []string
-		classes   []string
-		comments  []verdictComment
+		Responses []restdtos.PostReviewVerdictResponse `json:"responses"`
+		Findings  []string                             `json:"findings"`
+		Classes   []string                             `json:"classes"`
+		Comments  []verdictComment                     `json:"comments"`
+	}
+	golden, err := os.ReadFile(noConfirmedFixGolden)
+	if err != nil {
+		t.Fatalf("read the answers main gave: %v", err)
 	}
 	run := func(repo string, withMachinery bool) (result, *fakeFileReader) {
 		t.Helper()
@@ -451,7 +464,7 @@ func TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore(t *testing.T) {
 			if status != http.StatusCreated {
 				t.Fatalf("%s post %d: status %d", repo, i+1, status)
 			}
-			r.responses = append(r.responses, resp)
+			r.Responses = append(r.Responses, resp)
 		}
 		query := func(q string, args ...any) []string {
 			t.Helper()
@@ -471,32 +484,154 @@ func TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore(t *testing.T) {
 			rows.Close()
 			return out
 		}
-		r.findings = query(`SELECT concat_ws('|', identity_hash, severity, status, COALESCE(fixed_head_sha, '-'), COALESCE(last_seen_head_sha, '-'), rubric_blocking) FROM review_findings WHERE repo_full_name = $1 AND pr_number = $2 ORDER BY identity_hash`, repo, pr)
-		r.classes = query(`SELECT concat_ws('|', head_sha, shippable, risk_level, COALESCE(reported_risk_level, '-'), COALESCE(shippable_blockers::text, '-'), COALESCE(kind, '-')) FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = $2 ORDER BY created_at, id`, repo, pr)
+		r.Findings = query(`SELECT concat_ws('|', identity_hash, severity, status, COALESCE(fixed_head_sha, '-'), COALESCE(last_seen_head_sha, '-'), rubric_blocking) FROM review_findings WHERE repo_full_name = $1 AND pr_number = $2 ORDER BY identity_hash`, repo, pr)
+		r.Classes = query(`SELECT concat_ws('|', head_sha, shippable, risk_level, COALESCE(reported_risk_level, '-'), COALESCE(shippable_blockers::text, '-'), COALESCE(kind, '-')) FROM review_verdicts WHERE repo_full_name = $1 AND pr_number = $2 ORDER BY created_at, id`, repo, pr)
 		for _, payload := range query(`SELECT payload::text FROM outbox WHERE session_id = $1 AND kind = 'github_verdict' ORDER BY created_at, id`, session.ID) {
 			var c verdictComment
 			if err := json.Unmarshal([]byte(payload), &c); err != nil {
 				t.Fatalf("decode a comment of %s: %v", repo, err)
 			}
-			r.comments = append(r.comments, c)
+			r.Comments = append(r.Comments, c)
 		}
 		return r, reader
 	}
 	on, reader := run("acme/no-confirmation-on", true)
 	off, _ := run("acme/no-confirmation-off", false)
-	if !reflect.DeepEqual(on.responses, off.responses) {
-		t.Errorf("responses differ:\nwith the machinery    %+v\nwithout it            %+v", on.responses, off.responses)
+	for name, r := range map[string]result{"with the machinery": on, "without it": off} {
+		got, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			t.Fatalf("encode the answers %s: %v", name, err)
+		}
+		if string(append(got, '\n')) != string(golden) {
+			t.Errorf("%s, the answers differ from main's (%s):\n%s", name, noConfirmedFixGolden, got)
+		}
 	}
-	if !reflect.DeepEqual(on.findings, off.findings) {
-		t.Errorf("review_findings differ:\nwith the machinery    %v\nwithout it            %v", on.findings, off.findings)
-	}
-	if !reflect.DeepEqual(on.classes, off.classes) {
-		t.Errorf("verdict rows differ:\nwith the machinery    %v\nwithout it            %v", on.classes, off.classes)
-	}
-	if len(on.comments) != 3 || !reflect.DeepEqual(on.comments, off.comments) {
-		t.Errorf("comments differ:\nwith the machinery    %+v\nwithout it            %+v", on.comments, off.comments)
+	if len(on.Comments) != 3 {
+		t.Errorf("%d comments, want one per verdict", len(on.Comments))
 	}
 	if reader.reads == 0 {
 		t.Error("the code host was never read: the comparison proves nothing")
+	}
+}
+
+// TestPostReviewVerdict_OlderAttemptPostedLateEndsNothing: only the newest
+// attempt's verdict ends a fix. A second review of sha-1 (attempt v1b) is
+// dispatched and still running when the review of sha-2 (attempt v2,
+// created after it) confirms F fixed, or finds nothing while F's
+// suggestion is applied. v1b then posts at sha-1, where F was stated,
+// reporting nothing: the latest verdict is still v2's at sha-2, so F stays
+// as v2 left it and the live tally does not count it.
+func TestPostReviewVerdict_OlderAttemptPostedLateEndsNothing(t *testing.T) {
+	for i, tc := range []struct {
+		name    string
+		confirm bool
+		want    string
+	}{
+		{"a confirmed fix", true, "fixed"},
+		{"an applied suggestion", false, "fix_applied"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newFixScene(ctx, t, fmt.Sprintf("acme/late-older-lapse-%d", i), int32(2440+i))
+			seedRefoundTurn(ctx, t, s.rig, s.session, "sha-1", "v1b", true)
+			s.reader.blobs[fixedFilePath+"@sha-2"] = "blob-2"
+			if tc.confirm {
+				s.post(ctx, t, "sha-2", "v2", true, []string{s.hash}, s.statesFixed())
+			} else {
+				if _, err := narvipg.NewReviewFindingStore(s.rig.pool).MarkFixApplied(ctx, s.repo, s.pr, s.hash); err != nil {
+					t.Fatalf("apply F's fix: %v", err)
+				}
+				s.post(ctx, t, "sha-2", "v2", true, nil, validVerdictRequestJSON())
+			}
+			before := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash)
+			if before.Status != tc.want {
+				t.Fatalf("setup: F = %+v, want %s", before, tc.want)
+			}
+			if status, _ := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", "v1b", validVerdictRequestJSON()); status != http.StatusCreated {
+				t.Fatalf("v1b's late post: status %d", status)
+			}
+			latest, err := narvipg.NewReviewVerdictStore(s.rig.pool).GetLatest(ctx, s.repo, s.pr)
+			if err != nil {
+				t.Fatalf("read the latest verdict: %v", err)
+			}
+			if latest.HeadSha != "sha-2" {
+				t.Fatalf("the latest verdict is at %s, want v2's at sha-2", latest.HeadSha)
+			}
+			if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != before {
+				t.Errorf("after v1b's late post, F = %+v, want %+v as v2 left it", got, before)
+			}
+			if open := liveTally(ctx, t, s.rig, s.repo, s.pr).Open.High; open != 0 {
+				t.Errorf("the live tally counts %d high findings, want 0 as at v2", open)
+			}
+		})
+	}
+}
+
+// TestPostReviewVerdict_OlderAttemptPostedLateConfirmsNothing: only the
+// newest attempt's verdict confirms a fix. The review of sha-2 (attempt v2)
+// is dispatched, given F, and still running when the author pushes sha-3,
+// whose review (attempt v3, created after v2) restates F. v2 then posts at
+// sha-2 stating F fixed, over code that differs from sha-3's: the latest
+// verdict is still v3's at sha-3, which restated F, so F stays open and
+// the live tally counts it.
+func TestPostReviewVerdict_OlderAttemptPostedLateConfirmsNothing(t *testing.T) {
+	ctx := context.Background()
+	s := newFixScene(ctx, t, "acme/late-older-confirm", 2445)
+	s.reader.blobs[fixedFilePath+"@sha-2"] = "blob-2"
+	s.reader.blobs[fixedFilePath+"@sha-3"] = "blob-3"
+	seedRefoundTurn(ctx, t, s.rig, s.session, "sha-2", "v2", true)
+	setGiven(ctx, t, s.rig, s.session, "v2", []string{s.hash})
+	s.post(ctx, t, "sha-3", "v3", true, []string{s.hash}, openFindingsVerdictJSON("low", "["+s.f+"]", ""))
+	if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got.Status != "open" {
+		t.Fatalf("setup: after v3 restated F, F = %+v, want open", got)
+	}
+	status, resp := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", "v2", s.statesFixed())
+	if status != http.StatusCreated {
+		t.Fatalf("v2's late post: status %d", status)
+	}
+	latest, err := narvipg.NewReviewVerdictStore(s.rig.pool).GetLatest(ctx, s.repo, s.pr)
+	if err != nil {
+		t.Fatalf("read the latest verdict: %v", err)
+	}
+	if latest.HeadSha != "sha-3" {
+		t.Fatalf("the latest verdict is at %s, want v3's at sha-3", latest.HeadSha)
+	}
+	if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != (fixedRow{"open", "<nil>"}) {
+		t.Errorf("after v2's late post, F = %+v, want open, no confirming head", got)
+	}
+	if open := liveTally(ctx, t, s.rig, s.repo, s.pr).Open.High; open != 1 {
+		t.Errorf("the live tally counts %d high findings, want F", open)
+	}
+	if resp.Shippable == restdtos.PostReviewVerdictResponseShippableAuto {
+		t.Errorf("v2's class is %q with F open", resp.Shippable)
+	}
+}
+
+// TestPostReviewVerdict_ConfirmationComparesEveryStatedHead: a finding's
+// code is compared against every head where a verdict stated it. F is
+// stated at sha-1 (blob-1) and again at sha-2 (blob-2); a whole review at
+// sha-3, given F, states it fixed. A new commit that brings back sha-1's
+// code (a revert) leaves F open, though sha-3 is a head where F was never
+// stated and its code differs from sha-2's, where F was last raised; code
+// that differs from both confirms F fixed at sha-3.
+func TestPostReviewVerdict_ConfirmationComparesEveryStatedHead(t *testing.T) {
+	for i, tc := range []struct {
+		name, blob string
+		want       fixedRow
+	}{
+		{"a new commit back to the code of an earlier stated head", "blob-1", fixedRow{"open", "<nil>"}},
+		{"code that differs from every stated head", "blob-3", fixedRow{"fixed", "sha-3"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newFixScene(ctx, t, fmt.Sprintf("acme/every-stated-head-%d", i), int32(2450+i))
+			s.reader.blobs[fixedFilePath+"@sha-2"] = "blob-2"
+			s.reader.blobs[fixedFilePath+"@sha-3"] = tc.blob
+			s.post(ctx, t, "sha-2", "v2", true, []string{s.hash}, openFindingsVerdictJSON("low", "["+s.f+"]", ""))
+			s.post(ctx, t, "sha-3", "v3", true, []string{s.hash}, s.statesFixed())
+			if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != tc.want {
+				t.Errorf("F = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

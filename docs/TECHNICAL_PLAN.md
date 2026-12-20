@@ -1672,7 +1672,8 @@ confirmation is decided in the verdict's own transaction, before the tally its c
 lapses there too: a verdict posted at a head where a verdict stated the finding returns it to `open`,
 whatever the verdict's kind, as a restatement does through the upsert, so a head that returns to
 stated code is judged before anything can merge on it (every merge needs a verdict at the current
-head). An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
+head). Only the newest attempt's verdict confirms or ends a fix (§22.1.2): an older attempt's verdict
+posted late moves nothing. An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
 rule. That is the whole change to what may merge: a pull request with no finding confirmed, applied or
 merged answers every criterion as before, and the policy version is not bumped, since no input of the
 class or floor changes. The decisions are recorded in `docs/DECISIONS.md`.
@@ -1839,22 +1840,33 @@ finding moves to a status of its own, `fixed`, which no longer blocks, when a wh
 (`review_verdicts.kind`, never `unknown` or NULL) states the outcome `fixed` for it (so its turn was
 given it), does not also report it, finds it `open`, `rebutted` or `fix_recorded`, finds its history
 complete (a row of it records its first publication, §21.5), is posted at a known head where no
-verdict stated it, and the code under it changed: its file, read through the code host
-(`SourceControl.GetFileContent`, the bot credential, a per-read timeout, a few reads at once), differs
-by blob at the verdict's head from every baseline -- the head where it was last raised
-(`last_seen_head_sha`) and, for a rebutted finding, the head the rebuttal recorded -- or is gone at
-the head. A baseline not recorded, a read that fails or times out, GitHub outbound off, and a file
-absent at a baseline (a wrong path, or a commit the code host no longer serves) are unread facts, and
-an unread fact never confirms. The reads are made before the verdict's transaction; inside it, the
+verdict stated it, is the pull request's newest, and the code under it changed: its file, read through
+the code host (`SourceControl.GetFileContent`, the bot credential, a per-read timeout, a few reads at
+once), differs by blob at the verdict's head from every baseline -- every head where a verdict stated
+it, the head where it was last raised (`last_seen_head_sha`) and, for a rebutted finding, the head the
+rebuttal recorded, at most eight heads per finding and 64 reads per verdict post -- or is gone at the
+head, so a new commit back to the code of a stated head (a revert) never confirms. A baseline not
+recorded, a read that fails or times out, GitHub outbound off, a file absent at a baseline (a wrong
+path, or a commit the code host no longer serves) and a finding past either bound are unread facts,
+and an unread fact never confirms. The newest verdict is the one the latest-verdict read
+(`GetLatestReviewVerdict`, ordered by its attempt's creation time, then its post time) returns once
+it is recorded, read under the per-pull-request lock every verdict post takes first: two attempts can
+be in flight (§21.1b), and an older one posting late judges a head a newer review already judged, so
+it neither confirms a finding the newer review restated nor ends a fix at a head the newer review
+moved past. The reads are made before the verdict's transaction; inside it, the
 decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's status and
 baselines are those it was judged for, and each write is guarded on them, so a rebuttal landing in
 between changes nothing it did not decide. The confirming head is recorded
-(`review_findings.fixed_head_sha`, migration `000214`) while the status is `fixed`. A confirmation
+(`review_findings.fixed_head_sha`, migration `000214`, whose down sets every `fixed` finding back to
+`open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
 lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
-a verdict posted at a head where any verdict stated it, judged over the whole history, reopens it
-whatever its kind, and does the same to an applied or merged fix; the next review is given it again,
-marked fixed, and asked to check it at its head, its silence or a second `fixed` leaving it as it is;
-a rebuttal makes it rebutted again, the confirming head cleared. The comment lists the findings a
+the newest verdict posted at a head where any verdict stated it, judged over the whole history,
+reopens it whatever its kind, and does the same to an applied or merged fix; the next review is given
+it again, marked fixed, and asked to check it at its head, its silence or a second `fixed` leaving it
+as it is -- which is what ends a confirmation a new commit reverts, at a head no verdict stated: the
+already-answered block's "do not re-report" makes an exception for a finding listed fixed whose
+defect is back, even exactly as before; a rebuttal makes it rebutted again, the confirming head
+cleared. The comment lists the findings a
 verdict confirmed ("Confirmed fixed by this review", their text only where a live verdict reported
 them, §30.8) and counts the outcomes it stated for findings it was not given; the review readout
 serves `fixedHeadSha`, and the Code review view's status chip reads "fixed at" its short form

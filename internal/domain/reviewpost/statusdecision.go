@@ -40,11 +40,14 @@ const (
 )
 
 // JudgeCodeChange judges a finding's code change from its file read at the
-// verdict's head and at each baseline (the head where it was last raised
-// and, for a rebutted finding, the head its rebuttal recorded; the caller
-// passes an unread FileRead for a baseline it has no head for). It is
-// changed exactly when, against every baseline, the blob differs or the
-// file is gone at the head; unchanged when one baseline reads the same.
+// verdict's head and at each baseline (every head where a verdict stated
+// it, the head where it was last raised and, for a rebutted finding, the
+// head its rebuttal recorded; the caller passes an unread FileRead for a
+// baseline it has no head for or did not read). It is changed exactly
+// when, against every baseline, the blob differs or the file is gone at
+// the head; unchanged when one baseline reads the same, so a new commit
+// that brings back the code of any head where the finding was stated (a
+// revert) never confirms.
 // Anything that cannot be told reads unread, which never confirms: no
 // baseline, a read not answered, and a file absent at a baseline -- the
 // head where the finding was raised, where its file existed, so an absence
@@ -74,6 +77,14 @@ type FindingStatusInput struct {
 	// §21.1b's one rule): only a whole verdict confirms. NULL and unknown never
 	// do.
 	Whole bool
+	// Newest is true when the verdict's attempt is the pull request's
+	// newest: the verdict the latest-verdict read returns once it is
+	// recorded, read under the lock every verdict post of the pull request
+	// takes. Only the newest decides anything: an older attempt's verdict,
+	// posted late, judges a head a newer review already judged, so it
+	// neither confirms a fix the newer review restated nor ends one at a
+	// head the newer review moved past.
+	Newest bool
 	// Head is the verdict's head, "" when its turn recorded none.
 	Head string
 	// Findings is every stored finding the decision may move, in the
@@ -92,7 +103,9 @@ type FindingStatusFacts struct {
 	// Outcome is the outcome this verdict stated for the finding, matched
 	// against the set its turn was given (MatchOutcomes); "" when none.
 	Outcome Outcome
-	// CodeChange is JudgeCodeChange's answer for the finding's file.
+	// CodeChange is JudgeCodeChange's answer for the finding's file,
+	// against every head where it was stated (and the head its rebuttal
+	// recorded), so code identical to any of them never confirms.
 	CodeChange CodeChange
 	// StatedHeads are the heads of every earlier verdict that reported the
 	// finding (the whole history, no window).
@@ -136,8 +149,9 @@ func confirmableFrom(s FindingStatus) bool {
 }
 
 // DecideFindingStatuses decides which findings change status at one verdict
-// post, in in.Findings' order. For each finding the verdict did not report
-// (a reported one is the upsert's, which reopens a restated fixed,
+// post, in in.Findings' order. A verdict that is not its pull request's
+// newest decides nothing. For each finding the newest verdict did not
+// report (a reported one is the upsert's, which reopens a restated fixed,
 // fix_applied or fix_merged finding):
 //
 //   - (a) a finding whose status is fixed, fix_applied or fix_merged returns
@@ -153,6 +167,9 @@ func confirmableFrom(s FindingStatus) bool {
 // never confirms, a finding already fixed that the verdict says nothing of
 // or states fixed again stays fixed.
 func DecideFindingStatuses(in FindingStatusInput) []StatusChange {
+	if !in.Newest {
+		return nil
+	}
 	var changes []StatusChange
 	for _, f := range in.Findings {
 		if f.Reported {

@@ -775,8 +775,9 @@ func PostReviewVerdict(
 
 		// §22.1.2: the code under each finding this verdict
 		// stated fixed, read before the transaction like the diff above --
-		// the finding's file at the verdict's head and at the heads where it
-		// was raised and rebutted, with the bot credential. Only a whole
+		// the finding's file at the verdict's head and at every head where a
+		// verdict stated it, was last raised and was rebutted, with the bot
+		// credential. Only a whole
 		// verdict can confirm, and only at a head; GitHub outbound off, no
 		// reader, a failed read of the findings or of a file all leave the
 		// change unread, which never confirms and never fails the verdict.
@@ -790,8 +791,11 @@ func PostReviewVerdict(
 			} else if preStored, preErr := appreviewverdict.ReadStoredFindings(ctx, reviewFindings, prSession.RepoFullName, prSession.PrNumber); preErr != nil {
 				logger.Warn("httpapi: review-verdict: read the findings before judging a confirmed fix failed -- no fix this verdict states is confirmed",
 					"error", preErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			} else if preStated, statedErr := appreviewverdict.ReadStatedHeads(ctx, reviewVerdicts, prSession.RepoFullName, prSession.PrNumber, preStored, matchedOutcomes); statedErr != nil {
+				logger.Warn("httpapi: review-verdict: read the findings' statement history before judging a confirmed fix failed -- no fix this verdict states is confirmed",
+					"error", statedErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			} else {
-				codeReads = appreviewverdict.ReadCodeChanges(ctx, logger, fileReader, timeouts.GitHubGetPRTimeout, owner, repo, outboundNow.BotToken(), verdictHeadSHA, preStored, matchedOutcomes)
+				codeReads = appreviewverdict.ReadCodeChanges(ctx, logger, fileReader, timeouts.GitHubGetPRTimeout, owner, repo, outboundNow.BotToken(), verdictHeadSHA, preStored, preStated, matchedOutcomes)
 			}
 		}
 
@@ -999,7 +1003,9 @@ func PostReviewVerdict(
 		// §22.1.2: the confirmations this verdict makes and the
 		// lapses its head causes, decided on the rows just read
 		// (reviewpost.DecideFindingStatuses) and written, each guarded on
-		// what was read, before the tally: the class counts the result. A
+		// what was read, before the tally: the class counts the result.
+		// Only the newest attempt's verdict decides, read under the lock
+		// above: an older attempt posting late moves nothing. A
 		// finding confirmed fixed no longer counts; one whose confirmed,
 		// applied or merged fix lapsed at a head where it was stated counts
 		// again. When anything moved, the rows are read again.
@@ -1007,7 +1013,7 @@ func PostReviewVerdict(
 		for _, h := range findingIdentityHashes {
 			reported[h] = true
 		}
-		statusChanges, applyErr := appreviewverdict.ApplyFindingStatuses(ctx, findingsTx, reviewVerdicts.WithTx(tx), prSession.RepoFullName, prSession.PrNumber, kind == reviewverdict.KindWhole, verdictHeadSHA, storedFindings, reported, matchedOutcomes, codeReads)
+		statusChanges, applyErr := appreviewverdict.ApplyFindingStatuses(ctx, findingsTx, reviewVerdicts.WithTx(tx), prSession.RepoFullName, prSession.PrNumber, attributed.CreatedAt, kind == reviewverdict.KindWhole, verdictHeadSHA, storedFindings, reported, matchedOutcomes, codeReads)
 		if applyErr != nil {
 			logger.Error("httpapi: review-verdict: decide the findings' statuses failed", "error", applyErr)
 			writeError(w, http.StatusInternalServerError, "internal error")
