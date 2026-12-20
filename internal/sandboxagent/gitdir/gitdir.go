@@ -14,12 +14,8 @@
 // checkout fetches and ls-remote run on the repository's private store
 // (EnsureStore, Layout.Store), and what they bring reaches the runtime's
 // tree through a pipe whose receiving end runs as the runtime (Transfer).
-// The cold clone writes the runtime's tree itself, and the pushes still
-// run against an AGENT-OWNED git-dir (Seed, RunNetwork): config and hooks
-// its own, objects, refs, packed-refs and logs symlinked to the runtime
-// worktree's .git, so what the runtime commits is pushable. The runtime's
-// index and info/ are not shared: no network command reads them. The
-// agent git-dir goes when the pushes move to the private store.
+// The cold clone and the pushes keep their own path for now (Seed,
+// RunNetwork).
 package gitdir
 
 import (

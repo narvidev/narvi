@@ -69,9 +69,15 @@ const PullHeadLocalRef = "refs/narvi/pull-head"
 // (1) in place of the three sparse steps before the checkout, and no check
 // after it. Clearing an operation a turn left in progress spawns nothing.
 // TestCheckoutPullRef_SpawnCount pins every path.
+//
+// PullCheckoutStoreBuildSteps is the one step more a checkout takes for a
+// repo whose boot left no private store: building and seeding it
+// (OpenStore), every process of it, however many, under one bound,
+// fetchTimeout (TestCheckoutPullRef_BuildsAMissingStoreWithinOneBound).
 const (
 	PullCheckoutNetworkGitSpawns  = 2
 	PullCheckoutMaxLocalGitSpawns = 12
+	PullCheckoutStoreBuildSteps   = 1
 )
 
 // PullCheckoutResult is one repo's outcome from CheckoutPullRef.
@@ -105,7 +111,8 @@ type PullCheckoutResult struct {
 //     runtime's tree, each bounded by fetchTimeout. A
 //     failure of either is PullCheckoutFetchFailed. The store is the one
 //     the boot opened; a repo whose store was never built gets it built
-//     first (OpenStore, its seed bounded by fetchTimeout).
+//     first (buildStore, the whole build bounded by fetchTimeout), and a
+//     build that fails is PullCheckoutFailed.
 //  3. `rev-parse --verify --quiet refs/narvi/pull-head^{commit}` gives
 //     RefSHA.
 //  4. The target is wantSHA, or RefSHA when wantSHA is "". A wantSHA that
@@ -181,7 +188,7 @@ func CheckoutPullRef(
 	workTree := workTreeOf(rt, repo.Name)
 	store := layout.Store(repo.Name)
 	if !gitdir.StoreBuilt(store) {
-		if _, err := OpenStore(ctx, sup, layout, rt, repo, fetchTimeout, stepTimeout, stopGrace); err != nil {
+		if err := buildStore(ctx, sup, layout, rt, repo, fetchTimeout, stepTimeout, stopGrace); err != nil {
 			return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: err}
 		}
 	}
@@ -274,6 +281,23 @@ func CheckoutPullRef(
 
 	result.Outcome, result.HeadSHA = PullCheckoutCheckedOut, headSHA
 	return result
+}
+
+// buildStore builds and seeds repo's private store for a checkout whose
+// boot left none (OpenStore), every process of it under one deadline,
+// timeout: one step of the checkout (PullCheckoutStoreBuildSteps), however
+// many local commands the build runs. A seed cut short leaves the store
+// built and empty, which the fetch then fills.
+func buildStore(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, rt gitdir.Runtime, repo sessionconfig.SessionConfigReposElem, timeout, stepTimeout, stopGrace time.Duration) error {
+	buildCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if _, err := OpenStore(buildCtx, sup, layout, rt, repo, timeout, stepTimeout, stopGrace); err != nil {
+		if ctx.Err() == nil && errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("gitclone: building the private repository for %s did not complete within %s: %w", repo.Name, timeout, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // resetIndexToTarget makes repo's index the union of target's tree and

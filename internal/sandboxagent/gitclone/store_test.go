@@ -2,12 +2,15 @@ package gitclone_test
 
 import (
 	"context"
+	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/gitstate"
@@ -147,6 +150,54 @@ func TestSyncAll_SeedsAnAbsentStoreFromTheRuntimeTree(t *testing.T) {
 	headers := regexp.MustCompile(`--pack_header=2,(\d+)`).FindAllStringSubmatch(string(data), -1)
 	if len(headers) < 2 {
 		t.Fatalf("the trace holds %d pack headers, want the seed's and the fetch's:\n%s", len(headers), data)
+	}
+	if got, _ := strconv.Atoi(headers[len(headers)-1][1]); got != 3 {
+		t.Errorf("the network fetch took in %d objects, want 3: only the new commit, its tree and its blob", got)
+	}
+}
+
+// TestSyncAll_SeedsAHistoryHoldingALegacyObject: origin's history holds a
+// commit whose tree pads a mode with a zero, as an early git wrote it. The
+// seed takes it all the same, so the network fetch again brings only the
+// one new commit, its tree and its blob, not the whole history.
+func TestSyncAll_SeedsAHistoryHoldingALegacyObject(t *testing.T) {
+	r := newStoreRig(t)
+	base := strings.TrimSpace(gitOutput(t, r.origin, "rev-parse", "HEAD"))
+	baseTree := strings.TrimSpace(gitOutput(t, r.origin, "rev-parse", "HEAD^{tree}"))
+	rawTree, err := hex.DecodeString(baseTree)
+	if err != nil {
+		t.Fatalf("decode %q: %v", baseTree, err)
+	}
+	// The base tree's own entries, then one more, padded: base's tree again,
+	// under a name that sorts after every entry of it.
+	scratch := t.TempDir()
+	writeWorktreeFile(t, scratch, "tree", gitOutput(t, r.origin, "cat-file", "tree", baseTree)+"040000 zz-old\x00"+string(rawTree))
+	legacyTree := strings.TrimSpace(gitOutput(t, r.origin, "hash-object", "-t", "tree", "--literally", "-w", filepath.Join(scratch, "tree")))
+	legacy := strings.TrimSpace(gitOutput(t, r.origin, "commit-tree", legacyTree, "-p", base, "-m", "an early git's tree"))
+	runGit(t, r.origin, "update-ref", "refs/heads/main", legacy)
+	runGit(t, r.wt, "fetch", "-q", r.origin, "+refs/heads/main:refs/remotes/origin/main")
+	tip := originCommit(t, r.origin, "b.txt", "two\n")
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+
+	result, _ := r.boot(t, r.url, strPtr("main"))
+
+	if result.Err != nil {
+		t.Fatalf("the boot = %v, want success", result.Err)
+	}
+	if got := r.store(t, "rev-parse", "refs/narvi/seed/origin/main"); got != legacy {
+		t.Errorf("store refs/narvi/seed/origin/main = %q, want the runtime's %s seeded", got, legacy)
+	}
+	if got := r.store(t, "rev-parse", "refs/remotes/origin/main"); got != tip {
+		t.Fatalf("store origin/main = %q, want %s", got, tip)
+	}
+	data, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("read the trace: %v", err)
+	}
+	headers := regexp.MustCompile(`--pack_header=2,(\d+)`).FindAllStringSubmatch(string(data), -1)
+	if len(headers) == 0 {
+		t.Fatalf("the trace holds no pack header:\n%s", data)
 	}
 	if got, _ := strconv.Atoi(headers[len(headers)-1][1]); got != 3 {
 		t.Errorf("the network fetch took in %d objects, want 3: only the new commit, its tree and its blob", got)
@@ -317,5 +368,104 @@ func TestCheckoutPullRef_FetchesIntoTheStoreAndPublishesPullHead(t *testing.T) {
 	}
 	if exists(filepath.Join(dir, ".git", "FETCH_HEAD")) {
 		t.Errorf("the runtime's tree has a FETCH_HEAD, want none")
+	}
+}
+
+// TestCheckoutPullRef_FailedPublishIsAFetchFailure: the ref moved and the
+// store fetched it, but the runtime's tree cannot take it (the ref's lock
+// is held). The checkout is fetch_failed, the tree left at the previous
+// head: a boot's checkout, which has no head of its own to ask for, never
+// takes the runtime's stale refs/narvi/pull-head for the ref's tip.
+func TestCheckoutPullRef_FailedPublishIsAFetchFailure(t *testing.T) {
+	t.Parallel()
+	o := newPullRefOrigin(t)
+	layout, repo, dir := clonedBase(t, o)
+	if got := checkoutPullRef(layout, repo, testPullRef, "", nil); got.Outcome != gitclone.PullCheckoutCheckedOut || got.HeadSHA != o.s1 {
+		t.Fatalf("first CheckoutPullRef() = %+v, want checked_out at %s", got, o.s1)
+	}
+	o.advancePullRef(t, o.s2)
+	writeWorktreeFile(t, filepath.Join(dir, ".git", "refs", "narvi"), "pull-head.lock", "")
+
+	got := checkoutPullRef(layout, repo, testPullRef, "", nil)
+
+	if got.Outcome != gitclone.PullCheckoutFetchFailed || got.Err == nil {
+		t.Errorf("CheckoutPullRef() = %+v, want fetch_failed: the publish failed", got)
+	}
+	if got.HeadSHA != "" || got.RefSHA != "" {
+		t.Errorf("HeadSHA, RefSHA = %q, %q, want none", got.HeadSHA, got.RefSHA)
+	}
+	if head := headOf(t, dir); head != o.s1 {
+		t.Errorf("worktree HEAD = %s, want it left at %s", head, o.s1)
+	}
+	if ref := strings.TrimSpace(gitOutputAllowFailure(t, layout.Store("widgets").GitDir, "rev-parse", gitclone.PullHeadLocalRef)); ref != o.s2 {
+		t.Errorf("store %s = %q, want %s: the network fetch succeeded", gitclone.PullHeadLocalRef, ref, o.s2)
+	}
+}
+
+// TestCheckoutPullRef_BuildsAMissingStoreWithinOneBound: a checkout of a
+// repo whose boot left no private store builds and seeds it first, and
+// checks out. The whole build is one step of the checkout, bounded by the
+// fetch's timeout: with each config write slowed to a second, ten of them
+// outlast a three-second bound, and the checkout fails at that bound
+// rather than after them, the worktree untouched.
+func TestCheckoutPullRef_BuildsAMissingStoreWithinOneBound(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("exec.LookPath(git): %v", err)
+	}
+	tests := []struct {
+		name         string
+		slowConfig   bool
+		fetchTimeout time.Duration
+		want         gitclone.PullCheckoutOutcome
+	}{
+		{name: "built, then checked out", fetchTimeout: testFetchStepTimeout, want: gitclone.PullCheckoutCheckedOut},
+		{name: "a build that outlasts the bound", slowConfig: true, fetchTimeout: 3 * time.Second, want: gitclone.PullCheckoutFailed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			o := newPullRefOrigin(t)
+			layout, repo, dir := clonedBase(t, o)
+			store := layout.Store("widgets")
+			if err := os.RemoveAll(store.GitDir); err != nil {
+				t.Fatalf("remove the store: %v", err)
+			}
+			before := headOf(t, dir)
+			if tc.slowConfig {
+				fakeDir := t.TempDir()
+				script := "#!/bin/sh\ncase \"$*\" in *config.narvi-new*) sleep 1 ;; esac\nexec \"" + realGit + "\" \"$@\"\n"
+				if err := os.WriteFile(filepath.Join(fakeDir, "git"), []byte(script), 0o755); err != nil {
+					t.Fatalf("write the slow git: %v", err)
+				}
+				t.Setenv("PATH", fakeDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			}
+
+			start := time.Now()
+			got := gitclone.CheckoutPullRef(context.Background(), supervisor.New(), layout, runtimeOf(layout), repo, testPullRef, o.s1, nil,
+				tc.fetchTimeout, testSyncStepTimeout, testStopGrace)
+			took := time.Since(start)
+
+			if got.Outcome != tc.want {
+				t.Fatalf("CheckoutPullRef() = %+v, want %s", got, tc.want)
+			}
+			if tc.want == gitclone.PullCheckoutCheckedOut {
+				if !gitdir.StoreBuilt(store) {
+					t.Errorf("no store at %s after the checkout", store.GitDir)
+				}
+				if seeded := strings.TrimSpace(gitOutputAllowFailure(t, store.GitDir, "for-each-ref", "refs/narvi/seed/")); seeded == "" {
+					t.Errorf("the store holds no refs/narvi/seed/, want it seeded from the runtime's tree")
+				}
+				return
+			}
+			if got.Err == nil || !strings.Contains(got.Err.Error(), "did not complete within "+tc.fetchTimeout.String()) {
+				t.Errorf("error = %v, want it to name the build's bound, %s", got.Err, tc.fetchTimeout)
+			}
+			if took > 8*time.Second {
+				t.Errorf("the checkout took %s, want it ended near its %s bound, not after every slowed step", took, tc.fetchTimeout)
+			}
+			if head := headOf(t, dir); head != before {
+				t.Errorf("worktree HEAD = %s, want it untouched at %s", head, before)
+			}
+		})
 	}
 }

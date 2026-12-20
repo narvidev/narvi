@@ -37,7 +37,9 @@ var seedRefspecs = []string{
 // that fails is logged and the store is used as it is: its first fetch
 // then downloads the whole history. The runtime's tree is read by the
 // runtime's own upload-pack; sandbox-agent's side only receives, checks
-// every object, and writes under refs/narvi/.
+// every object, and writes under refs/narvi/. A legacy object of origin's
+// history (gitdir.StoreSideAcceptingLegacyObjects) is reported, not
+// refused, so such a history is seeded too.
 func OpenStore(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, rt gitdir.Runtime, repo sessionconfig.SessionConfigReposElem, seedTimeout, stepTimeout, stopGrace time.Duration) (githarden.Store, error) {
 	store := layout.Store(repo.Name)
 	holdsRef, err := gitdir.EnsureStore(ctx, sup, store, repo.Url, stepTimeout, stopGrace)
@@ -47,7 +49,7 @@ func OpenStore(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.La
 	if holdsRef {
 		return store, nil
 	}
-	if err := gitdir.Transfer(ctx, sup, gitdir.RuntimeSide(rt, workTreeOf(rt, repo.Name)), gitdir.StoreSide(store), seedRefspecs, seedTimeout, stopGrace); err != nil {
+	if err := gitdir.Transfer(ctx, sup, gitdir.RuntimeSide(rt, workTreeOf(rt, repo.Name)), gitdir.StoreSideAcceptingLegacyObjects(store), seedRefspecs, seedTimeout, stopGrace); err != nil {
 		platform.Logger(ctx).Warn("gitclone: seeding the private repository from the runtime's tree failed; its first fetch downloads the whole history",
 			"repo", repo.Name, "error", err)
 	}

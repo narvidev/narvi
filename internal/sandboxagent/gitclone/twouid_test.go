@@ -675,11 +675,10 @@ func TestPlantedSymlink_RefsRemotes_PublishWritesNothingOutside(t *testing.T) {
 
 // TestPlantedSymlink_RootOnlyObject_FetchNeverReadsIt: the runtime's
 // objects/info/alternates names a repository of root's the runtime cannot
-// read, which holds origin's new commit. The control shows the entry is
-// read: a fetch through the shared agent git-dir, as root, leaves the
-// runtime unable to read that commit. Each production path fetches into
-// the store and publishes as the runtime, so the runtime holds the commit
-// itself.
+// read, which holds origin's new commit. A control first checks the plant
+// takes effect: after it, origin/main names that commit and the runtime
+// cannot read it. Each production path fetches into the store and
+// publishes as the runtime, so the runtime holds the commit itself.
 func TestPlantedSymlink_RootOnlyObject_FetchNeverReadsIt(t *testing.T) {
 	r := newFetchRig(t)
 	rootOnly := filepath.Join(r.b.l.Outside, "root-only.git")
@@ -707,7 +706,7 @@ func TestPlantedSymlink_RootOnlyObject_FetchNeverReadsIt(t *testing.T) {
 		t.Fatalf("control origin/main = %s, want %s", got, r.second)
 	}
 	if runtimeHolds(t, controlTree, r.second) {
-		t.Fatalf("control: the runtime holds %s after root's fetch, so the plant was not followed and this test proves nothing", r.second)
+		t.Fatalf("control: the runtime holds %s, so the plant did not take effect and this test proves nothing", r.second)
 	}
 
 	for _, path := range r.fetchPaths() {
