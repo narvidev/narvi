@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"syscall"
 	"time"
 )
@@ -165,23 +166,23 @@ func (p *Process) Stop(ctx context.Context, grace time.Duration) error {
 // process left to signal is stopped, not an error (groupGone); any other
 // failure is returned as-is.
 func signalGroup(pgid int, sig syscall.Signal) error {
-	if err := syscall.Kill(-pgid, sig); err != nil && !groupGone(err) {
+	if err := syscall.Kill(-pgid, sig); err != nil && !groupGone(runtime.GOOS, err) {
 		return err
 	}
 	return nil
 }
 
-// groupGone reports whether err, from kill(2) on a process group, means
-// the group holds no process this one may signal: ESRCH, no process at
-// all, and EPERM, which is how macOS answers for a group whose only
-// members have exited and wait to be reaped (measured: about half of
-// 2000 such signals, sent while the leader was a zombie, failed with
-// EPERM; none once it was reaped, which fails with ESRCH). A live member
-// this process could signal makes the call succeed instead, and
-// sandbox-agent, root in production, may signal every process, so EPERM
-// never hides one it could have stopped.
-func groupGone(err error) bool {
-	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
+// groupGone reports whether err, from kill(2) on a process group on goos,
+// means the group holds no process left to stop: ESRCH, no process at
+// all, and, on macOS only, EPERM, which is how macOS answers for a group
+// whose only members have exited and wait to be reaped (measured: about
+// half of 2000 such signals, sent while the leader was a zombie, failed
+// with EPERM; none once it was reaped, which fails with ESRCH). Linux
+// signals a zombie without error, and answers EPERM only for a group
+// that still has a member this process may not signal, which stays an
+// error there.
+func groupGone(goos string, err error) bool {
+	return errors.Is(err, syscall.ESRCH) || (goos == "darwin" && errors.Is(err, syscall.EPERM))
 }
 
 // exitResultFromWaitErr converts the error cmd.Wait() returned (nil on a

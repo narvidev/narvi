@@ -8,27 +8,31 @@ import (
 	"time"
 )
 
-// TestGroupGone: a kill(2) on a process group that holds nothing this
-// process may signal -- no process at all, or, on macOS, only members
-// that exited and wait to be reaped -- means the group is stopped; any
-// other failure is still one.
+// TestGroupGone: a kill(2) on a process group that holds no process
+// left to stop -- no process at all, or, on macOS, only members that
+// exited and wait to be reaped -- means the group is stopped; any other
+// failure is still one, EPERM on Linux included, where it means a member
+// this process may not signal is still there.
 func TestGroupGone(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
+		goos string
 		err  error
 		want bool
 	}{
-		{name: "no such process", err: syscall.ESRCH, want: true},
-		{name: "not permitted", err: syscall.EPERM, want: true},
-		{name: "wrapped", err: fmt.Errorf("kill: %w", syscall.EPERM), want: true},
-		{name: "an invalid signal", err: syscall.EINVAL, want: false},
+		{name: "no such process", goos: "linux", err: syscall.ESRCH, want: true},
+		{name: "no such process on macOS", goos: "darwin", err: syscall.ESRCH, want: true},
+		{name: "not permitted on macOS", goos: "darwin", err: syscall.EPERM, want: true},
+		{name: "wrapped, on macOS", goos: "darwin", err: fmt.Errorf("kill: %w", syscall.EPERM), want: true},
+		{name: "not permitted on Linux", goos: "linux", err: syscall.EPERM, want: false},
+		{name: "an invalid signal", goos: "darwin", err: syscall.EINVAL, want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := groupGone(tc.err); got != tc.want {
-				t.Errorf("groupGone(%v) = %v, want %v", tc.err, got, tc.want)
+			if got := groupGone(tc.goos, tc.err); got != tc.want {
+				t.Errorf("groupGone(%q, %v) = %v, want %v", tc.goos, tc.err, got, tc.want)
 			}
 		})
 	}
