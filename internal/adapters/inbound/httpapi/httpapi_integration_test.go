@@ -654,6 +654,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		}))
 		r.Get("/{sessionID}/events", httpapi.ListEvents(rig.sessions, rig.events))
 		r.Get("/{sessionID}/artifacts", httpapi.ListArtifacts(rig.sessions, rig.artifacts))
+		r.Get("/{sessionID}/turns", httpapi.ListSessionTurns(rig.sessions, rig.turns))
 		// uploads ("uploads, blob storage & the in-sandbox
 		// download_file tool", §28.4/§28.5) -- mounted exactly like
 		// cmd/control-plane/main.go's own wiring (see uploadmint.go/

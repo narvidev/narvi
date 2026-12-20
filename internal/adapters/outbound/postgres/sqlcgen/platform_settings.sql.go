@@ -198,6 +198,40 @@ func (q *Queries) GetModelRouter(ctx context.Context) (GetModelRouterRow, error)
 	return i, err
 }
 
+const getModelRouterActive = `-- name: GetModelRouterActive :one
+SELECT
+    p.model_router_mode,
+    v.id AS parameters_id,
+    v.version AS parameters_version,
+    v.content AS parameters_content
+FROM platform_settings p
+LEFT JOIN model_router_parameters v ON v.id = p.model_router_parameters_id
+WHERE p.id = 1
+`
+
+type GetModelRouterActiveRow struct {
+	ModelRouterMode   string      `json:"model_router_mode"`
+	ParametersID      pgtype.UUID `json:"parameters_id"`
+	ParametersVersion *string     `json:"parameters_version"`
+	ParametersContent []byte      `json:"parameters_content"`
+}
+
+// What the session actor reads each time the router decides (technical
+// plan §50.1): the trigger and the active version, its name and content.
+// pgx.ErrNoRows when the row is missing, which reads as shadow with no
+// version. Run inside the deciding transaction, with no cache.
+func (q *Queries) GetModelRouterActive(ctx context.Context) (GetModelRouterActiveRow, error) {
+	row := q.db.QueryRow(ctx, getModelRouterActive)
+	var i GetModelRouterActiveRow
+	err := row.Scan(
+		&i.ModelRouterMode,
+		&i.ParametersID,
+		&i.ParametersVersion,
+		&i.ParametersContent,
+	)
+	return i, err
+}
+
 const getModelRouterParameters = `-- name: GetModelRouterParameters :one
 SELECT
     v.id,

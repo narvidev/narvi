@@ -266,9 +266,11 @@ func (d releaseCompositionDispatcher) EnsureDispatched(ctx context.Context, sess
 }
 
 // Main is intentionally a bare-bones dispatch, not a flag-parsing
-// library: three subcommands, "serve", "seed" ("config/data
-// seeding", §10-P6/§13.4 -- see seed.go), and "routes" (§41.1's own
-// exit-criterion proof -- see routescmd.go). "seed" and "routes" both
+// library: four subcommands, "serve", "seed" ("config/data
+// seeding", §10-P6/§13.4 -- see seed.go), "routes" (§41.1's own
+// exit-criterion proof -- see routescmd.go) and "runtime-references"
+// (the stored models and efforts pi cannot run, §45.3 -- see
+// runtimereferencescmd.go). "seed" and "routes" both
 // live here, as control-plane subcommands, rather than their own cmd/
 // binaries: each needs the SAME DB access and the SAME platform.Load()
 // config "serve" already has, and cmd/sandbox-agent's own
@@ -293,7 +295,7 @@ func (d releaseCompositionDispatcher) EnsureDispatched(ctx context.Context, sess
 // receives the exact same list serve() does).
 func Main(args []string, modules ...extension.Module) int {
 	if len(args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: control-plane <serve|seed|routes> [args...]")
+		fmt.Fprintln(os.Stderr, "usage: control-plane <serve|seed|routes|runtime-references> [args...]")
 		return 1
 	}
 
@@ -305,8 +307,10 @@ func Main(args []string, modules ...extension.Module) int {
 		err = runSeedCommand(args[2:])
 	case "routes":
 		err = runRoutesCommand(context.Background(), os.Stdout, modules...)
+	case "runtime-references":
+		err = runRuntimeReferencesCommand(context.Background(), args[2:], os.Stdout)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: control-plane <serve|seed|routes> [args...]")
+		fmt.Fprintln(os.Stderr, "usage: control-plane <serve|seed|routes|runtime-references> [args...]")
 		return 1
 	}
 
@@ -469,6 +473,19 @@ func slackInstallationTeamToWarm(stage platform.Stage, slackIngressEnabled bool,
 		return nil
 	}
 	return client
+}
+
+// modelRouterRaterConfig is the model router's rater client (technical
+// plan §50.4): the deployment's key, one attempt per call, so
+// ModelRouterRatingTimeout bounds the whole call and the decision's
+// deadline holds.
+func modelRouterRaterConfig(cfg *platform.Config) llm.Config {
+	return llm.Config{
+		Provider:      llm.ProviderAnthropic,
+		APIKey:        cfg.AnthropicAPIKey,
+		Timeout:       cfg.Timeouts.ModelRouterRatingTimeout,
+		SingleAttempt: true,
+	}
 }
 
 // newAppIdentityLinkDeps builds the one identitylink.Deps value Build
@@ -814,6 +831,13 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	registry, err := sessionactor.NewRegistry(ctx, pool, cfg.Timeouts, hub, commander, sandboxProvider, cfg.PublicBaseURL,
 		sourceControl, cfg.TokenEncryptionKey, cfg.ImageRuntimeIdentity, sourceControl, cfg.EpistemicCheckDefault,
 		sessionactor.RegistryOptions{
+			// ModelRouterRater (technical plan §50.4): the model router's
+			// rating calls, on the deployment's key, through a client of
+			// their own making one attempt per call, so
+			// ModelRouterRatingTimeout bounds the whole call. A version's
+			// rater names a provider this port runs (the model router's
+			// routes refuse any other when it is saved).
+			ModelRouterRater:  llm.New(modelRouterRaterConfig(cfg)),
 			GitHubOutbound:    cfg.GitHubOutbound,
 			Switches:          platformSwitches,
 			GitHubBotHandle:   cfg.GitHubBotHandle,

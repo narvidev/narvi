@@ -40,6 +40,11 @@ type Config struct {
 	// directly on the underlying SDK client (never raced against a
 	// second, manually-armed context.WithTimeout -- §18.1).
 	Timeout time.Duration
+	// SingleAttempt makes each call one request, never retried, so Timeout
+	// bounds the whole call rather than each of its attempts: the model
+	// router's rater (technical plan §50.4) sets it, its deadline reckoned
+	// from one bound. False keeps the SDK's own retries.
+	SingleAttempt bool
 }
 
 // New resolves cfg.Provider against this codebase's own small provider

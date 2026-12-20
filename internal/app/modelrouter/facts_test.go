@@ -10,6 +10,7 @@ import (
 	appmodelrouter "github.com/narvidev/narvi/internal/app/modelrouter"
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/modelrouter"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // pin is the pi version the resolver judges added models at.
@@ -99,5 +100,60 @@ func TestFacts_ReadErrorIsReturned(t *testing.T) {
 	_, err := appmodelrouter.Facts(context.Background(), modelcatalog.NewResolver(pin, 3), fakeAdded{err: boom}, []string{"anthropic/claude-next-1"})
 	if !errors.Is(err, boom) {
 		t.Fatalf("Facts = %v, want the read's error", err)
+	}
+}
+
+func TestCandidates(t *testing.T) {
+	resolver := modelcatalog.NewResolver(pin, 3)
+	rows := fakeAdded{rows: map[string]addedmodel.Stored{
+		"anthropic/claude-next-1": added("anthropic", "claude-next-1", passedAt("medium", "high")),
+		"anthropic/claude-wait-1": added("anthropic", "claude-wait-1"),
+	}}
+	apiKeys := appmodelrouter.CredentialFacts{Kinds: map[providercredential.Provider]providercredential.Kind{
+		providercredential.ProviderAnthropic: providercredential.KindAPIKey,
+		providercredential.ProviderOpenAI:    providercredential.KindAPIKey,
+	}}
+	oauthOpenAI := appmodelrouter.CredentialFacts{Kinds: map[providercredential.Provider]providercredential.Kind{
+		providercredential.ProviderOpenAI: providercredential.KindOAuth,
+	}}
+	anthropicOnly := appmodelrouter.CredentialFacts{Kinds: map[providercredential.Provider]providercredential.Kind{
+		providercredential.ProviderAnthropic: providercredential.KindAPIKey,
+	}}
+	personalAnthropic := appmodelrouter.CredentialFacts{
+		Kinds:    apiKeys.Kinds,
+		Personal: map[providercredential.Provider]bool{providercredential.ProviderAnthropic: true},
+	}
+	for _, tc := range []struct {
+		name          string
+		model         string
+		creds         appmodelrouter.CredentialFacts
+		wantEligible  bool
+		wantDefault   string
+		wantEffortsOK bool
+	}{
+		{name: "a priced generated model", model: "anthropic/claude-fable-5", creds: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "an unpriced generated model", model: "google/gemma-4-26b-a4b-it", creds: apiKeys, wantDefault: "high", wantEffortsOK: true},
+		{name: "an active added model", model: "anthropic/claude-next-1", creds: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "an added model awaiting its probe", model: "anthropic/claude-wait-1", creds: apiKeys, wantDefault: "medium"},
+		{name: "a model found nowhere", model: "anthropic/no-such-model", creds: apiKeys},
+		{name: "a credential of a kind pi does not take", model: "openai/chat-latest", creds: oauthOpenAI, wantDefault: "medium", wantEffortsOK: true},
+		{name: "the same model on an API key", model: "openai/chat-latest", creds: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "a person's own credential", model: "anthropic/claude-fable-5", creds: personalAnthropic, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential resolved for the model's provider", model: "openai/chat-latest", creds: anthropicOnly, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential at all", model: "anthropic/claude-fable-5", creds: appmodelrouter.CredentialFacts{}, wantDefault: "medium", wantEffortsOK: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := appmodelrouter.Candidates(context.Background(), resolver, rows, tc.creds, []string{tc.model})
+			if err != nil {
+				t.Fatalf("Candidates: %v", err)
+			}
+			c, ok := got[tc.model]
+			if !ok || c.Eligible != tc.wantEligible || c.DefaultEffort != tc.wantDefault || (len(c.Efforts) > 0) != tc.wantEffortsOK {
+				t.Fatalf("Candidates(%s) = %+v (present %v), want eligible %v, default %q, efforts %v", tc.model, c, ok, tc.wantEligible, tc.wantDefault, tc.wantEffortsOK)
+			}
+		})
+	}
+	if _, err := appmodelrouter.Candidates(context.Background(), resolver, fakeAdded{err: errors.New("boom")}, apiKeys, []string{"anthropic/claude-next-1"}); err == nil {
+		t.Fatal("Candidates with a failing read = nil error, want the read's error")
 	}
 }
