@@ -13,13 +13,14 @@ import (
 // review checkout can run in the sandbox agent (technical plan §21.1) to
 // the steps gitclone.CheckoutPullRef spawns: platform cannot import
 // gitclone, which imports platform, so its two counts are copied here and
-// fail this test when they drift apart. With the shipped values, one fetch
-// (90s) and 12 local steps (30s), each plus the 10s stop grace: 9m40s.
+// fail this test when they drift apart. With the shipped values, two
+// network steps (90s: the fetch into the store and its publish) and 12
+// local steps (30s), each plus the 10s stop grace: 11m20s.
 func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	t.Parallel()
 
 	if platform.ReviewCheckoutNetworkGitSteps != gitclone.PullCheckoutNetworkGitSpawns {
-		t.Errorf("ReviewCheckoutNetworkGitSteps = %d, gitclone.PullCheckoutNetworkGitSpawns = %d: the ceiling no longer counts every fetch",
+		t.Errorf("ReviewCheckoutNetworkGitSteps = %d, gitclone.PullCheckoutNetworkGitSpawns = %d: the ceiling no longer counts every network step",
 			platform.ReviewCheckoutNetworkGitSteps, gitclone.PullCheckoutNetworkGitSpawns)
 	}
 	if platform.ReviewCheckoutLocalGitSteps != gitclone.PullCheckoutMaxLocalGitSpawns {
@@ -29,9 +30,9 @@ func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 
 	to := platform.DefaultTimeouts()
 	const grace = 10 * time.Second
-	want := (90*time.Second + grace) + 12*(30*time.Second+grace)
-	if want != 9*time.Minute+40*time.Second {
-		t.Fatalf("hand-computed ceiling = %s, want 9m40s -- fix this test's arithmetic", want)
+	want := 2*(90*time.Second+grace) + 12*(30*time.Second+grace)
+	if want != 11*time.Minute+20*time.Second {
+		t.Fatalf("hand-computed ceiling = %s, want 11m20s -- fix this test's arithmetic", want)
 	}
 	if got := to.ReviewCheckoutAttemptCeiling(); got != want {
 		t.Errorf("ReviewCheckoutAttemptCeiling() = %s, want %s", got, want)
@@ -41,7 +42,7 @@ func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	to.GitFetchStepTimeout += time.Second
 	to.GitSyncStepTimeout += time.Second
 	to.ProcessStopGracePeriod += time.Second
-	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+2*time.Second+12*2*time.Second; got != moved {
+	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+2*2*time.Second+12*2*time.Second; got != moved {
 		t.Errorf("ReviewCheckoutAttemptCeiling() with each bound a second longer = %s, want %s", got, moved)
 	}
 }

@@ -10,15 +10,16 @@
 // only with the runtime's own rights, so a redirected write lands where
 // the runtime could already write.
 //
-// Network git -- the cold clone, the boot and checkout fetches, ls-remote,
-// the pushes -- still runs as sandbox-agent, root in production, against
-// an AGENT-OWNED git-dir (Seed, RunNetwork): config and hooks its own,
-// objects, refs, packed-refs and logs symlinked to the runtime worktree's
-// .git, so what a fetch brings is the runtime's and what the runtime
-// commits is pushable. The runtime's index and info/ are not shared: no
-// network command reads them. The private store (EnsureStore)
-// and the pipe between it and the runtime's tree (Transfer) are where
-// those commands go next; the agent git-dir goes with the last of them.
+// Network git runs as sandbox-agent, root in production. The boot and
+// checkout fetches and ls-remote run on the repository's private store
+// (EnsureStore, Layout.Store), and what they bring reaches the runtime's
+// tree through a pipe whose receiving end runs as the runtime (Transfer).
+// The cold clone writes the runtime's tree itself, and the pushes still
+// run against an AGENT-OWNED git-dir (Seed, RunNetwork): config and hooks
+// its own, objects, refs, packed-refs and logs symlinked to the runtime
+// worktree's .git, so what the runtime commits is pushable. The runtime's
+// index and info/ are not shared: no network command reads them. The
+// agent git-dir goes when the pushes move to the private store.
 package gitdir
 
 import (
@@ -51,4 +52,15 @@ func (l Layout) Repo(name string) githarden.Repo {
 		WorkTree: filepath.Join(l.WorkspaceDir, name),
 		GitDir:   filepath.Join(l.Root, name),
 	}
+}
+
+// storeSuffix ends a store's name under the git-dir root while the agent
+// git-dir the pushes still run on keeps the repository's own name there:
+// the two are different trees and cannot share a path.
+const storeSuffix = ".store"
+
+// Store is the private store (EnsureStore) of the repository named name:
+// <Root>/<name>.store, beside the agent git-dir Repo names.
+func (l Layout) Store(name string) githarden.Store {
+	return githarden.Store{GitDir: filepath.Join(l.Root, name+storeSuffix)}
 }

@@ -203,7 +203,7 @@ func (a *checkoutAgent) HandleCheckout(_ context.Context, cmd sandboxws.Checkout
 		}
 		a.checkoutMu.Lock()
 		defer a.checkoutMu.Unlock()
-		out := gitclone.CheckoutPullRef(a.ctx, supervisor.New(), a.layout, checkoutRuntimeOf(a.layout), nil, a.repo, cmd.Repos[0].Ref, cmd.Repos[0].Sha, nil,
+		out := gitclone.CheckoutPullRef(a.ctx, supervisor.New(), a.layout, checkoutRuntimeOf(a.layout), a.repo, cmd.Repos[0].Ref, cmd.Repos[0].Sha, nil,
 			a.timeouts.GitFetchStepTimeout, a.timeouts.GitSyncStepTimeout, a.timeouts.ProcessStopGracePeriod)
 		entry := sandboxws.CheckoutResultReposElem{Name: cmd.Repos[0].Name, Outcome: sandboxws.CheckoutResultReposElemOutcome(out.Outcome)}
 		if out.HeadSHA != "" {
