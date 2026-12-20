@@ -423,18 +423,19 @@ func TestSparseCheckout_RuntimeWithALinkedWorktree_StillApplies(t *testing.T) {
 	}
 }
 
-// TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep: the boot
-// fetch and the checkout command's fetch still run as sandbox-agent and
-// write the runtime's objects and refs, so each hands the tree back to the
-// runtime (chownRepo) right after its fetch and before the first git
-// command of the runtime's -- never after it, when that command could
-// already have failed to write into a directory the fetch created.
+// TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep: the
+// clone, the boot fetch and the checkout command's fetch still run as
+// sandbox-agent and write the runtime's objects and refs, so each hands
+// the tree back to the runtime (chownRepo) after it and before the first
+// git command of the runtime's -- never after that command, which could
+// already have failed to write into a directory sandbox-agent created.
 func TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep(t *testing.T) {
 	ctx := context.Background()
 	o := newPullRefOrigin(t)
 
 	// events runs fn with a supervisor and a chownRepo that record, in
-	// order, each git subcommand and each re-own.
+	// order, each git subcommand ("runtime <subcommand>" for one run
+	// under the runtime's credential) and each re-own.
 	events := func(t *testing.T, fn func(sup *supervisor.Supervisor, chown func(string) error)) []string {
 		t.Helper()
 		var mu sync.Mutex
@@ -443,7 +444,11 @@ func TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep(t *testing.T) {
 		sup.Observe(func(spec supervisor.Spec) {
 			mu.Lock()
 			defer mu.Unlock()
-			got = append(got, gitSubcommand(spec.Args))
+			event := gitSubcommand(spec.Args)
+			if spec.Credential != nil {
+				event = "runtime " + event
+			}
+			got = append(got, event)
 		})
 		fn(sup, func(string) error {
 			mu.Lock()
@@ -467,6 +472,32 @@ func TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep(t *testing.T) {
 			t.Errorf("events = %v, want one re-own right after the last fetch, before every runtime step", got)
 		}
 	}
+	// assertEveryRuntimeStepFollowsAReown fails unless the runtime runs
+	// git, and each of its git commands comes after a re-own that follows
+	// the last clone or fetch of sandbox-agent's before it: the commands
+	// of sandbox-agent's that write into the runtime's tree. (Seeding the
+	// agent git-dir writes only outside it.)
+	assertEveryRuntimeStepFollowsAReown := func(t *testing.T, got []string) {
+		t.Helper()
+		owned, ran := true, false
+		for i, e := range got {
+			switch {
+			case e == "re-own":
+				owned = true
+			case e == "clone" || e == "fetch":
+				owned = false
+			case strings.HasPrefix(e, "runtime "):
+				ran = true
+				if !owned {
+					t.Errorf("events = %v: %q (event %d) runs before the tree is re-owned after sandbox-agent's last clone or fetch", got, e, i)
+					return
+				}
+			}
+		}
+		if !ran {
+			t.Errorf("events = %v, want the runtime to run git", got)
+		}
+	}
 
 	t.Run("a warm boot", func(t *testing.T) {
 		workspaceDir := t.TempDir()
@@ -484,6 +515,7 @@ func TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep(t *testing.T) {
 			}
 		})
 		assertReownAfterLastFetch(t, got)
+		assertEveryRuntimeStepFollowsAReown(t, got)
 	})
 	t.Run("the checkout command", func(t *testing.T) {
 		layout, repo, _ := clonedBase(t, o)
@@ -493,6 +525,29 @@ func TestReown_AfterSandboxAgentsFetchBeforeTheRuntimesFirstStep(t *testing.T) {
 			}
 		})
 		assertReownAfterLastFetch(t, got)
+		assertEveryRuntimeStepFollowsAReown(t, got)
+	})
+	// A cold boot: the clone and the agent git-dir's seeding are
+	// sandbox-agent's, and a scope or a pull request ref has the runtime
+	// run git right after them.
+	coldBoot := func(t *testing.T, repo sessionconfig.SessionConfigReposElem, pathScope []string) []string {
+		t.Helper()
+		layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
+		return events(t, func(sup *supervisor.Supervisor, chown func(string) error) {
+			results, err := gitclone.CloneAll(ctx, sup, layout, runtimeOf(layout), chown, []sessionconfig.SessionConfigReposElem{repo}, pathScope, testCloneTimeout, testStopGrace)
+			if err != nil || len(results) != 1 || results[0].Err != nil {
+				t.Fatalf("CloneAll() = %+v, %v", results, err)
+			}
+		})
+	}
+	t.Run("a scoped cold boot", func(t *testing.T) {
+		got := coldBoot(t, sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}, []string{"/main-only.txt"})
+		assertEveryRuntimeStepFollowsAReown(t, got)
+	})
+	t.Run("a cold boot on a pull request ref", func(t *testing.T) {
+		ref := testPullRef
+		got := coldBoot(t, sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Ref: &ref}, []string{"/pr.txt"})
+		assertEveryRuntimeStepFollowsAReown(t, got)
 	})
 }
 
