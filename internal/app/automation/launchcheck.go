@@ -51,7 +51,6 @@ import (
 	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
-	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // launchRefusal is the launch check's verdict on a run it refuses: the
@@ -111,7 +110,7 @@ func (e *Engine) checkLaunch(ctx context.Context, automationRow sqlcgen.Automati
 		if err != nil {
 			return launchRefusal{}, false, fmt.Errorf("automation: launch check: %w", err)
 		}
-		provider, _ := providercredential.ModelProvider(facts.Model)
+		provider, _ := agentruntime.CredentialProvider(have, facts.Model)
 		facts.ResolvedKind = resolved[provider]
 		refusal, refused = agentruntime.CheckModel(have, facts)
 	}

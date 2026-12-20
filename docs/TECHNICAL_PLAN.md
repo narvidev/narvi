@@ -12845,6 +12845,21 @@ migration, writes nothing and exits 0 whatever it finds. The operator runs it be
 default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
 met at use, where the gate and the entries refuse the same references and name them.
 
+**Amendment (2026-12-20, Step 272's pull request 7a, docs/DECISIONS.md): a linked ChatGPT
+account's models join pi's catalogue.** pi-ai's provider for the models a ChatGPT account serves,
+`openai-codex`, joins the generated catalogue beside the three, its API recorded. pi's declaration
+accepts it with the OAuth kind alone, read from the session's `openai` credential: a declaration
+may map a model provider outside Narvi's credential table to the table provider whose credential
+it runs on (`Capabilities.CredentialOf`), and `agentruntime.CredentialProvider` is the provider
+the dispatch gate and the automation launch check read the resolved kind for. So `openai-codex`
+runs on the ChatGPT link (§29.4) and is refused `credential_kind` on an API key, and a linked
+user's `openai/<id>`, still refused, names `openai-codex/<id>` where the catalogue lists it; a
+model id is never rewritten. The token reaches pi in the pull request after (§29.6 is amended
+there); until then pi's declaration marks `openai-codex` not delivered
+(`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
+naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
+and every entry that runs the check.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).

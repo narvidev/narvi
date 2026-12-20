@@ -42,13 +42,22 @@
 // conversions such as restdtos.AutomationLastRunAt(&t) stay valid (they
 // become identity conversions).
 //
+// # Since go-jsonschema v0.24
+//
+// go-jsonschema v0.24 stopped emitting a named type for a nullable
+// date-time, date or time property: the field itself is typed *time.Time
+// (`LastRunAt *time.Time`), which decodes correctly on its own. The patch
+// therefore rewrites nothing in today's generated output. It stays in the
+// pipeline as the guard for every other non-basic pointee the generator may
+// still declare as a defined pointer type, such as a nullable object.
+//
 // # What gets patched
 //
 // Only defined pointer types whose pointee is NOT a predeclared basic type.
 // A *string/*int/*bool/*float64 pointee can never carry methods of its own,
 // so encoding/json handles those natively and the defined-type form is
 // harmless; leaving them alone keeps the generated diff minimal. Every other
-// pointee -- time.Time today, a generated struct with its own validating
+// pointee -- time.Time under v0.23, a generated struct with its own validating
 // UnmarshalJSON tomorrow -- is affected by exactly the same method-set rule
 // and is aliased.
 //
