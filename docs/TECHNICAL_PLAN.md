@@ -14503,7 +14503,7 @@ code does not register, never an instrument nothing reads: that direction is whe
   ten); they name the directories instead. §33's opening and Phase 10's say in the present tense
   that nothing exports; they gain the as-shipped record of Steps 111 and 112.
 
-As shipped (pull request 1): `internal/ops/readers.go` collects every reader (dashboard panels,
+As shipped (pull request 1, #573): `internal/ops/readers.go` collects every reader (dashboard panels,
 alerts, the runbooks' and `docs/SLOS.md`'s `narvi-metrics` blocks) and `TestEveryInstrumentIsRead`
 fails on an instrument none names and no excuse covers, on a reader naming an unregistered
 instrument, on an excuse for an instrument read or gone, and on an alert whose condition reads an
