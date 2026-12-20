@@ -70,6 +70,20 @@ func TestStepManifestsCarryNoTextButPaths(t *testing.T) {
 				"/TurnStep/properties/recordedAt": "timestamp",
 			},
 		},
+		{
+			name:  "the aggregate of units' presence",
+			defs:  restDTOsDefs(t),
+			root:  "DecisionTraceUnitsResponse",
+			reach: []string{"DecisionTraceUnitsResponse", "DecisionTraceCoverage", "DecisionTraceOrigin", "DecisionTraceVersion"},
+			allowed: map[string]string{
+				"/DecisionTraceOrigin/properties/origin":       "path",
+				"/DecisionTraceUnitsResponse/properties/since": "timestamp",
+				"/DecisionTraceOrigin/properties/firstSeen":    "timestamp",
+				"/DecisionTraceOrigin/properties/lastSeen":     "timestamp",
+				"/DecisionTraceVersion/properties/firstSeen":   "timestamp",
+				"/DecisionTraceVersion/properties/lastSeen":    "timestamp",
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,11 +142,15 @@ func schemaAt(t *testing.T, defs map[string]any, ptr string) map[string]any {
 
 // TestTurnFactsReachNoStepManifest holds the other side of §52.9: a turn's
 // facts, which are exported and fed out (§46.5), reach no definition of a
-// step's manifest, so no path, git id or HMAC of content can ride them.
+// step's manifest nor of the aggregate of units' presence (§52.7), so no
+// path, git id or HMAC of content can ride them.
 func TestTurnFactsReachNoStepManifest(t *testing.T) {
 	w := newContentWalker(restDTOsDefs(t))
 	w.walk(map[string]any{"$ref": "#/$defs/TurnFacts"}, "#")
-	for _, name := range []string{"ListTurnStepsResponse", "TurnStep", "TurnStepUnit", "TurnStepAction"} {
+	for _, name := range []string{
+		"ListTurnStepsResponse", "TurnStep", "TurnStepUnit", "TurnStepAction",
+		"DecisionTraceUnitsResponse", "DecisionTraceCoverage", "DecisionTraceOrigin", "DecisionTraceVersion",
+	} {
 		if w.reached[name] {
 			t.Errorf("TurnFacts reaches %s", name)
 		}
