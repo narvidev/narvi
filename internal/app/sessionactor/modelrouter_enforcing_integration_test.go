@@ -50,28 +50,38 @@ type sentModel struct {
 }
 
 // promptSentFor is the prompt the fake commander sent for turnID's
-// dispatch, found by its message id.
+// dispatch, found by its message id. The dispatch commits the turn
+// dispatched before it sends the prompt, outside the transaction, so a
+// turn read dispatched may not have its prompt sent yet: wait for it.
 func promptSentFor(ctx context.Context, t *testing.T, pool *pgxpool.Pool, c *fakeSendCommander, turnID pgtype.UUID) sentModel {
 	t.Helper()
 	var messageID *string
 	if err := pool.QueryRow(ctx, `SELECT dispatched_message_id FROM turns WHERE id = $1`, turnID).Scan(&messageID); err != nil || messageID == nil {
 		t.Fatalf("the turn's message id = %v (err %v), want the turn dispatched", messageID, err)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, raw := range c.payloads {
-		var p struct {
-			Type      string  `json:"type"`
-			MessageID string  `json:"messageId"`
-			Model     *string `json:"model"`
-			Effort    *string `json:"effort"`
+	find := func() (sentModel, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, raw := range c.payloads {
+			var p struct {
+				Type      string  `json:"type"`
+				MessageID string  `json:"messageId"`
+				Model     *string `json:"model"`
+				Effort    *string `json:"effort"`
+			}
+			if json.Unmarshal(raw, &p) == nil && p.Type == "prompt" && p.MessageID == *messageID {
+				return sentModel{Model: p.Model, Effort: p.Effort}, true
+			}
 		}
-		if json.Unmarshal(raw, &p) == nil && p.Type == "prompt" && p.MessageID == *messageID {
-			return sentModel{Model: p.Model, Effort: p.Effort}
-		}
+		return sentModel{}, false
 	}
-	t.Fatalf("no prompt sent for message %s", *messageID)
-	return sentModel{}
+	var sent sentModel
+	waitUntil(t, 10*time.Second, func() bool {
+		var ok bool
+		sent, ok = find()
+		return ok
+	})
+	return sent
 }
 
 // waitDispatched waits until turnID was dispatched, and returns it.
@@ -519,11 +529,11 @@ func TestModelRouter_EnforcingFailureFailsTheRound(t *testing.T) {
 					t.Fatalf("inject the failure: %v", err)
 				}
 			}
-			clear := func() {
+			dropFailure := func() {
 				_, _ = pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS router_test_fail_enforcing ON `+tc.table)
 				_, _ = pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS router_test_fail_enforcing()`)
 			}
-			t.Cleanup(clear)
+			t.Cleanup(dropFailure)
 			llm := &routerLLM{answer: xsAnswer}
 			rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
 			settle(ctx, t, rig.actor)
@@ -538,7 +548,7 @@ func TestModelRouter_EnforcingFailureFailsTheRound(t *testing.T) {
 				t.Fatalf("with the failure: turn %s, model %s (err %v), %d commands sent; want the turn pending, nothing sent", got.Status, orNil(got.ModelID), err, rig.commander.callCount())
 			}
 
-			clear()
+			dropFailure()
 			settle(ctx, t, rig.actor)
 			assertRan(ctx, t, pool, rig, first.ID, xsPickModel, xsPickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
 		})
