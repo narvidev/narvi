@@ -83,13 +83,6 @@ type Capabilities struct {
 	// model's own provider, so pi takes openai by key and openai-codex by
 	// the ChatGPT link alone.
 	CredentialOf map[providercredential.Provider]providercredential.Provider
-	// NotDelivered names, for a provider the runtime declares, the
-	// credential it runs on when that credential does not reach the
-	// runtime yet: CheckModel refuses the provider's models
-	// RefusalCredentialNotDelivered, naming it. pi's openai-codex runs on
-	// the ChatGPT link, which the sandbox agent does not write into pi's
-	// auth file yet; the entry goes when it does.
-	NotDelivered map[providercredential.Provider]string
 	// OpenProviders: the runtime may run a model of a provider outside
 	// Narvi's credential table (providercredential.AllProviders), on a key
 	// Narvi does not deliver -- OpenCode, whose environment holds the
@@ -129,8 +122,8 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 // ChatGPT link for openai-codex alone, the models pi-ai serves a linked
 // ChatGPT account, read from the session's openai credential
 // (docs/DECISIONS.md): a model id is never rewritten from one to the
-// other. The link does not reach pi yet, so openai-codex is declared not
-// delivered and its models are refused, naming why. sub_tasks is narvi_task's sub-agents, each within its turn's
+// other; the sandbox agent writes the link's access token into pi's auth
+// file. sub_tasks is narvi_task's sub-agents, each within its turn's
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
@@ -154,7 +147,6 @@ func declared() map[Name]Capabilities {
 			Allow:           sorted(Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, SentinelFixRestriction, SubTasks),
 			Providers:       piProviders,
 			CredentialOf:    map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
-			NotDelivered:    map[providercredential.Provider]string{ProviderOpenAICodex: "the ChatGPT link"},
 			ClosedCatalogue: true,
 		},
 	}
@@ -186,7 +178,6 @@ func (c Capabilities) clone() Capabilities {
 		}
 	}
 	out.CredentialOf = maps.Clone(c.CredentialOf)
-	out.NotDelivered = maps.Clone(c.NotDelivered)
 	return out
 }
 

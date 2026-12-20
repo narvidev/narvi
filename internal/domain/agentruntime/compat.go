@@ -26,10 +26,6 @@ const (
 	// list the model, which was added in Settings and is not active, or
 	// cannot reach the sandbox that would run it (technical plan §45.3).
 	RefusalModelInactive ModelRefusalReason = "model_inactive"
-	// RefusalCredentialNotDelivered: the runtime declares the model's
-	// provider, and the credential it runs that provider on does not
-	// reach it yet (Capabilities.NotDelivered).
-	RefusalCredentialNotDelivered ModelRefusalReason = "credential_not_delivered"
 	// RefusalEffortNotServed: the runtime's catalogue is closed, and the
 	// effort the turn names is not one the model serves, nor an OpenCode
 	// name for one it serves (ResolveEffort).
@@ -120,18 +116,14 @@ type ModelRefusal struct {
 //     providers, and is refused RefusalProviderNotRun otherwise;
 //  4. a provider the runtime does not declare is refused
 //     RefusalProviderNotRun;
-//  5. a provider whose credential does not reach the runtime yet
-//     (Capabilities.NotDelivered) is refused
-//     RefusalCredentialNotDelivered, whatever the session resolves, so
-//     the answer never depends on whether the kind was read;
-//  6. a resolved credential of a kind the runtime does not accept for the
+//  5. a resolved credential of a kind the runtime does not accept for the
 //     model's provider is refused RefusalCredentialKind, naming Linked
 //     when the runtime accepts that kind for Linked's provider;
-//  7. on a closed catalogue, an effort the model does not serve
+//  6. on a closed catalogue, an effort the model does not serve
 //     (ResolveEffort over Levels) is refused RefusalEffortNotServed; no
 //     effort is the model's default level, always served, and an open
 //     catalogue's runtime reads its own effort names;
-//  8. anything else passes. No resolved credential is not this check's
+//  7. anything else passes. No resolved credential is not this check's
 //     business: a runtime may hold a key Narvi does not deliver.
 func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	if f.Model == "" {
@@ -161,9 +153,6 @@ func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	kinds, declared := have.Providers[provider]
 	if !declared {
 		return ModelRefusal{Reason: RefusalProviderNotRun, Model: f.Model, Provider: provider}, true
-	}
-	if _, undelivered := have.NotDelivered[provider]; undelivered {
-		return ModelRefusal{Reason: RefusalCredentialNotDelivered, Model: f.Model, Provider: provider}, true
 	}
 	if f.ResolvedKind != "" && !slices.Contains(kinds, f.ResolvedKind) {
 		refusal := ModelRefusal{Reason: RefusalCredentialKind, Model: f.Model, Provider: provider, Kind: f.ResolvedKind}
@@ -268,12 +257,6 @@ func (r ModelRefusal) Why(name Name, have Capabilities) string {
 			why += "; on that credential `" + string(name) + "` runs this model as `" + r.Instead + "`"
 		}
 		return why
-	case RefusalCredentialNotDelivered:
-		credential := have.NotDelivered[r.Provider]
-		if credential == "" {
-			credential = "a credential"
-		}
-		return "`" + string(r.Provider) + "` runs on " + credential + ", which does not reach `" + string(name) + "` yet"
 	case RefusalEffortNotServed:
 		if r.Effort == nil {
 			return "it does not serve the effort asked for"

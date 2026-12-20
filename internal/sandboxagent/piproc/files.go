@@ -37,9 +37,6 @@ const (
 // symlink to AuthDir's copy.
 const authFileName = "auth.json"
 
-// emptyAuth is all the auth file ever holds when pi starts.
-const emptyAuth = "{}"
-
 // ErrFileCheck is wrapped by every refusal of a file pi depends on.
 var ErrFileCheck = errors.New("piproc: a file pi depends on fails its check")
 
@@ -179,14 +176,14 @@ func prepareSessionDir(path string, own Ownership) error {
 	return nil
 }
 
-// resetAuth recreates dir holding an auth.json of {}: removed with
-// whatever pi or a command left in it, recreated, the file written and
-// given to the runtime's user first, the directory last, through its
-// descriptor, so that user never holds the directory before the file is in
-// place. pi takes its lock by creating auth.json.lock beside the file,
-// which is why the directory is the runtime user's. dir's parent must be
-// root's and writable by nobody else.
-func resetAuth(dir string, own Ownership) error {
+// resetAuth recreates dir holding an auth.json of content
+// (piruntime.AuthFile's): removed with whatever pi or a command left in
+// it, recreated, the file written and given to the runtime's user first,
+// the directory last, through its descriptor, so that user never holds
+// the directory before the file is in place. pi takes its lock by creating
+// auth.json.lock beside the file, which is why the directory is the
+// runtime user's. dir's parent must be root's and writable by nobody else.
+func resetAuth(dir string, own Ownership, content []byte) error {
 	d, err := recreateRootDir(dir, own)
 	if err != nil {
 		return err
@@ -197,7 +194,7 @@ func resetAuth(dir string, own Ownership) error {
 	if err != nil {
 		return fmt.Errorf("piproc: reset %s: %w", path, err)
 	}
-	_, err = f.WriteString(emptyAuth)
+	_, err = f.Write(content)
 	if err == nil {
 		err = f.Chown(own.RuntimeUID, own.RuntimeGID)
 	}
