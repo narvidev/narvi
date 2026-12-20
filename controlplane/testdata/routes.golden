@@ -1,5 +1,7 @@
+DELETE /api/agent-config
 DELETE /api/automations/{automationID}/webhook-token
 DELETE /api/cloud-identity-bindings/{bindingID}
+DELETE /api/environments/{environmentID}/agent-config
 DELETE /api/environments/{environmentID}/cloud-identity-bindings/{bindingID}
 DELETE /api/environments/{environmentID}/cluster-binding
 DELETE /api/environments/{environmentID}/opencode-config
@@ -21,6 +23,7 @@ GET /.well-known/oauth-authorization-server/oauth
 GET /.well-known/oauth-protected-resource/mcp
 GET /.well-known/openid-configuration
 GET /api/admin/shadow-compare
+GET /api/agent-config
 GET /api/agent-runtimes
 GET /api/analytics
 GET /api/audit-log
@@ -32,6 +35,7 @@ GET /api/capabilities
 GET /api/cloud-identity-bindings
 GET /api/decision-inbox
 GET /api/environments
+GET /api/environments/{environmentID}/agent-config
 GET /api/environments/{environmentID}/cloud-identity-bindings
 GET /api/environments/{environmentID}/cluster-binding
 GET /api/environments/{environmentID}/opencode-config
@@ -174,10 +178,12 @@ POST /webhooks/github
 POST /webhooks/linear
 POST /webhooks/slack
 POST /webhooks/slack/interactive
+PUT /api/agent-config
 PUT /api/automations/{automationID}/model
 PUT /api/automations/{automationID}/runtime
 PUT /api/automations/{automationID}/session-spend-cap
 PUT /api/cloud-identity-bindings/{bindingID}
+PUT /api/environments/{environmentID}/agent-config
 PUT /api/environments/{environmentID}/cloud-identity-bindings/{bindingID}
 PUT /api/environments/{environmentID}/cluster-binding
 PUT /api/environments/{environmentID}/opencode-config

@@ -1422,6 +1422,41 @@ reading the old one back.
 {"name": "Delete the global OpenCode config", "route": "DELETE /api/opencode-config"}
 ```
 
+**Agent config: MCP servers and instructions, for any runtime**
+
+One document at the global scope (administrators) and one per environment
+(maintainers and administrators): the MCP servers a session's agent may
+call and extra instructions appended to its own. Its shape is closed: a
+JSON object holding `mcpServers`, `instructions`, or both, each server a
+`command` (with `args` and `env`) or a `url` (with `headers`). Any other
+key, at any level, is refused with a `400` naming where it is. Values are
+literal, and the document is returned in full: it is configuration, never
+a secret. A write is refused to an agent-held credential and audited.
+
+```json narvi-command
+{"name": "Get the global agent config", "route": "GET /api/agent-config"}
+```
+
+```json narvi-command
+{"name": "Set the global agent config", "route": "PUT /api/agent-config"}
+```
+
+```json narvi-command
+{"name": "Delete the global agent config", "route": "DELETE /api/agent-config"}
+```
+
+```json narvi-command
+{"name": "Get an environment's agent config", "route": "GET /api/environments/{environmentID}/agent-config"}
+```
+
+```json narvi-command
+{"name": "Set an environment's agent config", "route": "PUT /api/environments/{environmentID}/agent-config"}
+```
+
+```json narvi-command
+{"name": "Delete an environment's agent config", "route": "DELETE /api/environments/{environmentID}/agent-config"}
+```
+
 **Workflow definitions, bindings, and runs**
 
 The workflow definition & run API (§25.10/§25.11): authoring a workflow

@@ -21,6 +21,7 @@
 import type {
   AddedModel,
   AddedModelList,
+  AgentConfig,
   AgentRuntimesResponse,
   ApplySuggestionResponse,
   Automation,
@@ -86,6 +87,7 @@ import type {
   PostReleaseCompositionDecisionResponse,
   PreviewIntentTemplateResponse,
   ProviderCredential,
+  PutAgentConfigRequest,
   PutClusterBindingRequest,
   PutOpenCodeConfigRequest,
   PutWorkflowBindingRequest,
@@ -859,6 +861,29 @@ export function deleteOpenCodeConfig(scope: OpenCodeConfigScope, signal?: AbortS
   return request<undefined>(openCodeConfigPath(scope), { method: 'DELETE', signal })
 }
 
+// -- Agent config (§27.2): MCP servers and instructions, for any runtime. --
+
+export type AgentConfigScope = { kind: 'environment'; environmentId: string } | { kind: 'global' }
+
+function agentConfigPath(scope: AgentConfigScope): string {
+  return scope.kind === 'environment' ? `/api/environments/${encodeURIComponent(scope.environmentId)}/agent-config` : '/api/agent-config'
+}
+
+/** getAgentConfig calls GET on the agent-config route matching scope: the document in full (configuration, never secret). A 404 ApiError means no document has been saved for this scope yet. */
+export function getAgentConfig(scope: AgentConfigScope, signal?: AbortSignal): Promise<AgentConfig> {
+  return request<AgentConfig>(agentConfigPath(scope), { signal })
+}
+
+/** putAgentConfig calls PUT on the agent-config route matching scope: create-or-replace. A document outside the closed shape is a 400 ApiError naming where. */
+export function putAgentConfig(scope: AgentConfigScope, body: PutAgentConfigRequest, signal?: AbortSignal): Promise<AgentConfig> {
+  return request<AgentConfig>(agentConfigPath(scope), { method: 'PUT', body, signal })
+}
+
+/** deleteAgentConfig calls DELETE on the agent-config route matching scope. */
+export function deleteAgentConfig(scope: AgentConfigScope, signal?: AbortSignal): Promise<undefined> {
+  return request<undefined>(agentConfigPath(scope), { method: 'DELETE', signal })
+}
+
 // -- workflow canvas editor: definitions + bindings (§25.10/§25.11/§25.12). --
 
 /** listWorkflowDefinitions calls GET /api/workflow-definitions -- every workflow_definitions row, built-in and custom alike, each carrying its own full document (steps, each with its own outgoing edges) -- a definition is ONE document, never assembled from per-step/per-edge routes (§25.10: no such routes exist). Maintainer+ only server-side (authz.ActionManageWorkflowDefinitions). */
@@ -952,4 +977,4 @@ export function decideWorkflowStep(runId: string, stepRunId: string, body: Workf
   return request<WorkflowStepDecideResponse>(`/api/workflow-runs/${encodeURIComponent(runId)}/steps/${encodeURIComponent(stepRunId)}/decide`, { method: 'POST', body, signal })
 }
 
-export type { Environment, Member, AuditLogEntry, SandboxSecret, ProviderCredential, CloudIdentityBinding, ClusterBinding, OpenCodeConfig, ReviewAnalytics, RepoDigestScope, WorkflowDefinition, WorkflowBinding }
+export type { Environment, Member, AuditLogEntry, SandboxSecret, ProviderCredential, CloudIdentityBinding, ClusterBinding, OpenCodeConfig, AgentConfig, ReviewAnalytics, RepoDigestScope, WorkflowDefinition, WorkflowBinding }
