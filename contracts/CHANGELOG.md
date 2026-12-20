@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.62.0]
+## [1.63.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -34,6 +34,43 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `authz.ActionViewAnalytics`. A route added grades MINOR (row 41).
 
 No MCP tool's schema changed: none embeds the aggregate.
+
+## [1.62.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.3 to §50.6): `SessionRoutingDecision`, what the
+  model router decided for a session: the trigger when it was considered
+  (`mode`), why it was routed as it was or not routed (`reason`, null while
+  its rating is in flight), the level, the pick (`pickModel`, `pickEffort`),
+  where the pick came from (`source`), the version it was considered under
+  (`parametersVersion`), the calibrated distribution (`calibrated`, a
+  `ModelRouterCalibration` or null) and whether the rating answered after
+  the decision's deadline (`late`). `mode`, `reason` and `source` are open
+  enums listed in `manifest.json`'s `openEnums`.
+- Added: `Session.routing`, optional, a `SessionRoutingDecision` or null,
+  carried by `GET /api/sessions/{sessionID}` and its MCP twin
+  `narvi_get_session` alone, where the key is always present, null when the
+  router never considered the session; every other response leaves it out.
+  A property added, not required: MINOR (row 2).
+- Added: `TurnRouterRecord`, what the router recorded of a turn at its first
+  dispatch: the trigger then (`mode`), whether the pick was applied
+  (`applied`, always false in shadow), why (`reason`: `session_pick`,
+  `explicit_choice`, `session_not_routed`), the session's pick, the version
+  and the model the turn was dispatched with (`ranModel`). `mode` and
+  `reason` are open enums.
+- Added: `SessionTurn.router`, optional, a `TurnRouterRecord`, served by
+  `GET /api/sessions/{sessionID}/turns` for each turn that recorded one and
+  absent otherwise. A property added, not required: MINOR (row 2).
+- Two `$defs` entries added, referenced by no existing schema until the two
+  properties above: MINOR (row 32).
+
+### manifest.json
+
+- Changed: `TurnRouterRecord.mode`, `TurnRouterRecord.reason`,
+  `SessionRoutingDecision.mode`, `SessionRoutingDecision.reason` and
+  `SessionRoutingDecision.source` join `openEnums`, so a later value is a
+  MINOR change.
 
 ## [1.61.0]
 

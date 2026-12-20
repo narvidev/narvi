@@ -168,6 +168,11 @@ func newAnthropicAdapter(cfg Config) *anthropicAdapter {
 		// races a manually-armed context.WithTimeout against it.
 		opts = append(opts, option.WithRequestTimeout(cfg.Timeout))
 	}
+	if cfg.SingleAttempt {
+		// The request timeout applies to each attempt: with no retry, it
+		// bounds the call as a whole.
+		opts = append(opts, option.WithMaxRetries(0))
+	}
 
 	return &anthropicAdapter{
 		client: anthropic.NewClient(opts...),

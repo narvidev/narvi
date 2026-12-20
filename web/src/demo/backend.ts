@@ -8,7 +8,7 @@
 // screen (./review.ts, ./plans.ts, ./workflows.ts, ./platform.ts,
 // ./access.ts, ./secrets.ts, ./repos.ts), which this one holds and their
 // routes read. Nothing persists: a reload starts over.
-import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionOutcome, SessionOutcomeReview, SessionTurn, StopSessionResponse } from '@narvi/contracts/rest-dtos'
+import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionListActivity, SessionOutcome, SessionOutcomeReview, SessionTurn, StopSessionResponse } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
@@ -92,6 +92,15 @@ function sandboxState(sandbox: SandboxSnapshot | null): SandboxState {
 
 function toWire(row: object): WireRow {
   return Object.fromEntries(Object.entries(row))
+}
+
+/** listActivity is a status answer as the sessions list carries it (SessionListActivity): its activity, its gate's kind and its last run's outcome and reason, copied, nothing derived. */
+function listActivity(status: SessionActivity): SessionListActivity {
+  return {
+    activity: status.activity,
+    awaiting: status.awaiting === null ? null : { kind: status.awaiting.kind },
+    lastRun: status.lastRun === null ? null : { outcome: status.lastRun.outcome, failureReason: status.lastRun.failureReason },
+  }
 }
 
 export class DemoBackend {
@@ -204,11 +213,19 @@ export class DemoBackend {
     return this.me !== null && this.records.get(sessionId)?.session.createdBy === this.me.id
   }
 
-  /** listSessions is GET /api/sessions: unarchived, newest update first, `mine` narrowed to the caller's own. */
+  /**
+   * listSessions is GET /api/sessions: unarchived, newest update first, `mine` narrowed to the caller's own, each row
+   * carrying its activity (Session.activity, technical plan §43.20): the fields of the answer its status route gives,
+   * read from activity() itself, never a second table of states.
+   */
   listSessions(filter: 'mine' | 'all'): Session[] {
     const rows = [...this.records.values()].map((r) => r.session).filter((s) => !s.archived && (filter === 'all' || s.createdBy === this.me?.id))
     rows.sort((a, b) => (a.updatedAt === b.updatedAt ? (a.id < b.id ? 1 : -1) : a.updatedAt < b.updatedAt ? 1 : -1))
-    return rows.map((s) => ({ ...s, repos: s.repos.map((r) => ({ ...r })) }))
+    return rows.map((s) => {
+      const status = this.activity(s.id)
+      const row: Session = { ...s, repos: s.repos.map((r) => ({ ...r })) }
+      return status === null ? row : { ...row, activity: listActivity(status) }
+    })
   }
 
   /** turns is GET /api/sessions/:id/turns: oldest first (creation, then id), at most the newest MAX_TURNS_LISTED, truncated past them. */
