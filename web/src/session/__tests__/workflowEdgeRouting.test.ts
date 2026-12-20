@@ -12,7 +12,7 @@ import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { WorkflowState } from '../../demo/workflows'
 import type { CanvasBox, EdgeRoute } from '../workflowGraphModel'
-import { autoPositionForOrder, BACK_EDGE_BOW, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
+import { autoPositionForOrder, BACK_EDGE_BOW, definitionBounds, definitionGeometry, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
 
 type Edges = [onStatus: string, toStepId: string][]
 
@@ -141,20 +141,27 @@ interface Drawn {
   label: Box
 }
 
+/** draw routes every edge as the canvas does (definitionGeometry): all together, among every card. */
 function draw(steps: WorkflowStepDefinition[], boxes: Record<string, CanvasBox>): Drawn[] {
+  const routed = definitionGeometry(new Map(Object.entries(boxes)), stepsToEdges(steps))
   return stepsToEdges(steps).map((e) => {
-    const g = edgeGeometry(e.data!, boxes[e.source], boxes[e.target])
+    const g = routed.get(e.id)!
     const size = edgeLabelSize(String(e.label))
     return { id: e.id, path: g.path, line: sample(g.path), at: { x: g.labelX, y: g.labelY }, label: { left: g.labelX - size.width / 2, top: g.labelY - size.height / 2, right: g.labelX + size.width / 2, bottom: g.labelY + size.height / 2 } }
   })
 }
 
-/** Every rule a drawn definition keeps: no line under a card, each line from its card's border to the other's, each label beside its own line (under two gaps from it) and clear of every card, every other label and every other line (two gaps or more). */
+/** Every rule a drawn definition keeps: no line under any card, each line from its card's border to the other's, each label beside its own line (under two gaps from it) and clear of every card, every other label and every other line (two gaps or more), and the canvas's frame (definitionBounds) holding every card, line and label. */
 function expectApart(steps: WorkflowStepDefinition[], boxes: Record<string, CanvasBox>) {
   const drawn = draw(steps, boxes)
   const cards = Object.entries(boxes).map(([id, b]) => [id, edgesOf(b)] as const)
   const edges = stepsToEdges(steps)
+  const frame = definitionBounds(new Map(Object.entries(boxes)), edges)!
+  const inFrame = (p: Point) => p.x >= frame.x - 0.01 && p.x <= frame.x + frame.width + 0.01 && p.y >= frame.y - 0.01 && p.y <= frame.y + frame.height + 0.01
+  for (const [id, c] of cards) expect([c.left, c.right].flatMap((x) => [c.top, c.bottom].map((y) => inFrame({ x, y }))), `card ${id} in the frame`).not.toContain(false)
   for (const [i, e] of drawn.entries()) {
+    expect(e.line.filter((p) => !inFrame(p)), `${e.id}: its line in the frame`).toEqual([])
+    expect([inFrame({ x: e.label.left, y: e.label.top }), inFrame({ x: e.label.right, y: e.label.bottom })], `${e.id}: its label in the frame`).toEqual([true, true])
     for (const [id, c] of cards) {
       expect(e.line.filter((p) => strictlyInside(p, c)), `${e.id}: its line runs under card ${id}`).toEqual([])
       expect(overlap(e.label, c), `${e.id}: its label overlaps card ${id}`).toBe(false)
@@ -205,8 +212,18 @@ describe('edgeGeometry -- every edge beside its own line, apart from every other
   for (const c of cases) it(c.name, () => expectApart(c.steps, c.boxes))
 
   // Every definition the demo seeds, on its own canvas positions, with the
-  // card heights the browser measured for "Build, audit, fix" at 1440.
-  const measured: Record<string, number> = { '7d3a1e11-1001-4b2f-9c8d-1e2f3a4b5c11': 159, '7d3a1e12-1002-4b2f-9c8d-1e2f3a4b5c12': 309, '7d3a1e13-1003-4b2f-9c8d-1e2f3a4b5c13': 222, '7d3a1e14-1004-4b2f-9c8d-1e2f3a4b5c14': 243 }
+  // card heights Chrome measured in the demo (`vite --mode demo`, /workflows,
+  // 1440 wide, each .react-flow__node's offsetHeight; every card is 168
+  // wide): "Build, audit, fix" 159, 309, 222 and 243, "Two-pass review" 135
+  // and 219, each built-in's one card 159.
+  const measured: Record<string, number> = {
+    '7d3a1e11-1001-4b2f-9c8d-1e2f3a4b5c11': 159,
+    '7d3a1e12-1002-4b2f-9c8d-1e2f3a4b5c12': 309,
+    '7d3a1e13-1003-4b2f-9c8d-1e2f3a4b5c13': 222,
+    '7d3a1e14-1004-4b2f-9c8d-1e2f3a4b5c14': 243,
+    '7d3a1e21-1101-4b2f-9c8d-1e2f3a4b5c21': 135,
+    '7d3a1e22-1102-4b2f-9c8d-1e2f3a4b5c22': 219,
+  }
   const demo = new WorkflowState(0).definitions
   it('the demo seeds "Build, audit, fix" with its pair between audit and fix', () => {
     const routes = stepsToEdges(demo.find((d) => d.name === 'Build, audit, fix')!.steps).map((e) => e.data!.route)
@@ -216,11 +233,131 @@ describe('edgeGeometry -- every edge beside its own line, apart from every other
     it(`the demo's "${d.name}"`, () => {
       const boxes = Object.fromEntries(d.steps.map((s) => {
         const at = s.canvasPosition ?? autoPositionForOrder(s.order)
-        return [s.id, card(at.x, at.y, measured[s.id] ?? 160)]
+        return [s.id, card(at.x, at.y, measured[s.id] ?? 159)]
       }))
       expectApart(d.steps, boxes)
     })
   }
+})
+
+/** SMALLEST is the smallest card the demo draws: "Two-pass review"'s first step, 168 by 135 (measured as above). */
+const SMALLEST = { width: 168, height: 135 }
+const small = (x: number, y: number) => card(x, y, SMALLEST.height, SMALLEST.width)
+
+/** Every ordering of every non-empty subset of statuses: each lane count, in every order the rail can add them. */
+function orderings(statuses: readonly string[]): string[][] {
+  if (statuses.length === 0) return [[]]
+  const out: string[][] = []
+  for (const [i, first] of statuses.entries()) {
+    const rest = [...statuses.slice(0, i), ...statuses.slice(i + 1)]
+    out.push([first])
+    for (const tail of orderings(rest)) if (tail.length > 0) out.push([first, ...tail])
+  }
+  return out
+}
+
+describe('edgeGeometry -- several edges from one step to the same step, in every order and number', () => {
+  // the auto layout's 92-unit gap side by side, 180 stacked, and a diagonal
+  const layouts: Record<string, Record<string, CanvasBox>> = {
+    stacked: { a: small(0, 0), b: small(0, SMALLEST.height + 180) },
+    'side by side': { a: small(autoPositionForOrder(1).x, 0), b: small(autoPositionForOrder(2).x, 0) },
+    diagonal: { a: small(0, 0), b: small(300, 260) },
+  }
+  const all = orderings(['ok', 'needs_fix', 'blocked'])
+  it('tries every lane count in every order', () => {
+    expect(all).toHaveLength(15)
+  })
+  for (const [layout, boxes] of Object.entries(layouts)) {
+    for (const statuses of all) {
+      const pairs = statuses.map((s) => [s, 'b'] as [string, string])
+      it(`${layout}: forward ${statuses.join(', ')}`, () => expectApart([step('a', 1, pairs), step('b', 2)], boxes))
+      it(`${layout}: back ${statuses.join(', ')}`, () => expectApart([step('a', 1), step('b', 2, statuses.map((s) => [s, 'a']))], boxes))
+    }
+  }
+  for (const statuses of all) {
+    it(`loops ${statuses.join(', ')}`, () => expectApart([step('a', 1, statuses.map((s) => [s, 'a']))], { a: small(0, 0) }))
+  }
+})
+
+describe('edgeGeometry -- every route clear of every card, not only its own two', () => {
+  const at = (order: number, height = 160) => card(autoPositionForOrder(order).x, autoPositionForOrder(order).y, height)
+  const cases: { name: string; steps: WorkflowStepDefinition[]; boxes: Record<string, CanvasBox> }[] = [
+    {
+      // a new definition is laid out as a row; a longer prompt makes the
+      // middle card taller than both ends
+      name: 'a row whose middle card is taller than both ends: needs_fix 3 back to 1, blocked 1 on to 3',
+      steps: [step('a', 1, [['blocked', 'c']]), step('b', 2), step('c', 3, [['needs_fix', 'a']])],
+      boxes: { a: at(1), b: at(2, 300), c: at(3) },
+    },
+    {
+      name: 'a column whose middle card is wider than both ends: ok 1 on to 3, needs_fix 3 back to 1',
+      steps: [step('a', 1, [['ok', 'c']]), step('b', 2), step('c', 3, [['needs_fix', 'a']])],
+      boxes: { a: card(0, 0, 160), b: card(-116, 260, 160, 400), c: card(0, 520, 160) },
+    },
+    {
+      name: 'a row of five: the last back to the first, the first on to the last',
+      steps: [step('a', 1, [['blocked', 'e']]), step('b', 2), step('c', 3), step('d', 4), step('e', 5, [['needs_fix', 'a']])],
+      boxes: { a: at(1), b: at(2), c: at(3), d: at(4), e: at(5) },
+    },
+    {
+      name: 'a row of five with every edge a definition might wire along it',
+      steps: [step('a', 1, [['ok', 'b'], ['blocked', 'e']]), step('b', 2, [['ok', 'c']]), step('c', 3, [['ok', 'd'], ['needs_fix', 'a']]), step('d', 4, [['ok', 'e']]), step('e', 5, [['needs_fix', 'a'], ['blocked', 'e']])],
+      boxes: { a: at(1), b: at(2, 300), c: at(3), d: at(4, 220), e: at(5) },
+    },
+    {
+      name: 'a loop with a card past its corner',
+      steps: [step('a', 1, [['needs_fix', 'a']]), step('b', 2)],
+      boxes: { a: card(0, 100), b: card(190, 0, 80) },
+    },
+  ]
+  for (const c of cases) it(c.name, () => expectApart(c.steps, c.boxes))
+})
+
+describe('edgeGeometry -- a curve that cannot clear stays bounded', () => {
+  // two cards side by side 13 apart, 135 and 219 high (the demo's
+  // "Two-pass review" dragged together), two edges back; then touching
+  const twoBack = [step('a', 1), step('b', 2, [['needs_fix', 'a'], ['blocked', 'a']])]
+  const cases: { name: string; boxes: Record<string, CanvasBox> }[] = [
+    { name: 'cards 13 apart', boxes: { a: card(0, 0, 135), b: card(181, 0, 219) } },
+    { name: 'cards touching', boxes: { a: card(0, 0, 135), b: card(168, 0, 219) } },
+  ]
+  for (const c of cases) {
+    it(`${c.name}: every lane within 300 units of the cards`, () => {
+      for (const d of draw(twoBack, c.boxes)) {
+        for (const p of controlPoints(d.path)) {
+          expect(p.y, `${d.id}: ${d.path}`).toBeLessThan(219 + 300)
+          expect(Number.isFinite(p.x) && Number.isFinite(p.y), d.path).toBe(true)
+        }
+        expect(d.label.bottom, `${d.id}: its label`).toBeLessThan(219 + 300)
+      }
+    })
+  }
+  it('cards 13 apart: apart as any other', () => expectApart(twoBack, cases[0].boxes))
+  it('two cards on one spot: every route finite', () => {
+    const boxes = { a: card(0, 0), b: card(0, 0) }
+    for (const d of draw([step('a', 1, [['ok', 'b'], ['blocked', 'a']]), step('b', 2, [['needs_fix', 'a']])], boxes)) {
+      expect(controlPoints(d.path).every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)), `${d.id}: ${d.path}`).toBe(true)
+      expect([d.at.x, d.at.y].every(Number.isFinite), `${d.id}: its label`).toBe(true)
+    }
+  })
+  it('a lane no bow can clear keeps its smallest bow, never the search\'s limit', () => {
+    // a third card over the later card's bottom side, where the edge back
+    // leaves it: no bow takes the line out of that card
+    const boxes = { a: card(0, 0), b: card(360, 0), c: card(300, 100) }
+    const edges = stepsToEdges([step('a', 1), step('b', 2, [['needs_fix', 'a']]), step('c', 3)])
+    expect(definitionGeometry(new Map(Object.entries(boxes)), edges).get(edges[0].id)?.path).toBe(`M402,120 C402,${120 + BACK_EDGE_BOW} 126,${120 + BACK_EDGE_BOW} 126,120`)
+  })
+})
+
+describe('edgeLabelSize -- the label the browser draws', () => {
+  // Chrome, demo, 1440 dark: the needs_fix label's rect measures 80.0 by
+  // 23.0 units (its text, 65.0 wide and 14 high, and the padding); its 1 px
+  // border straddles the rect's edge, so its outer box is 81.0 by 24.0.
+  it('sizes the longest status as the browser does, within a unit', () => {
+    const size = edgeLabelSize('needs_fix')
+    expect(Math.abs(size.width - 81.0)).toBeLessThanOrEqual(1)
+    expect(Math.abs(size.height - 24.0)).toBeLessThanOrEqual(1)
+  })
 })
 
 describe('edgeGeometry -- the sides each route leaves and enters', () => {

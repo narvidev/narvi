@@ -31,16 +31,18 @@
 // SAME plain-text T/truncateForDisplay path MembersPanel.tsx established --
 // never dangerouslySetInnerHTML. WorkflowStepNode is exported for direct
 // render-safety testing, mirroring MemberRow/AutomationRow's own precedent.
-import { useEffect } from 'react'
-import { Background, BaseEdge, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useEdgesState, useInternalNode, useNodesState } from '@xyflow/react'
-import type { EdgeProps, EdgeTypes, InternalNode, NodeProps, NodeTypes } from '@xyflow/react'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesInitialized, useNodesState, useReactFlow } from '@xyflow/react'
+import type { NodeProps, NodeTypes } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
 import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { truncateForDisplay } from './textSafety'
-import type { CanvasBox, StepNode, WorkflowFlowEdge } from './workflowGraphModel'
-import { EDGE_MARKER, EDGE_MARKER_LOOKS, edgeGeometry, edgeMarkerId, stepsToEdges, stepsToNodes, WORKFLOW_EDGE_TYPE } from './workflowGraphModel'
+import { EdgeGeometryProvider } from './WorkflowEdgeLine'
+import { EDGE_TYPES } from './workflowEdgeTypes'
+import type { StepNode, WorkflowFlowEdge } from './workflowGraphModel'
+import { cardsOf, definitionBounds, EDGE_MARKER, EDGE_MARKER_LOOKS, edgeMarkerId, stepsToEdges, stepsToNodes } from './workflowGraphModel'
 
 const MAX_FIELD_CHARS = 300
 
@@ -87,42 +89,36 @@ export function WorkflowStepNode({ data }: NodeProps<StepNode>) {
 
 const NODE_TYPES: NodeTypes = { workflowStep: WorkflowStepNode }
 
-const boxOf = (node: InternalNode): CanvasBox => ({ x: node.internals.positionAbsolute.x, y: node.internals.positionAbsolute.y, width: node.measured.width ?? 0, height: node.measured.height ?? 0 })
+/** FRAME_PADDING is the margin round a framed definition on each side, as a share of the canvas: React Flow's own fitView default (a bare number would be pixels). */
+const FRAME_PADDING = '5%'
 
 /**
- * WorkflowEdgeLine draws one edge between the two cards as they stand now
- * (their measured size, their position mid-drag included), routed by
- * workflowGraphModel.ts's edgeGeometry: a straight line to a later step, a
- * curve out of a side and back into the same side of an earlier step, a
- * loop on its own step. The cards' handles only anchor the edge for React
- * Flow; the route picks the sides. The line and its label keep the look
- * stepsToEdges gives every edge, through React Flow's own BaseEdge.
- * Exported for direct rendering in a test, as WorkflowStepNode is.
+ * FramedControls frames the definition once, when its cards are first
+ * measured, on every card and every edge's line and label
+ * (definitionBounds): React Flow's own fitView frames the cards alone, and
+ * cut a route or a label that runs outside them. The editor mounts one
+ * canvas per definition (WorkflowEditorView.tsx's key), so a definition is
+ * framed when it is shown and never after: a drag, an edit or a save leave
+ * the camera where it is. The controls' fit button frames the same box.
+ * Framing in a layout effect sets the camera before the first paint of the
+ * measured cards.
  */
-export function WorkflowEdgeLine({ source, target, data, style, markerEnd, interactionWidth, label, labelStyle, labelShowBg, labelBgStyle, labelBgPadding, labelBgBorderRadius }: EdgeProps<WorkflowFlowEdge>) {
-  const sourceNode = useInternalNode(source)
-  const targetNode = useInternalNode(target)
-  if (!sourceNode || !targetNode || !data) return null
-  const { path, labelX, labelY } = edgeGeometry(data, boxOf(sourceNode), boxOf(targetNode))
-  return (
-    <BaseEdge
-      path={path}
-      style={style}
-      markerEnd={markerEnd}
-      interactionWidth={interactionWidth}
-      label={label}
-      labelX={labelX}
-      labelY={labelY}
-      labelStyle={labelStyle}
-      labelShowBg={labelShowBg}
-      labelBgStyle={labelBgStyle}
-      labelBgPadding={labelBgPadding}
-      labelBgBorderRadius={labelBgBorderRadius}
-    />
-  )
+function FramedControls() {
+  const { fitBounds, getNodes, getEdges, getInternalNode } = useReactFlow<StepNode, WorkflowFlowEdge>()
+  const measured = useNodesInitialized()
+  const framed = useRef(false)
+  const frame = useCallback(() => {
+    const cards = cardsOf(getNodes().flatMap((n) => getInternalNode(n.id) ?? []))
+    const bounds = definitionBounds(cards, getEdges())
+    if (bounds) void fitBounds(bounds, { padding: FRAME_PADDING })
+  }, [fitBounds, getNodes, getEdges, getInternalNode])
+  useLayoutEffect(() => {
+    if (!measured || framed.current) return
+    framed.current = true
+    frame()
+  }, [measured, frame])
+  return <Controls showInteractive={false} onFitView={frame} />
 }
-
-const EDGE_TYPES: EdgeTypes = { [WORKFLOW_EDGE_TYPE]: WorkflowEdgeLine }
 
 /**
  * EdgeMarkers draws the mockups' arrowhead (workflowGraphModel.ts's
@@ -161,9 +157,10 @@ export interface WorkflowCanvasProps {
  * -- never on every render, which would fight React Flow's own internal drag
  * state mid-gesture. A drag commits its result back to the caller only on
  * release (onNodeDragStop), which is the one write this canvas ever makes.
- * It frames its graph once, when it mounts (fitView), and never moves the
- * camera after: the editor mounts one canvas per definition (keyed on its
- * id, WorkflowEditorView.tsx), so each definition is framed when it is shown.
+ * It frames its graph once, when its cards are first measured
+ * (FramedControls), and never moves the camera after: the editor mounts one
+ * canvas per definition (keyed on its id, WorkflowEditorView.tsx), so each
+ * definition is framed when it is shown.
  */
 export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, onPositionChange }: WorkflowCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(stepsToNodes(steps, selectedStepId, readOnly))
@@ -208,36 +205,37 @@ export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, 
 
   return (
     <ReactFlowProvider>
-      <ReactFlow
-        className="wfcanvas-wrap"
-        nodes={nodes}
-        edges={edges}
-        nodeTypes={NODE_TYPES}
-        edgeTypes={EDGE_TYPES}
-        onNodesChange={onNodesChange}
-        onNodeClick={(_evt, node) => onSelectStep(node.id)}
-        onPaneClick={() => onSelectStep(null)}
-        onNodeDragStop={(_evt, node) => onPositionChange(node.id, node.position)}
-        nodesConnectable={false}
-        edgesReconnectable={false}
-        nodesDraggable={!readOnly}
-        // ONE deletion path, and it is the rail's own "Delete step" button.
-        // React Flow deletes on Backspace by default, which removed a node
-        // from the canvas without going through the document at all -- on a
-        // read-only definition too, where there is no save to reconcile it
-        // and the operator watches the graph change with nothing to undo it.
-        // A second way to mutate the graph that skips the first one's guards
-        // is not an affordance, it is a hole.
-        deleteKeyCode={null}
-        elementsSelectable
-        fitView
-        minZoom={0.25}
-        maxZoom={1.5}
-      >
-        <EdgeMarkers />
-        <Background />
-        <Controls showInteractive={false} />
-      </ReactFlow>
+      <EdgeGeometryProvider edges={edges}>
+        <ReactFlow
+          className="wfcanvas-wrap"
+          nodes={nodes}
+          edges={edges}
+          nodeTypes={NODE_TYPES}
+          edgeTypes={EDGE_TYPES}
+          onNodesChange={onNodesChange}
+          onNodeClick={(_evt, node) => onSelectStep(node.id)}
+          onPaneClick={() => onSelectStep(null)}
+          onNodeDragStop={(_evt, node) => onPositionChange(node.id, node.position)}
+          nodesConnectable={false}
+          edgesReconnectable={false}
+          nodesDraggable={!readOnly}
+          // ONE deletion path, and it is the rail's own "Delete step" button.
+          // React Flow deletes on Backspace by default, which removed a node
+          // from the canvas without going through the document at all -- on a
+          // read-only definition too, where there is no save to reconcile it
+          // and the operator watches the graph change with nothing to undo it.
+          // A second way to mutate the graph that skips the first one's guards
+          // is not an affordance, it is a hole.
+          deleteKeyCode={null}
+          elementsSelectable
+          minZoom={0.25}
+          maxZoom={1.5}
+        >
+          <EdgeMarkers />
+          <Background />
+          <FramedControls />
+        </ReactFlow>
+      </EdgeGeometryProvider>
     </ReactFlowProvider>
   )
 }

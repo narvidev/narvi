@@ -1,6 +1,6 @@
 // workflowEditorFraming.test.tsx -- the workflow editor frames each
 // definition when it is shown. The canvas frames its graph once, when it
-// mounts (WorkflowCanvas's fitView), so the editor mounts one canvas per
+// mounts (WorkflowCanvas's FramedControls), so the editor mounts one canvas per
 // definition: the canvas element is keyed on the definition its draft was
 // loaded from. A switch changes that key (a new canvas, framed on the new
 // steps), going back changes it again (framed again), and nothing done to
