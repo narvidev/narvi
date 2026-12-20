@@ -435,9 +435,14 @@ func (a *Actor) handleEnsureDispatched(ctx context.Context) error {
 		check := a.preReadReviewContext(ctx)
 		spawn, dispatch, deleted, repick, err := a.planDispatch(ctx, check)
 		if err != nil {
+			a.discardRouting()
 			a.backOffDispatchTimer(ctx, err, deleted)
 			return err
 		}
+		// Technical plan §50.4: the model router's consideration of the
+		// session's first turn, made in the evaluation that just committed;
+		// its rating starts now, while the sandbox boots (modelrouter.go).
+		a.settleRouting()
 		if repick {
 			continue
 		}
@@ -681,6 +686,14 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 			}
 			if closed {
 				return nil
+			}
+			// Technical plan §50.4: the model router considers the session
+			// at the first turn it dispatches, here, once that turn passed
+			// the stop gate, the dispatch refusals and the guard above and
+			// before its sandbox is planned, under a savepoint whose failure
+			// changes nothing below (modelrouter.go).
+			if target, ok := findTurnByID(turns, pendingID); ok {
+				a.considerRouting(ctx, tx, sessionRow, turns, target)
 			}
 		}
 		if !hasPending {
@@ -2840,6 +2853,10 @@ func (a *Actor) tryPlanDispatch(
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: update turn status to dispatched: %w", err)
 	}
+	// Technical plan §50.6: the model router's record of this turn, at its
+	// first dispatch, under a savepoint whose failure changes nothing here
+	// (modelrouter.go). In shadow it never changes the model sent below.
+	a.recordRouterTurn(ctx, tx, sessionRow, target)
 	// Technical plan §3.3's prompt receipts: this dispatch asks the sandbox
 	// for a receipt only when the gen advertised the capability, and
 	// records which messageId asked, and when, in this same commit -- the
