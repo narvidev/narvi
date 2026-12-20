@@ -1,12 +1,10 @@
 package gitclone
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
@@ -73,7 +71,8 @@ type SyncResult struct {
 	// State (the empty string, never actually assigned) if this repo never
 	// even entered the machine (a validation failure, a real `git status`
 	// failure that made it impossible to tell whether the tree was even
-	// dirty, or -- §19.3 -- a real `git rev-parse --verify` failure while
+	// dirty, a failed re-own of the tree for the runtime after the boot
+	// fetch, or -- §19.3 -- a real `git rev-parse --verify` failure while
 	// determining whether the target branch already exists locally, needed
 	// BEFORE the fetch step itself to decide whether the degrade policy
 	// applies).
@@ -152,6 +151,14 @@ func (r SyncResult) ToCloneResult() CloneResult {
 // configuration (applySparseCheckout, clone.go) once that repo itself
 // reaches gitstate.StateReady.
 //
+// Who runs what (technical plan §30.5): the boot fetch and ls-remote run
+// as sandbox-agent through the agent-owned git-dir, then chownRepo
+// re-owns the tree for the runtime, since that fetch wrote the runtime's
+// objects and refs as sandbox-agent; every other step -- the local-branch
+// probe, status, stash push, the checkout and its probes, stash pop, the
+// sparse steps -- runs as the runtime, rt, on its own .git. chownRepo nil
+// skips the re-own (a caller whose runtime is this process's own uid).
+//
 // A repo with a Ref -- a pull request's review session, technical plan
 // §21.1, §30.4 -- first takes none of the above: right after its git-dir
 // is seeded, CheckoutPullRef checks out the ref's tip, detached,
@@ -168,7 +175,8 @@ func SyncAll(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
-	cred *syscall.Credential,
+	rt gitdir.Runtime,
+	chownRepo func(dir string) error,
 	repos []sessionconfig.SessionConfigReposElem,
 	pathScope []string,
 	sessionID string,
@@ -183,6 +191,9 @@ func SyncAll(
 
 	if err := environment.ValidatePathScope(pathScope); err != nil {
 		return nil, fmt.Errorf("gitclone: invalid path scope: %w", err)
+	}
+	if err := checkSameWorkspace(layout, rt); err != nil {
+		return nil, err
 	}
 
 	// Computed ONCE, here, exactly like CloneAll's own identical call
@@ -200,7 +211,7 @@ func SyncAll(
 	for i, repo := range repos {
 		primary := i == 0
 
-		result := syncOne(ctx, sup, layout, cred, repo, primary, pathScope, sessionID, credHelperArg,
+		result := syncOne(ctx, sup, layout, rt, chownRepo, repo, primary, pathScope, sessionID, credHelperArg,
 			fetchStepTimeout, stepTimeout, stopGrace, onGitSync, onGitFetchTiming, onGitCheckoutTiming)
 		results = append(results, result)
 
@@ -227,7 +238,8 @@ func syncOne(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
-	cred *syscall.Credential,
+	rt gitdir.Runtime,
+	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	primary bool,
 	pathScope []string,
@@ -250,22 +262,18 @@ func syncOne(
 	workspaceDir := layout.WorkspaceDir
 	repoHandle := layout.Repo(repo.Name)
 
-	// §30.5: (re-)seed this repo's own agent-owned git-dir
-	// FIRST, before any other git invocation in this function ever runs --
-	// SyncAll's whole reason for existing is an ALREADY-EXISTING workspace
-	// (baked into the image or restored from a snapshot), so, unlike
-	// CloneAll's fresh clone, there is no earlier point in this codebase's
-	// own control flow where Seed could have already run for this exact
-	// on-disk repo. gitdir.Seed is idempotent -- safe to call again for a
+	// §30.5: (re-)seed this repo's own agent-owned git-dir, which the
+	// network steps below still use (ls-remote, the fetches), before any
+	// of them runs. gitdir.Seed is idempotent -- safe to call again for a
 	// workspace that DOES already carry a seeded git-dir from an earlier
 	// boot of the same long-lived sandbox.
-	if err := gitdir.Seed(ctx, sup, repoHandle, repo.Url, cred, stepTimeout, stopGrace); err != nil {
+	if err := gitdir.Seed(ctx, sup, repoHandle, repo.Url, stepTimeout, stopGrace); err != nil {
 		return SyncResult{Repo: repo, Primary: primary, Dir: filepath.Join(workspaceDir, repo.Name),
 			Err: fmt.Errorf("gitclone: seed agent git-dir for %s: %w", repo.Name, err)}
 	}
 
 	if repo.Ref != nil {
-		pulled, toHeadBranch := syncPullRef(ctx, sup, layout, cred, repo, primary, pathScope, fetchStepTimeout, stepTimeout, stopGrace, onGitSync)
+		pulled, toHeadBranch := syncPullRef(ctx, sup, layout, rt, chownRepo, repo, primary, pathScope, fetchStepTimeout, stepTimeout, stopGrace, onGitSync)
 		if !toHeadBranch {
 			return pulled
 		}
@@ -314,7 +322,7 @@ func syncOne(
 	// change.
 	if len(pathScope) > 0 {
 		defer func() {
-			sparseErr := applySparseCheckout(ctx, sup, repoHandle, cred, pathScope, stepTimeout, stopGrace)
+			sparseErr := applySparseCheckout(ctx, sup, rt, dir, pathScope, stepTimeout, stopGrace)
 			if sparseErr == nil {
 				return
 			}
@@ -341,7 +349,7 @@ func syncOne(
 		// only appends on top of one if any, and never touches
 		// result.State.
 		defer func() {
-			disableErr := disableSparseCheckoutIfEnabled(ctx, sup, repoHandle, cred, stepTimeout, stopGrace)
+			disableErr := disableSparseCheckoutIfEnabled(ctx, sup, rt, dir, stepTimeout, stopGrace)
 			if disableErr == nil {
 				return
 			}
@@ -366,7 +374,7 @@ func syncOne(
 	// session explicitly named a branch (repo.Branch != nil) that isn't
 	// already local -- exactly the one case §19.3 says must never silently
 	// degrade: forking a same-named branch at a stale base.
-	localBranchExists, err := branchExistsLocally(ctx, sup, repoHandle, cred, branch, stepTimeout, stopGrace)
+	localBranchExists, err := branchExistsLocally(ctx, sup, rt, dir, branch, stepTimeout, stopGrace)
 	if err != nil {
 		result.Err = fmt.Errorf("gitclone: determine whether branch %s exists locally (fetch degrade policy) for %s: %w", branch, repo.Name, err)
 		return result
@@ -379,11 +387,23 @@ func syncOne(
 	// "warm-boot latency" gating question with no visibility into this
 	// step's own contribution (up to GitFetchStepTimeout's 90s ceiling).
 	fetchStart := time.Now()
-	fetchResult := gitFetchStep(ctx, sup, credHelperArg, repo.Name, repoHandle, cred, branch, fetchStepTimeout, stopGrace)
+	fetchResult := gitFetchStep(ctx, sup, credHelperArg, repo.Name, repoHandle, branch, fetchStepTimeout, stopGrace)
 	defaultBranch := fetchResult.defaultBranch
 	fetchErr := fetchResult.targetFetchErr
 	fetchSucceeded := fetchErr == nil
 	onGitFetchTiming(repo.Name, time.Since(fetchStart).Seconds(), !fetchSucceeded)
+
+	// The fetch wrote the runtime's objects, refs and reflogs as
+	// sandbox-agent, through the agent git-dir's shared entries, whatever
+	// its outcome: a directory it created there is not the runtime's to
+	// write into. Every step from here on runs as the runtime, so the tree
+	// is handed back to it first.
+	if chownRepo != nil {
+		if err := chownRepo(dir); err != nil {
+			result.Err = fmt.Errorf("gitclone: re-own %s for the runtime after the boot fetch: %w", repo.Name, err)
+			return result
+		}
+	}
 
 	// Legal from StateFetching by construction: TriggerForFetch only ever
 	// returns one of the three fetch triggers, all of which StateFetching's
@@ -448,7 +468,7 @@ func syncOne(
 	// original stash-if-dirty/checkout/pop sequence below begins here,
 	// completely unchanged from before this Step.
 
-	dirty, err := gitStatusDirty(ctx, sup, repoHandle, cred, stepTimeout, stopGrace)
+	dirty, err := gitStatusDirty(ctx, sup, rt, dir, stepTimeout, stopGrace)
 	if err != nil {
 		result.Err = fmt.Errorf("gitclone: git status for %s: %w", repo.Name, err)
 		return result
@@ -467,7 +487,7 @@ func syncOne(
 
 	if dirty {
 		onGitSync(repo.Name, "stash", branch)
-		stashErr := gitStashPush(ctx, sup, repoHandle, cred, stepTimeout, stopGrace)
+		stashErr := gitStashPush(ctx, sup, rt, dir, stepTimeout, stopGrace)
 		state, _ = gitstate.Transition(state, gitstate.TriggerForStash(stashErr == nil))
 		if state == gitstate.StateStashFailed {
 			result.State = state
@@ -483,7 +503,7 @@ func syncOne(
 	// below (each their own, separately meaningful phase, not this step's
 	// own checkout latency) and the fetch step already timed above.
 	checkoutStart := time.Now()
-	checkoutErr := checkoutBranch(ctx, sup, repo.Name, repoHandle, cred, branch, defaultBranch, fetchErr, stepTimeout, stopGrace)
+	checkoutErr := checkoutBranch(ctx, sup, repo.Name, rt, dir, branch, defaultBranch, fetchErr, stepTimeout, stopGrace)
 	onGitCheckoutTiming(repo.Name, time.Since(checkoutStart).Seconds(), checkoutErr != nil)
 	// Checked directly against checkoutErr, not gitstate.IsTerminal(state):
 	// a SUCCESSFUL checkout also lands in a state IsTerminal reports true
@@ -501,7 +521,7 @@ func syncOne(
 
 	if state == gitstate.StatePoppingStash {
 		onGitSync(repo.Name, "pop", branch)
-		popErr := gitStashPop(ctx, sup, repoHandle, cred, stepTimeout, stopGrace)
+		popErr := gitStashPop(ctx, sup, rt, dir, stepTimeout, stopGrace)
 		state, _ = gitstate.Transition(state, gitstate.TriggerForPop(popErr == nil))
 		if state == gitstate.StatePopFailed {
 			result.State = state
@@ -524,8 +544,8 @@ func syncOne(
 // syncPullRef is syncOne for a repo with a Ref, a pull request's review
 // session (technical plan §21.1, §30.4; see SyncAll's own doc comment):
 // CheckoutPullRef at the ref's tip, nothing stashed, the gitstate machine
-// never entered. The worktree is re-owned for the runtime by the boot's
-// own pass over the whole workspace, after SyncAll, so no chown runs here.
+// never entered. CheckoutPullRef re-owns the worktree for the runtime
+// after its fetch (chownRepo), before its own runtime steps.
 //
 // A review never boots on a tree other than its head. When the ref cannot
 // be fetched and the spec names a head branch, syncPullRef returns
@@ -542,18 +562,19 @@ func syncPullRef(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
-	cred *syscall.Credential,
+	rt gitdir.Runtime,
+	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	primary bool,
 	pathScope []string,
 	fetchStepTimeout, stepTimeout, stopGrace time.Duration,
 	onGitSync OnGitSync,
 ) (result SyncResult, toHeadBranch bool) {
-	handle := layout.Repo(repo.Name)
-	result = SyncResult{Repo: repo, Primary: primary, Dir: handle.WorkTree}
+	dir := layout.Repo(repo.Name).WorkTree
+	result = SyncResult{Repo: repo, Primary: primary, Dir: dir}
 
 	onGitSync(repo.Name, "checkout", *repo.Ref)
-	checkout := CheckoutPullRef(ctx, sup, layout, cred, nil, repo, *repo.Ref, "", pathScope, fetchStepTimeout, stepTimeout, stopGrace)
+	checkout := CheckoutPullRef(ctx, sup, layout, rt, chownRepo, repo, *repo.Ref, "", pathScope, fetchStepTimeout, stepTimeout, stopGrace)
 	switch {
 	case checkout.Outcome == PullCheckoutCheckedOut:
 		return result, false
@@ -569,9 +590,9 @@ func syncPullRef(
 
 	var scopeErr error
 	if len(pathScope) > 0 {
-		scopeErr = applySparseCheckout(ctx, sup, handle, cred, pathScope, stepTimeout, stopGrace)
+		scopeErr = applySparseCheckout(ctx, sup, rt, dir, pathScope, stepTimeout, stopGrace)
 	} else {
-		scopeErr = disableSparseCheckoutIfEnabled(ctx, sup, handle, cred, stepTimeout, stopGrace)
+		scopeErr = disableSparseCheckoutIfEnabled(ctx, sup, rt, dir, stepTimeout, stopGrace)
 	}
 	if scopeErr != nil {
 		wrapped := fmt.Errorf("gitclone: path scope %s: %w", repo.Name, scopeErr)
@@ -596,72 +617,30 @@ func logIfStashRecoveryNeeded(ctx context.Context, repoName, dir, branch string,
 	)
 }
 
-// runGit runs `git <args...>` against repo (no "-C <dir>" prefix needed --
-// githarden.Args(repo, ...) already adds -C/--git-dir/--work-tree),
-// through gitdir.Run -- the SAME choke point (SyncHeadIn/SyncHeadOut
-// bracket around the hardened spawn, via sup, never a bare
-// exec.Command) every other sandbox-agent git invocation now uses --
-// bounded by stepTimeout, and returns its trimmed stdout. Mirrors
-// cloneOne's own exact timeout/stop/error-wrapping shape (clone.go)
-// precisely: a hang is stopped (bounded by stopGrace, using the OUTER ctx
-// for the Stop call, not the already-expired step-scoped context) and
-// reported as a timeout failure; a non-zero exit or a wait failure is
-// likewise a real, returned error.
-//
-// §30.5: this used to run `git -C <dir> ...` directly against
-// the runtime-owned worktree .git, which internal/sandboxagent/githarden's
-// own doc comment records as reachable by filter.<driver>/merge.<driver>.
-// driver/remote.<name>.uploadpack-receivepack -- no -c flag or attributes
-// override could close that for a process still pointed at a
-// runtime-owned .git. Every call through this function now instead names
-// repo's own AGENT-OWNED git-dir (githarden.Args(repo, ...)), closing that
-// class structurally; see githarden's own top doc comment and
-// githarden_test.go for the executable proof.
-func runGit(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, args []string, stepTimeout, stopGrace time.Duration) (string, error) {
-	var stdout bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, args...),
-		Env:    githarden.Env(nil),
-		Stdout: &stdout,
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, stepTimeout, stopGrace)
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), result.Err)
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: exited %d", strings.Join(args, " "), result.ExitCode)
-	}
-	return strings.TrimSpace(stdout.String()), nil
-}
-
-// gitStatusDirty runs `git status --porcelain` against repo and reports
-// whether the working tree has any uncommitted change (§3.4:
+// gitStatusDirty runs `git status --porcelain` as the runtime in workTree
+// and reports whether the working tree has any uncommitted change (§3.4:
 // "stash-if-dirty"). Any output at all (even a single line) means dirty;
 // empty output means clean. A real command failure (e.g. dir is not a git
 // repository) is returned as an error, distinct from "clean" -- this repo
 // never even reaches gitstate.Transition in that case (see syncOne).
-func gitStatusDirty(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, stepTimeout, stopGrace time.Duration) (bool, error) {
-	out, err := runGit(ctx, sup, repo, cred, []string{"status", "--porcelain"}, stepTimeout, stopGrace)
+func gitStatusDirty(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, stepTimeout, stopGrace time.Duration) (bool, error) {
+	out, err := localGitStep(ctx, sup, rt, workTree, []string{"status", "--porcelain"}, stepTimeout, stopGrace)
 	if err != nil {
 		return false, err
 	}
 	return out != "", nil
 }
 
-// gitStashPush runs `git -C <dir> stash push --include-untracked`, called
-// only when gitStatusDirty already reported a dirty tree (§3.4:
-// stash-if-dirty). --include-untracked is load-bearing, not optional:
-// gitStatusDirty runs `git status --porcelain`, which reports an untracked
-// file as dirty output exactly like a tracked modification does, so a tree
-// that is "dirty" ONLY because of a brand-new untracked file must still
-// produce a real stash entry here. Without this flag, plain `git stash
-// push` has NOTHING to stash in that case (untracked files are not stash
-// candidates by default) and exits 0 with "No local changes to save" --
-// stashErr == nil, so the state machine advances to
+// gitStashPush runs `git -C <dir> stash push --include-untracked` as the
+// runtime, called only when gitStatusDirty already reported a dirty tree
+// (§3.4: stash-if-dirty). --include-untracked is load-bearing, not
+// optional: gitStatusDirty runs `git status --porcelain`, which reports an
+// untracked file as dirty output exactly like a tracked modification does,
+// so a tree that is "dirty" ONLY because of a brand-new untracked file must
+// still produce a real stash entry here. Without this flag, plain `git
+// stash push` has NOTHING to stash in that case (untracked files are not
+// stash candidates by default) and exits 0 with "No local changes to save"
+// -- stashErr == nil, so the state machine advances to
 // StateCheckingOutWithStash believing a stash was taken, and the later
 // unconditional `git stash pop` then fails with "no stash entries found"
 // (StatePopFailed), triggering a spurious P0 "stash outstanding" log and a
@@ -670,29 +649,34 @@ func gitStatusDirty(ctx context.Context, sup *supervisor.Supervisor, repo githar
 // moving the untracked file into the stash (matching what gitStatusDirty
 // already decided counts as "dirty"), so the pop below has a real entry to
 // restore.
-func gitStashPush(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, stepTimeout, stopGrace time.Duration) error {
-	_, err := runGit(ctx, sup, repo, cred, []string{"stash", "push", "--include-untracked"}, stepTimeout, stopGrace)
+//
+// The stash commit's identity is git's own resolution for the runtime: a
+// user.name and user.email the runtime configured in its home or its
+// repository, else git's fallback for a stash. Nothing reads it, and the
+// stash is popped in the same boot.
+func gitStashPush(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, stepTimeout, stopGrace time.Duration) error {
+	_, err := localGitStep(ctx, sup, rt, workTree, []string{"stash", "push", "--include-untracked"}, stepTimeout, stopGrace)
 	return err
 }
 
-// gitStashPop runs `git -C <dir> stash pop --index`, called only when a
-// stash was actually taken (state == StatePoppingStash) and checkout onto
-// the session branch already succeeded. --index is load-bearing: without
-// it, plain `git stash pop` restores stashed content into the working tree
-// but always leaves it unstaged, even if it was `git add`-ed (staged) at
-// stash time -- a real, verified divergence from "edits survive
-// byte-for-byte" once staging state is counted as part of the edit.
-// --index asks git to also restore the index, so a staged-but-uncommitted
-// change round-trips through stash/checkout/pop still staged, not just
-// content-identical. A failure here (e.g. the stash conflicts with the
-// newly-checked-out branch, or --index itself cannot cleanly reapply) is
-// the P0 case §3.4 exists to make impossible to miss: verified directly
-// against real git behavior (sync_test.go) that a failed `stash pop`
-// leaves the stash entry in place in the stash list -- git itself never
-// drops it on a conflict -- so nothing is silently lost even on this path,
-// only left for a human to resolve.
-func gitStashPop(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, stepTimeout, stopGrace time.Duration) error {
-	_, err := runGit(ctx, sup, repo, cred, []string{"stash", "pop", "--index"}, stepTimeout, stopGrace)
+// gitStashPop runs `git -C <dir> stash pop --index` as the runtime, called
+// only when a stash was actually taken (state == StatePoppingStash) and
+// checkout onto the session branch already succeeded. --index is
+// load-bearing: without it, plain `git stash pop` restores stashed content
+// into the working tree but always leaves it unstaged, even if it was `git
+// add`-ed (staged) at stash time -- a real, verified divergence from
+// "edits survive byte-for-byte" once staging state is counted as part of
+// the edit. --index asks git to also restore the index, so a
+// staged-but-uncommitted change round-trips through stash/checkout/pop
+// still staged, not just content-identical. A failure here (e.g. the stash
+// conflicts with the newly-checked-out branch, or --index itself cannot
+// cleanly reapply) is the P0 case §3.4 exists to make impossible to miss:
+// verified directly against real git behavior (sync_test.go) that a failed
+// `stash pop` leaves the stash entry in place in the stash list -- git
+// itself never drops it on a conflict -- so nothing is silently lost even
+// on this path, only left for a human to resolve.
+func gitStashPop(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, stepTimeout, stopGrace time.Duration) error {
+	_, err := localGitStep(ctx, sup, rt, workTree, []string{"stash", "pop", "--index"}, stepTimeout, stopGrace)
 	return err
 }
 
@@ -769,10 +753,10 @@ type fetchStepOutcome struct {
 // "origin", resolved through remote.origin.url, which the runtime owns and
 // could have rewritten by the time this runs) -- and why that residual is
 // already closed regardless, unconditionally, by hardeningFlags' own
-// remote.origin.proxy= (githarden.go), which every runGit call below
-// carries via githarden.Harden.
-func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg, repoName string, repo githarden.Repo, cred *syscall.Credential, branch string, stepTimeout, stopGrace time.Duration) fetchStepOutcome {
-	defaultBranch, lsErr := resolveDefaultBranch(ctx, sup, credHelperArg, repo, cred, stepTimeout, stopGrace)
+// remote.origin.proxy= (githarden.go), which every networkGitStep call
+// below carries via githarden.Args.
+func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg, repoName string, repo githarden.Repo, branch string, stepTimeout, stopGrace time.Duration) fetchStepOutcome {
+	defaultBranch, lsErr := resolveDefaultBranch(ctx, sup, credHelperArg, repo, stepTimeout, stopGrace)
 	if lsErr != nil {
 		// The remote is unreachable (or its advertised default branch name
 		// itself failed validation) -- the target-branch fetch below is
@@ -788,11 +772,11 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 			"repo", repoName, "error", lsErr)
 		return fetchStepOutcome{
 			resolveDefaultErr: lsErr,
-			targetFetchErr:    gitFetchRef(ctx, sup, credHelperArg, repo, cred, branch, stepTimeout, stopGrace),
+			targetFetchErr:    gitFetchRef(ctx, sup, credHelperArg, repo, branch, stepTimeout, stopGrace),
 		}
 	}
 
-	defaultFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, cred, defaultBranch, stepTimeout, stopGrace)
+	defaultFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, defaultBranch, stepTimeout, stopGrace)
 	if branch == defaultBranch {
 		// Same ref -- the fetch above already covers it; a second,
 		// identical invocation would be pure waste, and this single outcome
@@ -800,7 +784,7 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 		return fetchStepOutcome{defaultBranch: defaultBranch, defaultFetchErr: defaultFetchErr, targetFetchErr: defaultFetchErr}
 	}
 
-	targetFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, cred, branch, stepTimeout, stopGrace)
+	targetFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, branch, stepTimeout, stopGrace)
 	if defaultFetchErr != nil {
 		// Logged here -- previously discarded entirely whenever branch !=
 		// defaultBranch (Finding 5): resolveDefaultBranch itself succeeded,
@@ -837,13 +821,14 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 // it), giving no real guarantee while reading as one. The actual guarantee
 // for this class is unconditional and remote-NAME-keyed instead:
 // hardeningFlags' own "-c remote.origin.proxy=" (githarden.go), added by
-// every runGit call via githarden.Harden regardless of what url "origin"
-// resolves to. See githarden.go's own "transport class" doc comment and
+// every networkGitStep call via githarden.Args regardless of what url
+// "origin" resolves to. See githarden.go's own "transport class" doc
+// comment and
 // TestTransportClass_RemoteOriginProxyClosesRewrittenURL (githarden_test.go)
 // for the verified reasoning and its executable proof.
-func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, cred *syscall.Credential, stepTimeout, stopGrace time.Duration) (string, error) {
+func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, stepTimeout, stopGrace time.Duration) (string, error) {
 	args := append(CredHelperArgs(credHelperArg), "ls-remote", "--symref", "origin", "HEAD")
-	out, err := runGit(ctx, sup, repo, cred, args, stepTimeout, stopGrace)
+	out, err := networkGitStep(ctx, sup, repo, args, stepTimeout, stopGrace)
 	if err != nil {
 		return "", fmt.Errorf("resolve default branch: %w", err)
 	}
@@ -868,10 +853,10 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 }
 
 // gitFetchRef runs `git -C <dir> -c credential.helper=<credHelperArg> fetch
-// origin -- <ref>` for exactly one ref, bounded by stepTimeout -- via runGit
-// itself, so it shares that helper's own timeout/stop/error-wrapping shape
-// exactly. The credential helper is wired exactly like cloneOne (clone.go)
-// already wires it for `git clone`'s own remote operation. The trailing
+// origin -- <ref>` for exactly one ref, bounded by stepTimeout -- via
+// networkGitStep, as sandbox-agent through the agent-owned git-dir. The
+// credential helper is wired exactly like cloneOne (clone.go) already
+// wires it for `git clone`'s own remote operation. The trailing
 // "--" before ref is the SAME defense-in-depth convention checkoutBranch/
 // cloneOne already use before every positional ref/path argument --
 // verified directly against real git (sync_test.go) that it does not change
@@ -882,11 +867,11 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 // origin` contacts remote.origin.url, not a url this function was ever
 // given, so the guarantee against a proxy vector here is hardeningFlags'
 // own unconditional, remote-NAME-keyed "-c remote.origin.proxy=", added by
-// runGit via githarden.Harden -- not a session-url-keyed override that
-// could silently miss the runtime-owned url git actually contacts.
-func gitFetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, cred *syscall.Credential, ref string, stepTimeout, stopGrace time.Duration) error {
+// networkGitStep via githarden.Args -- not a session-url-keyed override
+// that could silently miss the url git actually contacts.
+func gitFetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, ref string, stepTimeout, stopGrace time.Duration) error {
 	args := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--", ref)
-	_, err := runGit(ctx, sup, repo, cred, args, stepTimeout, stopGrace)
+	_, err := networkGitStep(ctx, sup, repo, args, stepTimeout, stopGrace)
 	return err
 }
 
@@ -902,26 +887,18 @@ func gitFetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg 
 // checking whether this Step's own new boot-time fetch step actually
 // fetched it), each of which supplies its own prefix so this function itself
 // stays agnostic to which kind of ref it is checking.
-func refExistsQuiet(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, fullRef string, stepTimeout, stopGrace time.Duration) (bool, error) {
-	spec := supervisor.Spec{
-		Path: "git",
-		Args: githarden.Args(repo, "rev-parse", "--verify", "--quiet", fullRef),
-		Env:  githarden.Env(nil),
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, stepTimeout, stopGrace)
+func refExistsQuiet(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, fullRef string, stepTimeout, stopGrace time.Duration) (bool, error) {
+	_, _, exitCode, err := localGitRun(ctx, sup, rt, workTree, []string{"rev-parse", "--verify", "--quiet", fullRef}, nil, stepTimeout, stopGrace)
 	if err != nil {
 		return false, fmt.Errorf("git rev-parse --verify: %w", err)
 	}
-	if result.Err != nil {
-		return false, fmt.Errorf("git rev-parse --verify: %w", result.Err)
-	}
-	switch result.ExitCode {
+	switch exitCode {
 	case 0:
 		return true, nil
 	case 1:
 		return false, nil
 	default:
-		return false, fmt.Errorf("git rev-parse --verify: exited %d", result.ExitCode)
+		return false, fmt.Errorf("git rev-parse --verify: exited %d", exitCode)
 	}
 }
 
@@ -929,8 +906,8 @@ func refExistsQuiet(ctx context.Context, sup *supervisor.Supervisor, repo githar
 // (refs/heads/<branch>) in repo -- never a coincidentally-matching tag or
 // remote-tracking ref. See refExistsQuiet's own doc comment for the
 // exit-code semantics this relies on.
-func branchExistsLocally(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, branch string, stepTimeout, stopGrace time.Duration) (bool, error) {
-	return refExistsQuiet(ctx, sup, repo, cred, "refs/heads/"+branch, stepTimeout, stopGrace)
+func branchExistsLocally(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, branch string, stepTimeout, stopGrace time.Duration) (bool, error) {
+	return refExistsQuiet(ctx, sup, rt, workTree, "refs/heads/"+branch, stepTimeout, stopGrace)
 }
 
 // remoteBranchExists reports whether branch exists as a REMOTE-TRACKING
@@ -941,8 +918,8 @@ func branchExistsLocally(ctx context.Context, sup *supervisor.Supervisor, repo g
 // remote-tracking preference chain does not need to: it only cares whether
 // the ref is USABLE right now as a checkout base. See refExistsQuiet's own
 // doc comment for the exit-code semantics this relies on.
-func remoteBranchExists(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, branch string, stepTimeout, stopGrace time.Duration) (bool, error) {
-	return refExistsQuiet(ctx, sup, repo, cred, "refs/remotes/origin/"+branch, stepTimeout, stopGrace)
+func remoteBranchExists(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, branch string, stepTimeout, stopGrace time.Duration) (bool, error) {
+	return refExistsQuiet(ctx, sup, rt, workTree, "refs/remotes/origin/"+branch, stepTimeout, stopGrace)
 }
 
 // checkoutBranch checks out branch in dir, creating it from HEAD (§3.4:
@@ -986,70 +963,65 @@ func remoteBranchExists(ctx context.Context, sup *supervisor.Supervisor, repo gi
 // rather than asserting a single, invented reason ("does not exist
 // upstream") regardless of what really happened.
 //
-// mirrorBranchUpstreamFunc indirects gitdir.MirrorBranchUpstream through a
-// package-level variable -- its default, production value -- solely so a
-// white-box test (sync_mirror_internal_test.go) can force a synthetic
-// mirror failure independent of real git behavior, proving checkoutBranch
-// logs it as a warning rather than propagating it as this function's own
-// fatal error (round-2 review, R4).
-var mirrorBranchUpstreamFunc = gitdir.MirrorBranchUpstream
-
-func checkoutBranch(ctx context.Context, sup *supervisor.Supervisor, repoName string, repo githarden.Repo, cred *syscall.Credential, branch, defaultBranch string, targetFetchErr error, stepTimeout, stopGrace time.Duration) error {
-	exists, err := branchExistsLocally(ctx, sup, repo, cred, branch, stepTimeout, stopGrace)
+// The checkout runs as the runtime, on its own .git, so a `checkout -b
+// <branch> origin/<x> --` writes the tracking configuration git's
+// branch.autoSetupMerge sets (branch.<branch>.remote/.merge) into the
+// runtime's own config, where the runtime's own `git pull` and bare `git
+// push` read it and a warm reboot keeps it.
+//
+// A branch that does not exist locally can still have tracking values the
+// runtime left behind -- `git update-ref -d` deletes a branch without its
+// config, and a later --add can make either key multi-valued. git's own
+// `checkout -b` does not replace a multi-valued key (it warns and leaves
+// the old values, adding its own to merge), which would leave a branch
+// tracking several branches, which a bare `git push` refuses. So before a
+// checkout that sets tracking (a base other than HEAD), those two keys are
+// cleared (clearStaleTracking), and the branch ends with exactly the
+// tracking the checkout set, as it did when sandbox-agent copied it from
+// its own config with --replace-all.
+func checkoutBranch(ctx context.Context, sup *supervisor.Supervisor, repoName string, rt gitdir.Runtime, workTree, branch, defaultBranch string, targetFetchErr error, stepTimeout, stopGrace time.Duration) error {
+	exists, err := branchExistsLocally(ctx, sup, rt, workTree, branch, stepTimeout, stopGrace)
 	if err != nil {
 		return fmt.Errorf("determine whether branch %s exists: %w", branch, err)
 	}
 
 	args := []string{"checkout"}
-	freshlyCreated := !exists
 	if exists {
 		args = append(args, branch, "--")
 	} else {
-		base, err := checkoutBase(ctx, sup, repoName, repo, cred, branch, defaultBranch, targetFetchErr, stepTimeout, stopGrace)
+		base, err := checkoutBase(ctx, sup, repoName, rt, workTree, branch, defaultBranch, targetFetchErr, stepTimeout, stopGrace)
 		if err != nil {
 			return fmt.Errorf("determine checkout base for %s: %w", branch, err)
+		}
+		if base != "HEAD" {
+			clearStaleTracking(ctx, sup, repoName, rt, workTree, branch, stepTimeout, stopGrace)
 		}
 		args = append(args, "-b", branch, base, "--")
 	}
 
-	if _, err := runGit(ctx, sup, repo, cred, args, stepTimeout, stopGrace); err != nil {
-		return err
-	}
+	_, err = localGitStep(ctx, sup, rt, workTree, args, stepTimeout, stopGrace)
+	return err
+}
 
-	if !freshlyCreated {
-		return nil
+// clearStaleTracking removes every branch.<branch>.remote and .merge value
+// from the runtime's config, as the runtime, before checkoutBranch creates
+// branch with tracking (see its doc comment). `git config --unset-all`
+// exits 5 when the key is absent, the common case, which is no failure. A
+// failure is logged as a warning and the checkout goes on: the tracking
+// configuration serves the runtime's own later `git pull` and bare `git push`,
+// never the checkout syncOne reports on.
+func clearStaleTracking(ctx context.Context, sup *supervisor.Supervisor, repoName string, rt gitdir.Runtime, workTree, branch string, stepTimeout, stopGrace time.Duration) {
+	for _, suffix := range []string{"remote", "merge"} {
+		key := "branch." + branch + "." + suffix
+		_, stderr, exitCode, err := localGitRun(ctx, sup, rt, workTree, []string{"config", "--unset-all", key}, nil, stepTimeout, stopGrace)
+		if err == nil && exitCode != 0 && exitCode != 5 {
+			err = fmt.Errorf("git config --unset-all %s: exited %d: %s", key, exitCode, stderrTail(stderr))
+		}
+		if err != nil {
+			platform.Logger(ctx).Warn("gitclone: clear stale tracking configuration before creating a branch failed, checking out anyway",
+				"repo", repoName, "branch", branch, "key", key, "error", err)
+		}
 	}
-
-	// §30.5 correction (review): `checkout -b <branch> origin/<x> --`,
-	// just above, may have made git's own branch.autoSetupMerge write
-	// branch.<branch>.remote/.merge into the AGENT's own config --
-	// invisible to the runtime and deleted by Seed on every boot. Mirror
-	// it onto the runtime's own config now, exactly like
-	// gitdir.MirrorSparseCheckout does for core.sparseCheckout, so a
-	// `git pull`/bare `git push` in this branch on the runtime side keeps
-	// working across a warm reboot the way it did before §30.5.
-	//
-	// §30.5 correction (round-2 review, R4): a failure here is logged as
-	// a WARNING, never returned as this function's own error. By this
-	// point runGit's own `checkout -b`, just above, has already
-	// succeeded and SyncHeadOut has already moved the runtime's HEAD onto
-	// branch -- the checkout itself is a real success. Upstream tracking
-	// is a convenience for the runtime's own future `git pull`/bare
-	// `git push`, not a correctness requirement of the checkout syncOne is
-	// reporting on: treating this failure as fatal turned an
-	// already-successful checkout into a reported checkout-failure state
-	// (any stash taken for a dirty tree left unpopped, a spurious P0
-	// "stash outstanding" log) while the worktree was, in fact, already on
-	// branch. Confirmed end-to-end with a runtime config carrying a stale
-	// multi-valued branch.<b>.merge -- a shape git's own `checkout -b`
-	// tolerates, but the single-value `git config` write this mirror used
-	// to make did not (exit 5); see MirrorBranchUpstream's own doc
-	// comment (run.go) for the --replace-all fix alongside this one.
-	if err := mirrorBranchUpstreamFunc(ctx, sup, repo, cred, branch, stepTimeout, stopGrace); err != nil {
-		platform.Logger(ctx).Warn("gitclone: mirror upstream tracking onto runtime config failed, checkout itself already succeeded",
-			"repo", repoName, "branch", branch, "error", err)
-	}
-	return nil
 }
 
 // checkoutBase implements §19.3 point 2's own remote-tracking preference
@@ -1080,8 +1052,8 @@ func checkoutBranch(ctx context.Context, sup *supervisor.Supervisor, repoName st
 // actual value, and targetFetchErr itself was silently discarded here --
 // this is the ONE place in this package that reason would otherwise have
 // been surfaced at all, even at Info.
-func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName string, repo githarden.Repo, cred *syscall.Credential, branch, defaultBranch string, targetFetchErr error, stepTimeout, stopGrace time.Duration) (string, error) {
-	branchFetched, err := remoteBranchExists(ctx, sup, repo, cred, branch, stepTimeout, stopGrace)
+func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName string, rt gitdir.Runtime, workTree, branch, defaultBranch string, targetFetchErr error, stepTimeout, stopGrace time.Duration) (string, error) {
+	branchFetched, err := remoteBranchExists(ctx, sup, rt, workTree, branch, stepTimeout, stopGrace)
 	if err != nil {
 		return "", err
 	}
@@ -1095,7 +1067,7 @@ func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName stri
 	// only efficiency: were defaultBranch == branch, remoteBranchExists
 	// would simply re-confirm the same false result.
 	if defaultBranch != "" && defaultBranch != branch {
-		defaultFetched, err := remoteBranchExists(ctx, sup, repo, cred, defaultBranch, stepTimeout, stopGrace)
+		defaultFetched, err := remoteBranchExists(ctx, sup, rt, workTree, defaultBranch, stepTimeout, stopGrace)
 		if err != nil {
 			return "", err
 		}
@@ -1148,6 +1120,11 @@ func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName stri
 // workspaceDir entirely, destroying untracked files there (verified
 // directly against the real git binary: this is not theoretical).
 //
+// Both steps run as the runtime, rt, on its own .git (technical plan
+// §30.5). They need no re-own first: the build's setup.sh ran as the
+// runtime too, after the boot re-owned the repo before its hooks (§6.4),
+// so nothing it left is sandbox-agent's.
+//
 // credentialCacheDir (§30.4(2)) is boot.Config.CredentialCacheDir --
 // purged (credentials.Cache.PurgeAll) AFTER every repo tree is cleaned,
 // still before this function returns (i.e. still before the caller's own
@@ -1165,18 +1142,18 @@ func checkoutBase(ctx context.Context, sup *supervisor.Supervisor, repoName stri
 // primary fix leaves no token file behind at all. A purge failure is
 // fatal, matching every other failure in this function's own loop above:
 // a workspace this function cannot fully clean is not safe to snapshot.
-func CleanForImageBuild(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, cred *syscall.Credential, repoNames []string, credentialCacheDir string, timeout, stopGrace time.Duration) error {
+func CleanForImageBuild(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, repoNames []string, credentialCacheDir string, timeout, stopGrace time.Duration) error {
 	for _, name := range repoNames {
 		if err := reposource.ValidateRepoName(name); err != nil {
 			return fmt.Errorf("gitclone: invalid repo name %q before image-build clean (fatal): %w", name, err)
 		}
 
-		repo := layout.Repo(name)
+		workTree := workTreeOf(rt, name)
 
-		if _, err := runGit(ctx, sup, repo, cred, []string{"clean", "-fdx"}, timeout, stopGrace); err != nil {
+		if _, err := localGitStep(ctx, sup, rt, workTree, []string{"clean", "-fdx"}, timeout, stopGrace); err != nil {
 			return fmt.Errorf("gitclone: clean %s before snapshot (fatal): %w", name, err)
 		}
-		if _, err := runGit(ctx, sup, repo, cred, []string{"checkout", "--", "."}, timeout, stopGrace); err != nil {
+		if _, err := localGitStep(ctx, sup, rt, workTree, []string{"checkout", "--", "."}, timeout, stopGrace); err != nil {
 			return fmt.Errorf("gitclone: discard tracked modifications in %s before snapshot (fatal): %w", name, err)
 		}
 	}

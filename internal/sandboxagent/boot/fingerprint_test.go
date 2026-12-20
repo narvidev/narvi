@@ -11,27 +11,16 @@ import (
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
-// seedFingerprintRepo builds a fresh agent-owned git-dir for the
-// already-existing, non-bare repo at workspaceDir/name -- §30.5:
-// DiscoverRepoSHAs now only reads a repo whose agent git-dir has
-// already been seeded (see that function's own doc comment), so every
-// test repo in this file needs one before DiscoverRepoSHAs/
-// CollectFingerprint can see it at all.
-func seedFingerprintRepo(t *testing.T, workspaceDir, name string) (gitdir.Layout, *supervisor.Supervisor) {
+// selfRuntime is the runtime of a one-uid test whose workspace is
+// workspaceDir: this process's own uid, a home of its own. Every repo-SHA
+// read runs as the runtime, on the runtime's own .git (§30.5).
+func selfRuntime(t *testing.T, workspaceDir string) gitdir.Runtime {
 	t.Helper()
-	root := t.TempDir()
-	if err := gitdir.EnsureRoot(root); err != nil {
-		t.Fatalf("gitdir.EnsureRoot: %v", err)
-	}
-	layout := gitdir.Layout{Root: root, WorkspaceDir: workspaceDir}
-	sup := supervisor.New()
-	if err := gitdir.Seed(context.Background(), sup, layout.Repo(name), "https://example.invalid/"+name+".git", nil, 5*time.Second, 5*time.Second); err != nil {
-		t.Fatalf("gitdir.Seed: %v", err)
-	}
-	return layout, sup
+	return gitdir.Runtime{Credential: gitdirtest.Self().Credential(), Home: t.TempDir(), WorkspaceDir: workspaceDir}
 }
 
 func TestDiscoverRepoSHAs(t *testing.T) {
@@ -46,8 +35,8 @@ func TestDiscoverRepoSHAs(t *testing.T) {
 	plainDir := filepath.Join(workspaceDir, "not-a-repo")
 	mkdirAll(t, plainDir)
 
-	layout, sup := seedFingerprintRepo(t, workspaceDir, "repo-a")
-	shas := boot.DiscoverRepoSHAs(context.Background(), sup, layout, nil, nil, 5*time.Second, 5*time.Second)
+	sup := supervisor.New()
+	shas := boot.DiscoverRepoSHAs(context.Background(), sup, selfRuntime(t, workspaceDir), 5*time.Second, 5*time.Second)
 
 	sha, ok := shas["repo-a"]
 	if !ok {
@@ -66,9 +55,8 @@ func TestDiscoverRepoSHAs_NonexistentWorkspace(t *testing.T) {
 	t.Parallel()
 
 	workspaceDir := filepath.Join(t.TempDir(), "does-not-exist")
-	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}
 	sup := supervisor.New()
-	shas := boot.DiscoverRepoSHAs(context.Background(), sup, layout, nil, nil, 5*time.Second, 5*time.Second)
+	shas := boot.DiscoverRepoSHAs(context.Background(), sup, selfRuntime(t, workspaceDir), 5*time.Second, 5*time.Second)
 	if len(shas) != 0 {
 		t.Errorf("DiscoverRepoSHAs() = %v, want empty map for a nonexistent workspaceDir", shas)
 	}
@@ -89,8 +77,8 @@ func TestCollectFingerprint(t *testing.T) {
 		WorkspaceDir: workspaceDir,
 	}
 
-	layout, sup := seedFingerprintRepo(t, workspaceDir, "repo-a")
-	fp := boot.CollectFingerprint(context.Background(), sup, cfg, layout, nil, nil, 5*time.Second, 5*time.Second, "")
+	sup := supervisor.New()
+	fp := boot.CollectFingerprint(context.Background(), sup, cfg, selfRuntime(t, workspaceDir), 5*time.Second, 5*time.Second, "")
 
 	if fp.AgentVersion != cfg.AgentVersion {
 		t.Errorf("AgentVersion = %q, want %q", fp.AgentVersion, cfg.AgentVersion)
@@ -119,9 +107,8 @@ func TestCollectFingerprint_OpenCodeVersion(t *testing.T) {
 		WorkspaceDir: workspaceDir,
 	}
 
-	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}
 	sup := supervisor.New()
-	fp := boot.CollectFingerprint(context.Background(), sup, cfg, layout, nil, nil, 5*time.Second, 5*time.Second, "1.17.15")
+	fp := boot.CollectFingerprint(context.Background(), sup, cfg, selfRuntime(t, workspaceDir), 5*time.Second, 5*time.Second, "1.17.15")
 	if fp.OpenCodeVersion != "1.17.15" {
 		t.Errorf("OpenCodeVersion = %q, want %q", fp.OpenCodeVersion, "1.17.15")
 	}

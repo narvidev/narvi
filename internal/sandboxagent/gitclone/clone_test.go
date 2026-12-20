@@ -147,7 +147,7 @@ func TestCloneAll_SinglePrimarySucceeds(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -249,7 +249,7 @@ func TestCloneAll_HardensTheActualCloneInvocation(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil (the fake git always exits 0)", err)
 	}
@@ -334,7 +334,8 @@ func TestCloneAll_CredentialHelperSurvivesTheHardeningReset(t *testing.T) {
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "repo1", Url: "https://example.invalid/owner/repo.git"}}
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want one successful result", results, err)
 	}
@@ -388,7 +389,7 @@ func TestCloneAll_ExplicitBranchChecksOutThatBranch(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -415,7 +416,7 @@ func TestCloneAll_NilBranchClonesDefaultBranch(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -442,7 +443,7 @@ func TestCloneAll_PrimaryFailureStopsImmediately(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal error for the failed primary repo")
 	}
@@ -481,7 +482,7 @@ func TestCloneAll_SecondaryFailureContinues(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil (a secondary failure is a warning, not fatal)", err)
 	}
@@ -520,7 +521,7 @@ func TestCloneAll_MaliciousRepoNameRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the malicious repo name")
 	}
@@ -565,7 +566,7 @@ func TestCloneAll_MaliciousRepoURLRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the ext:: repo url")
 	}
@@ -780,7 +781,7 @@ func TestCloneAll_ScopedEnvironment_AppliesSparseCheckout(t *testing.T) {
 	pathScope := []string{"/apps/web/*", "/contracts/api/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, pathScope, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -817,7 +818,7 @@ func TestCloneAll_UnscopedEnvironment_NoSparseCheckoutInvoked(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -841,7 +842,7 @@ func TestCloneAll_InvalidPathScopeRejectedBeforeAnyClone(t *testing.T) {
 	pathScope := []string{"../escape"}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, nil, nil, repos, pathScope, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the invalid path scope")
 	}

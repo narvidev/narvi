@@ -5934,6 +5934,334 @@ func (j *DecisionInboxItem) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan §52.7: what the presence counts are over, among the steps of the
+// turns folded.
+type DecisionTraceCoverage struct {
+	// Those whose listing the counts read: a manifest whose request was recorded and
+	// segmented and whose listing could be rebuilt. A missing capture, an unsegmented
+	// request, a listing whose lane lacks a step, and the manifests of a turn past
+	// platform.MaxTurnStepsListed are traced and not folded.
+	Folded int `json:"folded" yaml:"folded" mapstructure:"folded"`
+
+	// folded over steps, from 0 to 1; null when there is no step.
+	Share DecisionTraceCoverageShare `json:"share" yaml:"share" mapstructure:"share"`
+
+	// Every step of the turns folded, on any runtime: those with a manifest and those
+	// with a cost and no manifest (OpenCode's, which records none).
+	Steps int `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// Those with a manifest.
+	Traced int `json:"traced" yaml:"traced" mapstructure:"traced"`
+}
+
+// folded over steps, from 0 to 1; null when there is no step.
+type DecisionTraceCoverageShare *float64
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionTraceCoverage) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["folded"]; raw != nil && !ok {
+		return fmt.Errorf("field folded in DecisionTraceCoverage: required")
+	}
+	if _, ok := raw["share"]; raw != nil && !ok {
+		return fmt.Errorf("field share in DecisionTraceCoverage: required")
+	}
+	if _, ok := raw["steps"]; raw != nil && !ok {
+		return fmt.Errorf("field steps in DecisionTraceCoverage: required")
+	}
+	if _, ok := raw["traced"]; raw != nil && !ok {
+		return fmt.Errorf("field traced in DecisionTraceCoverage: required")
+	}
+	type Plain DecisionTraceCoverage
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Folded {
+		return fmt.Errorf("field %s: must be >= %v", "folded", 0)
+	}
+	if 0 > plain.Steps {
+		return fmt.Errorf("field %s: must be >= %v", "steps", 0)
+	}
+	if 0 > plain.Traced {
+		return fmt.Errorf("field %s: must be >= %v", "traced", 0)
+	}
+	*j = DecisionTraceCoverage(plain)
+	return nil
+}
+
+// Technical plan §52.7: one origin (a kind, a repository for a file, and a path, a
+// skill's name, a section's name or a tool's name), its presence over all its
+// versions, and each version's.
+type DecisionTraceOrigin struct {
+	// The steps it entered at: held by the step and not by the step before it in its
+	// lane, or by a lane's first step. A step after one whose request was not seen is
+	// never counted as an entry, since the unit may have entered at either.
+	Entered int `json:"entered" yaml:"entered" mapstructure:"entered"`
+
+	// When the earliest of those steps was recorded.
+	FirstSeen time.Time `json:"firstSeen" yaml:"firstSeen" mapstructure:"firstSeen"`
+
+	// The units' kind; a pattern, not an enum, so a later kind is shown as is.
+	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// When the latest of those steps was recorded.
+	LastSeen time.Time `json:"lastSeen" yaml:"lastSeen" mapstructure:"lastSeen"`
+
+	// A path relative to its repository, a skill's name (and a file's path in it), a
+	// section's name or a tool's name.
+	Origin *string `json:"origin,omitempty,omitzero" yaml:"origin,omitempty" mapstructure:"origin,omitempty"`
+
+	// The repository a file belongs to, as its manifest named it.
+	Repo *string `json:"repo,omitempty,omitzero" yaml:"repo,omitempty" mapstructure:"repo,omitempty"`
+
+	// The sessions those turns belong to.
+	Sessions int `json:"sessions" yaml:"sessions" mapstructure:"sessions"`
+
+	// The steps folded whose context held it.
+	Steps int `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// The turns those steps belong to.
+	Turns int `json:"turns" yaml:"turns" mapstructure:"turns"`
+
+	// Every version seen; versions lists the first
+	// platform.MaxDecisionTraceVersionsListed of them.
+	VersionCount int `json:"versionCount" yaml:"versionCount" mapstructure:"versionCount"`
+
+	// The versions, by when they were last seen (latest first), then by the steps
+	// they were in, then by version.
+	Versions []DecisionTraceVersion `json:"versions" yaml:"versions" mapstructure:"versions"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionTraceOrigin) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["entered"]; raw != nil && !ok {
+		return fmt.Errorf("field entered in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["firstSeen"]; raw != nil && !ok {
+		return fmt.Errorf("field firstSeen in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["lastSeen"]; raw != nil && !ok {
+		return fmt.Errorf("field lastSeen in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["sessions"]; raw != nil && !ok {
+		return fmt.Errorf("field sessions in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["steps"]; raw != nil && !ok {
+		return fmt.Errorf("field steps in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["turns"]; raw != nil && !ok {
+		return fmt.Errorf("field turns in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["versionCount"]; raw != nil && !ok {
+		return fmt.Errorf("field versionCount in DecisionTraceOrigin: required")
+	}
+	if _, ok := raw["versions"]; raw != nil && !ok {
+		return fmt.Errorf("field versions in DecisionTraceOrigin: required")
+	}
+	type Plain DecisionTraceOrigin
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Entered {
+		return fmt.Errorf("field %s: must be >= %v", "entered", 0)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
+	}
+	if plain.Origin != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Origin)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Origin", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Repo != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]{1,100}$`, string(*plain.Repo)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Repo", `^[A-Za-z0-9._-]{1,100}$`)
+		}
+	}
+	if 0 > plain.Sessions {
+		return fmt.Errorf("field %s: must be >= %v", "sessions", 0)
+	}
+	if 0 > plain.Steps {
+		return fmt.Errorf("field %s: must be >= %v", "steps", 0)
+	}
+	if 0 > plain.Turns {
+		return fmt.Errorf("field %s: must be >= %v", "turns", 0)
+	}
+	if 0 > plain.VersionCount {
+		return fmt.Errorf("field %s: must be >= %v", "versionCount", 0)
+	}
+	*j = DecisionTraceOrigin(plain)
+	return nil
+}
+
+// GET /api/decision-trace/units (technical plan §52.7): each unit's presence
+// across the deployment's sessions, by origin then version, folded from the step
+// manifests of the newest turns. Gated by authz.ActionViewAnalytics (every role).
+// Optional query parameters: repo (owner/name), the sessions one of whose
+// repositories it is; kind, the units of that kind alone. Only units whose origin
+// outlives one request are counted (runtime_prompt, narvi_instructions,
+// tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr,
+// file), so every version served is a git id or a sha256 of platform text, never a
+// keyed digest of content. Bounded: the newest
+// platform.MaxDecisionTraceTurnsFolded turns of the scope at most, whole, while
+// their manifests stay within platform.MaxDecisionTraceStepsFolded; at most
+// platform.MaxDecisionTraceOriginsListed origins, the most present first, each
+// with at most platform.MaxDecisionTraceVersionsListed versions, the most recently
+// seen first. No influence is measured here.
+type DecisionTraceUnitsResponse struct {
+	// Coverage corresponds to the JSON schema field "coverage".
+	Coverage DecisionTraceCoverage `json:"coverage" yaml:"coverage" mapstructure:"coverage"`
+
+	// Every origin the turns folded held; origins lists the first
+	// platform.MaxDecisionTraceOriginsListed of them.
+	OriginCount int `json:"originCount" yaml:"originCount" mapstructure:"originCount"`
+
+	// The origins, by the steps they were in (most first), then by when they were
+	// last seen (latest first), then by kind, repository and origin.
+	Origins []DecisionTraceOrigin `json:"origins" yaml:"origins" mapstructure:"origins"`
+
+	// When the oldest turn folded was created; null when no turn was.
+	Since DecisionTraceUnitsResponseSince `json:"since" yaml:"since" mapstructure:"since"`
+
+	// True when the scope holds older turns than those folded, left out by the bound
+	// on turns or on manifests.
+	Truncated bool `json:"truncated" yaml:"truncated" mapstructure:"truncated"`
+
+	// The turns folded, on any runtime.
+	Turns int `json:"turns" yaml:"turns" mapstructure:"turns"`
+}
+
+// When the oldest turn folded was created; null when no turn was.
+type DecisionTraceUnitsResponseSince = *time.Time
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionTraceUnitsResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["coverage"]; raw != nil && !ok {
+		return fmt.Errorf("field coverage in DecisionTraceUnitsResponse: required")
+	}
+	if _, ok := raw["originCount"]; raw != nil && !ok {
+		return fmt.Errorf("field originCount in DecisionTraceUnitsResponse: required")
+	}
+	if _, ok := raw["origins"]; raw != nil && !ok {
+		return fmt.Errorf("field origins in DecisionTraceUnitsResponse: required")
+	}
+	if _, ok := raw["since"]; raw != nil && !ok {
+		return fmt.Errorf("field since in DecisionTraceUnitsResponse: required")
+	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in DecisionTraceUnitsResponse: required")
+	}
+	if _, ok := raw["turns"]; raw != nil && !ok {
+		return fmt.Errorf("field turns in DecisionTraceUnitsResponse: required")
+	}
+	type Plain DecisionTraceUnitsResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.OriginCount {
+		return fmt.Errorf("field %s: must be >= %v", "originCount", 0)
+	}
+	if 0 > plain.Turns {
+		return fmt.Errorf("field %s: must be >= %v", "turns", 0)
+	}
+	*j = DecisionTraceUnitsResponse(plain)
+	return nil
+}
+
+// Technical plan §52.7: one version of an origin and its presence.
+type DecisionTraceVersion struct {
+	// The steps it entered at: held by the step and not by the step before it in its
+	// lane, or by a lane's first step. A step after one whose request was not seen is
+	// never counted as an entry, since the unit may have entered at either.
+	Entered int `json:"entered" yaml:"entered" mapstructure:"entered"`
+
+	// When the earliest of those steps was recorded.
+	FirstSeen time.Time `json:"firstSeen" yaml:"firstSeen" mapstructure:"firstSeen"`
+
+	// When the latest of those steps was recorded.
+	LastSeen time.Time `json:"lastSeen" yaml:"lastSeen" mapstructure:"lastSeen"`
+
+	// The sessions those turns belong to.
+	Sessions int `json:"sessions" yaml:"sessions" mapstructure:"sessions"`
+
+	// The steps folded whose context held it.
+	Steps int `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// The turns those steps belong to.
+	Turns int `json:"turns" yaml:"turns" mapstructure:"turns"`
+
+	// A git blob or tree id, or a sha256 of pi's or Narvi's own text; absent when the
+	// manifest named none (a file too large to hash).
+	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DecisionTraceVersion) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["entered"]; raw != nil && !ok {
+		return fmt.Errorf("field entered in DecisionTraceVersion: required")
+	}
+	if _, ok := raw["firstSeen"]; raw != nil && !ok {
+		return fmt.Errorf("field firstSeen in DecisionTraceVersion: required")
+	}
+	if _, ok := raw["lastSeen"]; raw != nil && !ok {
+		return fmt.Errorf("field lastSeen in DecisionTraceVersion: required")
+	}
+	if _, ok := raw["sessions"]; raw != nil && !ok {
+		return fmt.Errorf("field sessions in DecisionTraceVersion: required")
+	}
+	if _, ok := raw["steps"]; raw != nil && !ok {
+		return fmt.Errorf("field steps in DecisionTraceVersion: required")
+	}
+	if _, ok := raw["turns"]; raw != nil && !ok {
+		return fmt.Errorf("field turns in DecisionTraceVersion: required")
+	}
+	type Plain DecisionTraceVersion
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Entered {
+		return fmt.Errorf("field %s: must be >= %v", "entered", 0)
+	}
+	if 0 > plain.Sessions {
+		return fmt.Errorf("field %s: must be >= %v", "sessions", 0)
+	}
+	if 0 > plain.Steps {
+		return fmt.Errorf("field %s: must be >= %v", "steps", 0)
+	}
+	if 0 > plain.Turns {
+		return fmt.Errorf("field %s: must be >= %v", "turns", 0)
+	}
+	if plain.Version != nil {
+		if matched, _ := regexp.MatchString(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`, string(*plain.Version)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Version", `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+		}
+	}
+	*j = DecisionTraceVersion(plain)
+	return nil
+}
+
 // §26.1's own additive extension (§26.1, 'review digest: verdict as merge
 // readout'): the merge-readout's typed content -- 'what this PR does',
 // architecture choices, and risks to the stack -- that fronts the rendered
@@ -17733,2110 +18061,6 @@ type SessionOutcomeLastRunSummaryCut struct {
 	Total int `json:"total" yaml:"total" mapstructure:"total"`
 }
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecisionReason) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionRoutingDecisionReason {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionReason, v.Value)
-	}
-	*j = SessionRoutingDecisionReason(v)
-	return nil
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *SessionRoutingDecisionReason) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-type ShippableBlockerInput string
-
-var enumValues_ShippableBlockerInput = []interface{}{
-	"risk_level",
-	"tests_coverage",
-	"premise",
-	"description_adequacy",
-	"counter_review",
-	"open_findings",
-	"could_not_read",
-	"contested_points",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShippableBlockerInput) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_ShippableBlockerInput {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShippableBlockerInput, v)
-	}
-	*j = ShippableBlockerInput(v)
-	return nil
-}
-
-const ShippableBlockerInputRiskLevel ShippableBlockerInput = "risk_level"
-const ShippableBlockerInputTestsCoverage ShippableBlockerInput = "tests_coverage"
-const ShippableBlockerInputPremise ShippableBlockerInput = "premise"
-const ShippableBlockerInputDescriptionAdequacy ShippableBlockerInput = "description_adequacy"
-const ShippableBlockerInputCounterReview ShippableBlockerInput = "counter_review"
-const ShippableBlockerInputOpenFindings ShippableBlockerInput = "open_findings"
-const ShippableBlockerInputCouldNotRead ShippableBlockerInput = "could_not_read"
-const ShippableBlockerInputContestedPoints ShippableBlockerInput = "contested_points"
-
-type ShippableBlockerLevel string
-
-var enumValues_ShippableBlockerLevel = []interface{}{
-	"needs_human",
-	"block",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShippableBlockerLevel) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_ShippableBlockerLevel {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShippableBlockerLevel, v)
-	}
-	*j = ShippableBlockerLevel(v)
-	return nil
-}
-
-const ShippableBlockerLevelNeedsHuman ShippableBlockerLevel = "needs_human"
-const ShippableBlockerLevelBlock ShippableBlockerLevel = "block"
-
-// One input that, on its own, keeps a verdict's server-computed class above auto
-// (technical plan §26.1): ReviewReadoutVerdict.blockers and
-// SessionOutcomeVerdict.blockers, as the posted comment lists them under its
-// Shippable line. Server data, built from the computation that produced the class.
-type ShippableBlocker struct {
-	// Which input of the class computation this is: the risk baseline or one of the
-	// floors raised on it. An open enum: a consumer must accept a value it does not
-	// recognise, which a later input adds, and may show it as it arrives.
-	Input ShippableBlockerInput `json:"input" yaml:"input" mapstructure:"input"`
-
-	// The class this input alone forces; never auto.
-	Level ShippableBlockerLevel `json:"level" yaml:"level" mapstructure:"level"`
-
-	// The input's value as the server took it: the reported risk for risk_level
-	// ('medium'), the state for tests_coverage, premise, description_adequacy and
-	// counter_review ('insufficient'; 'uncorroborated' for a counter-review the
-	// reviewer reported done that the server could not confirm from the turn's trace
-	// when the verdict was posted), the counts for open_findings ('1 high, 2 low', or
-	// 'unread' when they were not read), 'present' for contested_points, never the
-	// reviewer's text. Empty for an input that arrived unset, which keeps the class
-	// above auto as well.
-	Value string `json:"value" yaml:"value" mapstructure:"value"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShippableBlocker) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["input"]; raw != nil && !ok {
-		return fmt.Errorf("field input in ShippableBlocker: required")
-	}
-	if _, ok := raw["level"]; raw != nil && !ok {
-		return fmt.Errorf("field level in ShippableBlocker: required")
-	}
-	if _, ok := raw["value"]; raw != nil && !ok {
-		return fmt.Errorf("field value in ShippableBlocker: required")
-	}
-	type Plain ShippableBlocker
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = ShippableBlocker(plain)
-	return nil
-}
-
-var enumValues_SessionRoutingDecisionReason = []interface{}{
-	"review",
-	"child_session",
-	"explicit_choice",
-	"runtime_not_routed",
-	"no_parameters",
-	"personal_credential",
-	"rated",
-	"rating_late",
-	"rating_failed",
-	"rating_invalid",
-	"uncalibrated",
-	nil,
-}
-
-type SessionRoutingDecisionReason struct {
-	Value interface{}
-}
-
-// The model the session's turns naming none follow, "provider/model": the level's,
-// its fallback's, or the default the turn would have run; null when not routed or
-// not decided yet.
-type SessionRoutingDecisionPickModel *string
-
-// The pick's effort; null for the runtime's default level, or no pick.
-type SessionRoutingDecisionPickEffort *string
-
-// The version the session was considered under; null when none was active.
-type SessionRoutingDecisionParametersVersion *string
-
-const SessionRoutingDecisionModeEnforcing SessionRoutingDecisionMode = "enforcing"
-const SessionRoutingDecisionModeShadow SessionRoutingDecisionMode = "shadow"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecisionMode) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionRoutingDecisionMode {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionMode, v)
-	}
-	*j = SessionRoutingDecisionMode(v)
-	return nil
-}
-
-var enumValues_SessionRoutingDecisionMode = []interface{}{
-	"shadow",
-	"enforcing",
-}
-
-type SessionRoutingDecisionMode string
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecisionLevel) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionRoutingDecisionLevel {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionLevel, v.Value)
-	}
-	*j = SessionRoutingDecisionLevel(v)
-	return nil
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *SessionRoutingDecisionLevel) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-var enumValues_SessionRoutingDecisionLevel = []interface{}{
-	"XS",
-	"S",
-	"M",
-	"L",
-	"XL",
-	nil,
-}
-
-type SessionRoutingDecisionLevel struct {
-	Value interface{}
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecisionCalibrated) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var sessionRoutingDecisionCalibrated_0 SessionRoutingDecisionCalibrated_0
-	var errs []error
-	if err := sessionRoutingDecisionCalibrated_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain SessionRoutingDecisionCalibrated
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionRoutingDecisionCalibrated(plain)
-	return nil
-}
-
-// The calibrated distribution the level was read from; null when the rating was
-// not usable.
-type SessionRoutingDecisionCalibrated struct {
-	// L corresponds to the JSON schema field "L".
-	L float64 `json:"L" yaml:"L" mapstructure:"L"`
-
-	// M corresponds to the JSON schema field "M".
-	M float64 `json:"M" yaml:"M" mapstructure:"M"`
-
-	// S corresponds to the JSON schema field "S".
-	S float64 `json:"S" yaml:"S" mapstructure:"S"`
-
-	// XL corresponds to the JSON schema field "XL".
-	XL float64 `json:"XL" yaml:"XL" mapstructure:"XL"`
-
-	// XS corresponds to the JSON schema field "XS".
-	XS float64 `json:"XS" yaml:"XS" mapstructure:"XS"`
-}
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
-
-var enumValues_SessionRoutingDecisionSource = []interface{}{
-	"level",
-	"fallback",
-	"default",
-	nil,
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *SessionRoutingDecisionSource) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecisionSource) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionRoutingDecisionSource {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionSource, v.Value)
-	}
-	*j = SessionRoutingDecisionSource(v)
-	return nil
-}
-
-// What the model router decided for a session (technical plan §50.3 to §50.5),
-// considered once at its first turn.
-type SessionRoutingDecision struct {
-	// The calibrated distribution the level was read from; null when the rating was
-	// not usable.
-	Calibrated *SessionRoutingDecisionCalibrated `json:"calibrated" yaml:"calibrated" mapstructure:"calibrated"`
-
-	// Whether the rating answered after the decision's deadline, and was recorded but
-	// not applied.
-	Late bool `json:"late" yaml:"late" mapstructure:"late"`
-
-	// The level the session was rated at, or taken without a usable rating; null when
-	// it was not routed, or is not decided yet.
-	Level *SessionRoutingDecisionLevel `json:"level" yaml:"level" mapstructure:"level"`
-
-	// The trigger when the session was considered. An open enum.
-	Mode SessionRoutingDecisionMode `json:"mode" yaml:"mode" mapstructure:"mode"`
-
-	// The version the session was considered under; null when none was active.
-	ParametersVersion SessionRoutingDecisionParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
-
-	// The pick's effort; null for the runtime's default level, or no pick.
-	PickEffort SessionRoutingDecisionPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
-
-	// The model the session's turns naming none follow, "provider/model": the
-	// level's, its fallback's, or the default the turn would have run; null when not
-	// routed or not decided yet.
-	PickModel SessionRoutingDecisionPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
-
-	// Why the session was routed as it was, or not routed: review, child_session,
-	// explicit_choice, runtime_not_routed, no_parameters and personal_credential are
-	// not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated
-	// are routed. Null while its rating is in flight. An open enum.
-	Reason *SessionRoutingDecisionReason `json:"reason" yaml:"reason" mapstructure:"reason"`
-
-	// Where the pick came from; null when there is no pick. An open enum.
-	Source *SessionRoutingDecisionSource `json:"source" yaml:"source" mapstructure:"source"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingDecision) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["calibrated"]; raw != nil && !ok {
-		return fmt.Errorf("field calibrated in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["late"]; raw != nil && !ok {
-		return fmt.Errorf("field late in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["level"]; raw != nil && !ok {
-		return fmt.Errorf("field level in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["mode"]; raw != nil && !ok {
-		return fmt.Errorf("field mode in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["parametersVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field parametersVersion in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["pickEffort"]; raw != nil && !ok {
-		return fmt.Errorf("field pickEffort in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["pickModel"]; raw != nil && !ok {
-		return fmt.Errorf("field pickModel in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["reason"]; raw != nil && !ok {
-		return fmt.Errorf("field reason in SessionRoutingDecision: required")
-	}
-	if _, ok := raw["source"]; raw != nil && !ok {
-		return fmt.Errorf("field source in SessionRoutingDecision: required")
-	}
-	type Plain SessionRoutingDecision
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionRoutingDecision(plain)
-	return nil
-}
-
-type SessionRouting_0 = SessionRoutingDecision
-
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
-
-// The calibrated distribution the level was read from; null when the rating was
-// not usable.
-type SessionRoutingCalibrated struct {
-	// L corresponds to the JSON schema field "L".
-	L float64 `json:"L" yaml:"L" mapstructure:"L"`
-
-	// M corresponds to the JSON schema field "M".
-	M float64 `json:"M" yaml:"M" mapstructure:"M"`
-
-	// S corresponds to the JSON schema field "S".
-	S float64 `json:"S" yaml:"S" mapstructure:"S"`
-
-	// XL corresponds to the JSON schema field "XL".
-	XL float64 `json:"XL" yaml:"XL" mapstructure:"XL"`
-
-	// XS corresponds to the JSON schema field "XS".
-	XS float64 `json:"XS" yaml:"XS" mapstructure:"XS"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRoutingCalibrated) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var sessionRoutingCalibrated_0 SessionRoutingCalibrated_0
-	var errs []error
-	if err := sessionRoutingCalibrated_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain SessionRoutingCalibrated
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionRoutingCalibrated(plain)
-	return nil
-}
-
-// OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this
-// session, carried by GET /api/sessions/{sessionID} and its MCP twin
-// narvi_get_session alone, where the key is always present, null when the router
-// never considered the session (the trigger was off at its first turn). The other
-// responses leave the key out. Readable by every role that may read the session.
-type SessionRouting struct {
-	// The calibrated distribution the level was read from; null when the rating was
-	// not usable.
-	Calibrated *SessionRoutingCalibrated `json:"calibrated" yaml:"calibrated" mapstructure:"calibrated"`
-
-	// Whether the rating answered after the decision's deadline, and was recorded but
-	// not applied.
-	Late bool `json:"late" yaml:"late" mapstructure:"late"`
-
-	// The level the session was rated at, or taken without a usable rating; null when
-	// it was not routed, or is not decided yet.
-	Level *SessionRoutingDecisionLevel `json:"level" yaml:"level" mapstructure:"level"`
-
-	// The trigger when the session was considered. An open enum.
-	Mode SessionRoutingDecisionMode `json:"mode" yaml:"mode" mapstructure:"mode"`
-
-	// The version the session was considered under; null when none was active.
-	ParametersVersion SessionRoutingDecisionParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
-
-	// The pick's effort; null for the runtime's default level, or no pick.
-	PickEffort SessionRoutingDecisionPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
-
-	// The model the session's turns naming none follow, "provider/model": the
-	// level's, its fallback's, or the default the turn would have run; null when not
-	// routed or not decided yet.
-	PickModel SessionRoutingDecisionPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
-
-	// Why the session was routed as it was, or not routed: review, child_session,
-	// explicit_choice, runtime_not_routed, no_parameters and personal_credential are
-	// not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated
-	// are routed. Null while its rating is in flight. An open enum.
-	Reason *SessionRoutingDecisionReason `json:"reason" yaml:"reason" mapstructure:"reason"`
-
-	// Where the pick came from; null when there is no pick. An open enum.
-	Source *SessionRoutingDecisionSource `json:"source" yaml:"source" mapstructure:"source"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionRouting) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var sessionRouting_0 SessionRouting_0
-	var errs []error
-	if err := sessionRouting_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain SessionRouting
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionRouting(plain)
-	return nil
-}
-
-type SessionSandboxStatus struct {
-	Value interface{}
-}
-
-var enumValues_SessionSandboxStatus = []interface{}{
-	"pending",
-	"spawning",
-	"connecting",
-	"booting",
-	"ready",
-	"snapshotting",
-	"suspect",
-	"stopped",
-	"failed",
-	nil,
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *SessionSandboxStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionSandboxStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionSandboxStatus {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionSandboxStatus, v.Value)
-	}
-	*j = SessionSandboxStatus(v)
-	return nil
-}
-
-type SessionSpawnSource string
-
-var enumValues_SessionSpawnSource = []interface{}{
-	"web",
-	"slack",
-	"linear",
-	"github",
-	"mcp",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionSpawnSource) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionSpawnSource {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionSpawnSource, v)
-	}
-	*j = SessionSpawnSource(v)
-	return nil
-}
-
-const SessionSpawnSourceWeb SessionSpawnSource = "web"
-const SessionSpawnSourceSlack SessionSpawnSource = "slack"
-const SessionSpawnSourceLinear SessionSpawnSource = "linear"
-const SessionSpawnSourceGithub SessionSpawnSource = "github"
-const SessionSpawnSourceMcp SessionSpawnSource = "mcp"
-
-type SessionStatus string
-
-var enumValues_SessionStatus = []interface{}{
-	"created",
-	"active",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionStatus, v)
-	}
-	*j = SessionStatus(v)
-	return nil
-}
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-const SessionStatusCreated SessionStatus = "created"
-const SessionStatusActive SessionStatus = "active"
-const SessionStatusCompleted SessionStatus = "completed"
-const SessionStatusFailed SessionStatus = "failed"
-const SessionStatusCancelled SessionStatus = "cancelled"
-
-// Null until the session_title WS event (§6.1) sets it.
-type SessionTitle *string
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *Session) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["archived"]; raw != nil && !ok {
-		return fmt.Errorf("field archived in Session: required")
-	}
-	if _, ok := raw["buildEffort"]; raw != nil && !ok {
-		return fmt.Errorf("field buildEffort in Session: required")
-	}
-	if _, ok := raw["buildModelId"]; raw != nil && !ok {
-		return fmt.Errorf("field buildModelId in Session: required")
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in Session: required")
-	}
-	if _, ok := raw["createdBy"]; raw != nil && !ok {
-		return fmt.Errorf("field createdBy in Session: required")
-	}
-	if _, ok := raw["failureReason"]; raw != nil && !ok {
-		return fmt.Errorf("field failureReason in Session: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in Session: required")
-	}
-	if _, ok := raw["repos"]; raw != nil && !ok {
-		return fmt.Errorf("field repos in Session: required")
-	}
-	if _, ok := raw["runtime"]; raw != nil && !ok {
-		return fmt.Errorf("field runtime in Session: required")
-	}
-	if _, ok := raw["sandboxStatus"]; raw != nil && !ok {
-		return fmt.Errorf("field sandboxStatus in Session: required")
-	}
-	if _, ok := raw["spawnSource"]; raw != nil && !ok {
-		return fmt.Errorf("field spawnSource in Session: required")
-	}
-	if _, ok := raw["status"]; raw != nil && !ok {
-		return fmt.Errorf("field status in Session: required")
-	}
-	if _, ok := raw["title"]; raw != nil && !ok {
-		return fmt.Errorf("field title in Session: required")
-	}
-	if _, ok := raw["updatedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field updatedAt in Session: required")
-	}
-	type Plain Session
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.Runtime)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
-	}
-	*j = Session(plain)
-	return nil
-}
-
-// Technical plan §52.3: one tool call of a step, normalised by its class (read,
-// search, list, edit, write, execute, delegate, other, or respond for a step with
-// no call; a pattern, not an enum) and its target. Two decisions are the same at
-// the exact level when their actions match in every field but heuristic, and at
-// the class level when their classes and paths match.
-type TurnStepAction struct {
-	// Class corresponds to the JSON schema field "class".
-	Class string `json:"class" yaml:"class" mapstructure:"class"`
-
-	// A read recognised in a bash command.
-	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
-
-	// The HMAC, under the trace key, of the call's free text (its command line, edit,
-	// content, search pattern, sub-agent prompt or other input); absent when unkeyed.
-	Hmac *string `json:"hmac,omitempty,omitzero" yaml:"hmac,omitempty" mapstructure:"hmac,omitempty"`
-
-	// The path the call named, relative to the workspace when inside it.
-	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
-
-	// An executed command's program, or other.
-	Program *string `json:"program,omitempty,omitzero" yaml:"program,omitempty" mapstructure:"program,omitempty"`
-
-	// A sub-agent's type, or another tool's name, or other.
-	Tool *string `json:"tool,omitempty,omitzero" yaml:"tool,omitempty" mapstructure:"tool,omitempty"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnStepAction) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["class"]; raw != nil && !ok {
-		return fmt.Errorf("field class in TurnStepAction: required")
-	}
-	type Plain TurnStepAction
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Class)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Class", `^[a-z_]{1,32}$`)
-	}
-	if plain.Hmac != nil {
-		if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(*plain.Hmac)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Hmac", `^[0-9a-f]{64}$`)
-		}
-	}
-	if plain.Path != nil {
-		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Path)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Path", `^[^\x00-\x1f\x7f]{1,1000}$`)
-		}
-	}
-	if plain.Program != nil {
-		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._+-]{1,64}$`, string(*plain.Program)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Program", `^[A-Za-z0-9._+-]{1,64}$`)
-		}
-	}
-	if plain.Tool != nil {
-		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:-]{1,64}$`, string(*plain.Tool)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Tool", `^[A-Za-z0-9._:-]{1,64}$`)
-		}
-	}
-	*j = TurnStepAction(plain)
-	return nil
-}
-
-// The effort the provider applied.
-type TurnStepEffort *string
-
-// Technical plan §52.3: one span of a step's request with one origin. Its kind is
-// one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing,
-// skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result,
-// subagent_result, assistant, thinking or background; a pattern, not an enum, so a
-// later kind is shown as is.
-type TurnStepUnit struct {
-	// Recognised in a bash command by the read heuristic.
-	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
-
-	// Kind corresponds to the JSON schema field "kind".
-	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
-
-	// The unit's number in its lane's listing.
-	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
-
-	// A path relative to its repository, a skill's name, a section's name, or a
-	// tool's name and call id; a path is kept in clear.
-	Origin *string `json:"origin,omitempty,omitzero" yaml:"origin,omitempty" mapstructure:"origin,omitempty"`
-
-	// Only part of the file was read.
-	Partial *bool `json:"partial,omitempty,omitzero" yaml:"partial,omitempty" mapstructure:"partial,omitempty"`
-
-	// The repository a file belongs to.
-	Repo *string `json:"repo,omitempty,omitzero" yaml:"repo,omitempty" mapstructure:"repo,omitempty"`
-
-	// A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for
-	// content (a tool's result, a sub-agent's answer, the turn's prompt), an HMAC
-	// under the trace key; absent for content when unkeyed.
-	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnStepUnit) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in TurnStepUnit: required")
-	}
-	if _, ok := raw["ordinal"]; raw != nil && !ok {
-		return fmt.Errorf("field ordinal in TurnStepUnit: required")
-	}
-	type Plain TurnStepUnit
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
-	}
-	if 1 > plain.Ordinal {
-		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
-	}
-	if plain.Origin != nil {
-		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Origin)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Origin", `^[^\x00-\x1f\x7f]{1,1000}$`)
-		}
-	}
-	if plain.Repo != nil {
-		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]{1,100}$`, string(*plain.Repo)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Repo", `^[A-Za-z0-9._-]{1,100}$`)
-		}
-	}
-	if plain.Version != nil {
-		if matched, _ := regexp.MatchString(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`, string(*plain.Version)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "Version", `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-		}
-	}
-	*j = TurnStepUnit(plain)
-	return nil
-}
-
-// The id of the trace key the step was keyed with; null when unkeyed. Two steps
-// keyed under different keys are never compared.
-type TurnStepKeyId *string
-
-// The sub-task lane's id, or null for the turn's main lane.
-type TurnStepLane *string
-
-// The request's size in bytes.
-type TurnStepPayloadBytes *int
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionTurn) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in SessionTurn: required")
-	}
-	if _, ok := raw["dispatchedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field dispatchedAt in SessionTurn: required")
-	}
-	if _, ok := raw["dispatchedMessageId"]; raw != nil && !ok {
-		return fmt.Errorf("field dispatchedMessageId in SessionTurn: required")
-	}
-	if _, ok := raw["effort"]; raw != nil && !ok {
-		return fmt.Errorf("field effort in SessionTurn: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in SessionTurn: required")
-	}
-	if _, ok := raw["modelId"]; raw != nil && !ok {
-		return fmt.Errorf("field modelId in SessionTurn: required")
-	}
-	if _, ok := raw["planMode"]; raw != nil && !ok {
-		return fmt.Errorf("field planMode in SessionTurn: required")
-	}
-	if _, ok := raw["runtimeName"]; raw != nil && !ok {
-		return fmt.Errorf("field runtimeName in SessionTurn: required")
-	}
-	if _, ok := raw["runtimeVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field runtimeVersion in SessionTurn: required")
-	}
-	if _, ok := raw["status"]; raw != nil && !ok {
-		return fmt.Errorf("field status in SessionTurn: required")
-	}
-	type Plain SessionTurn
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if matched, _ := regexp.MatchString(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, string(plain.Id)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	}
-	*j = SessionTurn(plain)
-	return nil
-}
-
-// Technical plan §45.3, §46.4: one turn of a session, as GET
-// /api/sessions/{sessionID}/turns reads it -- what the turn was dispatched with
-// (its model, effort and plan mode) and what ran it (its runtime and that
-// runtime's version), each written once, at dispatch, and never reconstructed
-// afterwards. Property names and nullability are TurnFacts', and so are the
-// patterns of the two runtime properties, which the platform alone writes. It
-// carries no content: never a prompt, a response or a step.
-type SessionTurn struct {
-	// When the turn was created: the order the turns are listed in.
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
-	// the turn has not been dispatched, and for a turn that ended without ever being
-	// dispatched (refused at dispatch, cancelled or abandoned while pending).
-	DispatchedAt SessionTurnDispatchedAt `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
-
-	// The messageId of the prompt the turn was last sent with
-	// (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
-	// mints a new one and replaces it. The agent's prompt_received receipt names it
-	// as its promptMessageId. Null while the turn has not been dispatched, for a turn
-	// that ended without ever being dispatched, and for a turn dispatched before
-	// migration 000131.
-	DispatchedMessageId SessionTurnDispatchedMessageId `json:"dispatchedMessageId" yaml:"dispatchedMessageId" mapstructure:"dispatchedMessageId"`
-
-	// The reasoning effort the turn was dispatched with, as the turn records it
-	// (turns.effort); its values are the model's, not this schema's. Null when none
-	// was named.
-	Effort SessionTurnEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
-
-	// The turn (turns.id). The control plane's synthetic execution_complete names a
-	// turn by this id, as its turn_id.
-	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// The model the turn was dispatched with, as the turn records it
-	// (turns.model_id): the id the request named, as typed, which no request
-	// validates against a pattern, so this property carries none. Null when the turn
-	// named none.
-	ModelId SessionTurnModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
-
-	// True for a plan-mode turn (turns.plan_mode).
-	PlanMode bool `json:"planMode" yaml:"planMode" mapstructure:"planMode"`
-
-	// OPTIONAL (technical plan §50.6): what the model router recorded of this turn at
-	// its first dispatch, absent when it recorded nothing (the trigger was off, or
-	// the turn has not been dispatched, or it was dispatched before the router
-	// existed). In shadow it never changes what the turn ran: compare pickModel with
-	// ranModel.
-	Router *SessionTurnRouter `json:"router,omitempty,omitzero" yaml:"router,omitempty" mapstructure:"router,omitempty"`
-
-	// The agent runtime the turn was dispatched to, recorded at dispatch
-	// (turns.runtime_name, migration 000190), TurnFacts.runtimeName's pattern. Null
-	// when the turn has not been dispatched or ended without being dispatched, or was
-	// dispatched before migration 000190, or by a control plane that predates it
-	// (during a rolling deploy, or after a rollback that keeps the columns): not
-	// recorded, never reconstructed.
-	RuntimeName SessionTurnRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
-
-	// That runtime's version as the control plane pinned it at dispatch
-	// (turns.runtime_version, §45.3), never a version the sandbox reports,
-	// TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no
-	// version was pinned for the runtime.
-	RuntimeVersion SessionTurnRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
-
-	// Matches Postgres turn_status exactly (migrations/000005_turns.up.sql), like
-	// CreateTurnResponse.status. An OPEN enum (manifest.json's openEnums).
-	Status SessionTurnStatus `json:"status" yaml:"status" mapstructure:"status"`
-}
-
-const SessionTurnStatusCancelled SessionTurnStatus = "cancelled"
-const SessionTurnStatusFailed SessionTurnStatus = "failed"
-const SessionTurnStatusCompleted SessionTurnStatus = "completed"
-const SessionTurnStatusProcessing SessionTurnStatus = "processing"
-const SessionTurnStatusDispatched SessionTurnStatus = "dispatched"
-const SessionTurnStatusPending SessionTurnStatus = "pending"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionTurnStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionTurnStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionTurnStatus, v)
-	}
-	*j = SessionTurnStatus(v)
-	return nil
-}
-
-var enumValues_SessionTurnStatus = []interface{}{
-	"pending",
-	"dispatched",
-	"processing",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-type SessionTurnStatus string
-
-// That runtime's version as the control plane pinned it at dispatch
-// (turns.runtime_version, §45.3), never a version the sandbox reports,
-// TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no
-// version was pinned for the runtime.
-type SessionTurnRuntimeVersion *string
-
-// The agent runtime the turn was dispatched to, recorded at dispatch
-// (turns.runtime_name, migration 000190), TurnFacts.runtimeName's pattern. Null
-// when the turn has not been dispatched or ended without being dispatched, or was
-// dispatched before migration 000190, or by a control plane that predates it
-// (during a rolling deploy, or after a rollback that keeps the columns): not
-// recorded, never reconstructed.
-type SessionTurnRuntimeName *string
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionTurnRouter) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var sessionTurnRouter_0 SessionTurnRouter_0
-	var errs []error
-	if err := sessionTurnRouter_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain SessionTurnRouter
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionTurnRouter(plain)
-	return nil
-}
-
-// OPTIONAL (technical plan §50.6): what the model router recorded of this turn at
-// its first dispatch, absent when it recorded nothing (the trigger was off, or the
-// turn has not been dispatched, or it was dispatched before the router existed).
-// In shadow it never changes what the turn ran: compare pickModel with ranModel.
-type SessionTurnRouter struct {
-	// Whether the turn ran on the router's pick. Always false in shadow.
-	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
-
-	// The trigger when the turn was dispatched. An open enum.
-	Mode TurnRouterRecordMode `json:"mode" yaml:"mode" mapstructure:"mode"`
-
-	// The version the session was decided under (ModelRouterVersion.version); null
-	// when no version was active.
-	ParametersVersion TurnRouterRecordParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
-
-	// The pick's effort; null for the runtime's default level, or no pick.
-	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
-
-	// For session_pick, the session's pick, "provider/model"; null otherwise, or
-	// while the session is not decided yet.
-	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
-
-	// The model the turn was dispatched with, its own or the runtime's default the
-	// control plane knows; null when the runtime picks its own.
-	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
-
-	// session_pick: the turn named neither model nor effort and follows its session's
-	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
-	// was not routed, or was never considered. An open enum.
-	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
-}
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnRouterRecord) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["applied"]; raw != nil && !ok {
-		return fmt.Errorf("field applied in TurnRouterRecord: required")
-	}
-	if _, ok := raw["mode"]; raw != nil && !ok {
-		return fmt.Errorf("field mode in TurnRouterRecord: required")
-	}
-	if _, ok := raw["parametersVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field parametersVersion in TurnRouterRecord: required")
-	}
-	if _, ok := raw["pickEffort"]; raw != nil && !ok {
-		return fmt.Errorf("field pickEffort in TurnRouterRecord: required")
-	}
-	if _, ok := raw["pickModel"]; raw != nil && !ok {
-		return fmt.Errorf("field pickModel in TurnRouterRecord: required")
-	}
-	if _, ok := raw["ranModel"]; raw != nil && !ok {
-		return fmt.Errorf("field ranModel in TurnRouterRecord: required")
-	}
-	if _, ok := raw["reason"]; raw != nil && !ok {
-		return fmt.Errorf("field reason in TurnRouterRecord: required")
-	}
-	type Plain TurnRouterRecord
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = TurnRouterRecord(plain)
-	return nil
-}
-
-// What the model router recorded of one turn at its first dispatch (technical plan
-// §50.6), written once: a re-send keeps it.
-type TurnRouterRecord struct {
-	// Whether the turn ran on the router's pick. Always false in shadow.
-	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
-
-	// The trigger when the turn was dispatched. An open enum.
-	Mode TurnRouterRecordMode `json:"mode" yaml:"mode" mapstructure:"mode"`
-
-	// The version the session was decided under (ModelRouterVersion.version); null
-	// when no version was active.
-	ParametersVersion TurnRouterRecordParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
-
-	// The pick's effort; null for the runtime's default level, or no pick.
-	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
-
-	// For session_pick, the session's pick, "provider/model"; null otherwise, or
-	// while the session is not decided yet.
-	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
-
-	// The model the turn was dispatched with, its own or the runtime's default the
-	// control plane knows; null when the runtime picks its own.
-	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
-
-	// session_pick: the turn named neither model nor effort and follows its session's
-	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
-	// was not routed, or was never considered. An open enum.
-	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
-}
-
-const TurnRouterRecordReasonSessionNotRouted TurnRouterRecordReason = "session_not_routed"
-const TurnRouterRecordReasonExplicitChoice TurnRouterRecordReason = "explicit_choice"
-const TurnRouterRecordReasonSessionPick TurnRouterRecordReason = "session_pick"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnRouterRecordReason) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_TurnRouterRecordReason {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnRouterRecordReason, v)
-	}
-	*j = TurnRouterRecordReason(v)
-	return nil
-}
-
-var enumValues_TurnRouterRecordReason = []interface{}{
-	"session_pick",
-	"explicit_choice",
-	"session_not_routed",
-}
-
-type TurnRouterRecordReason string
-
-// The model the turn was dispatched with, its own or the runtime's default the
-// control plane knows; null when the runtime picks its own.
-type TurnRouterRecordRanModel *string
-
-// For session_pick, the session's pick, "provider/model"; null otherwise, or while
-// the session is not decided yet.
-type TurnRouterRecordPickModel *string
-
-// The pick's effort; null for the runtime's default level, or no pick.
-type TurnRouterRecordPickEffort *string
-
-// The version the session was decided under (ModelRouterVersion.version); null
-// when no version was active.
-type TurnRouterRecordParametersVersion *string
-
-const TurnRouterRecordModeEnforcing TurnRouterRecordMode = "enforcing"
-const TurnRouterRecordModeShadow TurnRouterRecordMode = "shadow"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnRouterRecordMode) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_TurnRouterRecordMode {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnRouterRecordMode, v)
-	}
-	*j = TurnRouterRecordMode(v)
-	return nil
-}
-
-var enumValues_TurnRouterRecordMode = []interface{}{
-	"shadow",
-	"enforcing",
-}
-
-type TurnRouterRecordMode string
-
-// The model the turn was dispatched with, as the turn records it (turns.model_id):
-// the id the request named, as typed, which no request validates against a
-// pattern, so this property carries none. Null when the turn named none.
-type SessionTurnModelId *string
-
-// The reasoning effort the turn was dispatched with, as the turn records it
-// (turns.effort); its values are the model's, not this schema's. Null when none
-// was named.
-type SessionTurnEffort *string
-
-// The messageId of the prompt the turn was last sent with
-// (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
-// mints a new one and replaces it. The agent's prompt_received receipt names it as
-// its promptMessageId. Null while the turn has not been dispatched, for a turn
-// that ended without ever being dispatched, and for a turn dispatched before
-// migration 000131.
-type SessionTurnDispatchedMessageId *string
-
-// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
-// the turn has not been dispatched, and for a turn that ended without ever being
-// dispatched (refused at dispatch, cancelled or abandoned while pending).
-type SessionTurnDispatchedAt = *time.Time
-
-// §25.10's optional canvas-layout attachment: this step's node position on the
-// visual editor's canvas (§25.12). OPAQUE server-side -- stored verbatim
-// (workflow_step_definitions.canvas_position JSONB), round-tripped, never
-// interpreted for any behavior. Genuinely OPTIONAL (may be absent entirely, like
-// CreateSessionRequest.pathScope) AND nullable: absent/null means no layout has
-// ever been saved for this step (true for every built-in and every API-authored
-// definition until a canvas first saves one).
-type WorkflowStepDefinitionCanvasPosition struct {
-	// X corresponds to the JSON schema field "x".
-	X float64 `json:"x" yaml:"x" mapstructure:"x"`
-
-	// Y corresponds to the JSON schema field "y".
-	Y float64 `json:"y" yaml:"y" mapstructure:"y"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDefinitionCanvasPosition) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["x"]; raw != nil && !ok {
-		return fmt.Errorf("field x in WorkflowStepDefinitionCanvasPosition: required")
-	}
-	if _, ok := raw["y"]; raw != nil && !ok {
-		return fmt.Errorf("field y in WorkflowStepDefinitionCanvasPosition: required")
-	}
-	type Plain WorkflowStepDefinitionCanvasPosition
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowStepDefinitionCanvasPosition(plain)
-	return nil
-}
-
-type WorkflowStepDefinitionConversationContinuity string
-
-var enumValues_WorkflowStepDefinitionConversationContinuity = []interface{}{
-	"continue",
-	"fresh",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDefinitionConversationContinuity) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDefinitionConversationContinuity {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionConversationContinuity, v)
-	}
-	*j = WorkflowStepDefinitionConversationContinuity(v)
-	return nil
-}
-
-const WorkflowStepDefinitionConversationContinuityContinue WorkflowStepDefinitionConversationContinuity = "continue"
-const WorkflowStepDefinitionConversationContinuityFresh WorkflowStepDefinitionConversationContinuity = "fresh"
-
-type WorkflowEdgeOnStatus string
-
-var enumValues_WorkflowEdgeOnStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowEdgeOnStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowEdgeOnStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowEdgeOnStatus, v)
-	}
-	*j = WorkflowEdgeOnStatus(v)
-	return nil
-}
-
-const WorkflowEdgeOnStatusOk WorkflowEdgeOnStatus = "ok"
-const WorkflowEdgeOnStatusNeedsFix WorkflowEdgeOnStatus = "needs_fix"
-const WorkflowEdgeOnStatusBlocked WorkflowEdgeOnStatus = "blocked"
-
-// One explicit (from step, outcome) -> to step routing rule (§25.10's 'Edges'
-// entity; one workflow_edges row). Named WorkflowEdge rather than the plan's bare
-// 'Edges'/'Edge': restdtos is a flat namespace and an unprefixed generated 'Edge'
-// type would be needlessly generic -- AutomationReposElem's own
-// entity-prefixed-helper precedent. onStatus is the ONLY thing an edge may
-// condition on (§25.4): the closed 3-value step-outcome vocabulary, a DISTINCT
-// axis from review's Shippable (which is never routed through it). With no
-// explicit edge, 'ok' advances to the next step in order and 'needs_fix'/'blocked'
-// escalate -- fail-conservative; a retry loop is always wired explicitly
-// (internal/domain/workflow.NextStep owns these semantics).
-type WorkflowEdge struct {
-	// FromStepId corresponds to the JSON schema field "fromStepId".
-	FromStepId string `json:"fromStepId" yaml:"fromStepId" mapstructure:"fromStepId"`
-
-	// Matches Postgres workflow_step_outcome_status exactly.
-	OnStatus WorkflowEdgeOnStatus `json:"onStatus" yaml:"onStatus" mapstructure:"onStatus"`
-
-	// May equal fromStepId (a wired same-step retry loop) or an earlier step (a
-	// backward loop, e.g. §25.9's fix -> audit edge).
-	ToStepId string `json:"toStepId" yaml:"toStepId" mapstructure:"toStepId"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowEdge) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["fromStepId"]; raw != nil && !ok {
-		return fmt.Errorf("field fromStepId in WorkflowEdge: required")
-	}
-	if _, ok := raw["onStatus"]; raw != nil && !ok {
-		return fmt.Errorf("field onStatus in WorkflowEdge: required")
-	}
-	if _, ok := raw["toStepId"]; raw != nil && !ok {
-		return fmt.Errorf("field toStepId in WorkflowEdge: required")
-	}
-	type Plain WorkflowEdge
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowEdge(plain)
-	return nil
-}
-
-// §8.8, §29.8's 'workflow engine echo'. Null means inherit exactly what the
-// session would use today (turns.effort/sessions.build_effort).
-type WorkflowStepDefinitionEffort *string
-
-type WorkflowStepDefinitionExecutionScope string
-
-var enumValues_WorkflowStepDefinitionExecutionScope = []interface{}{
-	"same_session",
-	"child_session",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDefinitionExecutionScope) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDefinitionExecutionScope {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionExecutionScope, v)
-	}
-	*j = WorkflowStepDefinitionExecutionScope(v)
-	return nil
-}
-
-const WorkflowStepDefinitionExecutionScopeSameSession WorkflowStepDefinitionExecutionScope = "same_session"
-const WorkflowStepDefinitionExecutionScopeChildSession WorkflowStepDefinitionExecutionScope = "child_session"
-
-type WorkflowStepDefinitionKind string
-
-var enumValues_WorkflowStepDefinitionKind = []interface{}{
-	"agent",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDefinitionKind) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDefinitionKind {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionKind, v)
-	}
-	*j = WorkflowStepDefinitionKind(v)
-	return nil
-}
-
-const WorkflowStepDefinitionKindAgent WorkflowStepDefinitionKind = "agent"
-
-type WorkflowStepDefinitionModelId *string
-
-// One workflow_step_definitions row plus its outgoing edges (§25.10). order is
-// 1-based and unique per definition, not required contiguous. modelId null means
-// inherit exactly what the session would use today
-// (turns.model_id/sessions.build_model_id -- §25.8's zero-config proof); non-null
-// is the same opaque 'provider/model' passthrough convention modelId fields
-// already use (§25.1/§25.7, no Narvi-side allowlist). effort (§29.8) mirrors
-// modelId's own shape and inherit-when-null semantics exactly, one field over.
-// promptTemplate uses the established '{{variable_name}}' placeholder syntax
-// (§18.6); '{{prompt}}' is the caller's own text. A non-null modelId that no
-// runtime the deployment offers can run (§45.3: a closed catalogue that does not
-// list it, a provider it does not run) is refused when the definition is created
-// or replaced, with 400 naming the step; a model any offered runtime runs saves.
-type WorkflowStepDefinition struct {
-	// §25.10's optional canvas-layout attachment: this step's node position on the
-	// visual editor's canvas (§25.12). OPAQUE server-side -- stored verbatim
-	// (workflow_step_definitions.canvas_position JSONB), round-tripped, never
-	// interpreted for any behavior. Genuinely OPTIONAL (may be absent entirely, like
-	// CreateSessionRequest.pathScope) AND nullable: absent/null means no layout has
-	// ever been saved for this step (true for every built-in and every API-authored
-	// definition until a canvas first saves one).
-	CanvasPosition *WorkflowStepDefinitionCanvasPosition `json:"canvasPosition,omitempty,omitzero" yaml:"canvasPosition,omitempty" mapstructure:"canvasPosition,omitempty"`
-
-	// Matches Postgres workflow_conversation_continuity exactly (§25.6: fresh is a
-	// new OpenCode conversation on the SAME session, never a child session).
-	ConversationContinuity WorkflowStepDefinitionConversationContinuity `json:"conversationContinuity" yaml:"conversationContinuity" mapstructure:"conversationContinuity"`
-
-	// This step's own explicit outgoing edges -- empty means pure default routing
-	// (§25.4). At most one edge per onStatus value (workflow_edges_from_status_uniq).
-	Edges []WorkflowEdge `json:"edges" yaml:"edges" mapstructure:"edges"`
-
-	// §8.8, §29.8's 'workflow engine echo'. Null means inherit exactly what the
-	// session would use today (turns.effort/sessions.build_effort).
-	Effort WorkflowStepDefinitionEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
-
-	// Matches Postgres workflow_execution_scope exactly (§25.6: child_session is
-	// reserved for steps needing real isolation; same_session is the default and what
-	// every built-in step uses).
-	ExecutionScope WorkflowStepDefinitionExecutionScope `json:"executionScope" yaml:"executionScope" mapstructure:"executionScope"`
-
-	// HitlAfter corresponds to the JSON schema field "hitlAfter".
-	HitlAfter bool `json:"hitlAfter" yaml:"hitlAfter" mapstructure:"hitlAfter"`
-
-	// HitlBefore corresponds to the JSON schema field "hitlBefore".
-	HitlBefore bool `json:"hitlBefore" yaml:"hitlBefore" mapstructure:"hitlBefore"`
-
-	// Id corresponds to the JSON schema field "id".
-	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// Matches Postgres workflow_step_kind exactly -- a single-value closed enum as of
-	// §25.4 (every §25.8 shape is an ordinary agent turn); modeled as an enum, not a
-	// literal, so a later phase can add a kind without a shape change.
-	Kind WorkflowStepDefinitionKind `json:"kind" yaml:"kind" mapstructure:"kind"`
-
-	// ModelId corresponds to the JSON schema field "modelId".
-	ModelId WorkflowStepDefinitionModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
-
-	// Order corresponds to the JSON schema field "order".
-	Order int `json:"order" yaml:"order" mapstructure:"order"`
-
-	// PromptTemplate corresponds to the JSON schema field "promptTemplate".
-	PromptTemplate string `json:"promptTemplate" yaml:"promptTemplate" mapstructure:"promptTemplate"`
-
-	// §36.2: whether this step mandates an outcome report through the step-outcome
-	// tool (POST /sessions/:id/workflow/step-outcome) before its turn ends
-	// (workflow_step_definitions.requires_outcome). When true, the step's dispatched
-	// prompt carries the tool's instructions, and a turn that completes without the
-	// report is failed, after at most one follow-up turn asking for the report alone,
-	// the step finishing failed with outcome blocked. Genuinely OPTIONAL: absent
-	// means false, the default, which leaves a completed turn with no report
-	// advancing on an implicit ok. Always false on a built-in step (§25.8's built-in
-	// prompts never call the tool). Responses always carry it.
-	RequiresOutcome *bool `json:"requiresOutcome,omitempty,omitzero" yaml:"requiresOutcome,omitempty" mapstructure:"requiresOutcome,omitempty"`
-}
-
-// The hex sha256 of the request's bytes.
-type TurnStepPayloadSha256 *string
-
-// The model that answered, as the response named it.
-type TurnStepResponseModel *string
-
-// Why the response stopped.
-type TurnStepStopReason *string
-
-// Technical plan §52.3: one model step's manifest (turn_step_manifests). Every
-// digest of content it held arrived as a hex sha256 and was stored as an HMAC
-// under the deployment's trace key, or dropped when no key was configured (keyed
-// false).
-type TurnStep struct {
-	// recorded, or missing: the runtime opened the step with no request recorded for
-	// it, and its listing is empty, never guessed. A pattern, not an enum: a reader
-	// shows a value it does not know as is.
-	Capture string `json:"capture" yaml:"capture" mapstructure:"capture"`
-
-	// Whether this step's listing can be rebuilt: false when the lane has no rebased
-	// step before it, or a step is missing since the last one. An incomplete listing
-	// is never presented as whole.
-	Complete bool `json:"complete" yaml:"complete" mapstructure:"complete"`
-
-	// The step's decision: one action per tool call, normalised, as a multiset; one
-	// respond action when the step called no tool.
-	Decision []TurnStepAction `json:"decision" yaml:"decision" mapstructure:"decision"`
-
-	// The effort the provider applied.
-	Effort TurnStepEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
-
-	// The units that entered at this step, or the full listing when rebased.
-	Entered []TurnStepUnit `json:"entered" yaml:"entered" mapstructure:"entered"`
-
-	// The step's position in its lane, from 1.
-	Index int `json:"index" yaml:"index" mapstructure:"index"`
-
-	// The provider reported transforming the request's input.
-	InputTransformed bool `json:"inputTransformed" yaml:"inputTransformed" mapstructure:"inputTransformed"`
-
-	// The id of the trace key the step was keyed with; null when unkeyed. Two steps
-	// keyed under different keys are never compared.
-	KeyId TurnStepKeyId `json:"keyId" yaml:"keyId" mapstructure:"keyId"`
-
-	// Whether digests of content were keyed with the trace key; false means they were
-	// dropped (no key configured).
-	Keyed bool `json:"keyed" yaml:"keyed" mapstructure:"keyed"`
-
-	// The sub-task lane's id, or null for the turn's main lane.
-	Lane TurnStepLane `json:"lane" yaml:"lane" mapstructure:"lane"`
-
-	// The ordinals of the units that left at this step.
-	Left []int `json:"left" yaml:"left" mapstructure:"left"`
-
-	// The request's size in bytes.
-	PayloadBytes TurnStepPayloadBytes `json:"payloadBytes" yaml:"payloadBytes" mapstructure:"payloadBytes"`
-
-	// The hex sha256 of the request's bytes.
-	PayloadSha256 TurnStepPayloadSha256 `json:"payloadSha256" yaml:"payloadSha256" mapstructure:"payloadSha256"`
-
-	// True when entered is the step's full listing; false when entered and left are a
-	// delta against the lane's previous step.
-	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
-
-	// When the control plane recorded the manifest.
-	RecordedAt time.Time `json:"recordedAt" yaml:"recordedAt" mapstructure:"recordedAt"`
-
-	// The model that answered, as the response named it.
-	ResponseModel TurnStepResponseModel `json:"responseModel" yaml:"responseModel" mapstructure:"responseModel"`
-
-	// Whether the request was cut into labelled spans.
-	Segmented bool `json:"segmented" yaml:"segmented" mapstructure:"segmented"`
-
-	// The request declared a tool the provider executes itself.
-	ServerTools bool `json:"serverTools" yaml:"serverTools" mapstructure:"serverTools"`
-
-	// The step's id, the key turn_step_costs uses for its cost.
-	StepId string `json:"stepId" yaml:"stepId" mapstructure:"stepId"`
-
-	// Why the response stopped.
-	StopReason TurnStepStopReason `json:"stopReason" yaml:"stopReason" mapstructure:"stopReason"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnStep) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["capture"]; raw != nil && !ok {
-		return fmt.Errorf("field capture in TurnStep: required")
-	}
-	if _, ok := raw["complete"]; raw != nil && !ok {
-		return fmt.Errorf("field complete in TurnStep: required")
-	}
-	if _, ok := raw["decision"]; raw != nil && !ok {
-		return fmt.Errorf("field decision in TurnStep: required")
-	}
-	if _, ok := raw["effort"]; raw != nil && !ok {
-		return fmt.Errorf("field effort in TurnStep: required")
-	}
-	if _, ok := raw["entered"]; raw != nil && !ok {
-		return fmt.Errorf("field entered in TurnStep: required")
-	}
-	if _, ok := raw["index"]; raw != nil && !ok {
-		return fmt.Errorf("field index in TurnStep: required")
-	}
-	if _, ok := raw["inputTransformed"]; raw != nil && !ok {
-		return fmt.Errorf("field inputTransformed in TurnStep: required")
-	}
-	if _, ok := raw["keyId"]; raw != nil && !ok {
-		return fmt.Errorf("field keyId in TurnStep: required")
-	}
-	if _, ok := raw["keyed"]; raw != nil && !ok {
-		return fmt.Errorf("field keyed in TurnStep: required")
-	}
-	if _, ok := raw["lane"]; raw != nil && !ok {
-		return fmt.Errorf("field lane in TurnStep: required")
-	}
-	if _, ok := raw["left"]; raw != nil && !ok {
-		return fmt.Errorf("field left in TurnStep: required")
-	}
-	if _, ok := raw["payloadBytes"]; raw != nil && !ok {
-		return fmt.Errorf("field payloadBytes in TurnStep: required")
-	}
-	if _, ok := raw["payloadSha256"]; raw != nil && !ok {
-		return fmt.Errorf("field payloadSha256 in TurnStep: required")
-	}
-	if _, ok := raw["rebased"]; raw != nil && !ok {
-		return fmt.Errorf("field rebased in TurnStep: required")
-	}
-	if _, ok := raw["recordedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field recordedAt in TurnStep: required")
-	}
-	if _, ok := raw["responseModel"]; raw != nil && !ok {
-		return fmt.Errorf("field responseModel in TurnStep: required")
-	}
-	if _, ok := raw["segmented"]; raw != nil && !ok {
-		return fmt.Errorf("field segmented in TurnStep: required")
-	}
-	if _, ok := raw["serverTools"]; raw != nil && !ok {
-		return fmt.Errorf("field serverTools in TurnStep: required")
-	}
-	if _, ok := raw["stepId"]; raw != nil && !ok {
-		return fmt.Errorf("field stepId in TurnStep: required")
-	}
-	if _, ok := raw["stopReason"]; raw != nil && !ok {
-		return fmt.Errorf("field stopReason in TurnStep: required")
-	}
-	type Plain TurnStep
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Capture)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Capture", `^[a-z_]{1,32}$`)
-	}
-	if 1 > plain.Index {
-		return fmt.Errorf("field %s: must be >= %v", "index", 1)
-	}
-	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.StepId)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "StepId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
-	}
-	*j = TurnStep(plain)
-	return nil
-}
-
-type WorkflowBindingLane string
-
-var enumValues_WorkflowBindingLane = []interface{}{
-	"review",
-	"request",
-	"plan",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowBindingLane) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowBindingLane {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowBindingLane, v)
-	}
-	*j = WorkflowBindingLane(v)
-	return nil
-}
-
-const WorkflowBindingLaneReview WorkflowBindingLane = "review"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDefinition) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["conversationContinuity"]; raw != nil && !ok {
-		return fmt.Errorf("field conversationContinuity in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["edges"]; raw != nil && !ok {
-		return fmt.Errorf("field edges in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["effort"]; raw != nil && !ok {
-		return fmt.Errorf("field effort in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["executionScope"]; raw != nil && !ok {
-		return fmt.Errorf("field executionScope in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["hitlAfter"]; raw != nil && !ok {
-		return fmt.Errorf("field hitlAfter in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["hitlBefore"]; raw != nil && !ok {
-		return fmt.Errorf("field hitlBefore in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["modelId"]; raw != nil && !ok {
-		return fmt.Errorf("field modelId in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["order"]; raw != nil && !ok {
-		return fmt.Errorf("field order in WorkflowStepDefinition: required")
-	}
-	if _, ok := raw["promptTemplate"]; raw != nil && !ok {
-		return fmt.Errorf("field promptTemplate in WorkflowStepDefinition: required")
-	}
-	type Plain WorkflowStepDefinition
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 1 > plain.Order {
-		return fmt.Errorf("field %s: must be >= %v", "order", 1)
-	}
-	if utf8.RuneCountInString(string(plain.PromptTemplate)) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "promptTemplate", 1)
-	}
-	*j = WorkflowStepDefinition(plain)
-	return nil
-}
-
-const WorkflowBindingLaneRequest WorkflowBindingLane = "request"
-const WorkflowBindingLanePlan WorkflowBindingLane = "plan"
-
-type WorkflowBindingRepoFullName *string
-
-// One workflow_bindings row (§25.10): which definition, at which version, a (lane,
-// repoFullName) pair resolves to. repoFullName null is the GLOBAL binding for that
-// lane -- §25.4: exactly one per lane, seeded by migration 000057 to point at the
-// lane's system template, and from then on an ordinary, independently-repointable
-// setting that is NEVER absent (so resolution is repo row if present, else the
-// guaranteed global row -- never an 'absent row -> default' branch). A non-null
-// repoFullName ('owner/repo', repo_settings.repo_full_name's exact shape) is a
-// repo override shadowing the global binding for that one repo only. Activation is
-// admin-only (authz.ActionActivateWorkflowBinding, §25.11) -- the same single
-// action gates both scopes.
-type WorkflowBinding struct {
-	// CreatedAt corresponds to the JSON schema field "createdAt".
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// The definition's version at binding/activation time -- provenance for 'what was
-	// active when', alongside WorkflowRun's own start-time pin.
-	DefinitionVersion int `json:"definitionVersion" yaml:"definitionVersion" mapstructure:"definitionVersion"`
-
-	// Id corresponds to the JSON schema field "id".
-	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// Matches Postgres workflow_lane exactly. Always equals the bound definition's
-	// own lane -- structurally guaranteed (workflow_bindings_definition_lane_fk).
-	Lane WorkflowBindingLane `json:"lane" yaml:"lane" mapstructure:"lane"`
-
-	// RepoFullName corresponds to the JSON schema field "repoFullName".
-	RepoFullName WorkflowBindingRepoFullName `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
-
-	// UpdatedAt corresponds to the JSON schema field "updatedAt".
-	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
-
-	// WorkflowDefinitionId corresponds to the JSON schema field
-	// "workflowDefinitionId".
-	WorkflowDefinitionId string `json:"workflowDefinitionId" yaml:"workflowDefinitionId" mapstructure:"workflowDefinitionId"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowBinding) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in WorkflowBinding: required")
-	}
-	if _, ok := raw["definitionVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field definitionVersion in WorkflowBinding: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in WorkflowBinding: required")
-	}
-	if _, ok := raw["lane"]; raw != nil && !ok {
-		return fmt.Errorf("field lane in WorkflowBinding: required")
-	}
-	if _, ok := raw["repoFullName"]; raw != nil && !ok {
-		return fmt.Errorf("field repoFullName in WorkflowBinding: required")
-	}
-	if _, ok := raw["updatedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field updatedAt in WorkflowBinding: required")
-	}
-	if _, ok := raw["workflowDefinitionId"]; raw != nil && !ok {
-		return fmt.Errorf("field workflowDefinitionId in WorkflowBinding: required")
-	}
-	type Plain WorkflowBinding
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 1 > plain.DefinitionVersion {
-		return fmt.Errorf("field %s: must be >= %v", "definitionVersion", 1)
-	}
-	*j = WorkflowBinding(plain)
-	return nil
-}
-
-type WorkflowDefinitionEditRefusal struct {
-	Value interface{}
-}
-
-var enumValues_WorkflowDefinitionEditRefusal = []interface{}{
-	"built_in",
-	"bound",
-	"has_runs",
-	nil,
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowDefinitionEditRefusal) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowDefinitionEditRefusal) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowDefinitionEditRefusal {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowDefinitionEditRefusal, v.Value)
-	}
-	*j = WorkflowDefinitionEditRefusal(v)
-	return nil
-}
-
-type WorkflowDefinitionLane string
-
-var enumValues_WorkflowDefinitionLane = []interface{}{
-	"review",
-	"request",
-	"plan",
-}
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowDefinitionLane) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowDefinitionLane {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowDefinitionLane, v)
-	}
-	*j = WorkflowDefinitionLane(v)
-	return nil
-}
-
-const WorkflowDefinitionLaneReview WorkflowDefinitionLane = "review"
-const WorkflowDefinitionLaneRequest WorkflowDefinitionLane = "request"
-const WorkflowDefinitionLanePlan WorkflowDefinitionLane = "plan"
-
-// One workflow_definitions row plus its ordered steps (§25.10; mirrors
-// internal/domain/workflow.Definition). Doubles as the eventual editing surface's
-// PUT body -- always the full, current desired state (steps and edges included),
-// never a partial patch, matching UpdateRepoSettingsRequest's own convention --
-// but NO handler consumes it yet (§25.4 is dark). isBuiltIn marks one of the three
-// seeded system templates; a PUT/DELETE against an isBuiltIn=true definition is
-// refused unconditionally, even for an admin -- a structural invariant (§25.4),
-// not an RBAC row, enforced by the store/handler layer §25.6-56 add. version is a
-// 1-based edit counter (provenance a binding/run pins), not a versioned-content
-// archive.
-type WorkflowDefinition struct {
-	// CreatedAt corresponds to the JSON schema field "createdAt".
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// Why this definition cannot be edited or deleted, or null when it can. Computed
-	// server-side from the SAME check the write path enforces
-	// (refusalReasonForMutation, httpapi/workflowdefinitions.go), so a client renders
-	// a verdict rather than re-deriving the rules -- an editor that reimplemented
-	// them would carry a second copy of the refusal logic AND of its wording, and the
-	// two would drift. "has_runs" is the one a client could not derive at all:
-	// nothing about runs appears on this shape, so without this field an editor only
-	// learns a definition is frozen by failing to save it, after the operator has
-	// done the work. All three apply regardless of role, admin included (§25.11). The
-	// remedy differs per reason -- duplicate for built_in and has_runs,
-	// duplicate-or-unbind for bound -- so a screen must not collapse them into one
-	// message.
-	EditRefusal *WorkflowDefinitionEditRefusal `json:"editRefusal" yaml:"editRefusal" mapstructure:"editRefusal"`
-
-	// Id corresponds to the JSON schema field "id".
-	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// IsBuiltIn corresponds to the JSON schema field "isBuiltIn".
-	IsBuiltIn bool `json:"isBuiltIn" yaml:"isBuiltIn" mapstructure:"isBuiltIn"`
-
-	// Matches Postgres workflow_lane exactly -- the closed 3-value Lane enum (§25.4,
-	// internal/domain/workflow.Lane).
-	Lane WorkflowDefinitionLane `json:"lane" yaml:"lane" mapstructure:"lane"`
-
-	// Unique per lane (workflow_definitions_lane_name_uniq).
-	Name string `json:"name" yaml:"name" mapstructure:"name"`
-
-	// Every step, in order. A definition with zero steps is not executable and is
-	// rejected (internal/domain/workflow.ValidateDefinition).
-	Steps []WorkflowStepDefinition `json:"steps" yaml:"steps" mapstructure:"steps"`
-
-	// UpdatedAt corresponds to the JSON schema field "updatedAt".
-	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
-
-	// Version corresponds to the JSON schema field "version".
-	Version int `json:"version" yaml:"version" mapstructure:"version"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowDefinition) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in WorkflowDefinition: required")
-	}
-	if _, ok := raw["editRefusal"]; raw != nil && !ok {
-		return fmt.Errorf("field editRefusal in WorkflowDefinition: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in WorkflowDefinition: required")
-	}
-	if _, ok := raw["isBuiltIn"]; raw != nil && !ok {
-		return fmt.Errorf("field isBuiltIn in WorkflowDefinition: required")
-	}
-	if _, ok := raw["lane"]; raw != nil && !ok {
-		return fmt.Errorf("field lane in WorkflowDefinition: required")
-	}
-	if _, ok := raw["name"]; raw != nil && !ok {
-		return fmt.Errorf("field name in WorkflowDefinition: required")
-	}
-	if _, ok := raw["steps"]; raw != nil && !ok {
-		return fmt.Errorf("field steps in WorkflowDefinition: required")
-	}
-	if _, ok := raw["updatedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field updatedAt in WorkflowDefinition: required")
-	}
-	if _, ok := raw["version"]; raw != nil && !ok {
-		return fmt.Errorf("field version in WorkflowDefinition: required")
-	}
-	type Plain WorkflowDefinition
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if utf8.RuneCountInString(string(plain.Name)) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
-	}
-	if plain.Steps != nil && len(plain.Steps) < 1 {
-		return fmt.Errorf("field %s length: must be >= %d", "steps", 1)
-	}
-	if 1 > plain.Version {
-		return fmt.Errorf("field %s: must be >= %v", "version", 1)
-	}
-	*j = WorkflowDefinition(plain)
-	return nil
-}
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type WorkflowRunLane string
-
-var enumValues_WorkflowRunLane = []interface{}{
-	"review",
-	"request",
-	"plan",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowRunLane) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowRunLane {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowRunLane, v)
-	}
-	*j = WorkflowRunLane(v)
-	return nil
-}
-
-const WorkflowRunLaneReview WorkflowRunLane = "review"
-const WorkflowRunLaneRequest WorkflowRunLane = "request"
-const WorkflowRunLanePlan WorkflowRunLane = "plan"
-
-type WorkflowRunStatus string
-
-var enumValues_WorkflowRunStatus = []interface{}{
-	"running",
-	"needs_review",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowRunStatus, v)
-	}
-	*j = WorkflowRunStatus(v)
-	return nil
-}
-
-const WorkflowRunStatusRunning WorkflowRunStatus = "running"
-const WorkflowRunStatusNeedsReview WorkflowRunStatus = "needs_review"
-const WorkflowRunStatusCompleted WorkflowRunStatus = "completed"
-const WorkflowRunStatusFailed WorkflowRunStatus = "failed"
-const WorkflowRunStatusCancelled WorkflowRunStatus = "cancelled"
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionOutcomeLastRunSummaryCut) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -19867,47 +18091,6 @@ func (j *SessionOutcomeLastRunSummaryCut) UnmarshalJSON(value []byte) error {
 // session's recent event history.
 type SessionOutcomeLastRunSummaryText *string
 
-// One workflow_runs row (§25.10) -- READ-ONLY on the wire: runs are created and
-// advanced exclusively by the execution engine (§25.6), never via any request DTO.
-// lane/workflowDefinitionId/definitionVersion are pinned at start time as
-// provenance. 'needs_review' is §25.9's escalation parking state (circuit breaker
-// tripped, or an unrouted needs_fix/blocked outcome): non-terminal, one notice,
-// waiting on a human decision.
-type WorkflowRun struct {
-	// CreatedAt corresponds to the JSON schema field "createdAt".
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// DefinitionVersion corresponds to the JSON schema field "definitionVersion".
-	DefinitionVersion int `json:"definitionVersion" yaml:"definitionVersion" mapstructure:"definitionVersion"`
-
-	// Null while the run is non-terminal. goJSONSchema forces the literal *time.Time
-	// for the same named-pointer-type UnmarshalJSON reason Plan.decidedAt documents
-	// in full.
-	FinishedAt *time.Time `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
-
-	// Id corresponds to the JSON schema field "id".
-	Id string `json:"id" yaml:"id" mapstructure:"id"`
-
-	// Matches Postgres workflow_lane exactly.
-	Lane WorkflowRunLane `json:"lane" yaml:"lane" mapstructure:"lane"`
-
-	// SessionId corresponds to the JSON schema field "sessionId".
-	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
-
-	// Matches Postgres workflow_run_status exactly. The owning transition table ships
-	// with §25.6's engine (§11: every state transition through the machine's table)
-	// -- the vocabulary is fixed here so the wire contract never has to change under
-	// it.
-	Status WorkflowRunStatus `json:"status" yaml:"status" mapstructure:"status"`
-
-	// UpdatedAt corresponds to the JSON schema field "updatedAt".
-	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
-
-	// WorkflowDefinitionId corresponds to the JSON schema field
-	// "workflowDefinitionId".
-	WorkflowDefinitionId string `json:"workflowDefinitionId" yaml:"workflowDefinitionId" mapstructure:"workflowDefinitionId"`
-}
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionOutcomeLastRunSummary) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -19929,51 +18112,6 @@ func (j *SessionOutcomeLastRunSummary) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = SessionOutcomeLastRunSummary(plain)
-	return nil
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowRun) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in WorkflowRun: required")
-	}
-	if _, ok := raw["definitionVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field definitionVersion in WorkflowRun: required")
-	}
-	if _, ok := raw["finishedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field finishedAt in WorkflowRun: required")
-	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in WorkflowRun: required")
-	}
-	if _, ok := raw["lane"]; raw != nil && !ok {
-		return fmt.Errorf("field lane in WorkflowRun: required")
-	}
-	if _, ok := raw["sessionId"]; raw != nil && !ok {
-		return fmt.Errorf("field sessionId in WorkflowRun: required")
-	}
-	if _, ok := raw["status"]; raw != nil && !ok {
-		return fmt.Errorf("field status in WorkflowRun: required")
-	}
-	if _, ok := raw["updatedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field updatedAt in WorkflowRun: required")
-	}
-	if _, ok := raw["workflowDefinitionId"]; raw != nil && !ok {
-		return fmt.Errorf("field workflowDefinitionId in WorkflowRun: required")
-	}
-	type Plain WorkflowRun
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 1 > plain.DefinitionVersion {
-		return fmt.Errorf("field %s: must be >= %v", "definitionVersion", 1)
-	}
-	*j = WorkflowRun(plain)
 	return nil
 }
 
@@ -20016,6 +18154,110 @@ func (j *SessionOutcomeLastRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One pull request a session opened, and its review verdict
+// (SessionOutcome.pullRequests).
+type SessionOutcomePullRequest struct {
+	// When the session recorded the pull request.
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
+
+	// Number corresponds to the JSON schema field "number".
+	Number int `json:"number" yaml:"number" mapstructure:"number"`
+
+	// owner/repo: the owner of the session's own repository of that name -- the one
+	// the pull request was opened from -- or, when the session's repositories cannot
+	// say, the one the pull request's URL names.
+	RepoFullName string `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
+
+	// Review corresponds to the JSON schema field "review".
+	Review SessionOutcomeReview `json:"review" yaml:"review" mapstructure:"review"`
+
+	// The pull request's URL, as the code host returned it when it was opened.
+	Url string `json:"url" yaml:"url" mapstructure:"url"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomePullRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in SessionOutcomePullRequest: required")
+	}
+	if _, ok := raw["number"]; raw != nil && !ok {
+		return fmt.Errorf("field number in SessionOutcomePullRequest: required")
+	}
+	if _, ok := raw["repoFullName"]; raw != nil && !ok {
+		return fmt.Errorf("field repoFullName in SessionOutcomePullRequest: required")
+	}
+	if _, ok := raw["review"]; raw != nil && !ok {
+		return fmt.Errorf("field review in SessionOutcomePullRequest: required")
+	}
+	if _, ok := raw["url"]; raw != nil && !ok {
+		return fmt.Errorf("field url in SessionOutcomePullRequest: required")
+	}
+	type Plain SessionOutcomePullRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Number {
+		return fmt.Errorf("field %s: must be >= %v", "number", 1)
+	}
+	*j = SessionOutcomePullRequest(plain)
+	return nil
+}
+
+// One pull request's review verdict, read from the verdicts and review attempts on
+// record -- never re-derived -- with its freshness, or its absence (technical plan
+// §43.20, §21.1b).
+type SessionOutcomeReview struct {
+	// Whether verdict still describes the pull request as it stands.
+	Freshness SessionOutcomeReviewFreshness `json:"freshness" yaml:"freshness" mapstructure:"freshness"`
+
+	// 'absent': no verdict is on record for the pull request and no review attempt
+	// has run on it. 'in_progress': the pull request's newest review attempt has not
+	// ended. 'not_assessed': the newest review attempt ended without posting a
+	// verdict -- a review that did not complete has no risk level, and an older
+	// verdict is not its answer (supersededVerdict). 'assessed': the newest review
+	// attempt posted the verdict in verdict (or a verdict is on record with no
+	// attempt, as for verdicts recorded before attempts were).
+	State SessionOutcomeReviewState `json:"state" yaml:"state" mapstructure:"state"`
+
+	// The latest verdict of an EARLIER attempt, when a newer one is running
+	// ('in_progress') or ended without posting ('not_assessed'); null otherwise.
+	// Never the current answer: the attempt after it has not confirmed it.
+	SupersededVerdict *SessionOutcomeReviewSupersededVerdict `json:"supersededVerdict" yaml:"supersededVerdict" mapstructure:"supersededVerdict"`
+
+	// The verdict that answers for the pull request -- set only when state is
+	// 'assessed'.
+	Verdict *SessionOutcomeReviewVerdict `json:"verdict" yaml:"verdict" mapstructure:"verdict"`
+}
+
+// Whether verdict still describes the pull request as it stands.
+type SessionOutcomeReviewFreshness struct {
+	// Why, for 'stale' and 'unconfirmed': the merge path's own reason text for the
+	// comparison's answer -- the same reason the merge path gives the same pull
+	// request -- or what could not be read, or that the time budget ran out. For
+	// 'not_applicable', why a merged or no-longer-open pull request's verdict is
+	// moot; null otherwise, and always null for 'current'.
+	Reason SessionOutcomeReviewFreshnessReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// 'current': the verdict's recorded context -- head, base ref and commit,
+	// ancestor chain, policy version -- matched the pull request's live facts, read
+	// from the code host during this call; never from the record alone. 'stale': the
+	// comparison proved the verdict describes other code, or was produced under other
+	// rules -- the head moved (a push, the session's own included, whatever else the
+	// verdict recorded), the base changed, the ancestor chain changed, or the policy
+	// version is older. 'unconfirmed': freshness could not be established -- the
+	// verdict recorded no context, a commit on either side is unknown, or the live
+	// read failed, timed out, or ran past this call's time budget for live reads.
+	// 'not_applicable': state is not 'assessed', or the pull request is merged (per
+	// this system's records, with no live read) or no longer open (per the live read)
+	// -- a pull request once closed and since reopened is read live like any other.
+	State SessionOutcomeReviewFreshnessState `json:"state" yaml:"state" mapstructure:"state"`
+}
+
 // Why, for 'stale' and 'unconfirmed': the merge path's own reason text for the
 // comparison's answer -- the same reason the merge path gives the same pull
 // request -- or what could not be read, or that the time budget ran out. For
@@ -20024,6 +18266,11 @@ func (j *SessionOutcomeLastRun) UnmarshalJSON(value []byte) error {
 type SessionOutcomeReviewFreshnessReason *string
 
 type SessionOutcomeReviewFreshnessState string
+
+const SessionOutcomeReviewFreshnessStateCurrent SessionOutcomeReviewFreshnessState = "current"
+const SessionOutcomeReviewFreshnessStateNotApplicable SessionOutcomeReviewFreshnessState = "not_applicable"
+const SessionOutcomeReviewFreshnessStateStale SessionOutcomeReviewFreshnessState = "stale"
+const SessionOutcomeReviewFreshnessStateUnconfirmed SessionOutcomeReviewFreshnessState = "unconfirmed"
 
 var enumValues_SessionOutcomeReviewFreshnessState = []interface{}{
 	"current",
@@ -20052,35 +18299,6 @@ func (j *SessionOutcomeReviewFreshnessState) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-const SessionOutcomeReviewFreshnessStateCurrent SessionOutcomeReviewFreshnessState = "current"
-const SessionOutcomeReviewFreshnessStateStale SessionOutcomeReviewFreshnessState = "stale"
-const SessionOutcomeReviewFreshnessStateUnconfirmed SessionOutcomeReviewFreshnessState = "unconfirmed"
-const SessionOutcomeReviewFreshnessStateNotApplicable SessionOutcomeReviewFreshnessState = "not_applicable"
-
-// Whether verdict still describes the pull request as it stands.
-type SessionOutcomeReviewFreshness struct {
-	// Why, for 'stale' and 'unconfirmed': the merge path's own reason text for the
-	// comparison's answer -- the same reason the merge path gives the same pull
-	// request -- or what could not be read, or that the time budget ran out. For
-	// 'not_applicable', why a merged or no-longer-open pull request's verdict is
-	// moot; null otherwise, and always null for 'current'.
-	Reason SessionOutcomeReviewFreshnessReason `json:"reason" yaml:"reason" mapstructure:"reason"`
-
-	// 'current': the verdict's recorded context -- head, base ref and commit,
-	// ancestor chain, policy version -- matched the pull request's live facts, read
-	// from the code host during this call; never from the record alone. 'stale': the
-	// comparison proved the verdict describes other code, or was produced under other
-	// rules -- the head moved (a push, the session's own included, whatever else the
-	// verdict recorded), the base changed, the ancestor chain changed, or the policy
-	// version is older. 'unconfirmed': freshness could not be established -- the
-	// verdict recorded no context, a commit on either side is unknown, or the live
-	// read failed, timed out, or ran past this call's time budget for live reads.
-	// 'not_applicable': state is not 'assessed', or the pull request is merged (per
-	// this system's records, with no live read) or no longer open (per the live read)
-	// -- a pull request once closed and since reopened is read live like any other.
-	State SessionOutcomeReviewFreshnessState `json:"state" yaml:"state" mapstructure:"state"`
-}
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionOutcomeReviewFreshness) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -20102,7 +18320,44 @@ func (j *SessionOutcomeReviewFreshness) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type SessionOutcomeReviewScope string
+
+const SessionOutcomeReviewScopeNone SessionOutcomeReviewScope = "none"
+const SessionOutcomeReviewScopeProduced SessionOutcomeReviewScope = "produced"
+const SessionOutcomeReviewScopeReviewed SessionOutcomeReviewScope = "reviewed"
+
+var enumValues_SessionOutcomeReviewScope = []interface{}{
+	"none",
+	"produced",
+	"reviewed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomeReviewScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionOutcomeReviewScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeReviewScope, v)
+	}
+	*j = SessionOutcomeReviewScope(v)
+	return nil
+}
+
 type SessionOutcomeReviewState string
+
+const SessionOutcomeReviewStateAbsent SessionOutcomeReviewState = "absent"
+const SessionOutcomeReviewStateAssessed SessionOutcomeReviewState = "assessed"
+const SessionOutcomeReviewStateInProgress SessionOutcomeReviewState = "in_progress"
+const SessionOutcomeReviewStateNotAssessed SessionOutcomeReviewState = "not_assessed"
 
 var enumValues_SessionOutcomeReviewState = []interface{}{
 	"absent",
@@ -20129,234 +18384,6 @@ func (j *SessionOutcomeReviewState) UnmarshalJSON(value []byte) error {
 	}
 	*j = SessionOutcomeReviewState(v)
 	return nil
-}
-
-const SessionOutcomeReviewStateAbsent SessionOutcomeReviewState = "absent"
-const SessionOutcomeReviewStateInProgress SessionOutcomeReviewState = "in_progress"
-const SessionOutcomeReviewStateNotAssessed SessionOutcomeReviewState = "not_assessed"
-const SessionOutcomeReviewStateAssessed SessionOutcomeReviewState = "assessed"
-
-// The review attempt (turn) that posted it; null for a verdict recorded before
-// attempts were.
-type SessionOutcomeVerdictAttemptId *string
-
-// What keeps shippable above auto, as the server decided it, as
-// ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or
-// null) when not recorded. Optional here for the reason whyLine is. Display data
-// only.
-type SessionOutcomeVerdictBlockers []ShippableBlocker
-
-// The base branch; null when the verdict predates context tracking (its freshness
-// then reads unconfirmed).
-type SessionOutcomeVerdictContextBaseRef *string
-
-// The base branch's commit the verdict was anchored to; null when it was not
-// recorded or could not be established.
-type SessionOutcomeVerdictContextBaseSha *string
-
-// The rest of what the verdict examined (§21.1's amendment), beside headSha.
-type SessionOutcomeVerdictContext struct {
-	// How many stacked ancestors it recorded (at most one today).
-	AncestorChainLength int `json:"ancestorChainLength" yaml:"ancestorChainLength" mapstructure:"ancestorChainLength"`
-
-	// The base branch; null when the verdict predates context tracking (its freshness
-	// then reads unconfirmed).
-	BaseRef SessionOutcomeVerdictContextBaseRef `json:"baseRef" yaml:"baseRef" mapstructure:"baseRef"`
-
-	// The base branch's commit the verdict was anchored to; null when it was not
-	// recorded or could not be established.
-	BaseSha SessionOutcomeVerdictContextBaseSha `json:"baseSha" yaml:"baseSha" mapstructure:"baseSha"`
-
-	// The eligibility policy version it was produced under; 0 for a verdict that
-	// predates the field.
-	PolicyVersion int `json:"policyVersion" yaml:"policyVersion" mapstructure:"policyVersion"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomeVerdictContext) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["ancestorChainLength"]; raw != nil && !ok {
-		return fmt.Errorf("field ancestorChainLength in SessionOutcomeVerdictContext: required")
-	}
-	if _, ok := raw["baseRef"]; raw != nil && !ok {
-		return fmt.Errorf("field baseRef in SessionOutcomeVerdictContext: required")
-	}
-	if _, ok := raw["baseSha"]; raw != nil && !ok {
-		return fmt.Errorf("field baseSha in SessionOutcomeVerdictContext: required")
-	}
-	if _, ok := raw["policyVersion"]; raw != nil && !ok {
-		return fmt.Errorf("field policyVersion in SessionOutcomeVerdictContext: required")
-	}
-	type Plain SessionOutcomeVerdictContext
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 0 > plain.AncestorChainLength {
-		return fmt.Errorf("field %s: must be >= %v", "ancestorChainLength", 0)
-	}
-	if 0 > plain.PolicyVersion {
-		return fmt.Errorf("field %s: must be >= %v", "policyVersion", 0)
-	}
-	*j = SessionOutcomeVerdictContext(plain)
-	return nil
-}
-
-type SessionOutcomeVerdictRiskLevel string
-
-var enumValues_SessionOutcomeVerdictRiskLevel = []interface{}{
-	"low",
-	"medium",
-	"high",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomeVerdictRiskLevel) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionOutcomeVerdictRiskLevel {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeVerdictRiskLevel, v)
-	}
-	*j = SessionOutcomeVerdictRiskLevel(v)
-	return nil
-}
-
-const SessionOutcomeVerdictRiskLevelLow SessionOutcomeVerdictRiskLevel = "low"
-const SessionOutcomeVerdictRiskLevelMedium SessionOutcomeVerdictRiskLevel = "medium"
-const SessionOutcomeVerdictRiskLevelHigh SessionOutcomeVerdictRiskLevel = "high"
-
-type SessionOutcomeVerdictShippable string
-
-var enumValues_SessionOutcomeVerdictShippable = []interface{}{
-	"auto",
-	"needs_human",
-	"block",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomeVerdictShippable) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionOutcomeVerdictShippable {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeVerdictShippable, v)
-	}
-	*j = SessionOutcomeVerdictShippable(v)
-	return nil
-}
-
-const SessionOutcomeVerdictShippableAuto SessionOutcomeVerdictShippable = "auto"
-const SessionOutcomeVerdictShippableNeedsHuman SessionOutcomeVerdictShippable = "needs_human"
-const SessionOutcomeVerdictShippableBlock SessionOutcomeVerdictShippable = "block"
-
-// The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent (or
-// null) when not recorded. Optional here, where ReviewReadoutVerdict requires it,
-// because this definition is reached from SessionOutcomePullRequest, whose name
-// ends in Request, so a required property added to it would grade MAJOR
-// (COMPATIBILITY.md, Direction vocabulary). Display data only.
-type SessionOutcomeVerdictWhyLine *string
-
-// One posted review verdict, copied from its record
-// (SessionOutcomeReview.verdict/supersededVerdict).
-type SessionOutcomeVerdict struct {
-	// The review attempt (turn) that posted it; null for a verdict recorded before
-	// attempts were.
-	AttemptId SessionOutcomeVerdictAttemptId `json:"attemptId" yaml:"attemptId" mapstructure:"attemptId"`
-
-	// What keeps shippable above auto, as the server decided it, as
-	// ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or
-	// null) when not recorded. Optional here for the reason whyLine is. Display data
-	// only.
-	Blockers *SessionOutcomeVerdictBlockers `json:"blockers,omitempty,omitzero" yaml:"blockers,omitempty" mapstructure:"blockers,omitempty"`
-
-	// The rest of what the verdict examined (§21.1's amendment), beside headSha.
-	Context SessionOutcomeVerdictContext `json:"context" yaml:"context" mapstructure:"context"`
-
-	// The commit the verdict was produced against (§21.1).
-	HeadSha string `json:"headSha" yaml:"headSha" mapstructure:"headSha"`
-
-	// PostedAt corresponds to the JSON schema field "postedAt".
-	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
-
-	// The verdict's risk: the risk the reviewer reported, raised to the highest
-	// severity among the pull request's open findings when the verdict was posted,
-	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
-	// and the formal review follow it. A verdict posted before open findings were
-	// counted carries the reported risk, which was then the same value.
-	RiskLevel SessionOutcomeVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
-
-	// The server-computed classification, as ReviewReadoutVerdict.shippable.
-	Shippable SessionOutcomeVerdictShippable `json:"shippable" yaml:"shippable" mapstructure:"shippable"`
-
-	// VerdictId corresponds to the JSON schema field "verdictId".
-	VerdictId string `json:"verdictId" yaml:"verdictId" mapstructure:"verdictId"`
-
-	// The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent
-	// (or null) when not recorded. Optional here, where ReviewReadoutVerdict requires
-	// it, because this definition is reached from SessionOutcomePullRequest, whose
-	// name ends in Request, so a required property added to it would grade MAJOR
-	// (COMPATIBILITY.md, Direction vocabulary). Display data only.
-	WhyLine SessionOutcomeVerdictWhyLine `json:"whyLine,omitempty,omitzero" yaml:"whyLine,omitempty" mapstructure:"whyLine,omitempty"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomeVerdict) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["attemptId"]; raw != nil && !ok {
-		return fmt.Errorf("field attemptId in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["context"]; raw != nil && !ok {
-		return fmt.Errorf("field context in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["headSha"]; raw != nil && !ok {
-		return fmt.Errorf("field headSha in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["postedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field postedAt in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["riskLevel"]; raw != nil && !ok {
-		return fmt.Errorf("field riskLevel in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["shippable"]; raw != nil && !ok {
-		return fmt.Errorf("field shippable in SessionOutcomeVerdict: required")
-	}
-	if _, ok := raw["verdictId"]; raw != nil && !ok {
-		return fmt.Errorf("field verdictId in SessionOutcomeVerdict: required")
-	}
-	type Plain SessionOutcomeVerdict
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = SessionOutcomeVerdict(plain)
-	return nil
-}
-
-type SessionRoutingDecisionSource struct {
-	Value interface{}
 }
 
 // The latest verdict of an EARLIER attempt, when a newer one is running
@@ -20426,8 +18453,6 @@ func (j *SessionOutcomeReviewSupersededVerdict) UnmarshalJSON(value []byte) erro
 	return nil
 }
 
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
 // The verdict that answers for the pull request -- set only when state is
 // 'assessed'.
 type SessionOutcomeReviewVerdict struct {
@@ -20494,32 +18519,6 @@ func (j *SessionOutcomeReviewVerdict) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// One pull request's review verdict, read from the verdicts and review attempts on
-// record -- never re-derived -- with its freshness, or its absence (technical plan
-// §43.20, §21.1b).
-type SessionOutcomeReview struct {
-	// Whether verdict still describes the pull request as it stands.
-	Freshness SessionOutcomeReviewFreshness `json:"freshness" yaml:"freshness" mapstructure:"freshness"`
-
-	// 'absent': no verdict is on record for the pull request and no review attempt
-	// has run on it. 'in_progress': the pull request's newest review attempt has not
-	// ended. 'not_assessed': the newest review attempt ended without posting a
-	// verdict -- a review that did not complete has no risk level, and an older
-	// verdict is not its answer (supersededVerdict). 'assessed': the newest review
-	// attempt posted the verdict in verdict (or a verdict is on record with no
-	// attempt, as for verdicts recorded before attempts were).
-	State SessionOutcomeReviewState `json:"state" yaml:"state" mapstructure:"state"`
-
-	// The latest verdict of an EARLIER attempt, when a newer one is running
-	// ('in_progress') or ended without posting ('not_assessed'); null otherwise.
-	// Never the current answer: the attempt after it has not confirmed it.
-	SupersededVerdict *SessionOutcomeReviewSupersededVerdict `json:"supersededVerdict" yaml:"supersededVerdict" mapstructure:"supersededVerdict"`
-
-	// The verdict that answers for the pull request -- set only when state is
-	// 'assessed'.
-	Verdict *SessionOutcomeReviewVerdict `json:"verdict" yaml:"verdict" mapstructure:"verdict"`
-}
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionOutcomeReview) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -20546,92 +18545,6 @@ func (j *SessionOutcomeReview) UnmarshalJSON(value []byte) error {
 	*j = SessionOutcomeReview(plain)
 	return nil
 }
-
-// One pull request a session opened, and its review verdict
-// (SessionOutcome.pullRequests).
-type SessionOutcomePullRequest struct {
-	// When the session recorded the pull request.
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// Number corresponds to the JSON schema field "number".
-	Number int `json:"number" yaml:"number" mapstructure:"number"`
-
-	// owner/repo: the owner of the session's own repository of that name -- the one
-	// the pull request was opened from -- or, when the session's repositories cannot
-	// say, the one the pull request's URL names.
-	RepoFullName string `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
-
-	// Review corresponds to the JSON schema field "review".
-	Review SessionOutcomeReview `json:"review" yaml:"review" mapstructure:"review"`
-
-	// The pull request's URL, as the code host returned it when it was opened.
-	Url string `json:"url" yaml:"url" mapstructure:"url"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomePullRequest) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in SessionOutcomePullRequest: required")
-	}
-	if _, ok := raw["number"]; raw != nil && !ok {
-		return fmt.Errorf("field number in SessionOutcomePullRequest: required")
-	}
-	if _, ok := raw["repoFullName"]; raw != nil && !ok {
-		return fmt.Errorf("field repoFullName in SessionOutcomePullRequest: required")
-	}
-	if _, ok := raw["review"]; raw != nil && !ok {
-		return fmt.Errorf("field review in SessionOutcomePullRequest: required")
-	}
-	if _, ok := raw["url"]; raw != nil && !ok {
-		return fmt.Errorf("field url in SessionOutcomePullRequest: required")
-	}
-	type Plain SessionOutcomePullRequest
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 1 > plain.Number {
-		return fmt.Errorf("field %s: must be >= %v", "number", 1)
-	}
-	*j = SessionOutcomePullRequest(plain)
-	return nil
-}
-
-type SessionOutcomeReviewScope string
-
-var enumValues_SessionOutcomeReviewScope = []interface{}{
-	"none",
-	"produced",
-	"reviewed",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *SessionOutcomeReviewScope) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_SessionOutcomeReviewScope {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeReviewScope, v)
-	}
-	*j = SessionOutcomeReviewScope(v)
-	return nil
-}
-
-const SessionOutcomeReviewScopeNone SessionOutcomeReviewScope = "none"
-const SessionOutcomeReviewScopeProduced SessionOutcomeReviewScope = "produced"
-const SessionOutcomeReviewScopeReviewed SessionOutcomeReviewScope = "reviewed"
 
 // The pull request this session is the review session of (the per-pull-request
 // claim that routes its reviews here); null when it is none's.
@@ -20673,7 +18586,224 @@ func (j *SessionOutcomeReviewedPullRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
+// One posted review verdict, copied from its record
+// (SessionOutcomeReview.verdict/supersededVerdict).
+type SessionOutcomeVerdict struct {
+	// The review attempt (turn) that posted it; null for a verdict recorded before
+	// attempts were.
+	AttemptId SessionOutcomeVerdictAttemptId `json:"attemptId" yaml:"attemptId" mapstructure:"attemptId"`
+
+	// What keeps shippable above auto, as the server decided it, as
+	// ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or
+	// null) when not recorded. Optional here for the reason whyLine is. Display data
+	// only.
+	Blockers *SessionOutcomeVerdictBlockers `json:"blockers,omitempty,omitzero" yaml:"blockers,omitempty" mapstructure:"blockers,omitempty"`
+
+	// The rest of what the verdict examined (§21.1's amendment), beside headSha.
+	Context SessionOutcomeVerdictContext `json:"context" yaml:"context" mapstructure:"context"`
+
+	// The commit the verdict was produced against (§21.1).
+	HeadSha string `json:"headSha" yaml:"headSha" mapstructure:"headSha"`
+
+	// PostedAt corresponds to the JSON schema field "postedAt".
+	PostedAt time.Time `json:"postedAt" yaml:"postedAt" mapstructure:"postedAt"`
+
+	// The verdict's risk: the risk the reviewer reported, raised to the highest
+	// severity among the pull request's open findings when the verdict was posted,
+	// never lowered (technical plan §26.2 as amended, §26.1). The review:*-risk label
+	// and the formal review follow it. A verdict posted before open findings were
+	// counted carries the reported risk, which was then the same value.
+	RiskLevel SessionOutcomeVerdictRiskLevel `json:"riskLevel" yaml:"riskLevel" mapstructure:"riskLevel"`
+
+	// The server-computed classification, as ReviewReadoutVerdict.shippable.
+	Shippable SessionOutcomeVerdictShippable `json:"shippable" yaml:"shippable" mapstructure:"shippable"`
+
+	// VerdictId corresponds to the JSON schema field "verdictId".
+	VerdictId string `json:"verdictId" yaml:"verdictId" mapstructure:"verdictId"`
+
+	// The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent
+	// (or null) when not recorded. Optional here, where ReviewReadoutVerdict requires
+	// it, because this definition is reached from SessionOutcomePullRequest, whose
+	// name ends in Request, so a required property added to it would grade MAJOR
+	// (COMPATIBILITY.md, Direction vocabulary). Display data only.
+	WhyLine SessionOutcomeVerdictWhyLine `json:"whyLine,omitempty,omitzero" yaml:"whyLine,omitempty" mapstructure:"whyLine,omitempty"`
+}
+
+// The review attempt (turn) that posted it; null for a verdict recorded before
+// attempts were.
+type SessionOutcomeVerdictAttemptId *string
+
+// What keeps shippable above auto, as the server decided it, as
+// ReviewReadoutVerdict.blockers: empty exactly when shippable is auto; absent (or
+// null) when not recorded. Optional here for the reason whyLine is. Display data
+// only.
+type SessionOutcomeVerdictBlockers []ShippableBlocker
+
+// The rest of what the verdict examined (§21.1's amendment), beside headSha.
+type SessionOutcomeVerdictContext struct {
+	// How many stacked ancestors it recorded (at most one today).
+	AncestorChainLength int `json:"ancestorChainLength" yaml:"ancestorChainLength" mapstructure:"ancestorChainLength"`
+
+	// The base branch; null when the verdict predates context tracking (its freshness
+	// then reads unconfirmed).
+	BaseRef SessionOutcomeVerdictContextBaseRef `json:"baseRef" yaml:"baseRef" mapstructure:"baseRef"`
+
+	// The base branch's commit the verdict was anchored to; null when it was not
+	// recorded or could not be established.
+	BaseSha SessionOutcomeVerdictContextBaseSha `json:"baseSha" yaml:"baseSha" mapstructure:"baseSha"`
+
+	// The eligibility policy version it was produced under; 0 for a verdict that
+	// predates the field.
+	PolicyVersion int `json:"policyVersion" yaml:"policyVersion" mapstructure:"policyVersion"`
+}
+
+// The base branch; null when the verdict predates context tracking (its freshness
+// then reads unconfirmed).
+type SessionOutcomeVerdictContextBaseRef *string
+
+// The base branch's commit the verdict was anchored to; null when it was not
+// recorded or could not be established.
+type SessionOutcomeVerdictContextBaseSha *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomeVerdictContext) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["ancestorChainLength"]; raw != nil && !ok {
+		return fmt.Errorf("field ancestorChainLength in SessionOutcomeVerdictContext: required")
+	}
+	if _, ok := raw["baseRef"]; raw != nil && !ok {
+		return fmt.Errorf("field baseRef in SessionOutcomeVerdictContext: required")
+	}
+	if _, ok := raw["baseSha"]; raw != nil && !ok {
+		return fmt.Errorf("field baseSha in SessionOutcomeVerdictContext: required")
+	}
+	if _, ok := raw["policyVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field policyVersion in SessionOutcomeVerdictContext: required")
+	}
+	type Plain SessionOutcomeVerdictContext
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.AncestorChainLength {
+		return fmt.Errorf("field %s: must be >= %v", "ancestorChainLength", 0)
+	}
+	if 0 > plain.PolicyVersion {
+		return fmt.Errorf("field %s: must be >= %v", "policyVersion", 0)
+	}
+	*j = SessionOutcomeVerdictContext(plain)
+	return nil
+}
+
+type SessionOutcomeVerdictRiskLevel string
+
+const SessionOutcomeVerdictRiskLevelHigh SessionOutcomeVerdictRiskLevel = "high"
+const SessionOutcomeVerdictRiskLevelLow SessionOutcomeVerdictRiskLevel = "low"
+const SessionOutcomeVerdictRiskLevelMedium SessionOutcomeVerdictRiskLevel = "medium"
+
+var enumValues_SessionOutcomeVerdictRiskLevel = []interface{}{
+	"low",
+	"medium",
+	"high",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomeVerdictRiskLevel) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionOutcomeVerdictRiskLevel {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeVerdictRiskLevel, v)
+	}
+	*j = SessionOutcomeVerdictRiskLevel(v)
+	return nil
+}
+
+type SessionOutcomeVerdictShippable string
+
+const SessionOutcomeVerdictShippableAuto SessionOutcomeVerdictShippable = "auto"
+const SessionOutcomeVerdictShippableBlock SessionOutcomeVerdictShippable = "block"
+const SessionOutcomeVerdictShippableNeedsHuman SessionOutcomeVerdictShippable = "needs_human"
+
+var enumValues_SessionOutcomeVerdictShippable = []interface{}{
+	"auto",
+	"needs_human",
+	"block",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomeVerdictShippable) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionOutcomeVerdictShippable {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionOutcomeVerdictShippable, v)
+	}
+	*j = SessionOutcomeVerdictShippable(v)
+	return nil
+}
+
+// The reviewer's why-line, as ReviewReadoutVerdict.whyLine: plain text; absent (or
+// null) when not recorded. Optional here, where ReviewReadoutVerdict requires it,
+// because this definition is reached from SessionOutcomePullRequest, whose name
+// ends in Request, so a required property added to it would grade MAJOR
+// (COMPATIBILITY.md, Direction vocabulary). Display data only.
+type SessionOutcomeVerdictWhyLine *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionOutcomeVerdict) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["attemptId"]; raw != nil && !ok {
+		return fmt.Errorf("field attemptId in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["context"]; raw != nil && !ok {
+		return fmt.Errorf("field context in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["headSha"]; raw != nil && !ok {
+		return fmt.Errorf("field headSha in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["postedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field postedAt in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["riskLevel"]; raw != nil && !ok {
+		return fmt.Errorf("field riskLevel in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["shippable"]; raw != nil && !ok {
+		return fmt.Errorf("field shippable in SessionOutcomeVerdict: required")
+	}
+	if _, ok := raw["verdictId"]; raw != nil && !ok {
+		return fmt.Errorf("field verdictId in SessionOutcomeVerdict: required")
+	}
+	type Plain SessionOutcomeVerdict
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionOutcomeVerdict(plain)
+	return nil
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SessionOutcome) UnmarshalJSON(value []byte) error {
@@ -20717,6 +18847,826 @@ func (j *SessionOutcome) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this
+// session, carried by GET /api/sessions/{sessionID} and its MCP twin
+// narvi_get_session alone, where the key is always present, null when the router
+// never considered the session (the trigger was off at its first turn). The other
+// responses leave the key out. Readable by every role that may read the session.
+type SessionRouting struct {
+	// The calibrated distribution the level was read from; null when the rating was
+	// not usable.
+	Calibrated *SessionRoutingCalibrated `json:"calibrated" yaml:"calibrated" mapstructure:"calibrated"`
+
+	// Whether the rating answered after the decision's deadline, and was recorded but
+	// not applied.
+	Late bool `json:"late" yaml:"late" mapstructure:"late"`
+
+	// The level the session was rated at, or taken without a usable rating; null when
+	// it was not routed, or is not decided yet.
+	Level *SessionRoutingDecisionLevel `json:"level" yaml:"level" mapstructure:"level"`
+
+	// The trigger when the session was considered. An open enum.
+	Mode SessionRoutingDecisionMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+
+	// The version the session was considered under; null when none was active.
+	ParametersVersion SessionRoutingDecisionParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
+
+	// The pick's effort; null for the runtime's default level, or no pick.
+	PickEffort SessionRoutingDecisionPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
+
+	// The model the session's turns naming none follow, "provider/model": the
+	// level's, its fallback's, or the default the turn would have run; null when not
+	// routed or not decided yet.
+	PickModel SessionRoutingDecisionPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
+
+	// Why the session was routed as it was, or not routed: review, child_session,
+	// explicit_choice, runtime_not_routed, no_parameters and personal_credential are
+	// not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated
+	// are routed. Null while its rating is in flight. An open enum.
+	Reason *SessionRoutingDecisionReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// Where the pick came from; null when there is no pick. An open enum.
+	Source *SessionRoutingDecisionSource `json:"source" yaml:"source" mapstructure:"source"`
+}
+
+// The calibrated distribution the level was read from; null when the rating was
+// not usable.
+type SessionRoutingCalibrated struct {
+	// L corresponds to the JSON schema field "L".
+	L float64 `json:"L" yaml:"L" mapstructure:"L"`
+
+	// M corresponds to the JSON schema field "M".
+	M float64 `json:"M" yaml:"M" mapstructure:"M"`
+
+	// S corresponds to the JSON schema field "S".
+	S float64 `json:"S" yaml:"S" mapstructure:"S"`
+
+	// XL corresponds to the JSON schema field "XL".
+	XL float64 `json:"XL" yaml:"XL" mapstructure:"XL"`
+
+	// XS corresponds to the JSON schema field "XS".
+	XS float64 `json:"XS" yaml:"XS" mapstructure:"XS"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingCalibrated) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var sessionRoutingCalibrated_0 SessionRoutingCalibrated_0
+	var errs []error
+	if err := sessionRoutingCalibrated_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain SessionRoutingCalibrated
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionRoutingCalibrated(plain)
+	return nil
+}
+
+// What the model router decided for a session (technical plan §50.3 to §50.5),
+// considered once at its first turn.
+type SessionRoutingDecision struct {
+	// The calibrated distribution the level was read from; null when the rating was
+	// not usable.
+	Calibrated *SessionRoutingDecisionCalibrated `json:"calibrated" yaml:"calibrated" mapstructure:"calibrated"`
+
+	// Whether the rating answered after the decision's deadline, and was recorded but
+	// not applied.
+	Late bool `json:"late" yaml:"late" mapstructure:"late"`
+
+	// The level the session was rated at, or taken without a usable rating; null when
+	// it was not routed, or is not decided yet.
+	Level *SessionRoutingDecisionLevel `json:"level" yaml:"level" mapstructure:"level"`
+
+	// The trigger when the session was considered. An open enum.
+	Mode SessionRoutingDecisionMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+
+	// The version the session was considered under; null when none was active.
+	ParametersVersion SessionRoutingDecisionParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
+
+	// The pick's effort; null for the runtime's default level, or no pick.
+	PickEffort SessionRoutingDecisionPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
+
+	// The model the session's turns naming none follow, "provider/model": the
+	// level's, its fallback's, or the default the turn would have run; null when not
+	// routed or not decided yet.
+	PickModel SessionRoutingDecisionPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
+
+	// Why the session was routed as it was, or not routed: review, child_session,
+	// explicit_choice, runtime_not_routed, no_parameters and personal_credential are
+	// not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated
+	// are routed. Null while its rating is in flight. An open enum.
+	Reason *SessionRoutingDecisionReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+
+	// Where the pick came from; null when there is no pick. An open enum.
+	Source *SessionRoutingDecisionSource `json:"source" yaml:"source" mapstructure:"source"`
+}
+
+// The calibrated distribution the level was read from; null when the rating was
+// not usable.
+type SessionRoutingDecisionCalibrated struct {
+	// L corresponds to the JSON schema field "L".
+	L float64 `json:"L" yaml:"L" mapstructure:"L"`
+
+	// M corresponds to the JSON schema field "M".
+	M float64 `json:"M" yaml:"M" mapstructure:"M"`
+
+	// S corresponds to the JSON schema field "S".
+	S float64 `json:"S" yaml:"S" mapstructure:"S"`
+
+	// XL corresponds to the JSON schema field "XL".
+	XL float64 `json:"XL" yaml:"XL" mapstructure:"XL"`
+
+	// XS corresponds to the JSON schema field "XS".
+	XS float64 `json:"XS" yaml:"XS" mapstructure:"XS"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecisionCalibrated) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var sessionRoutingDecisionCalibrated_0 SessionRoutingDecisionCalibrated_0
+	var errs []error
+	if err := sessionRoutingDecisionCalibrated_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain SessionRoutingDecisionCalibrated
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionRoutingDecisionCalibrated(plain)
+	return nil
+}
+
+type SessionRoutingDecisionLevel struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *SessionRoutingDecisionLevel) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_SessionRoutingDecisionLevel = []interface{}{
+	"XS",
+	"S",
+	"M",
+	"L",
+	"XL",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecisionLevel) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionRoutingDecisionLevel {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionLevel, v.Value)
+	}
+	*j = SessionRoutingDecisionLevel(v)
+	return nil
+}
+
+type SessionRoutingDecisionMode string
+
+const SessionRoutingDecisionModeEnforcing SessionRoutingDecisionMode = "enforcing"
+const SessionRoutingDecisionModeShadow SessionRoutingDecisionMode = "shadow"
+
+var enumValues_SessionRoutingDecisionMode = []interface{}{
+	"shadow",
+	"enforcing",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecisionMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionRoutingDecisionMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionMode, v)
+	}
+	*j = SessionRoutingDecisionMode(v)
+	return nil
+}
+
+// The version the session was considered under; null when none was active.
+type SessionRoutingDecisionParametersVersion *string
+
+// The pick's effort; null for the runtime's default level, or no pick.
+type SessionRoutingDecisionPickEffort *string
+
+// The model the session's turns naming none follow, "provider/model": the level's,
+// its fallback's, or the default the turn would have run; null when not routed or
+// not decided yet.
+type SessionRoutingDecisionPickModel *string
+
+type SessionRoutingDecisionReason struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *SessionRoutingDecisionReason) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_SessionRoutingDecisionReason = []interface{}{
+	"review",
+	"child_session",
+	"explicit_choice",
+	"runtime_not_routed",
+	"no_parameters",
+	"personal_credential",
+	"rated",
+	"rating_late",
+	"rating_failed",
+	"rating_invalid",
+	"uncalibrated",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecisionReason) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionRoutingDecisionReason {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionReason, v.Value)
+	}
+	*j = SessionRoutingDecisionReason(v)
+	return nil
+}
+
+type SessionRoutingDecisionSource struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *SessionRoutingDecisionSource) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_SessionRoutingDecisionSource = []interface{}{
+	"level",
+	"fallback",
+	"default",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecisionSource) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionRoutingDecisionSource {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionRoutingDecisionSource, v.Value)
+	}
+	*j = SessionRoutingDecisionSource(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRoutingDecision) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["calibrated"]; raw != nil && !ok {
+		return fmt.Errorf("field calibrated in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["late"]; raw != nil && !ok {
+		return fmt.Errorf("field late in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["level"]; raw != nil && !ok {
+		return fmt.Errorf("field level in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["mode"]; raw != nil && !ok {
+		return fmt.Errorf("field mode in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["parametersVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field parametersVersion in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["pickEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field pickEffort in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["pickModel"]; raw != nil && !ok {
+		return fmt.Errorf("field pickModel in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in SessionRoutingDecision: required")
+	}
+	if _, ok := raw["source"]; raw != nil && !ok {
+		return fmt.Errorf("field source in SessionRoutingDecision: required")
+	}
+	type Plain SessionRoutingDecision
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionRoutingDecision(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionRouting) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var sessionRouting_0 SessionRouting_0
+	var errs []error
+	if err := sessionRouting_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain SessionRouting
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionRouting(plain)
+	return nil
+}
+
+type SessionSandboxStatus struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *SessionSandboxStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_SessionSandboxStatus = []interface{}{
+	"pending",
+	"spawning",
+	"connecting",
+	"booting",
+	"ready",
+	"snapshotting",
+	"suspect",
+	"stopped",
+	"failed",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionSandboxStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionSandboxStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionSandboxStatus, v.Value)
+	}
+	*j = SessionSandboxStatus(v)
+	return nil
+}
+
+type SessionSpawnSource string
+
+const SessionSpawnSourceGithub SessionSpawnSource = "github"
+const SessionSpawnSourceLinear SessionSpawnSource = "linear"
+const SessionSpawnSourceMcp SessionSpawnSource = "mcp"
+const SessionSpawnSourceSlack SessionSpawnSource = "slack"
+const SessionSpawnSourceWeb SessionSpawnSource = "web"
+
+var enumValues_SessionSpawnSource = []interface{}{
+	"web",
+	"slack",
+	"linear",
+	"github",
+	"mcp",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionSpawnSource) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionSpawnSource {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionSpawnSource, v)
+	}
+	*j = SessionSpawnSource(v)
+	return nil
+}
+
+type SessionStatus string
+
+const SessionStatusActive SessionStatus = "active"
+const SessionStatusCancelled SessionStatus = "cancelled"
+const SessionStatusCompleted SessionStatus = "completed"
+const SessionStatusCreated SessionStatus = "created"
+const SessionStatusFailed SessionStatus = "failed"
+
+var enumValues_SessionStatus = []interface{}{
+	"created",
+	"active",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionStatus, v)
+	}
+	*j = SessionStatus(v)
+	return nil
+}
+
+// Null until the session_title WS event (§6.1) sets it.
+type SessionTitle *string
+
+// Technical plan §45.3, §46.4: one turn of a session, as GET
+// /api/sessions/{sessionID}/turns reads it -- what the turn was dispatched with
+// (its model, effort and plan mode) and what ran it (its runtime and that
+// runtime's version), each written once, at dispatch, and never reconstructed
+// afterwards. Property names and nullability are TurnFacts', and so are the
+// patterns of the two runtime properties, which the platform alone writes. It
+// carries no content: never a prompt, a response or a step.
+type SessionTurn struct {
+	// When the turn was created: the order the turns are listed in.
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
+
+	// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
+	// the turn has not been dispatched, and for a turn that ended without ever being
+	// dispatched (refused at dispatch, cancelled or abandoned while pending).
+	DispatchedAt SessionTurnDispatchedAt `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
+
+	// The messageId of the prompt the turn was last sent with
+	// (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
+	// mints a new one and replaces it. The agent's prompt_received receipt names it
+	// as its promptMessageId. Null while the turn has not been dispatched, for a turn
+	// that ended without ever being dispatched, and for a turn dispatched before
+	// migration 000131.
+	DispatchedMessageId SessionTurnDispatchedMessageId `json:"dispatchedMessageId" yaml:"dispatchedMessageId" mapstructure:"dispatchedMessageId"`
+
+	// The reasoning effort the turn was dispatched with, as the turn records it
+	// (turns.effort); its values are the model's, not this schema's. Null when none
+	// was named.
+	Effort SessionTurnEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// The turn (turns.id). The control plane's synthetic execution_complete names a
+	// turn by this id, as its turn_id.
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// The model the turn was dispatched with, as the turn records it
+	// (turns.model_id): the id the request named, as typed, which no request
+	// validates against a pattern, so this property carries none. Null when the turn
+	// named none.
+	ModelId SessionTurnModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+
+	// True for a plan-mode turn (turns.plan_mode).
+	PlanMode bool `json:"planMode" yaml:"planMode" mapstructure:"planMode"`
+
+	// OPTIONAL (technical plan §50.6): what the model router recorded of this turn at
+	// its first dispatch, absent when it recorded nothing (the trigger was off, or
+	// the turn has not been dispatched, or it was dispatched before the router
+	// existed). In shadow it never changes what the turn ran: compare pickModel with
+	// ranModel.
+	Router *SessionTurnRouter `json:"router,omitempty,omitzero" yaml:"router,omitempty" mapstructure:"router,omitempty"`
+
+	// The agent runtime the turn was dispatched to, recorded at dispatch
+	// (turns.runtime_name, migration 000190), TurnFacts.runtimeName's pattern. Null
+	// when the turn has not been dispatched or ended without being dispatched, or was
+	// dispatched before migration 000190, or by a control plane that predates it
+	// (during a rolling deploy, or after a rollback that keeps the columns): not
+	// recorded, never reconstructed.
+	RuntimeName SessionTurnRuntimeName `json:"runtimeName" yaml:"runtimeName" mapstructure:"runtimeName"`
+
+	// That runtime's version as the control plane pinned it at dispatch
+	// (turns.runtime_version, §45.3), never a version the sandbox reports,
+	// TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no
+	// version was pinned for the runtime.
+	RuntimeVersion SessionTurnRuntimeVersion `json:"runtimeVersion" yaml:"runtimeVersion" mapstructure:"runtimeVersion"`
+
+	// Matches Postgres turn_status exactly (migrations/000005_turns.up.sql), like
+	// CreateTurnResponse.status. An OPEN enum (manifest.json's openEnums).
+	Status SessionTurnStatus `json:"status" yaml:"status" mapstructure:"status"`
+}
+
+// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
+// the turn has not been dispatched, and for a turn that ended without ever being
+// dispatched (refused at dispatch, cancelled or abandoned while pending).
+type SessionTurnDispatchedAt = *time.Time
+
+// The messageId of the prompt the turn was last sent with
+// (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
+// mints a new one and replaces it. The agent's prompt_received receipt names it as
+// its promptMessageId. Null while the turn has not been dispatched, for a turn
+// that ended without ever being dispatched, and for a turn dispatched before
+// migration 000131.
+type SessionTurnDispatchedMessageId *string
+
+// The reasoning effort the turn was dispatched with, as the turn records it
+// (turns.effort); its values are the model's, not this schema's. Null when none
+// was named.
+type SessionTurnEffort *string
+
+// The model the turn was dispatched with, as the turn records it (turns.model_id):
+// the id the request named, as typed, which no request validates against a
+// pattern, so this property carries none. Null when the turn named none.
+type SessionTurnModelId *string
+
+// OPTIONAL (technical plan §50.6): what the model router recorded of this turn at
+// its first dispatch, absent when it recorded nothing (the trigger was off, or the
+// turn has not been dispatched, or it was dispatched before the router existed).
+// In shadow it never changes what the turn ran: compare pickModel with ranModel.
+type SessionTurnRouter struct {
+	// Whether the turn ran on the router's pick. Always false in shadow.
+	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
+
+	// The trigger when the turn was dispatched. An open enum.
+	Mode TurnRouterRecordMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+
+	// The version the session was decided under (ModelRouterVersion.version); null
+	// when no version was active.
+	ParametersVersion TurnRouterRecordParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
+
+	// The pick's effort; null for the runtime's default level, or no pick.
+	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
+
+	// For session_pick, the session's pick, "provider/model"; null otherwise, or
+	// while the session is not decided yet.
+	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
+
+	// The model the turn was dispatched with, its own or the runtime's default the
+	// control plane knows; null when the runtime picks its own.
+	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
+
+	// session_pick: the turn named neither model nor effort and follows its session's
+	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
+	// was not routed, or was never considered. An open enum.
+	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionTurnRouter) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var sessionTurnRouter_0 SessionTurnRouter_0
+	var errs []error
+	if err := sessionTurnRouter_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain SessionTurnRouter
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SessionTurnRouter(plain)
+	return nil
+}
+
+// The agent runtime the turn was dispatched to, recorded at dispatch
+// (turns.runtime_name, migration 000190), TurnFacts.runtimeName's pattern. Null
+// when the turn has not been dispatched or ended without being dispatched, or was
+// dispatched before migration 000190, or by a control plane that predates it
+// (during a rolling deploy, or after a rollback that keeps the columns): not
+// recorded, never reconstructed.
+type SessionTurnRuntimeName *string
+
+// That runtime's version as the control plane pinned it at dispatch
+// (turns.runtime_version, §45.3), never a version the sandbox reports,
+// TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no
+// version was pinned for the runtime.
+type SessionTurnRuntimeVersion *string
+
+type SessionTurnStatus string
+
+const SessionTurnStatusCancelled SessionTurnStatus = "cancelled"
+const SessionTurnStatusCompleted SessionTurnStatus = "completed"
+const SessionTurnStatusDispatched SessionTurnStatus = "dispatched"
+const SessionTurnStatusFailed SessionTurnStatus = "failed"
+const SessionTurnStatusPending SessionTurnStatus = "pending"
+const SessionTurnStatusProcessing SessionTurnStatus = "processing"
+
+var enumValues_SessionTurnStatus = []interface{}{
+	"pending",
+	"dispatched",
+	"processing",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionTurnStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SessionTurnStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SessionTurnStatus, v)
+	}
+	*j = SessionTurnStatus(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SessionTurn) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in SessionTurn: required")
+	}
+	if _, ok := raw["dispatchedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field dispatchedAt in SessionTurn: required")
+	}
+	if _, ok := raw["dispatchedMessageId"]; raw != nil && !ok {
+		return fmt.Errorf("field dispatchedMessageId in SessionTurn: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in SessionTurn: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in SessionTurn: required")
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in SessionTurn: required")
+	}
+	if _, ok := raw["planMode"]; raw != nil && !ok {
+		return fmt.Errorf("field planMode in SessionTurn: required")
+	}
+	if _, ok := raw["runtimeName"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeName in SessionTurn: required")
+	}
+	if _, ok := raw["runtimeVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field runtimeVersion in SessionTurn: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in SessionTurn: required")
+	}
+	type Plain SessionTurn
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, string(plain.Id)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	}
+	*j = SessionTurn(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *Session) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["archived"]; raw != nil && !ok {
+		return fmt.Errorf("field archived in Session: required")
+	}
+	if _, ok := raw["buildEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field buildEffort in Session: required")
+	}
+	if _, ok := raw["buildModelId"]; raw != nil && !ok {
+		return fmt.Errorf("field buildModelId in Session: required")
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in Session: required")
+	}
+	if _, ok := raw["createdBy"]; raw != nil && !ok {
+		return fmt.Errorf("field createdBy in Session: required")
+	}
+	if _, ok := raw["failureReason"]; raw != nil && !ok {
+		return fmt.Errorf("field failureReason in Session: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in Session: required")
+	}
+	if _, ok := raw["repos"]; raw != nil && !ok {
+		return fmt.Errorf("field repos in Session: required")
+	}
+	if _, ok := raw["runtime"]; raw != nil && !ok {
+		return fmt.Errorf("field runtime in Session: required")
+	}
+	if _, ok := raw["sandboxStatus"]; raw != nil && !ok {
+		return fmt.Errorf("field sandboxStatus in Session: required")
+	}
+	if _, ok := raw["spawnSource"]; raw != nil && !ok {
+		return fmt.Errorf("field spawnSource in Session: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in Session: required")
+	}
+	if _, ok := raw["title"]; raw != nil && !ok {
+		return fmt.Errorf("field title in Session: required")
+	}
+	if _, ok := raw["updatedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field updatedAt in Session: required")
+	}
+	type Plain Session
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,31}$`, string(plain.Runtime)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Runtime", `^[a-z0-9](-?[a-z0-9]){0,31}$`)
+	}
+	*j = Session(plain)
+	return nil
+}
+
 // POST /api/models/added/{addedModelID}/default's request body: picks the level a
 // turn runs at when it names none, as a new revision (admin only,
 // authz.ActionManageAddedModels). Refused 409 when revision is not the row's or
@@ -20751,11 +19701,6 @@ func (j *SetAddedModelDefaultRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The model, "<provider>/<model id>" as a turn names it, or null to return to the
-// runtime's default model. Required: naming null is how an automation returns to
-// the default.
-type SetAutomationModelRequestModelId *string
-
 // Request body for PUT /api/automations/{automationID}/model (technical plan
 // §45.3): sets the model every run of an automation names on its first turn, from
 // its next launch; a session already created, running or not, keeps the model its
@@ -20776,6 +19721,11 @@ type SetAutomationModelRequest struct {
 	ModelId SetAutomationModelRequestModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 }
 
+// The model, "<provider>/<model id>" as a turn names it, or null to return to the
+// runtime's default model. Required: naming null is how an automation returns to
+// the default.
+type SetAutomationModelRequestModelId *string
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SetAutomationModelRequest) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -20794,7 +19744,27 @@ func (j *SetAutomationModelRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// PUT /api/model-router/mode's request body (technical plan §50.1; admin only,
+// authz.ActionManageModelRouter, from an interactive session). reason is trimmed
+// and must be 1 to 500 characters: blank is refused 400 "reason is required",
+// longer 400 "reason must be at most 500 characters", one holding a NUL 400. The
+// mode the trigger already has is refused 409, and so is enforcing until it
+// exists. Answers 200 with the ModelRouter; the change and its
+// model_router.mode_changed audit row commit together.
+type SetModelRouterModeRequest struct {
+	// The mode to set.
+	Mode SetModelRouterModeRequestMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+
+	// Why: 1 to 500 characters after trimming, kept with the change and written to
+	// the audit log.
+	Reason string `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
 type SetModelRouterModeRequestMode string
+
+const SetModelRouterModeRequestModeEnforcing SetModelRouterModeRequestMode = "enforcing"
+const SetModelRouterModeRequestModeOff SetModelRouterModeRequestMode = "off"
+const SetModelRouterModeRequestModeShadow SetModelRouterModeRequestMode = "shadow"
 
 var enumValues_SetModelRouterModeRequestMode = []interface{}{
 	"off",
@@ -20822,26 +19792,6 @@ func (j *SetModelRouterModeRequestMode) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-const SetModelRouterModeRequestModeOff SetModelRouterModeRequestMode = "off"
-const SetModelRouterModeRequestModeShadow SetModelRouterModeRequestMode = "shadow"
-const SetModelRouterModeRequestModeEnforcing SetModelRouterModeRequestMode = "enforcing"
-
-// PUT /api/model-router/mode's request body (technical plan §50.1; admin only,
-// authz.ActionManageModelRouter, from an interactive session). reason is trimmed
-// and must be 1 to 500 characters: blank is refused 400 "reason is required",
-// longer 400 "reason must be at most 500 characters", one holding a NUL 400. The
-// mode the trigger already has is refused 409, and so is enforcing until it
-// exists. Answers 200 with the ModelRouter; the change and its
-// model_router.mode_changed audit row commit together.
-type SetModelRouterModeRequest struct {
-	// The mode to set.
-	Mode SetModelRouterModeRequestMode `json:"mode" yaml:"mode" mapstructure:"mode"`
-
-	// Why: 1 to 500 characters after trimming, kept with the change and written to
-	// the audit log.
-	Reason string `json:"reason" yaml:"reason" mapstructure:"reason"`
-}
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *SetModelRouterModeRequest) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -20863,131 +19813,6 @@ func (j *SetModelRouterModeRequest) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "reason", 1)
 	}
 	*j = SetModelRouterModeRequest(plain)
-	return nil
-}
-
-// completedAt minus dispatchedAt, in seconds; null until both are set.
-type ShadowComparisonTurnDurationSeconds *float64
-
-type ShadowComparisonTurnEffort *string
-
-type ShadowComparisonTurnModelId *string
-
-type ShadowComparisonTurnStatus string
-
-var enumValues_ShadowComparisonTurnStatus = []interface{}{
-	"pending",
-	"dispatched",
-	"processing",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShadowComparisonTurnStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_ShadowComparisonTurnStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShadowComparisonTurnStatus, v)
-	}
-	*j = ShadowComparisonTurnStatus(v)
-	return nil
-}
-
-const ShadowComparisonTurnStatusPending ShadowComparisonTurnStatus = "pending"
-const ShadowComparisonTurnStatusDispatched ShadowComparisonTurnStatus = "dispatched"
-const ShadowComparisonTurnStatusProcessing ShadowComparisonTurnStatus = "processing"
-const ShadowComparisonTurnStatusCompleted ShadowComparisonTurnStatus = "completed"
-const ShadowComparisonTurnStatusFailed ShadowComparisonTurnStatus = "failed"
-const ShadowComparisonTurnStatusCancelled ShadowComparisonTurnStatus = "cancelled"
-
-// One side of a ShadowComparisonReport -- mirrors the subset of the turns table
-// (migrations/000005_turns.up.sql, 000018_session_repos.up.sql,
-// 000063_turn_session_effort.up.sql) this comparison actually reads. No turn-level
-// failureReason: unlike sessions.failure_reason, there is no such column on turns
-// itself (that taxonomy is derived at the SESSION level from a turn's own outcome,
-// internal/domain/turn/failurereason.go) -- status alone is this DTO's own outcome
-// signal.
-type ShadowComparisonTurn struct {
-	// goJSONSchema forces the literal *time.Time type -- see Plan.decidedAt's own doc
-	// comment.
-	CompletedAt *time.Time `json:"completedAt" yaml:"completedAt" mapstructure:"completedAt"`
-
-	// CreatedAt corresponds to the JSON schema field "createdAt".
-	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
-
-	// goJSONSchema forces the literal *time.Time type -- see Plan.decidedAt's own doc
-	// comment.
-	DispatchedAt *time.Time `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
-
-	// completedAt minus dispatchedAt, in seconds; null until both are set.
-	DurationSeconds ShadowComparisonTurnDurationSeconds `json:"durationSeconds" yaml:"durationSeconds" mapstructure:"durationSeconds"`
-
-	// Effort corresponds to the JSON schema field "effort".
-	Effort ShadowComparisonTurnEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
-
-	// ModelId corresponds to the JSON schema field "modelId".
-	ModelId ShadowComparisonTurnModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
-
-	// SessionId corresponds to the JSON schema field "sessionId".
-	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
-
-	// Matches Postgres turn_status exactly, same enum as CreateTurnResponse.status.
-	Status ShadowComparisonTurnStatus `json:"status" yaml:"status" mapstructure:"status"`
-
-	// TurnId corresponds to the JSON schema field "turnId".
-	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShadowComparisonTurn) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["completedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field completedAt in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["createdAt"]; raw != nil && !ok {
-		return fmt.Errorf("field createdAt in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["dispatchedAt"]; raw != nil && !ok {
-		return fmt.Errorf("field dispatchedAt in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["durationSeconds"]; raw != nil && !ok {
-		return fmt.Errorf("field durationSeconds in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["effort"]; raw != nil && !ok {
-		return fmt.Errorf("field effort in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["modelId"]; raw != nil && !ok {
-		return fmt.Errorf("field modelId in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["sessionId"]; raw != nil && !ok {
-		return fmt.Errorf("field sessionId in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["status"]; raw != nil && !ok {
-		return fmt.Errorf("field status in ShadowComparisonTurn: required")
-	}
-	if _, ok := raw["turnId"]; raw != nil && !ok {
-		return fmt.Errorf("field turnId in ShadowComparisonTurn: required")
-	}
-	type Plain ShadowComparisonTurn
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = ShadowComparisonTurn(plain)
 	return nil
 }
 
@@ -21035,6 +19860,131 @@ func (j *ShadowComparisonReport) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One side of a ShadowComparisonReport -- mirrors the subset of the turns table
+// (migrations/000005_turns.up.sql, 000018_session_repos.up.sql,
+// 000063_turn_session_effort.up.sql) this comparison actually reads. No turn-level
+// failureReason: unlike sessions.failure_reason, there is no such column on turns
+// itself (that taxonomy is derived at the SESSION level from a turn's own outcome,
+// internal/domain/turn/failurereason.go) -- status alone is this DTO's own outcome
+// signal.
+type ShadowComparisonTurn struct {
+	// goJSONSchema forces the literal *time.Time type -- see Plan.decidedAt's own doc
+	// comment.
+	CompletedAt *time.Time `json:"completedAt" yaml:"completedAt" mapstructure:"completedAt"`
+
+	// CreatedAt corresponds to the JSON schema field "createdAt".
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
+
+	// goJSONSchema forces the literal *time.Time type -- see Plan.decidedAt's own doc
+	// comment.
+	DispatchedAt *time.Time `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
+
+	// completedAt minus dispatchedAt, in seconds; null until both are set.
+	DurationSeconds ShadowComparisonTurnDurationSeconds `json:"durationSeconds" yaml:"durationSeconds" mapstructure:"durationSeconds"`
+
+	// Effort corresponds to the JSON schema field "effort".
+	Effort ShadowComparisonTurnEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// ModelId corresponds to the JSON schema field "modelId".
+	ModelId ShadowComparisonTurnModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// Matches Postgres turn_status exactly, same enum as CreateTurnResponse.status.
+	Status ShadowComparisonTurnStatus `json:"status" yaml:"status" mapstructure:"status"`
+
+	// TurnId corresponds to the JSON schema field "turnId".
+	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
+}
+
+// completedAt minus dispatchedAt, in seconds; null until both are set.
+type ShadowComparisonTurnDurationSeconds *float64
+
+type ShadowComparisonTurnEffort *string
+
+type ShadowComparisonTurnModelId *string
+
+type ShadowComparisonTurnStatus string
+
+const ShadowComparisonTurnStatusCancelled ShadowComparisonTurnStatus = "cancelled"
+const ShadowComparisonTurnStatusCompleted ShadowComparisonTurnStatus = "completed"
+const ShadowComparisonTurnStatusDispatched ShadowComparisonTurnStatus = "dispatched"
+const ShadowComparisonTurnStatusFailed ShadowComparisonTurnStatus = "failed"
+const ShadowComparisonTurnStatusPending ShadowComparisonTurnStatus = "pending"
+const ShadowComparisonTurnStatusProcessing ShadowComparisonTurnStatus = "processing"
+
+var enumValues_ShadowComparisonTurnStatus = []interface{}{
+	"pending",
+	"dispatched",
+	"processing",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShadowComparisonTurnStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ShadowComparisonTurnStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShadowComparisonTurnStatus, v)
+	}
+	*j = ShadowComparisonTurnStatus(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShadowComparisonTurn) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["completedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field completedAt in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["dispatchedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field dispatchedAt in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["durationSeconds"]; raw != nil && !ok {
+		return fmt.Errorf("field durationSeconds in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in ShadowComparisonTurn: required")
+	}
+	if _, ok := raw["turnId"]; raw != nil && !ok {
+		return fmt.Errorf("field turnId in ShadowComparisonTurn: required")
+	}
+	type Plain ShadowComparisonTurn
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ShadowComparisonTurn(plain)
+	return nil
+}
+
 // One grouped bucket in ShadowLedgerSummary.categories (§30.6: "summarise what was
 // suppressed ... grouped so an operator can see the shape at a glance") -- e.g.
 // {label: "Pull requests", count: 3}. label is prose an operator reads, never a
@@ -21069,48 +20019,6 @@ func (j *ShadowLedgerCategory) UnmarshalJSON(value []byte) error {
 	*j = ShadowLedgerCategory(plain)
 	return nil
 }
-
-// The session that would have produced this effect -- §30.6's own "links into the
-// sessions that produced them". Null when none is recorded (a shadow_scm_writes
-// row's own session_id is ON DELETE SET NULL, migrations/000102's own doc comment:
-// history outlives the session).
-type ShadowLedgerEntrySessionId *string
-
-type ShadowLedgerEntrySource string
-
-var enumValues_ShadowLedgerEntrySource = []interface{}{
-	"scm_write",
-	"outbox",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *ShadowLedgerEntrySource) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_ShadowLedgerEntrySource {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShadowLedgerEntrySource, v)
-	}
-	*j = ShadowLedgerEntrySource(v)
-	return nil
-}
-
-const ShadowLedgerEntrySourceScmWrite ShadowLedgerEntrySource = "scm_write"
-const ShadowLedgerEntrySourceOutbox ShadowLedgerEntrySource = "outbox"
-
-// The specific thing acted on (a branch, a PR number as text, a path) where the
-// operation has one. Null for an outbox entry, which carries no single target in
-// this read model, and for any scm_write entry whose own shadow_scm_writes.target
-// column is itself null.
-type ShadowLedgerEntryTarget *string
 
 // One suppressed effect from either half of the shadow-operator surface's own
 // §30.6 UNION read model -- a shadow_scm_writes row (source "scm_write") or a
@@ -21153,6 +20061,48 @@ type ShadowLedgerEntry struct {
 	Target ShadowLedgerEntryTarget `json:"target" yaml:"target" mapstructure:"target"`
 }
 
+// The session that would have produced this effect -- §30.6's own "links into the
+// sessions that produced them". Null when none is recorded (a shadow_scm_writes
+// row's own session_id is ON DELETE SET NULL, migrations/000102's own doc comment:
+// history outlives the session).
+type ShadowLedgerEntrySessionId *string
+
+type ShadowLedgerEntrySource string
+
+const ShadowLedgerEntrySourceOutbox ShadowLedgerEntrySource = "outbox"
+const ShadowLedgerEntrySourceScmWrite ShadowLedgerEntrySource = "scm_write"
+
+var enumValues_ShadowLedgerEntrySource = []interface{}{
+	"scm_write",
+	"outbox",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShadowLedgerEntrySource) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ShadowLedgerEntrySource {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShadowLedgerEntrySource, v)
+	}
+	*j = ShadowLedgerEntrySource(v)
+	return nil
+}
+
+// The specific thing acted on (a branch, a PR number as text, a path) where the
+// operation has one. Null for an outbox entry, which carries no single target in
+// this read model, and for any scm_write entry whose own shadow_scm_writes.target
+// column is itself null.
+type ShadowLedgerEntryTarget *string
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ShadowLedgerEntry) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -21185,17 +20135,6 @@ func (j *ShadowLedgerEntry) UnmarshalJSON(value []byte) error {
 	*j = ShadowLedgerEntry(plain)
 	return nil
 }
-
-// repo_settings.live_egress_promoted_at (§30.8's own promotion fence,
-// migrations/000104). Null means never promoted, or demoted since the last
-// promotion.
-type ShadowLedgerSummaryLiveEgressPromotedAt = *time.Time
-
-// Null iff llmSpendComputed is false. The running total of every session naming
-// this repository's own turns.cost_usd, summed -- reuses the SAME figure
-// internal/app/sessionactor's own recordStepFinishCost maintains, never a second
-// cost computation.
-type ShadowLedgerSummaryLlmSpendUsd *float64
 
 // GET /api/repos/{owner}/{repo}/shadow-ledger response body, and the body POST
 // .../shadow-ledger/activate also returns on success (§30.6/§30.8/§30.9) -- the
@@ -21257,6 +20196,17 @@ type ShadowLedgerSummary struct {
 	TotalCount int `json:"totalCount" yaml:"totalCount" mapstructure:"totalCount"`
 }
 
+// repo_settings.live_egress_promoted_at (§30.8's own promotion fence,
+// migrations/000104). Null means never promoted, or demoted since the last
+// promotion.
+type ShadowLedgerSummaryLiveEgressPromotedAt = *time.Time
+
+// Null iff llmSpendComputed is false. The running total of every session naming
+// this repository's own turns.cost_usd, summed -- reuses the SAME figure
+// internal/app/sessionactor's own recordStepFinishCost maintains, never a second
+// cost computation.
+type ShadowLedgerSummaryLlmSpendUsd *float64
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *ShadowLedgerSummary) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -21299,6 +20249,126 @@ func (j *ShadowLedgerSummary) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One input that, on its own, keeps a verdict's server-computed class above auto
+// (technical plan §26.1): ReviewReadoutVerdict.blockers and
+// SessionOutcomeVerdict.blockers, as the posted comment lists them under its
+// Shippable line. Server data, built from the computation that produced the class.
+type ShippableBlocker struct {
+	// Which input of the class computation this is: the risk baseline or one of the
+	// floors raised on it. An open enum: a consumer must accept a value it does not
+	// recognise, which a later input adds, and may show it as it arrives.
+	Input ShippableBlockerInput `json:"input" yaml:"input" mapstructure:"input"`
+
+	// The class this input alone forces; never auto.
+	Level ShippableBlockerLevel `json:"level" yaml:"level" mapstructure:"level"`
+
+	// The input's value as the server took it: the reported risk for risk_level
+	// ('medium'), the state for tests_coverage, premise, description_adequacy and
+	// counter_review ('insufficient'; 'uncorroborated' for a counter-review the
+	// reviewer reported done that the server could not confirm from the turn's trace
+	// when the verdict was posted), the counts for open_findings ('1 high, 2 low', or
+	// 'unread' when they were not read), 'present' for contested_points, never the
+	// reviewer's text. Empty for an input that arrived unset, which keeps the class
+	// above auto as well.
+	Value string `json:"value" yaml:"value" mapstructure:"value"`
+}
+
+type ShippableBlockerInput string
+
+const ShippableBlockerInputContestedPoints ShippableBlockerInput = "contested_points"
+const ShippableBlockerInputCouldNotRead ShippableBlockerInput = "could_not_read"
+const ShippableBlockerInputCounterReview ShippableBlockerInput = "counter_review"
+const ShippableBlockerInputDescriptionAdequacy ShippableBlockerInput = "description_adequacy"
+const ShippableBlockerInputOpenFindings ShippableBlockerInput = "open_findings"
+const ShippableBlockerInputPremise ShippableBlockerInput = "premise"
+const ShippableBlockerInputRiskLevel ShippableBlockerInput = "risk_level"
+const ShippableBlockerInputTestsCoverage ShippableBlockerInput = "tests_coverage"
+
+var enumValues_ShippableBlockerInput = []interface{}{
+	"risk_level",
+	"tests_coverage",
+	"premise",
+	"description_adequacy",
+	"counter_review",
+	"open_findings",
+	"could_not_read",
+	"contested_points",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShippableBlockerInput) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ShippableBlockerInput {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShippableBlockerInput, v)
+	}
+	*j = ShippableBlockerInput(v)
+	return nil
+}
+
+type ShippableBlockerLevel string
+
+const ShippableBlockerLevelBlock ShippableBlockerLevel = "block"
+const ShippableBlockerLevelNeedsHuman ShippableBlockerLevel = "needs_human"
+
+var enumValues_ShippableBlockerLevel = []interface{}{
+	"needs_human",
+	"block",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShippableBlockerLevel) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ShippableBlockerLevel {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ShippableBlockerLevel, v)
+	}
+	*j = ShippableBlockerLevel(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ShippableBlocker) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["input"]; raw != nil && !ok {
+		return fmt.Errorf("field input in ShippableBlocker: required")
+	}
+	if _, ok := raw["level"]; raw != nil && !ok {
+		return fmt.Errorf("field level in ShippableBlocker: required")
+	}
+	if _, ok := raw["value"]; raw != nil && !ok {
+		return fmt.Errorf("field value in ShippableBlocker: required")
+	}
+	type Plain ShippableBlocker
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ShippableBlocker(plain)
+	return nil
+}
+
 // §46.2, §46.3: a skill's contract, the file SKILL.contract.json beside its
 // SKILL.md: the outputs the skill must produce, and the tools it requires and
 // forbids once it is activated. A repository writes it and this system reads it,
@@ -21324,10 +20394,39 @@ type SkillContract struct {
 	Requires []string `json:"requires,omitempty,omitzero" yaml:"requires,omitempty" mapstructure:"requires,omitempty"`
 }
 
+// §46.3: one finding of the skill linter.
+type SkillLintFinding struct {
+	// The 1-based line. Null for a finding about the whole file.
+	Line SkillLintFindingLine `json:"line" yaml:"line" mapstructure:"line"`
+
+	// What is wrong, for a person.
+	Message string `json:"message" yaml:"message" mapstructure:"message"`
+
+	// The file, relative to the repository: never absolute, never through `..`, no
+	// empty segment.
+	Path string `json:"path" yaml:"path" mapstructure:"path"`
+
+	// The rule that found it: lowercase words joined by hyphens, optionally grouped
+	// by `/`.
+	RuleId string `json:"ruleId" yaml:"ruleId" mapstructure:"ruleId"`
+
+	// SARIF 2.1.0's level names.
+	Severity SkillLintFindingSeverity `json:"severity" yaml:"severity" mapstructure:"severity"`
+
+	// Present when the repository's configuration disables the finding's rule: the
+	// finding keeps its severity and stays in the report, and never fails the run.
+	// Absent when the finding is not suppressed.
+	Suppressed *SkillLintFindingSuppressed `json:"suppressed,omitempty,omitzero" yaml:"suppressed,omitempty" mapstructure:"suppressed,omitempty"`
+}
+
 // The 1-based line. Null for a finding about the whole file.
 type SkillLintFindingLine *int
 
 type SkillLintFindingSeverity string
+
+const SkillLintFindingSeverityError SkillLintFindingSeverity = "error"
+const SkillLintFindingSeverityNote SkillLintFindingSeverity = "note"
+const SkillLintFindingSeverityWarning SkillLintFindingSeverity = "warning"
 
 var enumValues_SkillLintFindingSeverity = []interface{}{
 	"error",
@@ -21354,10 +20453,6 @@ func (j *SkillLintFindingSeverity) UnmarshalJSON(value []byte) error {
 	*j = SkillLintFindingSeverity(v)
 	return nil
 }
-
-const SkillLintFindingSeverityError SkillLintFindingSeverity = "error"
-const SkillLintFindingSeverityWarning SkillLintFindingSeverity = "warning"
-const SkillLintFindingSeverityNote SkillLintFindingSeverity = "note"
 
 // Present when the repository's configuration disables the finding's rule: the
 // finding keeps its severity and stays in the report, and never fails the run.
@@ -21387,31 +20482,6 @@ func (j *SkillLintFindingSuppressed) UnmarshalJSON(value []byte) error {
 	}
 	*j = SkillLintFindingSuppressed(plain)
 	return nil
-}
-
-// §46.3: one finding of the skill linter.
-type SkillLintFinding struct {
-	// The 1-based line. Null for a finding about the whole file.
-	Line SkillLintFindingLine `json:"line" yaml:"line" mapstructure:"line"`
-
-	// What is wrong, for a person.
-	Message string `json:"message" yaml:"message" mapstructure:"message"`
-
-	// The file, relative to the repository: never absolute, never through `..`, no
-	// empty segment.
-	Path string `json:"path" yaml:"path" mapstructure:"path"`
-
-	// The rule that found it: lowercase words joined by hyphens, optionally grouped
-	// by `/`.
-	RuleId string `json:"ruleId" yaml:"ruleId" mapstructure:"ruleId"`
-
-	// SARIF 2.1.0's level names.
-	Severity SkillLintFindingSeverity `json:"severity" yaml:"severity" mapstructure:"severity"`
-
-	// Present when the repository's configuration disables the finding's rule: the
-	// finding keeps its severity and stays in the report, and never fails the run.
-	// Absent when the finding is not suppressed.
-	Suppressed *SkillLintFindingSuppressed `json:"suppressed,omitempty,omitzero" yaml:"suppressed,omitempty" mapstructure:"suppressed,omitempty"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -21620,289 +20690,6 @@ func (j *StopSessionToolRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The cost in USD of the turn's steps after the one holding this activation, to
-// the turn's end: what followed the activation, never the skill's own cost, which
-// only an ablation measures (§46.6). Null when no step after that one was
-// recorded, or none carried a price; never 0. OTel attribute:
-// narvi.skill.cost_from_activation_usd.
-type TurnFactsActivationCostFromActivationUsd *float64
-
-type TurnFactsActivationTrigger string
-
-var enumValues_TurnFactsActivationTrigger = []interface{}{
-	"agent_selected",
-	"user_invoked",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsActivationTrigger) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_TurnFactsActivationTrigger {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsActivationTrigger, v)
-	}
-	*j = TurnFactsActivationTrigger(v)
-	return nil
-}
-
-const TurnFactsActivationTriggerAgentSelected TurnFactsActivationTrigger = "agent_selected"
-const TurnFactsActivationTriggerUserInvoked TurnFactsActivationTrigger = "user_invoked"
-
-// §46.4: one activation of a delivered skill in a turn: a read of its SKILL.md
-// through the runtime's read tool, recorded once per tool call however often the
-// wire replays it.
-type TurnFactsActivation struct {
-	// The cost in USD of the turn's steps after the one holding this activation, to
-	// the turn's end: what followed the activation, never the skill's own cost, which
-	// only an ablation measures (§46.6). Null when no step after that one was
-	// recorded, or none carried a price; never 0. OTel attribute:
-	// narvi.skill.cost_from_activation_usd.
-	CostFromActivationUsd TurnFactsActivationCostFromActivationUsd `json:"costFromActivationUsd" yaml:"costFromActivationUsd" mapstructure:"costFromActivationUsd"`
-
-	// §46.2: calls made after this activation to a tool the skill's contract forbids;
-	// 0 when it forbids none. OTel attribute: narvi.skill.forbidden_tool_calls.
-	ForbiddenToolCalls int `json:"forbiddenToolCalls" yaml:"forbiddenToolCalls" mapstructure:"forbiddenToolCalls"`
-
-	// The activation's place among the turn's activations, 1 for the first. OTel
-	// attribute: narvi.skill.activation.ordinal.
-	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
-
-	// The activated skill's name: a skill of the turn's delivered set, taken from the
-	// set, never from the path the agent read (§46.4). OTel attribute:
-	// narvi.skill.name.
-	Skill string `json:"skill" yaml:"skill" mapstructure:"skill"`
-
-	// Its tree id, taken from the delivered set too. OTel attribute:
-	// narvi.skill.tree_id.
-	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
-
-	// user_invoked when the turn's composer recorded an invocation of the skill,
-	// agent_selected otherwise. OTel attribute: narvi.skill.trigger.
-	Trigger TurnFactsActivationTrigger `json:"trigger" yaml:"trigger" mapstructure:"trigger"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsActivation) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["costFromActivationUsd"]; raw != nil && !ok {
-		return fmt.Errorf("field costFromActivationUsd in TurnFactsActivation: required")
-	}
-	if _, ok := raw["forbiddenToolCalls"]; raw != nil && !ok {
-		return fmt.Errorf("field forbiddenToolCalls in TurnFactsActivation: required")
-	}
-	if _, ok := raw["ordinal"]; raw != nil && !ok {
-		return fmt.Errorf("field ordinal in TurnFactsActivation: required")
-	}
-	if _, ok := raw["skill"]; raw != nil && !ok {
-		return fmt.Errorf("field skill in TurnFactsActivation: required")
-	}
-	if _, ok := raw["treeId"]; raw != nil && !ok {
-		return fmt.Errorf("field treeId in TurnFactsActivation: required")
-	}
-	if _, ok := raw["trigger"]; raw != nil && !ok {
-		return fmt.Errorf("field trigger in TurnFactsActivation: required")
-	}
-	type Plain TurnFactsActivation
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 0 > plain.ForbiddenToolCalls {
-		return fmt.Errorf("field %s: must be >= %v", "forbiddenToolCalls", 0)
-	}
-	if 1 > plain.Ordinal {
-		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
-	}
-	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,63}$`, string(plain.Skill)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Skill", `^[a-z0-9](-?[a-z0-9]){0,63}$`)
-	}
-	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}([0-9a-f]{24})?$`, string(plain.TreeId)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "TreeId", `^[0-9a-f]{40}([0-9a-f]{24})?$`)
-	}
-	*j = TurnFactsActivation(plain)
-	return nil
-}
-
-// §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
-// between skills. Null when no step was recorded or no step carried a price, never
-// 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
-type TurnFactsCostUsd *float64
-
-// From the turn's dispatch to its end, in milliseconds. Null when the turn ended
-// without being dispatched. OTel attribute: narvi.turn.duration_ms.
-type TurnFactsDurationMs *int
-
-// The reasoning effort the turn was dispatched with; its values are the model's,
-// not this schema's. Null when none was named. OTel attribute: narvi.turn.effort.
-type TurnFactsEffort *string
-
-type TurnFactsEndState string
-
-var enumValues_TurnFactsEndState = []interface{}{
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsEndState) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_TurnFactsEndState {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsEndState, v)
-	}
-	*j = TurnFactsEndState(v)
-	return nil
-}
-
-const TurnFactsEndStateCompleted TurnFactsEndState = "completed"
-const TurnFactsEndStateFailed TurnFactsEndState = "failed"
-const TurnFactsEndStateCancelled TurnFactsEndState = "cancelled"
-
-// The model the turn was dispatched with, recorded at dispatch, as a model
-// catalogue id. A request can set a turn's model id as typed, so an id the
-// catalogue does not list is exported as unlisted, never as requested (§46.5).
-// Null when the turn ended without being dispatched, or was dispatched naming
-// none. OTel attribute: gen_ai.request.model.
-type TurnFactsModelId *string
-
-type TurnFactsPurpose string
-
-var enumValues_TurnFactsPurpose = []interface{}{
-	"review_attempt",
-	"workflow_step",
-	"automation",
-	"plan",
-	"answer",
-	"work",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsPurpose) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_TurnFactsPurpose {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsPurpose, v)
-	}
-	*j = TurnFactsPurpose(v)
-	return nil
-}
-
-const TurnFactsPurposeReviewAttempt TurnFactsPurpose = "review_attempt"
-const TurnFactsPurposeWorkflowStep TurnFactsPurpose = "workflow_step"
-const TurnFactsPurposeAutomation TurnFactsPurpose = "automation"
-const TurnFactsPurposePlan TurnFactsPurpose = "plan"
-const TurnFactsPurposeAnswer TurnFactsPurpose = "answer"
-const TurnFactsPurposeWork TurnFactsPurpose = "work"
-
-// The agent runtime the turn was dispatched to, recorded at dispatch. Null when
-// the turn ended without being dispatched, or dispatched before migration 000190,
-// or dispatched by a control plane that predates migration 000190 (during a
-// rolling deploy, or after a rollback that keeps the columns). OTel attribute:
-// narvi.runtime.name.
-type TurnFactsRuntimeName *string
-
-// That runtime's version as pinned at dispatch (§45.3), never a version the
-// sandbox reports. Null when the turn ended without being dispatched, or
-// dispatched before migration 000190, or dispatched by a control plane that
-// predates migration 000190 (during a rolling deploy, or after a rollback that
-// keeps the columns), or no version was pinned for its runtime. OTel attribute:
-// narvi.runtime.version.
-type TurnFactsRuntimeVersion *string
-
-// §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
-// a hash of its own, so a turn dispatched with no skill still carries one. Null
-// when the turn ended without being dispatched. OTel attribute:
-// narvi.skills.set_hash.
-type TurnFactsSkillSetHash *string
-
-// Input tokens read from the provider's cache, as step_finish's tokens.cached
-// reports them. Null when no recorded step reported one. OTel attribute:
-// gen_ai.usage.cache_read.input_tokens.
-type TurnFactsTokensCached *int
-
-// §46.4: the turn's tokens as step_finish reports them (sandbox-ws events,
-// StepFinish.cost.tokens), summed over its recorded steps: input, output and
-// cached, the cache reads; step_finish carries no count of cache writes, and
-// neither does this. The turn's, never split between skills. Null when the turn
-// recorded no step: nothing recorded is not zero. OTel attribute:
-// gen_ai.usage.input_tokens, set to input + cached, since the conventions count
-// cached input in it; each count also maps to its own attribute.
-type TurnFactsTokens struct {
-	// Input tokens read from the provider's cache, as step_finish's tokens.cached
-	// reports them. Null when no recorded step reported one. OTel attribute:
-	// gen_ai.usage.cache_read.input_tokens.
-	Cached TurnFactsTokensCached `json:"cached" yaml:"cached" mapstructure:"cached"`
-
-	// Input tokens, as step_finish's tokens.input reports them: those not read from a
-	// cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens.
-	Input int `json:"input" yaml:"input" mapstructure:"input"`
-
-	// Output tokens, as step_finish's tokens.output reports them. OTel attribute:
-	// gen_ai.usage.output_tokens.
-	Output int `json:"output" yaml:"output" mapstructure:"output"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *TurnFactsTokens) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["cached"]; raw != nil && !ok {
-		return fmt.Errorf("field cached in TurnFactsTokens: required")
-	}
-	if _, ok := raw["input"]; raw != nil && !ok {
-		return fmt.Errorf("field input in TurnFactsTokens: required")
-	}
-	if _, ok := raw["output"]; raw != nil && !ok {
-		return fmt.Errorf("field output in TurnFactsTokens: required")
-	}
-	type Plain TurnFactsTokens
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	if 0 > plain.Input {
-		return fmt.Errorf("field %s: must be >= %v", "input", 0)
-	}
-	if 0 > plain.Output {
-		return fmt.Errorf("field %s: must be >= %v", "output", 0)
-	}
-	*j = TurnFactsTokens(plain)
-	return nil
-}
-
 // Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself
 // records them at dispatch and as its events land: what it was for, what ran it,
 // which skills it was given and activated, its tokens, its cost, its duration and
@@ -22010,6 +20797,289 @@ type TurnFacts struct {
 
 	// The turn. OTel attribute: narvi.turn.id.
 	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
+}
+
+// §46.4: one activation of a delivered skill in a turn: a read of its SKILL.md
+// through the runtime's read tool, recorded once per tool call however often the
+// wire replays it.
+type TurnFactsActivation struct {
+	// The cost in USD of the turn's steps after the one holding this activation, to
+	// the turn's end: what followed the activation, never the skill's own cost, which
+	// only an ablation measures (§46.6). Null when no step after that one was
+	// recorded, or none carried a price; never 0. OTel attribute:
+	// narvi.skill.cost_from_activation_usd.
+	CostFromActivationUsd TurnFactsActivationCostFromActivationUsd `json:"costFromActivationUsd" yaml:"costFromActivationUsd" mapstructure:"costFromActivationUsd"`
+
+	// §46.2: calls made after this activation to a tool the skill's contract forbids;
+	// 0 when it forbids none. OTel attribute: narvi.skill.forbidden_tool_calls.
+	ForbiddenToolCalls int `json:"forbiddenToolCalls" yaml:"forbiddenToolCalls" mapstructure:"forbiddenToolCalls"`
+
+	// The activation's place among the turn's activations, 1 for the first. OTel
+	// attribute: narvi.skill.activation.ordinal.
+	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
+
+	// The activated skill's name: a skill of the turn's delivered set, taken from the
+	// set, never from the path the agent read (§46.4). OTel attribute:
+	// narvi.skill.name.
+	Skill string `json:"skill" yaml:"skill" mapstructure:"skill"`
+
+	// Its tree id, taken from the delivered set too. OTel attribute:
+	// narvi.skill.tree_id.
+	TreeId string `json:"treeId" yaml:"treeId" mapstructure:"treeId"`
+
+	// user_invoked when the turn's composer recorded an invocation of the skill,
+	// agent_selected otherwise. OTel attribute: narvi.skill.trigger.
+	Trigger TurnFactsActivationTrigger `json:"trigger" yaml:"trigger" mapstructure:"trigger"`
+}
+
+// The cost in USD of the turn's steps after the one holding this activation, to
+// the turn's end: what followed the activation, never the skill's own cost, which
+// only an ablation measures (§46.6). Null when no step after that one was
+// recorded, or none carried a price; never 0. OTel attribute:
+// narvi.skill.cost_from_activation_usd.
+type TurnFactsActivationCostFromActivationUsd *float64
+
+type TurnFactsActivationTrigger string
+
+const TurnFactsActivationTriggerAgentSelected TurnFactsActivationTrigger = "agent_selected"
+const TurnFactsActivationTriggerUserInvoked TurnFactsActivationTrigger = "user_invoked"
+
+var enumValues_TurnFactsActivationTrigger = []interface{}{
+	"agent_selected",
+	"user_invoked",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsActivationTrigger) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsActivationTrigger {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsActivationTrigger, v)
+	}
+	*j = TurnFactsActivationTrigger(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsActivation) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["costFromActivationUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field costFromActivationUsd in TurnFactsActivation: required")
+	}
+	if _, ok := raw["forbiddenToolCalls"]; raw != nil && !ok {
+		return fmt.Errorf("field forbiddenToolCalls in TurnFactsActivation: required")
+	}
+	if _, ok := raw["ordinal"]; raw != nil && !ok {
+		return fmt.Errorf("field ordinal in TurnFactsActivation: required")
+	}
+	if _, ok := raw["skill"]; raw != nil && !ok {
+		return fmt.Errorf("field skill in TurnFactsActivation: required")
+	}
+	if _, ok := raw["treeId"]; raw != nil && !ok {
+		return fmt.Errorf("field treeId in TurnFactsActivation: required")
+	}
+	if _, ok := raw["trigger"]; raw != nil && !ok {
+		return fmt.Errorf("field trigger in TurnFactsActivation: required")
+	}
+	type Plain TurnFactsActivation
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.ForbiddenToolCalls {
+		return fmt.Errorf("field %s: must be >= %v", "forbiddenToolCalls", 0)
+	}
+	if 1 > plain.Ordinal {
+		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z0-9](-?[a-z0-9]){0,63}$`, string(plain.Skill)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Skill", `^[a-z0-9](-?[a-z0-9]){0,63}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{40}([0-9a-f]{24})?$`, string(plain.TreeId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "TreeId", `^[0-9a-f]{40}([0-9a-f]{24})?$`)
+	}
+	*j = TurnFactsActivation(plain)
+	return nil
+}
+
+// §46.4: the turn's cost in USD, summed over its steps: the turn's, never split
+// between skills. Null when no step was recorded or no step carried a price, never
+// 0; null tokens tell the two apart. OTel attribute: narvi.turn.cost_usd.
+type TurnFactsCostUsd *float64
+
+// From the turn's dispatch to its end, in milliseconds. Null when the turn ended
+// without being dispatched. OTel attribute: narvi.turn.duration_ms.
+type TurnFactsDurationMs *int
+
+// The reasoning effort the turn was dispatched with; its values are the model's,
+// not this schema's. Null when none was named. OTel attribute: narvi.turn.effort.
+type TurnFactsEffort *string
+
+type TurnFactsEndState string
+
+const TurnFactsEndStateCancelled TurnFactsEndState = "cancelled"
+const TurnFactsEndStateCompleted TurnFactsEndState = "completed"
+const TurnFactsEndStateFailed TurnFactsEndState = "failed"
+
+var enumValues_TurnFactsEndState = []interface{}{
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsEndState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsEndState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsEndState, v)
+	}
+	*j = TurnFactsEndState(v)
+	return nil
+}
+
+// The model the turn was dispatched with, recorded at dispatch, as a model
+// catalogue id. A request can set a turn's model id as typed, so an id the
+// catalogue does not list is exported as unlisted, never as requested (§46.5).
+// Null when the turn ended without being dispatched, or was dispatched naming
+// none. OTel attribute: gen_ai.request.model.
+type TurnFactsModelId *string
+
+type TurnFactsPurpose string
+
+const TurnFactsPurposeAnswer TurnFactsPurpose = "answer"
+const TurnFactsPurposeAutomation TurnFactsPurpose = "automation"
+const TurnFactsPurposePlan TurnFactsPurpose = "plan"
+const TurnFactsPurposeReviewAttempt TurnFactsPurpose = "review_attempt"
+const TurnFactsPurposeWork TurnFactsPurpose = "work"
+const TurnFactsPurposeWorkflowStep TurnFactsPurpose = "workflow_step"
+
+var enumValues_TurnFactsPurpose = []interface{}{
+	"review_attempt",
+	"workflow_step",
+	"automation",
+	"plan",
+	"answer",
+	"work",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsPurpose) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnFactsPurpose {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnFactsPurpose, v)
+	}
+	*j = TurnFactsPurpose(v)
+	return nil
+}
+
+// The agent runtime the turn was dispatched to, recorded at dispatch. Null when
+// the turn ended without being dispatched, or dispatched before migration 000190,
+// or dispatched by a control plane that predates migration 000190 (during a
+// rolling deploy, or after a rollback that keeps the columns). OTel attribute:
+// narvi.runtime.name.
+type TurnFactsRuntimeName *string
+
+// That runtime's version as pinned at dispatch (§45.3), never a version the
+// sandbox reports. Null when the turn ended without being dispatched, or
+// dispatched before migration 000190, or dispatched by a control plane that
+// predates migration 000190 (during a rolling deploy, or after a rollback that
+// keeps the columns), or no version was pinned for its runtime. OTel attribute:
+// narvi.runtime.version.
+type TurnFactsRuntimeVersion *string
+
+// §46.2, §46.6: the delivered set's hash, recorded at dispatch. The empty set has
+// a hash of its own, so a turn dispatched with no skill still carries one. Null
+// when the turn ended without being dispatched. OTel attribute:
+// narvi.skills.set_hash.
+type TurnFactsSkillSetHash *string
+
+// §46.4: the turn's tokens as step_finish reports them (sandbox-ws events,
+// StepFinish.cost.tokens), summed over its recorded steps: input, output and
+// cached, the cache reads; step_finish carries no count of cache writes, and
+// neither does this. The turn's, never split between skills. Null when the turn
+// recorded no step: nothing recorded is not zero. OTel attribute:
+// gen_ai.usage.input_tokens, set to input + cached, since the conventions count
+// cached input in it; each count also maps to its own attribute.
+type TurnFactsTokens struct {
+	// Input tokens read from the provider's cache, as step_finish's tokens.cached
+	// reports them. Null when no recorded step reported one. OTel attribute:
+	// gen_ai.usage.cache_read.input_tokens.
+	Cached TurnFactsTokensCached `json:"cached" yaml:"cached" mapstructure:"cached"`
+
+	// Input tokens, as step_finish's tokens.input reports them: those not read from a
+	// cache, which cached counts. OTel attribute: narvi.usage.uncached_input_tokens.
+	Input int `json:"input" yaml:"input" mapstructure:"input"`
+
+	// Output tokens, as step_finish's tokens.output reports them. OTel attribute:
+	// gen_ai.usage.output_tokens.
+	Output int `json:"output" yaml:"output" mapstructure:"output"`
+}
+
+// Input tokens read from the provider's cache, as step_finish's tokens.cached
+// reports them. Null when no recorded step reported one. OTel attribute:
+// gen_ai.usage.cache_read.input_tokens.
+type TurnFactsTokensCached *int
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnFactsTokens) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["cached"]; raw != nil && !ok {
+		return fmt.Errorf("field cached in TurnFactsTokens: required")
+	}
+	if _, ok := raw["input"]; raw != nil && !ok {
+		return fmt.Errorf("field input in TurnFactsTokens: required")
+	}
+	if _, ok := raw["output"]; raw != nil && !ok {
+		return fmt.Errorf("field output in TurnFactsTokens: required")
+	}
+	type Plain TurnFactsTokens
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Input {
+		return fmt.Errorf("field %s: must be >= %v", "input", 0)
+	}
+	if 0 > plain.Output {
+		return fmt.Errorf("field %s: must be >= %v", "output", 0)
+	}
+	*j = TurnFactsTokens(plain)
+	return nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -22124,8 +21194,468 @@ func (j *TurnPlatformSwitchOffRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// As CreateAddedModelRequest.name: absent, null or empty clears it.
-type UpdateAddedModelRequestName *string
+// What the model router recorded of one turn at its first dispatch (technical plan
+// §50.6), written once: a re-send keeps it.
+type TurnRouterRecord struct {
+	// Whether the turn ran on the router's pick. Always false in shadow.
+	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
+
+	// The trigger when the turn was dispatched. An open enum.
+	Mode TurnRouterRecordMode `json:"mode" yaml:"mode" mapstructure:"mode"`
+
+	// The version the session was decided under (ModelRouterVersion.version); null
+	// when no version was active.
+	ParametersVersion TurnRouterRecordParametersVersion `json:"parametersVersion" yaml:"parametersVersion" mapstructure:"parametersVersion"`
+
+	// The pick's effort; null for the runtime's default level, or no pick.
+	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
+
+	// For session_pick, the session's pick, "provider/model"; null otherwise, or
+	// while the session is not decided yet.
+	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
+
+	// The model the turn was dispatched with, its own or the runtime's default the
+	// control plane knows; null when the runtime picks its own.
+	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
+
+	// session_pick: the turn named neither model nor effort and follows its session's
+	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
+	// was not routed, or was never considered. An open enum.
+	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
+}
+
+type TurnRouterRecordMode string
+
+const TurnRouterRecordModeEnforcing TurnRouterRecordMode = "enforcing"
+const TurnRouterRecordModeShadow TurnRouterRecordMode = "shadow"
+
+var enumValues_TurnRouterRecordMode = []interface{}{
+	"shadow",
+	"enforcing",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnRouterRecordMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnRouterRecordMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnRouterRecordMode, v)
+	}
+	*j = TurnRouterRecordMode(v)
+	return nil
+}
+
+// The version the session was decided under (ModelRouterVersion.version); null
+// when no version was active.
+type TurnRouterRecordParametersVersion *string
+
+// The pick's effort; null for the runtime's default level, or no pick.
+type TurnRouterRecordPickEffort *string
+
+// For session_pick, the session's pick, "provider/model"; null otherwise, or while
+// the session is not decided yet.
+type TurnRouterRecordPickModel *string
+
+// The model the turn was dispatched with, its own or the runtime's default the
+// control plane knows; null when the runtime picks its own.
+type TurnRouterRecordRanModel *string
+
+type TurnRouterRecordReason string
+
+const TurnRouterRecordReasonExplicitChoice TurnRouterRecordReason = "explicit_choice"
+const TurnRouterRecordReasonSessionNotRouted TurnRouterRecordReason = "session_not_routed"
+const TurnRouterRecordReasonSessionPick TurnRouterRecordReason = "session_pick"
+
+var enumValues_TurnRouterRecordReason = []interface{}{
+	"session_pick",
+	"explicit_choice",
+	"session_not_routed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnRouterRecordReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_TurnRouterRecordReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_TurnRouterRecordReason, v)
+	}
+	*j = TurnRouterRecordReason(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnRouterRecord) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["applied"]; raw != nil && !ok {
+		return fmt.Errorf("field applied in TurnRouterRecord: required")
+	}
+	if _, ok := raw["mode"]; raw != nil && !ok {
+		return fmt.Errorf("field mode in TurnRouterRecord: required")
+	}
+	if _, ok := raw["parametersVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field parametersVersion in TurnRouterRecord: required")
+	}
+	if _, ok := raw["pickEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field pickEffort in TurnRouterRecord: required")
+	}
+	if _, ok := raw["pickModel"]; raw != nil && !ok {
+		return fmt.Errorf("field pickModel in TurnRouterRecord: required")
+	}
+	if _, ok := raw["ranModel"]; raw != nil && !ok {
+		return fmt.Errorf("field ranModel in TurnRouterRecord: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in TurnRouterRecord: required")
+	}
+	type Plain TurnRouterRecord
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = TurnRouterRecord(plain)
+	return nil
+}
+
+// Technical plan §52.3: one model step's manifest (turn_step_manifests). Every
+// digest of content it held arrived as a hex sha256 and was stored as an HMAC
+// under the deployment's trace key, or dropped when no key was configured (keyed
+// false).
+type TurnStep struct {
+	// recorded, or missing: the runtime opened the step with no request recorded for
+	// it, and its listing is empty, never guessed. A pattern, not an enum: a reader
+	// shows a value it does not know as is.
+	Capture string `json:"capture" yaml:"capture" mapstructure:"capture"`
+
+	// Whether this step's listing can be rebuilt: false when the lane has no rebased
+	// step before it, or a step is missing since the last one. An incomplete listing
+	// is never presented as whole.
+	Complete bool `json:"complete" yaml:"complete" mapstructure:"complete"`
+
+	// The step's decision: one action per tool call, normalised, as a multiset; one
+	// respond action when the step called no tool.
+	Decision []TurnStepAction `json:"decision" yaml:"decision" mapstructure:"decision"`
+
+	// The effort the provider applied.
+	Effort TurnStepEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// The units that entered at this step, or the full listing when rebased.
+	Entered []TurnStepUnit `json:"entered" yaml:"entered" mapstructure:"entered"`
+
+	// The step's position in its lane, from 1.
+	Index int `json:"index" yaml:"index" mapstructure:"index"`
+
+	// The provider reported transforming the request's input.
+	InputTransformed bool `json:"inputTransformed" yaml:"inputTransformed" mapstructure:"inputTransformed"`
+
+	// The id of the trace key the step was keyed with; null when unkeyed. Two steps
+	// keyed under different keys are never compared.
+	KeyId TurnStepKeyId `json:"keyId" yaml:"keyId" mapstructure:"keyId"`
+
+	// Whether digests of content were keyed with the trace key; false means they were
+	// dropped (no key configured).
+	Keyed bool `json:"keyed" yaml:"keyed" mapstructure:"keyed"`
+
+	// The sub-task lane's id, or null for the turn's main lane.
+	Lane TurnStepLane `json:"lane" yaml:"lane" mapstructure:"lane"`
+
+	// The ordinals of the units that left at this step.
+	Left []int `json:"left" yaml:"left" mapstructure:"left"`
+
+	// The request's size in bytes.
+	PayloadBytes TurnStepPayloadBytes `json:"payloadBytes" yaml:"payloadBytes" mapstructure:"payloadBytes"`
+
+	// The hex sha256 of the request's bytes.
+	PayloadSha256 TurnStepPayloadSha256 `json:"payloadSha256" yaml:"payloadSha256" mapstructure:"payloadSha256"`
+
+	// True when entered is the step's full listing; false when entered and left are a
+	// delta against the lane's previous step.
+	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
+
+	// When the control plane recorded the manifest.
+	RecordedAt time.Time `json:"recordedAt" yaml:"recordedAt" mapstructure:"recordedAt"`
+
+	// The model that answered, as the response named it.
+	ResponseModel TurnStepResponseModel `json:"responseModel" yaml:"responseModel" mapstructure:"responseModel"`
+
+	// Whether the request was cut into labelled spans.
+	Segmented bool `json:"segmented" yaml:"segmented" mapstructure:"segmented"`
+
+	// The request declared a tool the provider executes itself.
+	ServerTools bool `json:"serverTools" yaml:"serverTools" mapstructure:"serverTools"`
+
+	// The step's id, the key turn_step_costs uses for its cost.
+	StepId string `json:"stepId" yaml:"stepId" mapstructure:"stepId"`
+
+	// Why the response stopped.
+	StopReason TurnStepStopReason `json:"stopReason" yaml:"stopReason" mapstructure:"stopReason"`
+}
+
+// Technical plan §52.3: one tool call of a step, normalised by its class (read,
+// search, list, edit, write, execute, delegate, other, or respond for a step with
+// no call; a pattern, not an enum) and its target. Two decisions are the same at
+// the exact level when their actions match in every field but heuristic, and at
+// the class level when their classes and paths match.
+type TurnStepAction struct {
+	// Class corresponds to the JSON schema field "class".
+	Class string `json:"class" yaml:"class" mapstructure:"class"`
+
+	// A read recognised in a bash command.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// The HMAC, under the trace key, of the call's free text (its command line, edit,
+	// content, search pattern, sub-agent prompt or other input); absent when unkeyed.
+	Hmac *string `json:"hmac,omitempty,omitzero" yaml:"hmac,omitempty" mapstructure:"hmac,omitempty"`
+
+	// The path the call named, relative to the workspace when inside it.
+	Path *string `json:"path,omitempty,omitzero" yaml:"path,omitempty" mapstructure:"path,omitempty"`
+
+	// An executed command's program, or other.
+	Program *string `json:"program,omitempty,omitzero" yaml:"program,omitempty" mapstructure:"program,omitempty"`
+
+	// A sub-agent's type, or another tool's name, or other.
+	Tool *string `json:"tool,omitempty,omitzero" yaml:"tool,omitempty" mapstructure:"tool,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStepAction) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["class"]; raw != nil && !ok {
+		return fmt.Errorf("field class in TurnStepAction: required")
+	}
+	type Plain TurnStepAction
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Class)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Class", `^[a-z_]{1,32}$`)
+	}
+	if plain.Hmac != nil {
+		if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(*plain.Hmac)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Hmac", `^[0-9a-f]{64}$`)
+		}
+	}
+	if plain.Path != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Path)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Path", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Program != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._+-]{1,64}$`, string(*plain.Program)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Program", `^[A-Za-z0-9._+-]{1,64}$`)
+		}
+	}
+	if plain.Tool != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:-]{1,64}$`, string(*plain.Tool)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Tool", `^[A-Za-z0-9._:-]{1,64}$`)
+		}
+	}
+	*j = TurnStepAction(plain)
+	return nil
+}
+
+// The effort the provider applied.
+type TurnStepEffort *string
+
+// The id of the trace key the step was keyed with; null when unkeyed. Two steps
+// keyed under different keys are never compared.
+type TurnStepKeyId *string
+
+// The sub-task lane's id, or null for the turn's main lane.
+type TurnStepLane *string
+
+// The request's size in bytes.
+type TurnStepPayloadBytes *int
+
+// The hex sha256 of the request's bytes.
+type TurnStepPayloadSha256 *string
+
+// The model that answered, as the response named it.
+type TurnStepResponseModel *string
+
+// Why the response stopped.
+type TurnStepStopReason *string
+
+// Technical plan §52.3: one span of a step's request with one origin. Its kind is
+// one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing,
+// skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result,
+// subagent_result, assistant, thinking or background; a pattern, not an enum, so a
+// later kind is shown as is.
+type TurnStepUnit struct {
+	// Recognised in a bash command by the read heuristic.
+	Heuristic *bool `json:"heuristic,omitempty,omitzero" yaml:"heuristic,omitempty" mapstructure:"heuristic,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// The unit's number in its lane's listing.
+	Ordinal int `json:"ordinal" yaml:"ordinal" mapstructure:"ordinal"`
+
+	// A path relative to its repository, a skill's name, a section's name, or a
+	// tool's name and call id; a path is kept in clear.
+	Origin *string `json:"origin,omitempty,omitzero" yaml:"origin,omitempty" mapstructure:"origin,omitempty"`
+
+	// Only part of the file was read.
+	Partial *bool `json:"partial,omitempty,omitzero" yaml:"partial,omitempty" mapstructure:"partial,omitempty"`
+
+	// The repository a file belongs to.
+	Repo *string `json:"repo,omitempty,omitzero" yaml:"repo,omitempty" mapstructure:"repo,omitempty"`
+
+	// A git blob or tree id, a hex sha256 of pi's or Narvi's own text, or, for
+	// content (a tool's result, a sub-agent's answer, the turn's prompt), an HMAC
+	// under the trace key; absent for content when unkeyed.
+	Version *string `json:"version,omitempty,omitzero" yaml:"version,omitempty" mapstructure:"version,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStepUnit) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in TurnStepUnit: required")
+	}
+	if _, ok := raw["ordinal"]; raw != nil && !ok {
+		return fmt.Errorf("field ordinal in TurnStepUnit: required")
+	}
+	type Plain TurnStepUnit
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Ordinal {
+		return fmt.Errorf("field %s: must be >= %v", "ordinal", 1)
+	}
+	if plain.Origin != nil {
+		if matched, _ := regexp.MatchString(`^[^\x00-\x1f\x7f]{1,1000}$`, string(*plain.Origin)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Origin", `^[^\x00-\x1f\x7f]{1,1000}$`)
+		}
+	}
+	if plain.Repo != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]{1,100}$`, string(*plain.Repo)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Repo", `^[A-Za-z0-9._-]{1,100}$`)
+		}
+	}
+	if plain.Version != nil {
+		if matched, _ := regexp.MatchString(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`, string(*plain.Version)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Version", `^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+		}
+	}
+	*j = TurnStepUnit(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *TurnStep) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["capture"]; raw != nil && !ok {
+		return fmt.Errorf("field capture in TurnStep: required")
+	}
+	if _, ok := raw["complete"]; raw != nil && !ok {
+		return fmt.Errorf("field complete in TurnStep: required")
+	}
+	if _, ok := raw["decision"]; raw != nil && !ok {
+		return fmt.Errorf("field decision in TurnStep: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in TurnStep: required")
+	}
+	if _, ok := raw["entered"]; raw != nil && !ok {
+		return fmt.Errorf("field entered in TurnStep: required")
+	}
+	if _, ok := raw["index"]; raw != nil && !ok {
+		return fmt.Errorf("field index in TurnStep: required")
+	}
+	if _, ok := raw["inputTransformed"]; raw != nil && !ok {
+		return fmt.Errorf("field inputTransformed in TurnStep: required")
+	}
+	if _, ok := raw["keyId"]; raw != nil && !ok {
+		return fmt.Errorf("field keyId in TurnStep: required")
+	}
+	if _, ok := raw["keyed"]; raw != nil && !ok {
+		return fmt.Errorf("field keyed in TurnStep: required")
+	}
+	if _, ok := raw["lane"]; raw != nil && !ok {
+		return fmt.Errorf("field lane in TurnStep: required")
+	}
+	if _, ok := raw["left"]; raw != nil && !ok {
+		return fmt.Errorf("field left in TurnStep: required")
+	}
+	if _, ok := raw["payloadBytes"]; raw != nil && !ok {
+		return fmt.Errorf("field payloadBytes in TurnStep: required")
+	}
+	if _, ok := raw["payloadSha256"]; raw != nil && !ok {
+		return fmt.Errorf("field payloadSha256 in TurnStep: required")
+	}
+	if _, ok := raw["rebased"]; raw != nil && !ok {
+		return fmt.Errorf("field rebased in TurnStep: required")
+	}
+	if _, ok := raw["recordedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field recordedAt in TurnStep: required")
+	}
+	if _, ok := raw["responseModel"]; raw != nil && !ok {
+		return fmt.Errorf("field responseModel in TurnStep: required")
+	}
+	if _, ok := raw["segmented"]; raw != nil && !ok {
+		return fmt.Errorf("field segmented in TurnStep: required")
+	}
+	if _, ok := raw["serverTools"]; raw != nil && !ok {
+		return fmt.Errorf("field serverTools in TurnStep: required")
+	}
+	if _, ok := raw["stepId"]; raw != nil && !ok {
+		return fmt.Errorf("field stepId in TurnStep: required")
+	}
+	if _, ok := raw["stopReason"]; raw != nil && !ok {
+		return fmt.Errorf("field stopReason in TurnStep: required")
+	}
+	type Plain TurnStep
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Capture)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Capture", `^[a-z_]{1,32}$`)
+	}
+	if 1 > plain.Index {
+		return fmt.Errorf("field %s: must be >= %v", "index", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.StepId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "StepId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
+	}
+	*j = TurnStep(plain)
+	return nil
+}
 
 // PUT /api/models/added/{addedModelID}'s request body: replaces every field but
 // the provider and the model id, as a new revision (admin only,
@@ -22157,6 +21687,9 @@ type UpdateAddedModelRequest struct {
 	// The revision the caller read (AddedModel.revision).
 	Revision int `json:"revision" yaml:"revision" mapstructure:"revision"`
 }
+
+// As CreateAddedModelRequest.name: absent, null or empty clears it.
+type UpdateAddedModelRequestName *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *UpdateAddedModelRequest) UnmarshalJSON(value []byte) error {
@@ -22191,10 +21724,41 @@ func (j *UpdateAddedModelRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Request body for PUT /api/repos/{owner}/{repo}/auto-approval-settings (§21.2
+// stage 1) -- the auto-approval eligibility engine's own two per-repo-tunable
+// criteria. A SEPARATE endpoint from UpdateRepoSettingsRequest's own PUT
+// /settings, gated SOLELY by authz.ActionConfigureAutoApprove (maintainer+, §13.3
+// row 5) -- see that DTO's own doc comment for why. Always the full, current
+// desired state for these two fields specifically (never a partial patch) -- the
+// handler read-modify-writes repo_settings.auto_merge_enabled (a DIFFERENT row,
+// gated by a DIFFERENT action) unchanged alongside whichever of these two this
+// call sets.
+type UpdateAutoApprovalSettingsRequest struct {
+	// Null means 'use the auto-approval engine's own built-in default'.
+	MaxAutoApproveFilesChanged UpdateAutoApprovalSettingsRequestMaxAutoApproveFilesChanged `json:"maxAutoApproveFilesChanged" yaml:"maxAutoApproveFilesChanged" mapstructure:"maxAutoApproveFilesChanged"`
+
+	// Null means 'use the auto-approval engine's own built-in default list
+	// (migrations, auth, contracts)'.
+	SensitiveBlastRadiusTags *UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTags `json:"sensitiveBlastRadiusTags" yaml:"sensitiveBlastRadiusTags" mapstructure:"sensitiveBlastRadiusTags"`
+}
+
 // Null means 'use the auto-approval engine's own built-in default'.
 type UpdateAutoApprovalSettingsRequestMaxAutoApproveFilesChanged *int
 
+// Null means 'use the auto-approval engine's own built-in default list
+// (migrations, auth, contracts)'.
+type UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTags []UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem
+
 type UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem string
+
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemAuth UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "auth"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemContracts UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "contracts"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemDataLayer UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "data_layer"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemDependencies UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "dependencies"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemInfra UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "infra"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemMigrations UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "migrations"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemPublicApi UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "public_api"
+const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemSecrets UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "secrets"
 
 var enumValues_UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = []interface{}{
 	"auth",
@@ -22225,37 +21789,6 @@ func (j *UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem) Unmarsha
 	}
 	*j = UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem(v)
 	return nil
-}
-
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemAuth UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "auth"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemMigrations UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "migrations"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemContracts UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "contracts"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemSecrets UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "secrets"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemInfra UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "infra"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemPublicApi UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "public_api"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemDataLayer UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "data_layer"
-const UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElemDependencies UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem = "dependencies"
-
-// Null means 'use the auto-approval engine's own built-in default list
-// (migrations, auth, contracts)'.
-type UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTags []UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTagsElem
-
-// Request body for PUT /api/repos/{owner}/{repo}/auto-approval-settings (§21.2
-// stage 1) -- the auto-approval eligibility engine's own two per-repo-tunable
-// criteria. A SEPARATE endpoint from UpdateRepoSettingsRequest's own PUT
-// /settings, gated SOLELY by authz.ActionConfigureAutoApprove (maintainer+, §13.3
-// row 5) -- see that DTO's own doc comment for why. Always the full, current
-// desired state for these two fields specifically (never a partial patch) -- the
-// handler read-modify-writes repo_settings.auto_merge_enabled (a DIFFERENT row,
-// gated by a DIFFERENT action) unchanged alongside whichever of these two this
-// call sets.
-type UpdateAutoApprovalSettingsRequest struct {
-	// Null means 'use the auto-approval engine's own built-in default'.
-	MaxAutoApproveFilesChanged UpdateAutoApprovalSettingsRequestMaxAutoApproveFilesChanged `json:"maxAutoApproveFilesChanged" yaml:"maxAutoApproveFilesChanged" mapstructure:"maxAutoApproveFilesChanged"`
-
-	// Null means 'use the auto-approval engine's own built-in default list
-	// (migrations, auth, contracts)'.
-	SensitiveBlastRadiusTags *UpdateAutoApprovalSettingsRequestSensitiveBlastRadiusTags `json:"sensitiveBlastRadiusTags" yaml:"sensitiveBlastRadiusTags" mapstructure:"sensitiveBlastRadiusTags"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -22472,14 +22005,6 @@ func (j *UpdateMemberRoleRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Absent or JSON null: leave the stored dispatch key completely unchanged. Empty
-// string "": clear it (stored as SQL NULL). Any non-empty string: the new
-// plaintext RWX dispatch key, replacing the old one -- never logged, never echoed
-// back in any response (PreviewConfig.maskedDispatchKey is the fixed placeholder
-// proving one is set). Must not contain a NUL byte (U+0000), mirroring
-// CreateProviderCredentialRequest.value's own identical rule.
-type UpdatePreviewConfigRequestDispatchKey *string
-
 // PUT /api/repos/{owner}/{repo}/preview-config request body (§4.1.2 amendment).
 // Its OWN endpoint, deliberately NOT folded into the combined PUT .../settings
 // (UpdateRepoSettingsRequest) for two reasons that endpoint's own doc comment
@@ -22518,6 +22043,14 @@ type UpdatePreviewConfigRequest struct {
 	// OrgSlug corresponds to the JSON schema field "orgSlug".
 	OrgSlug string `json:"orgSlug" yaml:"orgSlug" mapstructure:"orgSlug"`
 }
+
+// Absent or JSON null: leave the stored dispatch key completely unchanged. Empty
+// string "": clear it (stored as SQL NULL). Any non-empty string: the new
+// plaintext RWX dispatch key, replacing the old one -- never logged, never echoed
+// back in any response (PreviewConfig.maskedDispatchKey is the fixed placeholder
+// proving one is set). Must not contain a NUL byte (U+0000), mirroring
+// CreateProviderCredentialRequest.value's own identical rule.
+type UpdatePreviewConfigRequestDispatchKey *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *UpdatePreviewConfigRequest) UnmarshalJSON(value []byte) error {
@@ -22623,19 +22156,6 @@ func (j *UpdateRepoSettingsRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Null means 'use the engine's own built-in default ($5.00)'. Validated
-// application-side as strictly positive, the SAME 'zero collides with the
-// unconfigured sentinel' reasoning as lightUsd above.
-type UpdateReviewCostBudgetRequestDeepUsd *float64
-
-// Null means 'use the engine's own built-in default ($0.50)'. Validated
-// application-side as strictly POSITIVE -- an explicit 0 is rejected 400, never
-// silently stored: internal/domain/reviewtriage.CostBudget's own zero value means
-// 'no ceiling configured', so a stored 0 here would collide with that sentinel and
-// resolve to unlimited spend, the opposite of an explicit-zero operator's likely
-// intent.
-type UpdateReviewCostBudgetRequestLightUsd *float64
-
 // Request body for PUT /api/repos/{owner}/{repo}/review-cost-budget (§26.7) --
 // (re)configures this repo's own per-path cost ceilings. A SEPARATE endpoint,
 // gated SOLELY by authz.ActionConfigureReviewCostBudget (admin only, §13.3 row 6)
@@ -22656,6 +22176,19 @@ type UpdateReviewCostBudgetRequest struct {
 	// likely intent.
 	LightUsd UpdateReviewCostBudgetRequestLightUsd `json:"lightUsd" yaml:"lightUsd" mapstructure:"lightUsd"`
 }
+
+// Null means 'use the engine's own built-in default ($5.00)'. Validated
+// application-side as strictly positive, the SAME 'zero collides with the
+// unconfigured sentinel' reasoning as lightUsd above.
+type UpdateReviewCostBudgetRequestDeepUsd *float64
+
+// Null means 'use the engine's own built-in default ($0.50)'. Validated
+// application-side as strictly POSITIVE -- an explicit 0 is rejected 400, never
+// silently stored: internal/domain/reviewtriage.CostBudget's own zero value means
+// 'no ceiling configured', so a stored 0 here would collide with that sentinel and
+// resolve to unlimited spend, the opposite of an explicit-zero operator's likely
+// intent.
+type UpdateReviewCostBudgetRequestLightUsd *float64
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *UpdateReviewCostBudgetRequest) UnmarshalJSON(value []byte) error {
@@ -22678,14 +22211,6 @@ func (j *UpdateReviewCostBudgetRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Null means 'no repo-specific deep paths'.
-type UpdateReviewDepthConfigRequestDeepPaths []string
-
-// One of "auto"/"always_light"/"always_deep" when set (validated application-side,
-// see RepoSettings.reviewDepthMode's own doc comment for why not at the schema
-// level). Null means 'use the engine's own built-in default (auto)'.
-type UpdateReviewDepthConfigRequestMode *string
-
 // Request body for PUT /api/repos/{owner}/{repo}/review-depth (§26.3) --
 // (re)configures this repo's own reviewDepth mode/deepPaths. A SEPARATE endpoint,
 // gated SOLELY by authz.ActionConfigureReviewDepth (admin only, §13.3 row 6) --
@@ -22702,6 +22227,14 @@ type UpdateReviewDepthConfigRequest struct {
 	// (auto)'.
 	Mode UpdateReviewDepthConfigRequestMode `json:"mode" yaml:"mode" mapstructure:"mode"`
 }
+
+// Null means 'no repo-specific deep paths'.
+type UpdateReviewDepthConfigRequestDeepPaths []string
+
+// One of "auto"/"always_light"/"always_deep" when set (validated application-side,
+// see RepoSettings.reviewDepthMode's own doc comment for why not at the schema
+// level). Null means 'use the engine's own built-in default (auto)'.
+type UpdateReviewDepthConfigRequestMode *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *UpdateReviewDepthConfigRequest) UnmarshalJSON(value []byte) error {
@@ -22760,14 +22293,6 @@ func (j *UpdateSandboxSecretRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The cap in USD, or null to clear it -- the only spelling of 'no cap'. Validated
-// application-side (§37: a value that cannot function is refused when written), a
-// 400 otherwise: above zero, since a cap of zero or less permits nothing; at most
-// two decimal places, counted on the number as written, so a literal whose further
-// digits a float would round away is refused too; at most 99999999.99. The
-// database's CHECK constraint backs the first rule.
-type UpdateSessionSpendCapRequestCapUsd *float64
-
 // Request body for PUT /api/repos/{owner}/{repo}/session-spend-cap and PUT
 // /api/automations/{automationID}/session-spend-cap (§40.1): sets, raises, lowers
 // or clears the session spend cap of a repository or of an automation. Admin only
@@ -22784,6 +22309,14 @@ type UpdateSessionSpendCapRequest struct {
 	// The database's CHECK constraint backs the first rule.
 	CapUsd UpdateSessionSpendCapRequestCapUsd `json:"capUsd" yaml:"capUsd" mapstructure:"capUsd"`
 }
+
+// The cap in USD, or null to clear it -- the only spelling of 'no cap'. Validated
+// application-side (§37: a value that cannot function is refused when written), a
+// 400 otherwise: above zero, since a cap of zero or less permits nothing; at most
+// two decimal places, counted on the number as written, so a literal whose further
+// digits a float would round away is refused too; at most 99999999.99. The
+// database's CHECK constraint backs the first rule.
+type UpdateSessionSpendCapRequestCapUsd *float64
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *UpdateSessionSpendCapRequest) UnmarshalJSON(value []byte) error {
@@ -22962,44 +22495,185 @@ func (j *WaitForSessionToolRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd
-// through turnId -- accumulated onto the turn as its own step_finish events land
-// (internal/app/sessionactor's own "step_finish" case), in the same transaction
-// that persists each event. Null means no priced cost has arrived for this
-// attempt: an unfinished or just-dispatched step, or one whose every step_finish
-// was unpriced -- input or output tokens with a cost of zero or none, what a model
-// with no price here reports, recorded as unpriced and never as $0 (§25.15) -- and
-// it must never be rendered as a free ($0) step. 0 is a genuine $0.00: only a
-// step_finish that counted no input or output tokens is recorded at zero, and a
-// step with tokens at a reported zero adds nothing to this total. Deliberately NOT
-// internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD
-// (§7.1/§26.7): that accumulator is sandbox-process-local and answers a different,
-// live-turn-only question; this is an independent, Postgres-durable total computed
-// from the same wire signal.
-type WorkflowStepRunCostUsd *float64
+// One workflow_bindings row (§25.10): which definition, at which version, a (lane,
+// repoFullName) pair resolves to. repoFullName null is the GLOBAL binding for that
+// lane -- §25.4: exactly one per lane, seeded by migration 000057 to point at the
+// lane's system template, and from then on an ordinary, independently-repointable
+// setting that is NEVER absent (so resolution is repo row if present, else the
+// guaranteed global row -- never an 'absent row -> default' branch). A non-null
+// repoFullName ('owner/repo', repo_settings.repo_full_name's exact shape) is a
+// repo override shadowing the global binding for that one repo only. Activation is
+// admin-only (authz.ActionActivateWorkflowBinding, §25.11) -- the same single
+// action gates both scopes.
+type WorkflowBinding struct {
+	// CreatedAt corresponds to the JSON schema field "createdAt".
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
 
-// The user who decided this attempt's HITL verdict. Null until decided, or for a
-// decision attributed to no direct human user -- mirrors Plan.decidedBy.
-type WorkflowStepRunDecidedBy *string
+	// The definition's version at binding/activation time -- provenance for 'what was
+	// active when', alongside WorkflowRun's own start-time pin.
+	DefinitionVersion int `json:"definitionVersion" yaml:"definitionVersion" mapstructure:"definitionVersion"`
 
-type WorkflowStepRunDecision struct {
-	Value interface{}
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Matches Postgres workflow_lane exactly. Always equals the bound definition's
+	// own lane -- structurally guaranteed (workflow_bindings_definition_lane_fk).
+	Lane WorkflowBindingLane `json:"lane" yaml:"lane" mapstructure:"lane"`
+
+	// RepoFullName corresponds to the JSON schema field "repoFullName".
+	RepoFullName WorkflowBindingRepoFullName `json:"repoFullName" yaml:"repoFullName" mapstructure:"repoFullName"`
+
+	// UpdatedAt corresponds to the JSON schema field "updatedAt".
+	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
+
+	// WorkflowDefinitionId corresponds to the JSON schema field
+	// "workflowDefinitionId".
+	WorkflowDefinitionId string `json:"workflowDefinitionId" yaml:"workflowDefinitionId" mapstructure:"workflowDefinitionId"`
 }
 
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
-	nil,
-}
+type WorkflowBindingLane string
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
+const WorkflowBindingLanePlan WorkflowBindingLane = "plan"
+const WorkflowBindingLaneRequest WorkflowBindingLane = "request"
+const WorkflowBindingLaneReview WorkflowBindingLane = "review"
+
+var enumValues_WorkflowBindingLane = []interface{}{
+	"review",
+	"request",
+	"plan",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
+func (j *WorkflowBindingLane) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowBindingLane {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowBindingLane, v)
+	}
+	*j = WorkflowBindingLane(v)
+	return nil
+}
+
+type WorkflowBindingRepoFullName *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowBinding) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in WorkflowBinding: required")
+	}
+	if _, ok := raw["definitionVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field definitionVersion in WorkflowBinding: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in WorkflowBinding: required")
+	}
+	if _, ok := raw["lane"]; raw != nil && !ok {
+		return fmt.Errorf("field lane in WorkflowBinding: required")
+	}
+	if _, ok := raw["repoFullName"]; raw != nil && !ok {
+		return fmt.Errorf("field repoFullName in WorkflowBinding: required")
+	}
+	if _, ok := raw["updatedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field updatedAt in WorkflowBinding: required")
+	}
+	if _, ok := raw["workflowDefinitionId"]; raw != nil && !ok {
+		return fmt.Errorf("field workflowDefinitionId in WorkflowBinding: required")
+	}
+	type Plain WorkflowBinding
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.DefinitionVersion {
+		return fmt.Errorf("field %s: must be >= %v", "definitionVersion", 1)
+	}
+	*j = WorkflowBinding(plain)
+	return nil
+}
+
+// One workflow_definitions row plus its ordered steps (§25.10; mirrors
+// internal/domain/workflow.Definition). Doubles as the eventual editing surface's
+// PUT body -- always the full, current desired state (steps and edges included),
+// never a partial patch, matching UpdateRepoSettingsRequest's own convention --
+// but NO handler consumes it yet (§25.4 is dark). isBuiltIn marks one of the three
+// seeded system templates; a PUT/DELETE against an isBuiltIn=true definition is
+// refused unconditionally, even for an admin -- a structural invariant (§25.4),
+// not an RBAC row, enforced by the store/handler layer §25.6-56 add. version is a
+// 1-based edit counter (provenance a binding/run pins), not a versioned-content
+// archive.
+type WorkflowDefinition struct {
+	// CreatedAt corresponds to the JSON schema field "createdAt".
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
+
+	// Why this definition cannot be edited or deleted, or null when it can. Computed
+	// server-side from the SAME check the write path enforces
+	// (refusalReasonForMutation, httpapi/workflowdefinitions.go), so a client renders
+	// a verdict rather than re-deriving the rules -- an editor that reimplemented
+	// them would carry a second copy of the refusal logic AND of its wording, and the
+	// two would drift. "has_runs" is the one a client could not derive at all:
+	// nothing about runs appears on this shape, so without this field an editor only
+	// learns a definition is frozen by failing to save it, after the operator has
+	// done the work. All three apply regardless of role, admin included (§25.11). The
+	// remedy differs per reason -- duplicate for built_in and has_runs,
+	// duplicate-or-unbind for bound -- so a screen must not collapse them into one
+	// message.
+	EditRefusal *WorkflowDefinitionEditRefusal `json:"editRefusal" yaml:"editRefusal" mapstructure:"editRefusal"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// IsBuiltIn corresponds to the JSON schema field "isBuiltIn".
+	IsBuiltIn bool `json:"isBuiltIn" yaml:"isBuiltIn" mapstructure:"isBuiltIn"`
+
+	// Matches Postgres workflow_lane exactly -- the closed 3-value Lane enum (§25.4,
+	// internal/domain/workflow.Lane).
+	Lane WorkflowDefinitionLane `json:"lane" yaml:"lane" mapstructure:"lane"`
+
+	// Unique per lane (workflow_definitions_lane_name_uniq).
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+
+	// Every step, in order. A definition with zero steps is not executable and is
+	// rejected (internal/domain/workflow.ValidateDefinition).
+	Steps []WorkflowStepDefinition `json:"steps" yaml:"steps" mapstructure:"steps"`
+
+	// UpdatedAt corresponds to the JSON schema field "updatedAt".
+	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
+
+	// Version corresponds to the JSON schema field "version".
+	Version int `json:"version" yaml:"version" mapstructure:"version"`
+}
+
+type WorkflowDefinitionEditRefusal struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowDefinitionEditRefusal) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowDefinitionEditRefusal = []interface{}{
+	"built_in",
+	"bound",
+	"has_runs",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowDefinitionEditRefusal) UnmarshalJSON(value []byte) error {
 	var v struct {
 		Value interface{}
 	}
@@ -23007,72 +22681,518 @@ func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunDecision {
+	for _, expected := range enumValues_WorkflowDefinitionEditRefusal {
 		if reflect.DeepEqual(v.Value, expected) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowDefinitionEditRefusal, v.Value)
 	}
-	*j = WorkflowStepRunDecision(v)
+	*j = WorkflowDefinitionEditRefusal(v)
 	return nil
 }
 
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
+type WorkflowDefinitionLane string
 
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
+const WorkflowDefinitionLanePlan WorkflowDefinitionLane = "plan"
+const WorkflowDefinitionLaneRequest WorkflowDefinitionLane = "request"
+const WorkflowDefinitionLaneReview WorkflowDefinitionLane = "review"
+
+var enumValues_WorkflowDefinitionLane = []interface{}{
+	"review",
+	"request",
+	"plan",
 }
 
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowDefinitionLane) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowDefinitionLane {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowDefinitionLane, v)
+	}
+	*j = WorkflowDefinitionLane(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowDefinition) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in WorkflowDefinition: required")
+	}
+	if _, ok := raw["editRefusal"]; raw != nil && !ok {
+		return fmt.Errorf("field editRefusal in WorkflowDefinition: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in WorkflowDefinition: required")
+	}
+	if _, ok := raw["isBuiltIn"]; raw != nil && !ok {
+		return fmt.Errorf("field isBuiltIn in WorkflowDefinition: required")
+	}
+	if _, ok := raw["lane"]; raw != nil && !ok {
+		return fmt.Errorf("field lane in WorkflowDefinition: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in WorkflowDefinition: required")
+	}
+	if _, ok := raw["steps"]; raw != nil && !ok {
+		return fmt.Errorf("field steps in WorkflowDefinition: required")
+	}
+	if _, ok := raw["updatedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field updatedAt in WorkflowDefinition: required")
+	}
+	if _, ok := raw["version"]; raw != nil && !ok {
+		return fmt.Errorf("field version in WorkflowDefinition: required")
+	}
+	type Plain WorkflowDefinition
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Name)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
+	}
+	if plain.Steps != nil && len(plain.Steps) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "steps", 1)
+	}
+	if 1 > plain.Version {
+		return fmt.Errorf("field %s: must be >= %v", "version", 1)
+	}
+	*j = WorkflowDefinition(plain)
+	return nil
+}
+
+// One explicit (from step, outcome) -> to step routing rule (§25.10's 'Edges'
+// entity; one workflow_edges row). Named WorkflowEdge rather than the plan's bare
+// 'Edges'/'Edge': restdtos is a flat namespace and an unprefixed generated 'Edge'
+// type would be needlessly generic -- AutomationReposElem's own
+// entity-prefixed-helper precedent. onStatus is the ONLY thing an edge may
+// condition on (§25.4): the closed 3-value step-outcome vocabulary, a DISTINCT
+// axis from review's Shippable (which is never routed through it). With no
+// explicit edge, 'ok' advances to the next step in order and 'needs_fix'/'blocked'
+// escalate -- fail-conservative; a retry loop is always wired explicitly
+// (internal/domain/workflow.NextStep owns these semantics).
+type WorkflowEdge struct {
+	// FromStepId corresponds to the JSON schema field "fromStepId".
+	FromStepId string `json:"fromStepId" yaml:"fromStepId" mapstructure:"fromStepId"`
+
+	// Matches Postgres workflow_step_outcome_status exactly.
+	OnStatus WorkflowEdgeOnStatus `json:"onStatus" yaml:"onStatus" mapstructure:"onStatus"`
+
+	// May equal fromStepId (a wired same-step retry loop) or an earlier step (a
+	// backward loop, e.g. §25.9's fix -> audit edge).
+	ToStepId string `json:"toStepId" yaml:"toStepId" mapstructure:"toStepId"`
+}
+
+type WorkflowEdgeOnStatus string
+
+const WorkflowEdgeOnStatusBlocked WorkflowEdgeOnStatus = "blocked"
+const WorkflowEdgeOnStatusNeedsFix WorkflowEdgeOnStatus = "needs_fix"
+const WorkflowEdgeOnStatusOk WorkflowEdgeOnStatus = "ok"
+
+var enumValues_WorkflowEdgeOnStatus = []interface{}{
 	"ok",
 	"needs_fix",
 	"blocked",
-	nil,
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
+func (j *WorkflowEdgeOnStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
 		return err
 	}
 	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
-		if reflect.DeepEqual(v.Value, expected) {
+	for _, expected := range enumValues_WorkflowEdgeOnStatus {
+		if reflect.DeepEqual(v, expected) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowEdgeOnStatus, v)
 	}
-	*j = WorkflowStepRunOutcomeStatus(v)
+	*j = WorkflowEdgeOnStatus(v)
 	return nil
 }
 
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowEdge) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["fromStepId"]; raw != nil && !ok {
+		return fmt.Errorf("field fromStepId in WorkflowEdge: required")
+	}
+	if _, ok := raw["onStatus"]; raw != nil && !ok {
+		return fmt.Errorf("field onStatus in WorkflowEdge: required")
+	}
+	if _, ok := raw["toStepId"]; raw != nil && !ok {
+		return fmt.Errorf("field toStepId in WorkflowEdge: required")
+	}
+	type Plain WorkflowEdge
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowEdge(plain)
+	return nil
+}
 
-type WorkflowStepRunStatus string
+// One workflow_runs row (§25.10) -- READ-ONLY on the wire: runs are created and
+// advanced exclusively by the execution engine (§25.6), never via any request DTO.
+// lane/workflowDefinitionId/definitionVersion are pinned at start time as
+// provenance. 'needs_review' is §25.9's escalation parking state (circuit breaker
+// tripped, or an unrouted needs_fix/blocked outcome): non-terminal, one notice,
+// waiting on a human decision.
+type WorkflowRun struct {
+	// CreatedAt corresponds to the JSON schema field "createdAt".
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
 
-var enumValues_WorkflowStepRunStatus = []interface{}{
+	// DefinitionVersion corresponds to the JSON schema field "definitionVersion".
+	DefinitionVersion int `json:"definitionVersion" yaml:"definitionVersion" mapstructure:"definitionVersion"`
+
+	// Null while the run is non-terminal. goJSONSchema forces the literal *time.Time
+	// for the same named-pointer-type UnmarshalJSON reason Plan.decidedAt documents
+	// in full.
+	FinishedAt *time.Time `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Matches Postgres workflow_lane exactly.
+	Lane WorkflowRunLane `json:"lane" yaml:"lane" mapstructure:"lane"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// Matches Postgres workflow_run_status exactly. The owning transition table ships
+	// with §25.6's engine (§11: every state transition through the machine's table)
+	// -- the vocabulary is fixed here so the wire contract never has to change under
+	// it.
+	Status WorkflowRunStatus `json:"status" yaml:"status" mapstructure:"status"`
+
+	// UpdatedAt corresponds to the JSON schema field "updatedAt".
+	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
+
+	// WorkflowDefinitionId corresponds to the JSON schema field
+	// "workflowDefinitionId".
+	WorkflowDefinitionId string `json:"workflowDefinitionId" yaml:"workflowDefinitionId" mapstructure:"workflowDefinitionId"`
+}
+
+// 200 response for GET /api/workflow-runs/{runId} (§25.10) -- the run WITH its
+// ordered step runs ('a run without its steps answers no question anybody asks',
+// §25.10). stepRuns is ordered oldest-first by creation -- the chronological
+// execution sequence, including every retry/revise re-attempt (each its own row,
+// never an update-in-place, §25.5). Same session-read gate as
+// ListWorkflowRunsResponse above (resolved via this run's own sessionId).
+type WorkflowRunDetail struct {
+	// Run corresponds to the JSON schema field "run".
+	Run WorkflowRun `json:"run" yaml:"run" mapstructure:"run"`
+
+	// StepRuns corresponds to the JSON schema field "stepRuns".
+	StepRuns []WorkflowStepRun `json:"stepRuns" yaml:"stepRuns" mapstructure:"stepRuns"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowRunDetail) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["run"]; raw != nil && !ok {
+		return fmt.Errorf("field run in WorkflowRunDetail: required")
+	}
+	if _, ok := raw["stepRuns"]; raw != nil && !ok {
+		return fmt.Errorf("field stepRuns in WorkflowRunDetail: required")
+	}
+	type Plain WorkflowRunDetail
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowRunDetail(plain)
+	return nil
+}
+
+type WorkflowRunLane string
+
+const WorkflowRunLanePlan WorkflowRunLane = "plan"
+const WorkflowRunLaneRequest WorkflowRunLane = "request"
+const WorkflowRunLaneReview WorkflowRunLane = "review"
+
+var enumValues_WorkflowRunLane = []interface{}{
+	"review",
+	"request",
+	"plan",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowRunLane) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowRunLane {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowRunLane, v)
+	}
+	*j = WorkflowRunLane(v)
+	return nil
+}
+
+type WorkflowRunStatus string
+
+const WorkflowRunStatusCancelled WorkflowRunStatus = "cancelled"
+const WorkflowRunStatusCompleted WorkflowRunStatus = "completed"
+const WorkflowRunStatusFailed WorkflowRunStatus = "failed"
+const WorkflowRunStatusNeedsReview WorkflowRunStatus = "needs_review"
+const WorkflowRunStatusRunning WorkflowRunStatus = "running"
+
+var enumValues_WorkflowRunStatus = []interface{}{
+	"running",
+	"needs_review",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowRunStatus, v)
+	}
+	*j = WorkflowRunStatus(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowRun) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in WorkflowRun: required")
+	}
+	if _, ok := raw["definitionVersion"]; raw != nil && !ok {
+		return fmt.Errorf("field definitionVersion in WorkflowRun: required")
+	}
+	if _, ok := raw["finishedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field finishedAt in WorkflowRun: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in WorkflowRun: required")
+	}
+	if _, ok := raw["lane"]; raw != nil && !ok {
+		return fmt.Errorf("field lane in WorkflowRun: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in WorkflowRun: required")
+	}
+	if _, ok := raw["status"]; raw != nil && !ok {
+		return fmt.Errorf("field status in WorkflowRun: required")
+	}
+	if _, ok := raw["updatedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field updatedAt in WorkflowRun: required")
+	}
+	if _, ok := raw["workflowDefinitionId"]; raw != nil && !ok {
+		return fmt.Errorf("field workflowDefinitionId in WorkflowRun: required")
+	}
+	type Plain WorkflowRun
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.DefinitionVersion {
+		return fmt.Errorf("field %s: must be >= %v", "definitionVersion", 1)
+	}
+	*j = WorkflowRun(plain)
+	return nil
+}
+
+// Request body for POST /api/workflow-runs/:runId/steps/:stepRunId/decide
+// (§25.9/§25.10) -- the same shape discipline as decideplan.go's approve/reject.
+// NO handler is registered for this route yet: §25.4 ships the contract only
+// (dark); §25.9 mounts the endpoint, gated by authz.ActionDecideWorkflowStep
+// (own/joined-aware, same row as plan approval, §25.11). verdict is a schema-level
+// enum (matching Postgres workflow_step_decision exactly) because the vocabulary
+// is a closed domain enum, the same modeling choice as
+// PostReviewVerdictRequest.riskLevel -- not the deliberately-unconstrained
+// UpdateMemberRoleRequest.role shape.
+type WorkflowStepDecideRequest struct {
+	// The human's instruction. Required non-empty for verdict 'revise' (enforced at
+	// the application layer by §25.9's handler, which owns the specific 400 message);
+	// optional context for 'reject'; ignored for 'approve'.
+	Text WorkflowStepDecideRequestText `json:"text" yaml:"text" mapstructure:"text"`
+
+	// approve continues the run; reject ends it; revise ALWAYS re-executes the same
+	// step with text folded in as an additional instruction -- never a direct
+	// substitution of a structured artifact (§25.9, mirroring plan mode's own
+	// 'revise:' handling). Human-revision loops are exempt from the circuit breaker
+	// (§25.9).
+	Verdict WorkflowStepDecideRequestVerdict `json:"verdict" yaml:"verdict" mapstructure:"verdict"`
+}
+
+// The human's instruction. Required non-empty for verdict 'revise' (enforced at
+// the application layer by §25.9's handler, which owns the specific 400 message);
+// optional context for 'reject'; ignored for 'approve'.
+type WorkflowStepDecideRequestText *string
+
+type WorkflowStepDecideRequestVerdict string
+
+const WorkflowStepDecideRequestVerdictApprove WorkflowStepDecideRequestVerdict = "approve"
+const WorkflowStepDecideRequestVerdictReject WorkflowStepDecideRequestVerdict = "reject"
+const WorkflowStepDecideRequestVerdictRevise WorkflowStepDecideRequestVerdict = "revise"
+
+var enumValues_WorkflowStepDecideRequestVerdict = []interface{}{
+	"approve",
+	"reject",
+	"revise",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDecideRequestVerdict) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepDecideRequestVerdict {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideRequestVerdict, v)
+	}
+	*j = WorkflowStepDecideRequestVerdict(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDecideRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in WorkflowStepDecideRequest: required")
+	}
+	if _, ok := raw["verdict"]; raw != nil && !ok {
+		return fmt.Errorf("field verdict in WorkflowStepDecideRequest: required")
+	}
+	type Plain WorkflowStepDecideRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowStepDecideRequest(plain)
+	return nil
+}
+
+// 200 response body for the decide endpoint (§25.9/§25.10) -- mirrors
+// PlanActionResponse's own minimal confirm-what-happened shape: the decided
+// attempt, the run's resulting status, and the follow-up turn if the verdict
+// dispatched one.
+type WorkflowStepDecideResponse struct {
+	// The owning run's status after this call -- e.g. 'failed' after a winning reject
+	// ends the run, 'running' after an approve/revise continues it.
+	RunStatus WorkflowStepDecideResponseRunStatus `json:"runStatus" yaml:"runStatus" mapstructure:"runStatus"`
+
+	// StepRunId corresponds to the JSON schema field "stepRunId".
+	StepRunId string `json:"stepRunId" yaml:"stepRunId" mapstructure:"stepRunId"`
+
+	// The decided attempt's own status after this call -- the full
+	// workflow_step_run_status enum for forward-compatibility, matching
+	// PlanActionResponse.status's own precedent.
+	StepRunStatus WorkflowStepDecideResponseStepRunStatus `json:"stepRunStatus" yaml:"stepRunStatus" mapstructure:"stepRunStatus"`
+
+	// The newly enqueued turn's id when this verdict dispatched one (an approve
+	// advancing to the next step, a revise re-executing the same step); null when it
+	// did not (a reject) -- mirrors PlanActionResponse.turnId.
+	TurnId WorkflowStepDecideResponseTurnId `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
+}
+
+type WorkflowStepDecideResponseRunStatus string
+
+const WorkflowStepDecideResponseRunStatusCancelled WorkflowStepDecideResponseRunStatus = "cancelled"
+const WorkflowStepDecideResponseRunStatusCompleted WorkflowStepDecideResponseRunStatus = "completed"
+const WorkflowStepDecideResponseRunStatusFailed WorkflowStepDecideResponseRunStatus = "failed"
+const WorkflowStepDecideResponseRunStatusNeedsReview WorkflowStepDecideResponseRunStatus = "needs_review"
+const WorkflowStepDecideResponseRunStatusRunning WorkflowStepDecideResponseRunStatus = "running"
+
+var enumValues_WorkflowStepDecideResponseRunStatus = []interface{}{
+	"running",
+	"needs_review",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDecideResponseRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepDecideResponseRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideResponseRunStatus, v)
+	}
+	*j = WorkflowStepDecideResponseRunStatus(v)
+	return nil
+}
+
+type WorkflowStepDecideResponseStepRunStatus string
+
+const WorkflowStepDecideResponseStepRunStatusAwaitingDecision WorkflowStepDecideResponseStepRunStatus = "awaiting_decision"
+const WorkflowStepDecideResponseStepRunStatusCancelled WorkflowStepDecideResponseStepRunStatus = "cancelled"
+const WorkflowStepDecideResponseStepRunStatusCompleted WorkflowStepDecideResponseStepRunStatus = "completed"
+const WorkflowStepDecideResponseStepRunStatusFailed WorkflowStepDecideResponseStepRunStatus = "failed"
+const WorkflowStepDecideResponseStepRunStatusRunning WorkflowStepDecideResponseStepRunStatus = "running"
+
+var enumValues_WorkflowStepDecideResponseStepRunStatus = []interface{}{
 	"awaiting_decision",
 	"running",
 	"completed",
@@ -23081,35 +23201,314 @@ var enumValues_WorkflowStepRunStatus = []interface{}{
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+func (j *WorkflowStepDecideResponseStepRunStatus) UnmarshalJSON(value []byte) error {
 	var v string
 	if err := json.Unmarshal(value, &v); err != nil {
 		return err
 	}
 	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
+	for _, expected := range enumValues_WorkflowStepDecideResponseStepRunStatus {
 		if reflect.DeepEqual(v, expected) {
 			ok = true
 			break
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideResponseStepRunStatus, v)
 	}
-	*j = WorkflowStepRunStatus(v)
+	*j = WorkflowStepDecideResponseStepRunStatus(v)
 	return nil
 }
 
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+// The newly enqueued turn's id when this verdict dispatched one (an approve
+// advancing to the next step, a revise re-executing the same step); null when it
+// did not (a reject) -- mirrors PlanActionResponse.turnId.
+type WorkflowStepDecideResponseTurnId *string
 
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDecideResponse) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["runStatus"]; raw != nil && !ok {
+		return fmt.Errorf("field runStatus in WorkflowStepDecideResponse: required")
+	}
+	if _, ok := raw["stepRunId"]; raw != nil && !ok {
+		return fmt.Errorf("field stepRunId in WorkflowStepDecideResponse: required")
+	}
+	if _, ok := raw["stepRunStatus"]; raw != nil && !ok {
+		return fmt.Errorf("field stepRunStatus in WorkflowStepDecideResponse: required")
+	}
+	if _, ok := raw["turnId"]; raw != nil && !ok {
+		return fmt.Errorf("field turnId in WorkflowStepDecideResponse: required")
+	}
+	type Plain WorkflowStepDecideResponse
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowStepDecideResponse(plain)
+	return nil
+}
+
+// One workflow_step_definitions row plus its outgoing edges (§25.10). order is
+// 1-based and unique per definition, not required contiguous. modelId null means
+// inherit exactly what the session would use today
+// (turns.model_id/sessions.build_model_id -- §25.8's zero-config proof); non-null
+// is the same opaque 'provider/model' passthrough convention modelId fields
+// already use (§25.1/§25.7, no Narvi-side allowlist). effort (§29.8) mirrors
+// modelId's own shape and inherit-when-null semantics exactly, one field over.
+// promptTemplate uses the established '{{variable_name}}' placeholder syntax
+// (§18.6); '{{prompt}}' is the caller's own text. A non-null modelId that no
+// runtime the deployment offers can run (§45.3: a closed catalogue that does not
+// list it, a provider it does not run) is refused when the definition is created
+// or replaced, with 400 naming the step; a model any offered runtime runs saves.
+type WorkflowStepDefinition struct {
+	// §25.10's optional canvas-layout attachment: this step's node position on the
+	// visual editor's canvas (§25.12). OPAQUE server-side -- stored verbatim
+	// (workflow_step_definitions.canvas_position JSONB), round-tripped, never
+	// interpreted for any behavior. Genuinely OPTIONAL (may be absent entirely, like
+	// CreateSessionRequest.pathScope) AND nullable: absent/null means no layout has
+	// ever been saved for this step (true for every built-in and every API-authored
+	// definition until a canvas first saves one).
+	CanvasPosition *WorkflowStepDefinitionCanvasPosition `json:"canvasPosition,omitempty,omitzero" yaml:"canvasPosition,omitempty" mapstructure:"canvasPosition,omitempty"`
+
+	// Matches Postgres workflow_conversation_continuity exactly (§25.6: fresh is a
+	// new OpenCode conversation on the SAME session, never a child session).
+	ConversationContinuity WorkflowStepDefinitionConversationContinuity `json:"conversationContinuity" yaml:"conversationContinuity" mapstructure:"conversationContinuity"`
+
+	// This step's own explicit outgoing edges -- empty means pure default routing
+	// (§25.4). At most one edge per onStatus value (workflow_edges_from_status_uniq).
+	Edges []WorkflowEdge `json:"edges" yaml:"edges" mapstructure:"edges"`
+
+	// §8.8, §29.8's 'workflow engine echo'. Null means inherit exactly what the
+	// session would use today (turns.effort/sessions.build_effort).
+	Effort WorkflowStepDefinitionEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
+
+	// Matches Postgres workflow_execution_scope exactly (§25.6: child_session is
+	// reserved for steps needing real isolation; same_session is the default and what
+	// every built-in step uses).
+	ExecutionScope WorkflowStepDefinitionExecutionScope `json:"executionScope" yaml:"executionScope" mapstructure:"executionScope"`
+
+	// HitlAfter corresponds to the JSON schema field "hitlAfter".
+	HitlAfter bool `json:"hitlAfter" yaml:"hitlAfter" mapstructure:"hitlAfter"`
+
+	// HitlBefore corresponds to the JSON schema field "hitlBefore".
+	HitlBefore bool `json:"hitlBefore" yaml:"hitlBefore" mapstructure:"hitlBefore"`
+
+	// Id corresponds to the JSON schema field "id".
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Matches Postgres workflow_step_kind exactly -- a single-value closed enum as of
+	// §25.4 (every §25.8 shape is an ordinary agent turn); modeled as an enum, not a
+	// literal, so a later phase can add a kind without a shape change.
+	Kind WorkflowStepDefinitionKind `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// ModelId corresponds to the JSON schema field "modelId".
+	ModelId WorkflowStepDefinitionModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
+
+	// Order corresponds to the JSON schema field "order".
+	Order int `json:"order" yaml:"order" mapstructure:"order"`
+
+	// PromptTemplate corresponds to the JSON schema field "promptTemplate".
+	PromptTemplate string `json:"promptTemplate" yaml:"promptTemplate" mapstructure:"promptTemplate"`
+
+	// §36.2: whether this step mandates an outcome report through the step-outcome
+	// tool (POST /sessions/:id/workflow/step-outcome) before its turn ends
+	// (workflow_step_definitions.requires_outcome). When true, the step's dispatched
+	// prompt carries the tool's instructions, and a turn that completes without the
+	// report is failed, after at most one follow-up turn asking for the report alone,
+	// the step finishing failed with outcome blocked. Genuinely OPTIONAL: absent
+	// means false, the default, which leaves a completed turn with no report
+	// advancing on an implicit ok. Always false on a built-in step (§25.8's built-in
+	// prompts never call the tool). Responses always carry it.
+	RequiresOutcome *bool `json:"requiresOutcome,omitempty,omitzero" yaml:"requiresOutcome,omitempty" mapstructure:"requiresOutcome,omitempty"`
+}
+
+// §25.10's optional canvas-layout attachment: this step's node position on the
+// visual editor's canvas (§25.12). OPAQUE server-side -- stored verbatim
+// (workflow_step_definitions.canvas_position JSONB), round-tripped, never
+// interpreted for any behavior. Genuinely OPTIONAL (may be absent entirely, like
+// CreateSessionRequest.pathScope) AND nullable: absent/null means no layout has
+// ever been saved for this step (true for every built-in and every API-authored
+// definition until a canvas first saves one).
+type WorkflowStepDefinitionCanvasPosition struct {
+	// X corresponds to the JSON schema field "x".
+	X float64 `json:"x" yaml:"x" mapstructure:"x"`
+
+	// Y corresponds to the JSON schema field "y".
+	Y float64 `json:"y" yaml:"y" mapstructure:"y"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDefinitionCanvasPosition) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["x"]; raw != nil && !ok {
+		return fmt.Errorf("field x in WorkflowStepDefinitionCanvasPosition: required")
+	}
+	if _, ok := raw["y"]; raw != nil && !ok {
+		return fmt.Errorf("field y in WorkflowStepDefinitionCanvasPosition: required")
+	}
+	type Plain WorkflowStepDefinitionCanvasPosition
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkflowStepDefinitionCanvasPosition(plain)
+	return nil
+}
+
+type WorkflowStepDefinitionConversationContinuity string
+
+const WorkflowStepDefinitionConversationContinuityContinue WorkflowStepDefinitionConversationContinuity = "continue"
+const WorkflowStepDefinitionConversationContinuityFresh WorkflowStepDefinitionConversationContinuity = "fresh"
+
+var enumValues_WorkflowStepDefinitionConversationContinuity = []interface{}{
+	"continue",
+	"fresh",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDefinitionConversationContinuity) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepDefinitionConversationContinuity {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionConversationContinuity, v)
+	}
+	*j = WorkflowStepDefinitionConversationContinuity(v)
+	return nil
+}
+
+// §8.8, §29.8's 'workflow engine echo'. Null means inherit exactly what the
+// session would use today (turns.effort/sessions.build_effort).
+type WorkflowStepDefinitionEffort *string
+
+type WorkflowStepDefinitionExecutionScope string
+
+const WorkflowStepDefinitionExecutionScopeChildSession WorkflowStepDefinitionExecutionScope = "child_session"
+const WorkflowStepDefinitionExecutionScopeSameSession WorkflowStepDefinitionExecutionScope = "same_session"
+
+var enumValues_WorkflowStepDefinitionExecutionScope = []interface{}{
+	"same_session",
+	"child_session",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDefinitionExecutionScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepDefinitionExecutionScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionExecutionScope, v)
+	}
+	*j = WorkflowStepDefinitionExecutionScope(v)
+	return nil
+}
+
+type WorkflowStepDefinitionKind string
+
+const WorkflowStepDefinitionKindAgent WorkflowStepDefinitionKind = "agent"
+
+var enumValues_WorkflowStepDefinitionKind = []interface{}{
+	"agent",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDefinitionKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepDefinitionKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDefinitionKind, v)
+	}
+	*j = WorkflowStepDefinitionKind(v)
+	return nil
+}
+
+type WorkflowStepDefinitionModelId *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepDefinition) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["conversationContinuity"]; raw != nil && !ok {
+		return fmt.Errorf("field conversationContinuity in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["edges"]; raw != nil && !ok {
+		return fmt.Errorf("field edges in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["effort"]; raw != nil && !ok {
+		return fmt.Errorf("field effort in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["executionScope"]; raw != nil && !ok {
+		return fmt.Errorf("field executionScope in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["hitlAfter"]; raw != nil && !ok {
+		return fmt.Errorf("field hitlAfter in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["hitlBefore"]; raw != nil && !ok {
+		return fmt.Errorf("field hitlBefore in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["modelId"]; raw != nil && !ok {
+		return fmt.Errorf("field modelId in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["order"]; raw != nil && !ok {
+		return fmt.Errorf("field order in WorkflowStepDefinition: required")
+	}
+	if _, ok := raw["promptTemplate"]; raw != nil && !ok {
+		return fmt.Errorf("field promptTemplate in WorkflowStepDefinition: required")
+	}
+	type Plain WorkflowStepDefinition
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Order {
+		return fmt.Errorf("field %s: must be >= %v", "order", 1)
+	}
+	if utf8.RuneCountInString(string(plain.PromptTemplate)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "promptTemplate", 1)
+	}
+	*j = WorkflowStepDefinition(plain)
+	return nil
+}
 
 // One workflow_step_runs row (§25.10) -- READ-ONLY on the wire, one row per
 // ATTEMPT of one step within a run (a retry/revise re-execution is a NEW row,
@@ -23194,6 +23593,152 @@ type WorkflowStepRun struct {
 	WorkflowRunId string `json:"workflowRunId" yaml:"workflowRunId" mapstructure:"workflowRunId"`
 }
 
+// §25.15: this attempt's own running cost total in USD, joined from turns.cost_usd
+// through turnId -- accumulated onto the turn as its own step_finish events land
+// (internal/app/sessionactor's own "step_finish" case), in the same transaction
+// that persists each event. Null means no priced cost has arrived for this
+// attempt: an unfinished or just-dispatched step, or one whose every step_finish
+// was unpriced -- input or output tokens with a cost of zero or none, what a model
+// with no price here reports, recorded as unpriced and never as $0 (§25.15) -- and
+// it must never be rendered as a free ($0) step. 0 is a genuine $0.00: only a
+// step_finish that counted no input or output tokens is recorded at zero, and a
+// step with tokens at a reported zero adds nothing to this total. Deliberately NOT
+// internal/adapters/outbound/opencode's own adapter-local turnState.spentUSD
+// (§7.1/§26.7): that accumulator is sandbox-process-local and answers a different,
+// live-turn-only question; this is an independent, Postgres-durable total computed
+// from the same wire signal.
+type WorkflowStepRunCostUsd *float64
+
+// The user who decided this attempt's HITL verdict. Null until decided, or for a
+// decision attributed to no direct human user -- mirrors Plan.decidedBy.
+type WorkflowStepRunDecidedBy *string
+
+type WorkflowStepRunDecision struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunDecision {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
+	}
+	*j = WorkflowStepRunDecision(v)
+	return nil
+}
+
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+	}
+	*j = WorkflowStepRunOutcomeStatus(v)
+	return nil
+}
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
+
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
@@ -23251,245 +23796,27 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// 200 response for GET /api/workflow-runs/{runId} (§25.10) -- the run WITH its
-// ordered step runs ('a run without its steps answers no question anybody asks',
-// §25.10). stepRuns is ordered oldest-first by creation -- the chronological
-// execution sequence, including every retry/revise re-attempt (each its own row,
-// never an update-in-place, §25.5). Same session-read gate as
-// ListWorkflowRunsResponse above (resolved via this run's own sessionId).
-type WorkflowRunDetail struct {
-	// Run corresponds to the JSON schema field "run".
-	Run WorkflowRun `json:"run" yaml:"run" mapstructure:"run"`
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
 
-	// StepRuns corresponds to the JSON schema field "stepRuns".
-	StepRuns []WorkflowStepRun `json:"stepRuns" yaml:"stepRuns" mapstructure:"stepRuns"`
-}
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowRunDetail) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["run"]; raw != nil && !ok {
-		return fmt.Errorf("field run in WorkflowRunDetail: required")
-	}
-	if _, ok := raw["stepRuns"]; raw != nil && !ok {
-		return fmt.Errorf("field stepRuns in WorkflowRunDetail: required")
-	}
-	type Plain WorkflowRunDetail
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowRunDetail(plain)
-	return nil
-}
+type SessionTurnRouter_0 = TurnRouterRecord
 
-// The human's instruction. Required non-empty for verdict 'revise' (enforced at
-// the application layer by §25.9's handler, which owns the specific 400 message);
-// optional context for 'reject'; ignored for 'approve'.
-type WorkflowStepDecideRequestText *string
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
-type WorkflowStepDecideRequestVerdict string
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
-var enumValues_WorkflowStepDecideRequestVerdict = []interface{}{
-	"approve",
-	"reject",
-	"revise",
-}
+type SessionRouting_0 = SessionRoutingDecision
 
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDecideRequestVerdict) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDecideRequestVerdict {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideRequestVerdict, v)
-	}
-	*j = WorkflowStepDecideRequestVerdict(v)
-	return nil
-}
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-const WorkflowStepDecideRequestVerdictApprove WorkflowStepDecideRequestVerdict = "approve"
-const WorkflowStepDecideRequestVerdictReject WorkflowStepDecideRequestVerdict = "reject"
-const WorkflowStepDecideRequestVerdictRevise WorkflowStepDecideRequestVerdict = "revise"
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
-// Request body for POST /api/workflow-runs/:runId/steps/:stepRunId/decide
-// (§25.9/§25.10) -- the same shape discipline as decideplan.go's approve/reject.
-// NO handler is registered for this route yet: §25.4 ships the contract only
-// (dark); §25.9 mounts the endpoint, gated by authz.ActionDecideWorkflowStep
-// (own/joined-aware, same row as plan approval, §25.11). verdict is a schema-level
-// enum (matching Postgres workflow_step_decision exactly) because the vocabulary
-// is a closed domain enum, the same modeling choice as
-// PostReviewVerdictRequest.riskLevel -- not the deliberately-unconstrained
-// UpdateMemberRoleRequest.role shape.
-type WorkflowStepDecideRequest struct {
-	// The human's instruction. Required non-empty for verdict 'revise' (enforced at
-	// the application layer by §25.9's handler, which owns the specific 400 message);
-	// optional context for 'reject'; ignored for 'approve'.
-	Text WorkflowStepDecideRequestText `json:"text" yaml:"text" mapstructure:"text"`
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
-	// approve continues the run; reject ends it; revise ALWAYS re-executes the same
-	// step with text folded in as an additional instruction -- never a direct
-	// substitution of a structured artifact (§25.9, mirroring plan mode's own
-	// 'revise:' handling). Human-revision loops are exempt from the circuit breaker
-	// (§25.9).
-	Verdict WorkflowStepDecideRequestVerdict `json:"verdict" yaml:"verdict" mapstructure:"verdict"`
-}
+type ModelRouterModeChange_0 = ModelRouterLastChange
 
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDecideRequest) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["text"]; raw != nil && !ok {
-		return fmt.Errorf("field text in WorkflowStepDecideRequest: required")
-	}
-	if _, ok := raw["verdict"]; raw != nil && !ok {
-		return fmt.Errorf("field verdict in WorkflowStepDecideRequest: required")
-	}
-	type Plain WorkflowStepDecideRequest
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowStepDecideRequest(plain)
-	return nil
-}
-
-type WorkflowStepDecideResponseRunStatus string
-
-var enumValues_WorkflowStepDecideResponseRunStatus = []interface{}{
-	"running",
-	"needs_review",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDecideResponseRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDecideResponseRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideResponseRunStatus, v)
-	}
-	*j = WorkflowStepDecideResponseRunStatus(v)
-	return nil
-}
-
-const WorkflowStepDecideResponseRunStatusRunning WorkflowStepDecideResponseRunStatus = "running"
-const WorkflowStepDecideResponseRunStatusNeedsReview WorkflowStepDecideResponseRunStatus = "needs_review"
-const WorkflowStepDecideResponseRunStatusCompleted WorkflowStepDecideResponseRunStatus = "completed"
-const WorkflowStepDecideResponseRunStatusFailed WorkflowStepDecideResponseRunStatus = "failed"
-const WorkflowStepDecideResponseRunStatusCancelled WorkflowStepDecideResponseRunStatus = "cancelled"
-
-type WorkflowStepDecideResponseStepRunStatus string
-
-var enumValues_WorkflowStepDecideResponseStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDecideResponseStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepDecideResponseStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepDecideResponseStepRunStatus, v)
-	}
-	*j = WorkflowStepDecideResponseStepRunStatus(v)
-	return nil
-}
-
-const WorkflowStepDecideResponseStepRunStatusAwaitingDecision WorkflowStepDecideResponseStepRunStatus = "awaiting_decision"
-const WorkflowStepDecideResponseStepRunStatusRunning WorkflowStepDecideResponseStepRunStatus = "running"
-const WorkflowStepDecideResponseStepRunStatusCompleted WorkflowStepDecideResponseStepRunStatus = "completed"
-const WorkflowStepDecideResponseStepRunStatusFailed WorkflowStepDecideResponseStepRunStatus = "failed"
-const WorkflowStepDecideResponseStepRunStatusCancelled WorkflowStepDecideResponseStepRunStatus = "cancelled"
-
-// The newly enqueued turn's id when this verdict dispatched one (an approve
-// advancing to the next step, a revise re-executing the same step); null when it
-// did not (a reject) -- mirrors PlanActionResponse.turnId.
-type WorkflowStepDecideResponseTurnId *string
-
-// 200 response body for the decide endpoint (§25.9/§25.10) -- mirrors
-// PlanActionResponse's own minimal confirm-what-happened shape: the decided
-// attempt, the run's resulting status, and the follow-up turn if the verdict
-// dispatched one.
-type WorkflowStepDecideResponse struct {
-	// The owning run's status after this call -- e.g. 'failed' after a winning reject
-	// ends the run, 'running' after an approve/revise continues it.
-	RunStatus WorkflowStepDecideResponseRunStatus `json:"runStatus" yaml:"runStatus" mapstructure:"runStatus"`
-
-	// StepRunId corresponds to the JSON schema field "stepRunId".
-	StepRunId string `json:"stepRunId" yaml:"stepRunId" mapstructure:"stepRunId"`
-
-	// The decided attempt's own status after this call -- the full
-	// workflow_step_run_status enum for forward-compatibility, matching
-	// PlanActionResponse.status's own precedent.
-	StepRunStatus WorkflowStepDecideResponseStepRunStatus `json:"stepRunStatus" yaml:"stepRunStatus" mapstructure:"stepRunStatus"`
-
-	// The newly enqueued turn's id when this verdict dispatched one (an approve
-	// advancing to the next step, a revise re-executing the same step); null when it
-	// did not (a reject) -- mirrors PlanActionResponse.turnId.
-	TurnId WorkflowStepDecideResponseTurnId `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepDecideResponse) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["runStatus"]; raw != nil && !ok {
-		return fmt.Errorf("field runStatus in WorkflowStepDecideResponse: required")
-	}
-	if _, ok := raw["stepRunId"]; raw != nil && !ok {
-		return fmt.Errorf("field stepRunId in WorkflowStepDecideResponse: required")
-	}
-	if _, ok := raw["stepRunStatus"]; raw != nil && !ok {
-		return fmt.Errorf("field stepRunStatus in WorkflowStepDecideResponse: required")
-	}
-	if _, ok := raw["turnId"]; raw != nil && !ok {
-		return fmt.Errorf("field turnId in WorkflowStepDecideResponse: required")
-	}
-	type Plain WorkflowStepDecideResponse
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkflowStepDecideResponse(plain)
-	return nil
-}
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
