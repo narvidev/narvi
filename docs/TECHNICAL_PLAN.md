@@ -14845,6 +14845,44 @@ manifests are delivered to the real consumer by
   providercredentialsdelivery.go`) records which credential row and scope it served each gen per
   provider, `sandbox_gen_credentials`; nothing records it today.
 
+**As built (Step 327's first pull request, the store; no dispatch decides a turn and no agent sends a
+segment yet, so nothing is stored in production).** Migration 000215 adds
+`repo_settings.request_store_enabled` (false on every existing row), `turns.request_store`,
+`turns.request_store_repos` (the repositories the decision read, lowercased; NULL until decided) and
+`turns.request_store_bytes`, and the tables `turn_request_segments`, `turn_step_requests` and
+`sandbox_gen_credentials`. The domain (`decisiontrace.Cut`, `Reconstitute`, `RequestLayout`) cuts a
+request into parts: each span is one part, each gap between spans a part of kind `frame`, a part's
+bytes content-addressed by sha256 and held once per turn; `Reconstitute` checks the whole request's
+sha256, so a missing or altered segment reads as such, never as other bytes. The service is `internal/app/requeststore`, imported only by the composition root, the HTTP
+adapter and the session actor (`traceimportban`). Its key is derived from `NARVI_TRACE_KEY` by HKDF
+under a label of its own (`Keyer.StoreKey`); each row is sealed with AES-256-GCM, a random 12-byte
+nonce in its own column, the associated data binding it to its row (a chunk to its turn, segment,
+place and count; a step's layout, sealed as well, to its session, turn and step), so a ciphertext
+moved to another row does not open. A segment is named by the HMAC of its sha256 under the trace key,
+never by the sha256 itself, which would let anyone holding the database confirm a guessed short
+segment. A segment arrives in chunks of at most `platform.MaxRequestSegmentChunkBytes` (512 KiB),
+each stored as it comes, a replayed chunk stored once; a turn holds at most
+`platform.MaxTurnRequestStoreBytes` (64 MiB), each chunk charged 256 bytes more for its row, and a
+step past it reads `not_stored: turn_budget`. The decision is taken once per turn
+(`DecideTurn`, `turns.request_store_repos` written once): a session with no repository never
+stores. Turning the store on is refused without the key (409); turning it off locks the
+repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
+transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
+a chunk written while the store is turned off is either deleted with the rest or refused. Both writes
+leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
+`GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
+body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
+`store_off`, `turn_budget`, `incomplete`, `not_segmented`, or `not_received`); `deleted`; `expired`,
+from the turn's end plus `RequestStoreRetention` even before the sweep ran; `unreadable` (`no_key`,
+`key_rotated`, `corrupt`). A turn's end is its `completed_at`, or its `created_at` while it has none.
+The sweep (`requeststore.Sweeper`, every `RequestStoreSweepInterval`) deletes the segments and steps
+of turns whose end is at or before the cutoff, 100 turns per transaction, and counts them
+(`request_store_turns_swept`); manifests stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
+the setting under `ActionConfigureRequestStore` (maintainer, admin), and `GET` of a repository's
+settings reads `requestStoreEnabled` (contracts 1.64.0, MINOR). The provider-credential delivery
+records the credential row and scope it served each gen per provider before answering, and a failed
+record answers 500 rather than serving an unrecorded credential.
+
 ### 52.5 The influence measure
 
 **The estimand**, named wherever a score shows: the effect, on this one step's decision, of removing a
