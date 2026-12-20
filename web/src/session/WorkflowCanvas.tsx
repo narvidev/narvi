@@ -32,15 +32,15 @@
 // never dangerouslySetInnerHTML. WorkflowStepNode is exported for direct
 // render-safety testing, mirroring MemberRow/AutomationRow's own precedent.
 import { useEffect } from 'react'
-import { Background, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState } from '@xyflow/react'
-import type { Edge, NodeProps, NodeTypes } from '@xyflow/react'
+import { Background, BaseEdge, Controls, Handle, Position, ReactFlow, ReactFlowProvider, useEdgesState, useInternalNode, useNodesState } from '@xyflow/react'
+import type { EdgeProps, EdgeTypes, InternalNode, NodeProps, NodeTypes } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 
 import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { truncateForDisplay } from './textSafety'
-import type { StepNode } from './workflowGraphModel'
-import { EDGE_MARKER, EDGE_MARKER_LOOKS, edgeMarkerId, stepsToEdges, stepsToNodes } from './workflowGraphModel'
+import type { CanvasBox, StepNode, WorkflowFlowEdge } from './workflowGraphModel'
+import { EDGE_MARKER, EDGE_MARKER_LOOKS, edgeGeometry, edgeMarkerId, stepsToEdges, stepsToNodes, WORKFLOW_EDGE_TYPE } from './workflowGraphModel'
 
 const MAX_FIELD_CHARS = 300
 
@@ -87,6 +87,43 @@ export function WorkflowStepNode({ data }: NodeProps<StepNode>) {
 
 const NODE_TYPES: NodeTypes = { workflowStep: WorkflowStepNode }
 
+const boxOf = (node: InternalNode): CanvasBox => ({ x: node.internals.positionAbsolute.x, y: node.internals.positionAbsolute.y, width: node.measured.width ?? 0, height: node.measured.height ?? 0 })
+
+/**
+ * WorkflowEdgeLine draws one edge between the two cards as they stand now
+ * (their measured size, their position mid-drag included), routed by
+ * workflowGraphModel.ts's edgeGeometry: a straight line to a later step, a
+ * curve out of a side and back into the same side of an earlier step, a
+ * loop on its own step. The cards' handles only anchor the edge for React
+ * Flow; the route picks the sides. The line and its label keep the look
+ * stepsToEdges gives every edge, through React Flow's own BaseEdge.
+ * Exported for direct rendering in a test, as WorkflowStepNode is.
+ */
+export function WorkflowEdgeLine({ source, target, data, style, markerEnd, interactionWidth, label, labelStyle, labelShowBg, labelBgStyle, labelBgPadding, labelBgBorderRadius }: EdgeProps<WorkflowFlowEdge>) {
+  const sourceNode = useInternalNode(source)
+  const targetNode = useInternalNode(target)
+  if (!sourceNode || !targetNode || !data) return null
+  const { path, labelX, labelY } = edgeGeometry(data, boxOf(sourceNode), boxOf(targetNode))
+  return (
+    <BaseEdge
+      path={path}
+      style={style}
+      markerEnd={markerEnd}
+      interactionWidth={interactionWidth}
+      label={label}
+      labelX={labelX}
+      labelY={labelY}
+      labelStyle={labelStyle}
+      labelShowBg={labelShowBg}
+      labelBgStyle={labelBgStyle}
+      labelBgPadding={labelBgPadding}
+      labelBgBorderRadius={labelBgBorderRadius}
+    />
+  )
+}
+
+const EDGE_TYPES: EdgeTypes = { [WORKFLOW_EDGE_TYPE]: WorkflowEdgeLine }
+
 /**
  * EdgeMarkers draws the mockups' arrowhead (workflowGraphModel.ts's
  * EDGE_MARKER) once per edge look, in that look's colour, under the id each
@@ -130,7 +167,7 @@ export interface WorkflowCanvasProps {
  */
 export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, onPositionChange }: WorkflowCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(stepsToNodes(steps, selectedStepId, readOnly))
-  const [edges, setEdges] = useEdgesState<Edge>(stepsToEdges(steps))
+  const [edges, setEdges] = useEdgesState<WorkflowFlowEdge>(stepsToEdges(steps))
 
   // Content signature: every field a node card or edge actually renders,
   // deliberately excluding ONLY canvasPosition -- a drag's own in-flight
@@ -176,6 +213,7 @@ export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, 
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         onNodesChange={onNodesChange}
         onNodeClick={(_evt, node) => onSelectStep(node.id)}
         onPaneClick={() => onSelectStep(null)}
