@@ -73,6 +73,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -147,15 +148,15 @@ func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHeal
 		envVars = []restdtos.AutomationEnvVarElem{}
 	}
 
-	// AutomationLastRunAt is ITSELF a named *time.Time (go-jsonschema's own
+	// Automation.LastRunAt is ITSELF a *time.Time (go-jsonschema's own
 	// generated shape for a nullable, non-enum date-time field, distinct
 	// from the wrapped-struct shape nullable ENUMS like LastRunStatus get
 	// below) -- so its own zero value (nil) already means "never run yet",
 	// with no extra pointer-to-pointer indirection needed.
-	var lastRunAt restdtos.AutomationLastRunAt
+	var lastRunAt *time.Time
 	if a.LastRunAt.Valid {
 		t := a.LastRunAt.Time
-		lastRunAt = restdtos.AutomationLastRunAt(&t)
+		lastRunAt = &t
 	}
 
 	var lastRunStatus *restdtos.AutomationLastRunStatus
@@ -163,18 +164,18 @@ func automationToDTO(a sqlcgen.Automation, runHealth *restdtos.AutomationRunHeal
 		lastRunStatus = &restdtos.AutomationLastRunStatus{Value: string(*a.LastRunStatus)}
 	}
 
-	// AutomationCreatorUnauthorizedSince mirrors AutomationLastRunAt's own
-	// "ITSELF a named *time.Time" shape above -- W7 audit fix (confirmed
+	// Automation.CreatorUnauthorizedSince mirrors LastRunAt's own
+	// "ITSELF a *time.Time" shape above -- W7 audit fix (confirmed
 	// MEDIUM finding: "the column added to end a silent failure is itself
 	// unread"): creator_unauthorized_since (migrations/
 	// 000138_automations_creator_unauthorized.up.sql) was written by
 	// dispatch and read by nothing outside two tests. Surfaced here so the
 	// product's own state stops lying about an automation that is 'active'
 	// and structurally incapable of ever firing.
-	var creatorUnauthorizedSince restdtos.AutomationCreatorUnauthorizedSince
+	var creatorUnauthorizedSince *time.Time
 	if a.CreatorUnauthorizedSince.Valid {
 		t := a.CreatorUnauthorizedSince.Time
-		creatorUnauthorizedSince = restdtos.AutomationCreatorUnauthorizedSince(&t)
+		creatorUnauthorizedSince = &t
 	}
 
 	var heldModelID, heldReason *string

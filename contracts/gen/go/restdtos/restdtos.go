@@ -166,7 +166,7 @@ type AddedModel struct {
 
 	// When an administrator retired the model, or null. A retired model is kept,
 	// since turns keep naming it; restoring it clears this as a new revision.
-	RetiredAt AddedModelRetiredAt `json:"retiredAt" yaml:"retiredAt" mapstructure:"retiredAt"`
+	RetiredAt *time.Time `json:"retiredAt" yaml:"retiredAt" mapstructure:"retiredAt"`
 
 	// The row's revision, from 1: every edit, default change and restore is a new
 	// one, and the model is inactive until a probe at the new revision passes. A
@@ -466,7 +466,7 @@ func (j *AddedModelPrices) UnmarshalJSON(value []byte) error {
 // turns ran on (runtimeVersion).
 type AddedModelProbe struct {
 	// When its verdict was written, null while queued or running.
-	FinishedAt AddedModelProbeFinishedAt `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
+	FinishedAt *time.Time `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
 
 	// A passed probe's efforts whose turn passed, in pi's order. Absent for any other
 	// probe.
@@ -520,9 +520,6 @@ type AddedModelProbe struct {
 	// tolerate a value it does not recognise.
 	Trigger AddedModelProbeTrigger `json:"trigger" yaml:"trigger" mapstructure:"trigger"`
 }
-
-// When its verdict was written, null while queued or running.
-type AddedModelProbeFinishedAt = *time.Time
 
 // Why a failed probe failed, or why an inconclusive one was; null otherwise. An
 // open list: a consumer MUST tolerate a value it does not recognise. Failed:
@@ -700,10 +697,6 @@ func (j *AddedModelProvider) UnmarshalJSON(value []byte) error {
 	*j = AddedModelProvider(v)
 	return nil
 }
-
-// When an administrator retired the model, or null. A retired model is kept, since
-// turns keep naming it; restoring it clears this as a new revision.
-type AddedModelRetiredAt = *time.Time
 
 type AddedModelStatus string
 
@@ -1339,7 +1332,7 @@ type Automation struct {
 	// status column above and still be structurally incapable of ever firing because
 	// of this -- the product's own state was a lie about that until this field
 	// existed on the wire.
-	CreatorUnauthorizedSince AutomationCreatorUnauthorizedSince `json:"creatorUnauthorizedSince" yaml:"creatorUnauthorizedSince" mapstructure:"creatorUnauthorizedSince"`
+	CreatorUnauthorizedSince *time.Time `json:"creatorUnauthorizedSince" yaml:"creatorUnauthorizedSince" mapstructure:"creatorUnauthorizedSince"`
 
 	// EnvVars corresponds to the JSON schema field "envVars".
 	EnvVars []AutomationEnvVarElem `json:"envVars" yaml:"envVars" mapstructure:"envVars"`
@@ -1369,7 +1362,7 @@ type Automation struct {
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
 	// Null until this automation's first invocation ever closes.
-	LastRunAt AutomationLastRunAt `json:"lastRunAt" yaml:"lastRunAt" mapstructure:"lastRunAt"`
+	LastRunAt *time.Time `json:"lastRunAt" yaml:"lastRunAt" mapstructure:"lastRunAt"`
 
 	// The most recently CLOSED invocation's own outcome -- matches Postgres
 	// automation_invocation_status, excluding 'pending' (a closed invocation is never
@@ -1487,21 +1480,6 @@ type AutomationArtifactSummary *string
 // Null for a system-attributed automation with no direct human creator.
 type AutomationCreatedBy *string
 
-// W7 audit fix (confirmed MEDIUM finding: "the column added to end a silent
-// failure is itself unread"): set the moment a machine-originated GitHub
-// (check_run/status) dispatch is denied because this automation's own creator is
-// not a linked, non-disabled account holding authz.ActionCreateSession
-// (migrations/000138_automations_creator_unauthorized.up.sql); cleared back to
-// null the moment a machine-originated GitHub dispatch for this same automation is
-// authorized again. A machine-originated Linear dispatch never sets or clears this
-// field: that actor is denied outright, upstream of any per-automation creator
-// check (see docs/DECISIONS.md's D-07 entry). Preserves the FIRST denial's own
-// timestamp across repeated denials. Null means never denied for this reason, or
-// has since recovered. An automation can be 'active' in the status column above
-// and still be structurally incapable of ever firing because of this -- the
-// product's own state was a lie about that until this field existed on the wire.
-type AutomationCreatorUnauthorizedSince = *time.Time
-
 // One entry of an automation's own env_vars (§8.4's own 'per-automation env vars')
 // -- plain, non-secret configuration only (internal/domain/automation.EnvVar). See
 // internal/domain/automation/doc.go's own writeup for why per-automation SECRETS
@@ -1573,7 +1551,7 @@ type AutomationInvocation struct {
 	AutomationId string `json:"automationId" yaml:"automationId" mapstructure:"automationId"`
 
 	// Null while status is 'pending' (still waiting on one or more runs).
-	ClosedAt AutomationInvocationClosedAt `json:"closedAt" yaml:"closedAt" mapstructure:"closedAt"`
+	ClosedAt *time.Time `json:"closedAt" yaml:"closedAt" mapstructure:"closedAt"`
 
 	// CreatedAt corresponds to the JSON schema field "createdAt".
 	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
@@ -1591,9 +1569,6 @@ type AutomationInvocation struct {
 	// len(targets) at fan-out time -- automation_invocations.total_runs.
 	TotalRuns int `json:"totalRuns" yaml:"totalRuns" mapstructure:"totalRuns"`
 }
-
-// Null while status is 'pending' (still waiting on one or more runs).
-type AutomationInvocationClosedAt = *time.Time
 
 type AutomationInvocationStatus string
 
@@ -1665,9 +1640,6 @@ func (j *AutomationInvocation) UnmarshalJSON(value []byte) error {
 	*j = AutomationInvocation(plain)
 	return nil
 }
-
-// Null until this automation's first invocation ever closes.
-type AutomationLastRunAt = *time.Time
 
 type AutomationLastRunStatus struct {
 	Value interface{}
@@ -1785,7 +1757,7 @@ type AutomationRun struct {
 	AutomationId string `json:"automationId" yaml:"automationId" mapstructure:"automationId"`
 
 	// Null while status is starting/running.
-	CompletedAt AutomationRunCompletedAt `json:"completedAt" yaml:"completedAt" mapstructure:"completedAt"`
+	CompletedAt *time.Time `json:"completedAt" yaml:"completedAt" mapstructure:"completedAt"`
 
 	// Why this run failed before any session was created for it, when the platform
 	// knows (technical plan §3.5 and §45.3, automation_runs.failure_reason): its
@@ -1813,7 +1785,7 @@ type AutomationRun struct {
 
 	// Null until this run's own linked turn first reaches Processing
 	// (automation.RunTriggerProcessing).
-	RunningAt AutomationRunRunningAt `json:"runningAt" yaml:"runningAt" mapstructure:"runningAt"`
+	RunningAt *time.Time `json:"runningAt" yaml:"runningAt" mapstructure:"runningAt"`
 
 	// Null when this run failed before a session could even be created for its target
 	// (automation_runs.session_id, ON DELETE SET NULL). Non-null is this row's own
@@ -1830,9 +1802,6 @@ type AutomationRun struct {
 	// Target corresponds to the JSON schema field "target".
 	Target AutomationReposElem `json:"target" yaml:"target" mapstructure:"target"`
 }
-
-// Null while status is starting/running.
-type AutomationRunCompletedAt = *time.Time
 
 type AutomationRunFailureReason struct {
 	Value interface{}
@@ -1913,10 +1882,6 @@ func (j *AutomationRunHealth) UnmarshalJSON(value []byte) error {
 	*j = AutomationRunHealth(plain)
 	return nil
 }
-
-// Null until this run's own linked turn first reaches Processing
-// (automation.RunTriggerProcessing).
-type AutomationRunRunningAt = *time.Time
 
 // Null when this run failed before a session could even be created for its target
 // (automation_runs.session_id, ON DELETE SET NULL). Non-null is this row's own
@@ -2205,7 +2170,7 @@ type AutonomyFreeze struct {
 	Frozen bool `json:"frozen" yaml:"frozen" mapstructure:"frozen"`
 
 	// When the freeze in force was set. Null when not frozen.
-	FrozenAt AutonomyFreezeFrozenAt `json:"frozenAt" yaml:"frozenAt" mapstructure:"frozenAt"`
+	FrozenAt *time.Time `json:"frozenAt" yaml:"frozenAt" mapstructure:"frozenAt"`
 
 	// That administrator's display name. Null whenever frozenByUserId is.
 	FrozenByDisplayName AutonomyFreezeFrozenByDisplayName `json:"frozenByDisplayName" yaml:"frozenByDisplayName" mapstructure:"frozenByDisplayName"`
@@ -2219,9 +2184,6 @@ type AutonomyFreeze struct {
 	// Null when not frozen.
 	Reason AutonomyFreezeReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 }
-
-// When the freeze in force was set. Null when not frozen.
-type AutonomyFreezeFrozenAt = *time.Time
 
 // That administrator's display name. Null whenever frozenByUserId is.
 type AutonomyFreezeFrozenByDisplayName *string
@@ -2869,15 +2831,8 @@ type CapabilitiesResponse struct {
 	// all (no key configured, or a key that failed to parse). Never the key itself,
 	// never the grant's own subject -- display only, for the license_expired
 	// affordance's own 'expired on {date}' sentence.
-	LicenseExpiresAt CapabilitiesResponseLicenseExpiresAt `json:"licenseExpiresAt" yaml:"licenseExpiresAt" mapstructure:"licenseExpiresAt"`
+	LicenseExpiresAt *time.Time `json:"licenseExpiresAt" yaml:"licenseExpiresAt" mapstructure:"licenseExpiresAt"`
 }
-
-// The configured licence grant's own expiry
-// (internal/app/capability.Registry.ExpiresAt), or null when there is no grant at
-// all (no key configured, or a key that failed to parse). Never the key itself,
-// never the grant's own subject -- display only, for the license_expired
-// affordance's own 'expired on {date}' sentence.
-type CapabilitiesResponseLicenseExpiresAt = *time.Time
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *CapabilitiesResponse) UnmarshalJSON(value []byte) error {
@@ -5080,7 +5035,7 @@ type DecisionInboxItem struct {
 
 	// When the acceptance named by acceptanceJustification was granted -- null under
 	// the exact same conditions acceptanceJustification is null.
-	AcceptedAt DecisionInboxItemAcceptedAt `json:"acceptedAt" yaml:"acceptedAt" mapstructure:"acceptedAt"`
+	AcceptedAt *time.Time `json:"acceptedAt" yaml:"acceptedAt" mapstructure:"acceptedAt"`
 
 	// The accepting maintainer+'s own user id -- null under the exact same conditions
 	// acceptanceJustification is null (finding F6, adversarial review: this row's own
@@ -5434,10 +5389,6 @@ type DecisionInboxItemAcceptanceMergeBlockedReason *string
 // 'the rendered queue is never trusted as authority') -- RevalidateForMerge is
 // re-run, unconditionally, at click time regardless of what this says.
 type DecisionInboxItemAcceptanceMergeable *bool
-
-// When the acceptance named by acceptanceJustification was granted -- null under
-// the exact same conditions acceptanceJustification is null.
-type DecisionInboxItemAcceptedAt = *time.Time
 
 // The accepting maintainer+'s own user id -- null under the exact same conditions
 // acceptanceJustification is null (finding F6, adversarial review: this row's own
@@ -6133,7 +6084,7 @@ type DecisionTraceUnitsResponse struct {
 	Origins []DecisionTraceOrigin `json:"origins" yaml:"origins" mapstructure:"origins"`
 
 	// When the oldest turn folded was created; null when no turn was.
-	Since DecisionTraceUnitsResponseSince `json:"since" yaml:"since" mapstructure:"since"`
+	Since *time.Time `json:"since" yaml:"since" mapstructure:"since"`
 
 	// True when the scope holds older turns than those folded, left out by the bound
 	// on turns or on manifests.
@@ -6142,9 +6093,6 @@ type DecisionTraceUnitsResponse struct {
 	// The turns folded, on any runtime.
 	Turns int `json:"turns" yaml:"turns" mapstructure:"turns"`
 }
-
-// When the oldest turn folded was created; null when no turn was.
-type DecisionTraceUnitsResponseSince = *time.Time
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *DecisionTraceUnitsResponse) UnmarshalJSON(value []byte) error {
@@ -10929,7 +10877,7 @@ type PlatformSwitch struct {
 	TurnedOff bool `json:"turnedOff" yaml:"turnedOff" mapstructure:"turnedOff"`
 
 	// When the runtime off in force was set. Null when not turned off.
-	TurnedOffAt PlatformSwitchTurnedOffAt `json:"turnedOffAt" yaml:"turnedOffAt" mapstructure:"turnedOffAt"`
+	TurnedOffAt *time.Time `json:"turnedOffAt" yaml:"turnedOffAt" mapstructure:"turnedOffAt"`
 
 	// That administrator's display name. Null whenever turnedOffByUserId is.
 	TurnedOffByDisplayName PlatformSwitchTurnedOffByDisplayName `json:"turnedOffByDisplayName" yaml:"turnedOffByDisplayName" mapstructure:"turnedOffByDisplayName"`
@@ -11025,9 +10973,6 @@ func (j *PlatformSwitchName) UnmarshalJSON(value []byte) error {
 // Why the switch was turned off, as the administrator wrote it (1 to 500
 // characters). Null when not turned off.
 type PlatformSwitchReason *string
-
-// When the runtime off in force was set. Null when not turned off.
-type PlatformSwitchTurnedOffAt = *time.Time
 
 // That administrator's display name. Null whenever turnedOffByUserId is.
 type PlatformSwitchTurnedOffByDisplayName *string
@@ -13293,7 +13238,7 @@ type ReleaseManifestReadout struct {
 	// When the MOST RECENT block/acknowledge/unblock action was rendered -- see
 	// compositionDecisionBy's own description for why this can be non-null even while
 	// compositionDecision itself reads 'pending' again.
-	CompositionDecisionAt ReleaseManifestReadoutCompositionDecisionAt `json:"compositionDecisionAt,omitempty,omitzero" yaml:"compositionDecisionAt,omitempty" mapstructure:"compositionDecisionAt,omitempty"`
+	CompositionDecisionAt *time.Time `json:"compositionDecisionAt,omitempty,omitzero" yaml:"compositionDecisionAt,omitempty" mapstructure:"compositionDecisionAt,omitempty"`
 
 	// The user id who rendered the MOST RECENT block/acknowledge/unblock action
 	// against this release -- null only when no such action has ever been taken. NOT
@@ -13347,14 +13292,14 @@ type ReleaseManifestReadout struct {
 	// construction, from a real, empty compositionFindings array (the pass ran and
 	// found nothing to report). Never render an empty compositionFindings array as a
 	// confident 'no composition findings' while this is null.
-	CompositionReviewedAt ReleaseManifestReadoutCompositionReviewedAt `json:"compositionReviewedAt,omitempty,omitzero" yaml:"compositionReviewedAt,omitempty" mapstructure:"compositionReviewedAt,omitempty"`
+	CompositionReviewedAt *time.Time `json:"compositionReviewedAt,omitempty,omitzero" yaml:"compositionReviewedAt,omitempty" mapstructure:"compositionReviewedAt,omitempty"`
 
 	// False when no release_manifest_checks row has ever been persisted for this PR
 	// -- see this object's own top-level description.
 	Computed bool `json:"computed" yaml:"computed" mapstructure:"computed"`
 
 	// When this check ran -- null when computed is false.
-	ComputedAt ReleaseManifestReadoutComputedAt `json:"computedAt,omitempty,omitzero" yaml:"computedAt,omitempty" mapstructure:"computedAt,omitempty"`
+	ComputedAt *time.Time `json:"computedAt,omitempty,omitzero" yaml:"computedAt,omitempty" mapstructure:"computedAt,omitempty"`
 
 	// How many pull requests this release cut examined -- §15.2: 'always runs', so
 	// this is always populated once computed is true, even when findings is empty.
@@ -13388,12 +13333,6 @@ type ReleaseManifestReadoutBaseRef *string
 type ReleaseManifestReadoutCompositionDecision string
 
 const ReleaseManifestReadoutCompositionDecisionAcknowledged ReleaseManifestReadoutCompositionDecision = "acknowledged"
-
-// When the MOST RECENT block/acknowledge/unblock action was rendered -- see
-// compositionDecisionBy's own description for why this can be non-null even while
-// compositionDecision itself reads 'pending' again.
-type ReleaseManifestReadoutCompositionDecisionAt = *time.Time
-
 const ReleaseManifestReadoutCompositionDecisionBlocked ReleaseManifestReadoutCompositionDecision = "blocked"
 
 // The user id who rendered the MOST RECENT block/acknowledge/unblock action
@@ -13463,18 +13402,6 @@ type ReleaseManifestReadoutCompositionDiffTruncated *bool
 // place in this codebase that actually reads this field to distinguish 'declined'
 // from 'pending'.
 type ReleaseManifestReadoutCompositionHeadSha *string
-
-// §15.3's own aggregate-diff composition review pass: when it actually POSTED its
-// findings via the composition-findings tool. Null means 'not yet available' --
-// either the pass was never triggered (aggregateReviewTriggered is false), or it
-// was triggered but has not completed (or its dispatch failed) -- distinct, by
-// construction, from a real, empty compositionFindings array (the pass ran and
-// found nothing to report). Never render an empty compositionFindings array as a
-// confident 'no composition findings' while this is null.
-type ReleaseManifestReadoutCompositionReviewedAt = *time.Time
-
-// When this check ran -- null when computed is false.
-type ReleaseManifestReadoutComputedAt = *time.Time
 
 type ReleaseManifestReadoutHeadRef *string
 
@@ -13616,7 +13543,7 @@ type RepoEntitlement struct {
 	Revoked bool `json:"revoked" yaml:"revoked" mapstructure:"revoked"`
 
 	// When the revocation in force was made. Null when not revoked.
-	RevokedAt RepoEntitlementRevokedAt `json:"revokedAt" yaml:"revokedAt" mapstructure:"revokedAt"`
+	RevokedAt *time.Time `json:"revokedAt" yaml:"revokedAt" mapstructure:"revokedAt"`
 
 	// That administrator's display name. Null when not revoked, or once that user no
 	// longer exists.
@@ -13630,9 +13557,6 @@ type RepoEntitlement struct {
 // Why it was revoked, as the administrator wrote it (1 to 500 characters). Null
 // when not revoked.
 type RepoEntitlementReason *string
-
-// When the revocation in force was made. Null when not revoked.
-type RepoEntitlementRevokedAt = *time.Time
 
 // That administrator's display name. Null when not revoked, or once that user no
 // longer exists.
@@ -16867,7 +16791,7 @@ func (j *SessionActivityEscalation) UnmarshalJSON(value []byte) error {
 // The turn dispatched to a sandbox or being processed; null when none is.
 type SessionActivityInFlightTurn struct {
 	// When the turn was dispatched.
-	DispatchedAt SessionActivityInFlightTurnDispatchedAt `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
+	DispatchedAt *time.Time `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
 
 	// 'dispatched': handed to the sandbox, not yet confirmed started; 'processing':
 	// the agent is working on it.
@@ -16876,9 +16800,6 @@ type SessionActivityInFlightTurn struct {
 	// TurnId corresponds to the JSON schema field "turnId".
 	TurnId string `json:"turnId" yaml:"turnId" mapstructure:"turnId"`
 }
-
-// When the turn was dispatched.
-type SessionActivityInFlightTurnDispatchedAt = *time.Time
 
 type SessionActivityInFlightTurnState string
 
@@ -16949,7 +16870,7 @@ type SessionActivityLastRun struct {
 	FailureReason *SessionActivityLastRunFailureReason `json:"failureReason" yaml:"failureReason" mapstructure:"failureReason"`
 
 	// When the run reached its terminal state; null when that was not recorded.
-	FinishedAt SessionActivityLastRunFinishedAt `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
+	FinishedAt *time.Time `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
 
 	// Outcome corresponds to the JSON schema field "outcome".
 	Outcome SessionActivityLastRunOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
@@ -16996,9 +16917,6 @@ func (j *SessionActivityLastRunFailureReason) UnmarshalJSON(value []byte) error 
 	*j = SessionActivityLastRunFailureReason(v)
 	return nil
 }
-
-// When the run reached its terminal state; null when that was not recorded.
-type SessionActivityLastRunFinishedAt = *time.Time
 
 type SessionActivityLastRunOutcome string
 
@@ -17916,7 +17834,7 @@ type SessionOutcomeLastRun struct {
 	FailureReason *SessionOutcomeLastRunFailureReason `json:"failureReason" yaml:"failureReason" mapstructure:"failureReason"`
 
 	// When the run reached its terminal state; null when that was not recorded.
-	FinishedAt SessionOutcomeLastRunFinishedAt `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
+	FinishedAt *time.Time `json:"finishedAt" yaml:"finishedAt" mapstructure:"finishedAt"`
 
 	// Outcome corresponds to the JSON schema field "outcome".
 	Outcome SessionOutcomeLastRunOutcome `json:"outcome" yaml:"outcome" mapstructure:"outcome"`
@@ -17926,7 +17844,7 @@ type SessionOutcomeLastRun struct {
 	PlanMode bool `json:"planMode" yaml:"planMode" mapstructure:"planMode"`
 
 	// When the run was dispatched to a sandbox; null when it never was.
-	StartedAt SessionOutcomeLastRunStartedAt `json:"startedAt" yaml:"startedAt" mapstructure:"startedAt"`
+	StartedAt *time.Time `json:"startedAt" yaml:"startedAt" mapstructure:"startedAt"`
 
 	// The run's final assistant text: deterministic, copied from what the run itself
 	// streamed, never written by a model.
@@ -17982,9 +17900,6 @@ func (j *SessionOutcomeLastRunFailureReason) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// When the run reached its terminal state; null when that was not recorded.
-type SessionOutcomeLastRunFinishedAt = *time.Time
-
 type SessionOutcomeLastRunOutcome string
 
 const SessionOutcomeLastRunOutcomeCancelled SessionOutcomeLastRunOutcome = "cancelled"
@@ -18016,9 +17931,6 @@ func (j *SessionOutcomeLastRunOutcome) UnmarshalJSON(value []byte) error {
 	*j = SessionOutcomeLastRunOutcome(v)
 	return nil
 }
-
-// When the run was dispatched to a sandbox; null when it never was.
-type SessionOutcomeLastRunStartedAt = *time.Time
 
 // The run's final assistant text: deterministic, copied from what the run itself
 // streamed, never written by a model.
@@ -19375,7 +19287,7 @@ type SessionTurn struct {
 	// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
 	// the turn has not been dispatched, and for a turn that ended without ever being
 	// dispatched (refused at dispatch, cancelled or abandoned while pending).
-	DispatchedAt SessionTurnDispatchedAt `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
+	DispatchedAt *time.Time `json:"dispatchedAt" yaml:"dispatchedAt" mapstructure:"dispatchedAt"`
 
 	// The messageId of the prompt the turn was last sent with
 	// (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
@@ -19428,11 +19340,6 @@ type SessionTurn struct {
 	// CreateTurnResponse.status. An OPEN enum (manifest.json's openEnums).
 	Status SessionTurnStatus `json:"status" yaml:"status" mapstructure:"status"`
 }
-
-// When the turn was first dispatched to a sandbox; a re-send keeps it. Null while
-// the turn has not been dispatched, and for a turn that ended without ever being
-// dispatched (refused at dispatch, cancelled or abandoned while pending).
-type SessionTurnDispatchedAt = *time.Time
 
 // The messageId of the prompt the turn was last sent with
 // (turns.dispatched_message_id, migration 000131): a re-send to another sandbox
@@ -20165,7 +20072,7 @@ type ShadowLedgerSummary struct {
 	// repo_settings.live_egress_promoted_at (§30.8's own promotion fence,
 	// migrations/000104). Null means never promoted, or demoted since the last
 	// promotion.
-	LiveEgressPromotedAt ShadowLedgerSummaryLiveEgressPromotedAt `json:"liveEgressPromotedAt" yaml:"liveEgressPromotedAt" mapstructure:"liveEgressPromotedAt"`
+	LiveEgressPromotedAt *time.Time `json:"liveEgressPromotedAt" yaml:"liveEgressPromotedAt" mapstructure:"liveEgressPromotedAt"`
 
 	// §30.1's own 'surfaced, not suppressed' LLM-spend line. False means no session
 	// naming this repository has recorded a priced turn yet -- a turn whose every
@@ -20195,11 +20102,6 @@ type ShadowLedgerSummary struct {
 	// (internal/app/shadowoperator.DefaultEntryLimit); see entries' own doc comment.
 	TotalCount int `json:"totalCount" yaml:"totalCount" mapstructure:"totalCount"`
 }
-
-// repo_settings.live_egress_promoted_at (§30.8's own promotion fence,
-// migrations/000104). Null means never promoted, or demoted since the last
-// promotion.
-type ShadowLedgerSummaryLiveEgressPromotedAt = *time.Time
 
 // Null iff llmSpendComputed is false. The running total of every session naming
 // this repository's own turns.cost_usd, summed -- reuses the SAME figure
@@ -23707,17 +23609,12 @@ const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_de
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
@@ -23737,6 +23634,14 @@ func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	}
 	*j = WorkflowStepRunStatus(v)
 	return nil
+}
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -23796,6 +23701,10 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type SessionTurnRouter_0 = TurnRouterRecord
+
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
@@ -23803,20 +23712,14 @@ type WorkflowStepRunTurnId *string
 
 type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
-type SessionTurnRouter_0 = TurnRouterRecord
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
 type SessionRouting_0 = SessionRoutingDecision
 
 type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
 type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
 type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
+type ModelRouterModeChange_0 = ModelRouterLastChange

@@ -4103,6 +4103,9 @@ change, Step 272's PR 9):
   instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
   value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
   `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
+  A credential, a header's or an environment variable's value, may instead name a sandbox secret
+  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
+  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
 - **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
   `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
   `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
@@ -12879,6 +12882,21 @@ reference with its table, row id, owner and refusal, as text or one JSON documen
 migration, writes nothing and exits 0 whatever it finds. The operator runs it before pi becomes the
 default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
 met at use, where the gate and the entries refuse the same references and name them.
+
+**Amendment (2026-12-20, Step 272's pull request 7a, docs/DECISIONS.md): a linked ChatGPT
+account's models join pi's catalogue.** pi-ai's provider for the models a ChatGPT account serves,
+`openai-codex`, joins the generated catalogue beside the three, its API recorded. pi's declaration
+accepts it with the OAuth kind alone, read from the session's `openai` credential: a declaration
+may map a model provider outside Narvi's credential table to the table provider whose credential
+it runs on (`Capabilities.CredentialOf`), and `agentruntime.CredentialProvider` is the provider
+the dispatch gate and the automation launch check read the resolved kind for. So `openai-codex`
+runs on the ChatGPT link (§29.4) and is refused `credential_kind` on an API key, and a linked
+user's `openai/<id>`, still refused, names `openai-codex/<id>` where the catalogue lists it; a
+model id is never rewritten. The token reaches pi in the pull request after (§29.6 is amended
+there); until then pi's declaration marks `openai-codex` not delivered
+(`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
+naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
+and every entry that runs the check.
 
 ### 45.4 Phasing
 

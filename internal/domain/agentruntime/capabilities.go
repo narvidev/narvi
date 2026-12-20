@@ -1,6 +1,7 @@
 package agentruntime
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -20,6 +21,12 @@ const (
 
 // Capability is one thing a turn may need from its runtime.
 type Capability string
+
+// ProviderOpenAICodex is pi-ai's provider for the models a linked ChatGPT
+// account serves (technical plan §29, docs/DECISIONS.md): a model provider
+// outside Narvi's credential table, which pi runs on the session's openai
+// credential when that credential is the ChatGPT link.
+const ProviderOpenAICodex providercredential.Provider = "openai-codex"
 
 // The capabilities a runtime may declare (technical plan §45.2).
 const (
@@ -62,12 +69,27 @@ var AllCapabilities = []Capability{
 // Capabilities is one runtime's declaration: the capabilities it allows,
 // sorted, and for each model provider it can run the credential kinds it
 // accepts. A provider absent from Providers is one the runtime cannot run;
-// the map is a fact about the runtime, never a model allowlist. Two more
-// facts about the runtime say how CheckModel reads a model's provider and
-// its catalogue.
+// the map is a fact about the runtime, never a model allowlist. More facts
+// about the runtime say how CheckModel reads a model's provider, the
+// credential it runs on, and its catalogue.
 type Capabilities struct {
 	Allow     []Capability
 	Providers map[providercredential.Provider][]providercredential.Kind
+	// CredentialOf maps a model provider outside Narvi's credential table
+	// that the runtime runs on the credential of a provider in it to that
+	// provider (CredentialProvider): pi's openai-codex, a linked ChatGPT
+	// account's models, run on the session's openai credential. Providers
+	// holds the kinds the runtime accepts for such a provider under the
+	// model's own provider, so pi takes openai by key and openai-codex by
+	// the ChatGPT link alone.
+	CredentialOf map[providercredential.Provider]providercredential.Provider
+	// NotDelivered names, for a provider the runtime declares, the
+	// credential it runs on when that credential does not reach the
+	// runtime yet: CheckModel refuses the provider's models
+	// RefusalCredentialNotDelivered, naming it. pi's openai-codex runs on
+	// the ChatGPT link, which the sandbox agent does not write into pi's
+	// auth file yet; the entry goes when it does.
+	NotDelivered map[providercredential.Provider]string
 	// OpenProviders: the runtime may run a model of a provider outside
 	// Narvi's credential table (providercredential.AllProviders), on a key
 	// Narvi does not deliver -- OpenCode, whose environment holds the
@@ -90,7 +112,8 @@ func (c Capabilities) Accepts(provider providercredential.Provider, kind provide
 	return slices.Contains(c.Providers[provider], kind)
 }
 
-// apiKeyOnly is every catalogue provider, run with an API key alone.
+// apiKeyOnly is every provider of Narvi's credential table, run with an
+// API key alone.
 func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 	return map[providercredential.Provider][]providercredential.Kind{
 		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
@@ -102,8 +125,12 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 // declared is the table. OpenCode declares everything but skills, accepts
 // the ChatGPT link (§29) for openai, and runs providers outside the table
 // on keys from sandbox secrets. pi declares what its adapter
-// implements so far, and accepts API keys only: OAuth credentials never
-// reach it. sub_tasks is narvi_task's sub-agents, each within its turn's
+// implements so far, accepts API keys for the three providers, and the
+// ChatGPT link for openai-codex alone, the models pi-ai serves a linked
+// ChatGPT account, read from the session's openai credential
+// (docs/DECISIONS.md): a model id is never rewritten from one to the
+// other. The link does not reach pi yet, so openai-codex is declared not
+// delivered and its models are refused, naming why. sub_tasks is narvi_task's sub-agents, each within its turn's
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
@@ -115,6 +142,8 @@ func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
 func declared() map[Name]Capabilities {
 	openCodeProviders := apiKeyOnly()
 	openCodeProviders[providercredential.ProviderOpenAI] = []providercredential.Kind{providercredential.KindAPIKey, providercredential.KindOAuth}
+	piProviders := apiKeyOnly()
+	piProviders[ProviderOpenAICodex] = []providercredential.Kind{providercredential.KindOAuth}
 	return map[Name]Capabilities{
 		OpenCode: {
 			Allow:         sorted(Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents, SentinelFixRestriction, SubTasks, VerdictTool),
@@ -123,7 +152,9 @@ func declared() map[Name]Capabilities {
 		},
 		Pi: {
 			Allow:           sorted(Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, SentinelFixRestriction, SubTasks),
-			Providers:       apiKeyOnly(),
+			Providers:       piProviders,
+			CredentialOf:    map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
+			NotDelivered:    map[providercredential.Provider]string{ProviderOpenAICodex: "the ChatGPT link"},
 			ClosedCatalogue: true,
 		},
 	}
@@ -154,6 +185,8 @@ func (c Capabilities) clone() Capabilities {
 			out.Providers[p] = slices.Clone(kinds)
 		}
 	}
+	out.CredentialOf = maps.Clone(c.CredentialOf)
+	out.NotDelivered = maps.Clone(c.NotDelivered)
 	return out
 }
 
