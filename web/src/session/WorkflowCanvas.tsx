@@ -40,7 +40,7 @@ import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { truncateForDisplay } from './textSafety'
 import type { StepNode } from './workflowGraphModel'
-import { stepsToEdges, stepsToNodes } from './workflowGraphModel'
+import { EDGE_MARKER, EDGE_MARKER_LOOKS, edgeMarkerId, stepsToEdges, stepsToNodes } from './workflowGraphModel'
 
 const MAX_FIELD_CHARS = 300
 
@@ -87,6 +87,28 @@ export function WorkflowStepNode({ data }: NodeProps<StepNode>) {
 
 const NODE_TYPES: NodeTypes = { workflowStep: WorkflowStepNode }
 
+/**
+ * EdgeMarkers draws the mockups' arrowhead (workflowGraphModel.ts's
+ * EDGE_MARKER) once per edge look, in that look's colour, under the id each
+ * edge's markerEnd names. An svg of no size rather than a hidden one: a
+ * marker defined inside a display:none svg is not drawn by every browser.
+ * markerUnits is SVG's default, written out: the marker scales with the
+ * stroke, as the mockups' does.
+ */
+function EdgeMarkers() {
+  return (
+    <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
+      <defs>
+        {EDGE_MARKER_LOOKS.map((look) => (
+          <marker key={look.tone} id={edgeMarkerId(look.tone)} markerWidth={EDGE_MARKER.width} markerHeight={EDGE_MARKER.height} refX={EDGE_MARKER.refX} refY={EDGE_MARKER.refY} orient="auto" markerUnits="strokeWidth">
+            <path d={EDGE_MARKER.path} style={{ fill: look.colorVar }} />
+          </marker>
+        ))}
+      </defs>
+    </svg>
+  )
+}
+
 export interface WorkflowCanvasProps {
   steps: WorkflowStepDefinition[]
   selectedStepId: string | null
@@ -102,6 +124,9 @@ export interface WorkflowCanvasProps {
  * -- never on every render, which would fight React Flow's own internal drag
  * state mid-gesture. A drag commits its result back to the caller only on
  * release (onNodeDragStop), which is the one write this canvas ever makes.
+ * It frames its graph once, when it mounts (fitView), and never moves the
+ * camera after: the editor mounts one canvas per definition (keyed on its
+ * id, WorkflowEditorView.tsx), so each definition is framed when it is shown.
  */
 export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, onPositionChange }: WorkflowCanvasProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<StepNode>(stepsToNodes(steps, selectedStepId, readOnly))
@@ -171,6 +196,7 @@ export function WorkflowCanvas({ steps, selectedStepId, readOnly, onSelectStep, 
         minZoom={0.25}
         maxZoom={1.5}
       >
+        <EdgeMarkers />
         <Background />
         <Controls showInteractive={false} />
       </ReactFlow>

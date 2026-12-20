@@ -192,16 +192,17 @@ func TestRunBoot_RepositoryCodeGetsTheRuntimesHomeAndNoSessionConfig(t *testing.
 	hookOut := filepath.Join(workspaceDir, "hook.out")
 	writeScript(t, filepath.Join(workspaceDir, "hooked", "start.sh"), report+" > "+hookOut)
 	serviceOut := filepath.Join(workspaceDir, "service.out")
-	port := freePort(t)
+	// The service writes its report whole, by a rename, so its readiness
+	// (fileReadinessURL on the report) ends once there is a report to read.
 	writeServicesManifest(t, filepath.Join(workspaceDir, "served"), fmt.Sprintf(`
 services:
   - name: reporter
     cmd: |
-      %s > %s
-      exec python3 -c "import socket;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('127.0.0.1', %d));s.listen(1);import time;time.sleep(30)"
-    readiness: { port: %d }
+      %s > %s.tmp && mv %s.tmp %s
+      exec sleep 30
+    readiness: { health: %q }
     criticality: primary
-`, report, serviceOut, port, port))
+`, report, serviceOut, serviceOut, serviceOut, fileReadinessURL(t, serviceOut)))
 
 	sup := supervisor.New()
 	t.Cleanup(func() { _ = sup.StopAll(context.Background(), time.Second) })

@@ -29,10 +29,11 @@ func strPtr(v string) *string { return &v }
 // freePort binds to 127.0.0.1:0, reads back the actual ephemeral port the
 // kernel assigned, then immediately closes the listener -- so the caller
 // gets a real, currently-unused port number without ever hardcoding one.
-// There is an inherent, accepted TOCTOU window between this Close and
-// whatever the caller spawns to rebind the same port; standard practice
-// for this kind of test. It is only for a service that does listen on the
-// port: one that must never be reported ready takes neverBoundPort.
+// Between this Close and the service's own bind, any other socket can take
+// the port, and portReady's dial then reaches that stranger: so it is only
+// for TestRun_PortReadiness, whose subject is the port probe itself. A
+// service that must never be reported ready takes neverBoundPort, and one
+// whose test reads what it did takes fileReadinessURL.
 func freePort(t *testing.T) int {
 	t.Helper()
 
@@ -76,6 +77,24 @@ func freePort(t *testing.T) int {
 // (cups on macOS), TCPMUX has no real-world users to collide with.
 const neverBoundPort = 1
 
+// fileReadinessURL is a health URL the test serves, answering 200 once path
+// exists and 503 before: a readiness only the service that writes path can
+// satisfy. Unlike a port freePort released, no other socket can answer it,
+// and the service binds nothing it could be refused. The server listens for
+// the whole test.
+func fileReadinessURL(t *testing.T, path string) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := os.Stat(path); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL + "/ready"
+}
+
 // tcpListenerCmd is a real, separate process (python3, reliably present on
 // both macOS and Linux CI) that opens a TCP listener on port after
 // sleeping delaySeconds, then stays up long enough for the test to observe
@@ -89,25 +108,17 @@ func tcpListenerCmd(port int, delaySeconds float64) string {
 	)
 }
 
-// probeEnvAndListenCmd is a real, separate process (python3) that writes
+// probeEnvCmd is a real, separate process (python3) that writes
 // NARVI_SESSION_CONFIG's own value as seen by ITS OWN os.environ (or the
-// literal "ABSENT" if unset/empty) to probeFile, then opens a real TCP
-// listener on port -- so the existing Port-readiness path
-// (TestRun_PortReadiness's own technique) can observe it becoming ready
-// without any time.Sleep-based synchronization on the test's own side.
-func probeEnvAndListenCmd(probeFile string, port int) string {
+// literal "ABSENT" if unset/empty) to probeFile, whole, by a rename, then
+// stays up -- so fileReadinessURL(probeFile) reports it ready once the
+// file it reads is complete, without any time.Sleep-based synchronization
+// on the test's own side.
+func probeEnvCmd(probeFile string) string {
 	return fmt.Sprintf(
-		`python3 -c "import os,socket,time; open('%s','w').write(os.environ.get('NARVI_SESSION_CONFIG') or 'ABSENT'); s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(('127.0.0.1', %d)); s.listen(1); time.sleep(30)"`,
-		probeFile, port,
+		`python3 -c "import os,time; open('%s.tmp','w').write(os.environ.get('NARVI_SESSION_CONFIG') or 'ABSENT'); os.replace('%s.tmp', '%s'); time.sleep(30)"`,
+		probeFile, probeFile, probeFile,
 	)
-}
-
-// httpServerCmd is a real, separate process serving a plain 200 (Python's
-// standard-library http.server -- GET / on a fresh directory listing
-// returns 200) after a short delay, so the readiness poll loop is
-// exercised rather than succeeding on the very first attempt.
-func httpServerCmd(port int, delaySeconds float64) string {
-	return fmt.Sprintf("sleep %v && exec python3 -m http.server %d --bind 127.0.0.1", delaySeconds, port)
 }
 
 // sleepWithPIDFileCmd records its own pid to pidFile immediately, then
@@ -251,7 +262,6 @@ func TestRun_EnvExcludesSessionConfig(t *testing.T) {
 	// Not t.Parallel(): t.Setenv forbids combining the two.
 	t.Setenv("NARVI_SESSION_CONFIG", "marker-should-not-reach-child")
 
-	port := freePort(t)
 	sup := supervisor.New()
 	stopAllOnCleanup(t, sup)
 
@@ -259,8 +269,8 @@ func TestRun_EnvExcludesSessionConfig(t *testing.T) {
 	manifest := servicemanifest.Manifest{Services: []servicemanifest.Service{
 		{
 			Name:        "probe",
-			Cmd:         probeEnvAndListenCmd(probeFile, port),
-			Readiness:   servicemanifest.Readiness{Port: intPtr(port)},
+			Cmd:         probeEnvCmd(probeFile),
+			Readiness:   servicemanifest.Readiness{Health: strPtr(fileReadinessURL(t, probeFile))},
 			Criticality: servicemanifest.CriticalityPrimary,
 		},
 	}}
@@ -287,16 +297,18 @@ func TestRun_EnvExcludesSessionConfig(t *testing.T) {
 func TestRun_HealthReadiness(t *testing.T) {
 	t.Parallel()
 
-	port := freePort(t)
 	sup := supervisor.New()
 	stopAllOnCleanup(t, sup)
 
-	url := fmt.Sprintf("http://127.0.0.1:%d/", port)
+	// The health URL answers 503 until the service, after a short delay,
+	// writes started: the readiness poll loop is exercised rather than
+	// succeeding on the very first attempt.
+	started := filepath.Join(t.TempDir(), "started")
 	manifest := servicemanifest.Manifest{Services: []servicemanifest.Service{
 		{
 			Name:        "mock-api",
-			Cmd:         httpServerCmd(port, 0.3),
-			Readiness:   servicemanifest.Readiness{Health: strPtr(url)},
+			Cmd:         fmt.Sprintf(`sleep 0.3 && touch '%s' && exec sleep 30`, started),
+			Readiness:   servicemanifest.Readiness{Health: strPtr(fileReadinessURL(t, started))},
 			Criticality: servicemanifest.CriticalityPrimary,
 		},
 	}}
@@ -383,7 +395,6 @@ func TestRun_MixedOutcomes_OneCrashesOneSucceeds(t *testing.T) {
 	sup := supervisor.New()
 	stopAllOnCleanup(t, sup)
 
-	survivorPort := freePort(t)
 	pidFile := filepath.Join(t.TempDir(), "survivor.pid")
 
 	manifest := servicemanifest.Manifest{Services: []servicemanifest.Service{
@@ -394,11 +405,9 @@ func TestRun_MixedOutcomes_OneCrashesOneSucceeds(t *testing.T) {
 			Criticality: servicemanifest.CriticalityPrimary,
 		},
 		{
-			Name: "survives",
-			Cmd: fmt.Sprintf("%s; %s",
-				fmt.Sprintf(`echo $$ > '%s'`, pidFile),
-				tcpListenerCmd(survivorPort, 0)),
-			Readiness:   servicemanifest.Readiness{Port: intPtr(survivorPort)},
+			Name:        "survives",
+			Cmd:         sleepWithPIDFileCmd(pidFile, 30),
+			Readiness:   servicemanifest.Readiness{Health: strPtr(fileReadinessURL(t, pidFile))},
 			Criticality: servicemanifest.CriticalityPrimary,
 		},
 	}}
