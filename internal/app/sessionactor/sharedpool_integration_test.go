@@ -103,6 +103,7 @@ import (
 	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 	"github.com/testcontainers/testcontainers-go"
@@ -468,7 +469,7 @@ func IntegrationTestPoolAndConnStr(t *testing.T) (*pgxpool.Pool, string) {
 func resetSharedTestDatabase(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := sharedPool.Exec(ctx, truncateStatement); err != nil {
+	if err := truncateSharedTestDatabase(ctx, t); err != nil {
 		t.Fatalf("sessionactor: reset shared integration-test database (truncate): %v", err)
 	}
 	for _, stmt := range restoreStatements {
@@ -476,4 +477,32 @@ func resetSharedTestDatabase(t *testing.T) {
 			t.Fatalf("sessionactor: reset shared integration-test database (restore seed data): %v", err)
 		}
 	}
+}
+
+// truncateSharedTestDatabase runs truncateStatement, and again when
+// Postgres picks it as a deadlock's victim. Registry.Shutdown cancels its
+// actors and returns once their goroutines end, but a backend whose
+// statement that cancel cut can still be finishing it, holding its
+// transaction's locks and asking for more; the TRUNCATE, locking every
+// table in name order, can then close a cycle with it. Postgres aborts
+// one side after deadlock_timeout; that backend then ends, and the next
+// attempt goes through. Any other error is returned at once.
+func truncateSharedTestDatabase(ctx context.Context, t *testing.T) error {
+	t.Helper()
+	const (
+		attempts         = 5
+		deadlockDetected = "40P01"
+	)
+	var err error
+	for i := range attempts {
+		if _, err = sharedPool.Exec(ctx, truncateStatement); err == nil {
+			return nil
+		}
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != deadlockDetected {
+			return err
+		}
+		t.Logf("reset shared integration-test database: the truncate was a deadlock's victim (attempt %d of %d), trying again", i+1, attempts)
+	}
+	return err
 }

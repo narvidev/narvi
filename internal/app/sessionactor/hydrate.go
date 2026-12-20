@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -112,6 +113,16 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		"lock_generation", lockGen,
 	)
 
+	// Technical plan §50.4, A6: an actor taking over a session whose model
+	// router rating started and never answered (its actor stopped with it)
+	// decides it at the deadline, at once when that has passed.
+	var routerDeadline *time.Duration
+	if r.stores.sessionRouting != nil && r.stores.platformSettings != nil {
+		if d, ok := pendingRouterDeadline(hctx, r.stores.sessionRouting, r.timeouts, sessionID, logger); ok {
+			routerDeadline = &d
+		}
+	}
+
 	return &Actor{
 		sessionID:               sessionID,
 		epoch:                   epoch,
@@ -147,6 +158,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		rolloutMode:             r.rolloutMode,
 		autonomy:                r.autonomy,
 		sandboxCommitted:        sandboxCommitted,
+		routerDeadlineOnStart:   routerDeadline,
 		registry:                r,
 		lockGen:                 lockGen,
 		mailbox:                 make(chan Command, mailboxBufferSize),

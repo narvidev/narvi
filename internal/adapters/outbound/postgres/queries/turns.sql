@@ -993,15 +993,23 @@ ORDER BY total_cost_usd DESC, runtime_name ASC NULLS LAST;
 -- serves to learn whether any was left out. The session's turns are found
 -- through turns_session_id_dispatched_message_id_idx's leading session_id,
 -- as ListTurnsForSession finds them on every round of the session's actor.
-SELECT id, status, created_at, dispatched_at, dispatched_message_id, model_id, effort, plan_mode, runtime_name, runtime_version
+--
+-- Each turn's model router record (technical plan §50.6, migrations/000214)
+-- comes with it, the version it names read by its id, NULL for a turn that
+-- recorded none.
+SELECT newest.id, newest.status, newest.created_at, newest.dispatched_at, newest.dispatched_message_id, newest.model_id, newest.effort, newest.plan_mode, newest.runtime_name, newest.runtime_version,
+    newest.router_mode, newest.router_applied, newest.router_reason, newest.router_pick_model, newest.router_pick_effort, newest.router_ran_model,
+    v.version AS router_parameters_version
 FROM (
-    SELECT id, status, created_at, dispatched_at, dispatched_message_id, model_id, effort, plan_mode, runtime_name, runtime_version
+    SELECT id, status, created_at, dispatched_at, dispatched_message_id, model_id, effort, plan_mode, runtime_name, runtime_version,
+        router_mode, router_applied, router_reason, router_pick_model, router_pick_effort, router_parameters_id, router_ran_model
     FROM turns
     WHERE session_id = sqlc.arg('session_id')
     ORDER BY created_at DESC, id DESC
     LIMIT sqlc.arg('max_turns')
 ) AS newest
-ORDER BY created_at ASC, id ASC;
+LEFT JOIN model_router_parameters v ON v.id = newest.router_parameters_id
+ORDER BY newest.created_at ASC, newest.id ASC;
 
 -- name: RequestStopOpenTurns :many
 -- A person's stop request (technical plan §3.3, migrations/000151): flags
@@ -1044,3 +1052,25 @@ ORDER BY created_at ASC, id ASC;
 SELECT count(*) FILTER (WHERE cost_usd > 0)::integer AS priced
 FROM turn_step_costs
 WHERE turn_id = @turn_id;
+
+-- name: RecordTurnRouter :exec
+-- A turn's model router record (technical plan §50.6, migrations/000214),
+-- written once at its first dispatch, in the dispatch round's transaction:
+-- a re-send or a re-enqueue keeps the first.
+UPDATE turns
+SET router_mode = sqlc.arg('router_mode'),
+    router_applied = sqlc.arg('router_applied'),
+    router_reason = sqlc.arg('router_reason'),
+    router_pick_model = sqlc.narg('router_pick_model'),
+    router_pick_effort = sqlc.narg('router_pick_effort'),
+    router_parameters_id = sqlc.narg('router_parameters_id'),
+    router_ran_model = sqlc.narg('router_ran_model')
+WHERE id = sqlc.arg('id') AND router_mode IS NULL;
+
+-- name: FillTurnRouterPicks :exec
+-- Writes a session's pick onto its turns dispatched before the decision
+-- landed and following it (router_reason session_pick, no pick yet).
+UPDATE turns
+SET router_pick_model = sqlc.narg('pick_model'),
+    router_pick_effort = sqlc.narg('pick_effort')
+WHERE session_id = sqlc.arg('session_id') AND router_reason = 'session_pick' AND router_pick_model IS NULL;

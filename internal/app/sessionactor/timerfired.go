@@ -99,6 +99,10 @@ func (a *Actor) handle(ctx context.Context, cmd Command) error {
 		return a.handleSandboxEvent(ctx, c)
 	case EnsureDispatched:
 		return a.handleEnsureDispatched(ctx)
+	case RatingAnswered:
+		return a.handleRatingAnswered(ctx, c)
+	case routerDeadlinePassed:
+		return a.handleRouterDeadline(ctx)
 	default:
 		return fmt.Errorf("sessionactor: unhandled command type %T", cmd)
 	}
