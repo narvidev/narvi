@@ -71,7 +71,7 @@ file identical to go-jsonschema's output, and it is idempotent, so
 `contracts-check`'s regenerate-and-diff stays clean. Pointees that are
 predeclared basic types (`*string`, `*int`, …) are deliberately left as
 defined types: they can never carry methods, so `encoding/json` handles them
-natively; that is every one of the 287 generated pointer declarations today.
+natively; that is every generated pointer declaration today.
 Since go-jsonschema v0.24, a nullable `date-time`, `date` or `time` field gets
 no named type at all: the field itself is a `*time.Time`
 (`LastRunAt *time.Time`), so the patch has nothing to rewrite in today's
