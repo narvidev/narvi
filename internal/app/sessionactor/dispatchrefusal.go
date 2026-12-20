@@ -68,9 +68,10 @@ type dispatchGateReads struct {
 }
 
 // refuseAtDispatchPending runs the dispatch gate over the turn planDispatch
-// is about to dispatch (pendingID, turn.NextToDispatch's pick), refusing it
-// when a check refuses it, then over the next one, until a turn passes or
-// none is left. Only turns already pending when the round began are
+// is about to dispatch (pendingID, turn.NextToDispatch's pick), the model
+// router's pick written onto it first in enforcing (applyRouterPick),
+// refusing it when a check refuses it, then over the next one, until a
+// turn passes or none is left. Only turns already pending when the round began are
 // candidates: if the next pick is one this round's own refusal queued, the
 // round ends with nothing to dispatch, and that turn waits for the next
 // round, which gates it like any other. It returns the turns as they stand
@@ -98,6 +99,14 @@ func (a *Actor) refuseAtDispatchPending(
 		if !ok {
 			break
 		}
+		// Technical plan §50.5: enforcing writes the model router's pick
+		// onto the turn first, so the checks below read the routed model
+		// (modelrouter.go); the round's turns carry it from here on.
+		target, err := a.applyRouterPick(ctx, tx, target)
+		if err != nil {
+			return nil, pgtype.UUID{}, false, err
+		}
+		replaceTurn(turns, target)
 		refusal, refused, err := a.dispatchGateRefusal(ctx, tx, sessionRow, target, &reads)
 		if err != nil {
 			return nil, pgtype.UUID{}, false, err
@@ -115,6 +124,16 @@ func (a *Actor) refuseAtDispatchPending(
 		pendingID, hasPending = turn.NextToDispatch(toQueueEntries(turns))
 	}
 	return turns, pendingID, hasPending, nil
+}
+
+// replaceTurn puts t in place of the turn of turns with its id.
+func replaceTurn(turns []sqlcgen.Turn, t sqlcgen.Turn) {
+	for i := range turns {
+		if turns[i].ID == t.ID {
+			turns[i] = t
+			return
+		}
+	}
 }
 
 // dispatchGateRefusal runs this file's checks over target, in their

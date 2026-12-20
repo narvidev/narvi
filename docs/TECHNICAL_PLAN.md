@@ -14293,13 +14293,29 @@ Words used in this section:
   dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
   (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
   the turns read marks such a turn as routed.
-- A session takes the mode in force when it is decided. A turn applies the pick when its session was
-  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
-  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
-  applies at the next dispatched turn of every session, which runs what it would have run.
+- A session takes the mode in force when the router considers it, at the first turn it dispatches. A
+  turn applies the pick when its session was considered while enforcing and the trigger reads
+  enforcing now, unchanged since. A flip to enforcing therefore applies to sessions considered after
+  it, and a running session never changes model for it; a flip to shadow or off applies at the next
+  dispatched turn of every session, which runs what it would have run.
 - A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
   and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
   re-send read it and never decide again; the turn's sub-agents run its model.
+- **As shipped (the Step's fourth pull request):** `PUT /api/model-router/mode` accepts `enforcing`.
+  The pick is written onto a pending turn never dispatched naming neither model nor effort, in the
+  round that gates it, with `router_applied`; a pick that fell to the default writes no model, and one
+  at the default level no effort, so such a turn runs and is checked exactly as before. A session's
+  mode is the trigger when it is considered, and the pick applies only while the trigger has not
+  changed since (`model_router_mode_changed_at`), so a session considered before a flip back to
+  enforcing keeps running what it ran; its turns record `decided_in_shadow`. The first turn waits for
+  the decision from the round that finds it ready to send, every other gate passed (`ready_at`),
+  until the grace later: the answer or an in-actor deadline releases it, and the session's dispatch
+  timer, armed for the same instant, brings an actor taking the session over, whose round decides the
+  session late before gating the turn. A pick written onto a turn whose round sent nothing is taken
+  back if the trigger has left enforcing by the round that sends it. A read or a write of the pick or
+  the wait that fails fails the round, as the dispatch gate's reads do (§50.1), and the round is tried
+  again. `SessionTurn.modelId` carries the pick, and `TurnRouterRecord.reason` gains
+  `decided_in_shadow` (contracts 1.63.0).
 
 ### 50.6 What is recorded, and the readout
 

@@ -80,6 +80,11 @@ const (
 	// TurnSessionNotRouted means the turn's session was not routed, or was
 	// never considered.
 	TurnSessionNotRouted TurnReason = "session_not_routed"
+	// TurnDecidedInShadow means the trigger reads enforcing, but the turn's
+	// session was considered while it did not (in shadow, or before it last
+	// turned to enforcing), so the turn names neither model nor effort and
+	// runs what it would have run without the router (A8).
+	TurnDecidedInShadow TurnReason = "decided_in_shadow"
 )
 
 // SessionFacts is what Exclusion reads of a session and its first turn.

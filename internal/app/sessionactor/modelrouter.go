@@ -1,23 +1,37 @@
-// This file (modelrouter.go) is the model router's shadow in the session
-// actor (technical plan §50.3 to §50.6): it considers a session at the
-// first turn it dispatches, once that turn passed the dispatch round's
-// refusals, starts the rating while the sandbox boots, decides when the
-// answer comes back or the decision's deadline passes (an in-actor
-// deadline, armed again by an actor that takes the session over: A6), and
-// records on each dispatched turn the pick it follows beside the model
-// that ran.
+// This file (modelrouter.go) is the model router in the session actor
+// (technical plan §50.3 to §50.6): it considers a session at the first
+// turn it dispatches, once that turn passed the dispatch round's refusals,
+// starts the rating while the sandbox boots, decides when the answer comes
+// back or the decision's deadline passes (an in-actor deadline, armed
+// again by an actor that takes the session over: A6), and records on each
+// dispatched turn the pick it follows beside the model that ran.
 //
-// Nothing here changes what a turn runs: in shadow the pick is recorded,
-// never applied, and every turn runs on the model it would have run. The
-// rating never delays, refuses or fails a turn: considerRouting runs
+// In shadow nothing here changes what a turn runs: the pick is recorded,
+// never applied, and every turn runs on the model it would have run, with
+// no wait. In enforcing (§50.5) the pick is written onto each pending turn
+// naming neither model nor effort, in the dispatch round before the
+// dispatch gate checks it (applyRouterPick), for a session considered
+// while the trigger read enforcing and the trigger reading enforcing since;
+// and the session's first turn waits for the decision until the deadline,
+// no longer (routerHold). A pick written onto a pending turn that no
+// longer applies when it is next gated (the trigger left enforcing) is
+// taken back, so what a turn runs is decided by the trigger as its first
+// dispatch reads it, and never changes after.
+//
+// The router never fails a turn by itself failing: considerRouting runs
 // inside the dispatch evaluation's transaction under a savepoint whose
 // failure is rolled back alone and logged, the rating call runs off the
 // actor's loop and reports back through the mailbox, and the turn's record
 // is written under a savepoint of the dispatch round, rolled back alone
-// when it fails. With the trigger off nothing is called and nothing is
-// written, an answer or a deadline arriving after the trigger went off
-// included; the trigger and the active version are read in the deciding
-// transaction, with no cache.
+// when it fails; such a failure leaves the turn running what it would have
+// run without the router. The pick's write and the hold are the dispatch
+// gate's inputs, and follow its discipline (S5): a read or a write of
+// theirs that fails fails the round, which is tried again, and is never
+// read as enforcing; in shadow and off they read the trigger alone. With
+// the trigger off nothing is called and nothing is written, an answer or a
+// deadline arriving after the trigger went off included, but for a pick
+// taken back from a pending turn; the trigger and the active version are
+// read in the deciding transaction, with no cache.
 
 package sessionactor
 
@@ -63,18 +77,47 @@ type routerDeadlinePassed struct{}
 func (routerDeadlinePassed) isCommand() {}
 
 // routerActive is the trigger and the active version, as one deciding
-// transaction reads them.
+// transaction reads them; changedAt is when the trigger last changed,
+// invalid while it never has.
 type routerActive struct {
 	mode       modelrouter.Mode
+	changedAt  pgtype.Timestamptz
 	paramsID   pgtype.UUID
 	params     modelrouter.Parameters
 	hasVersion bool
+}
+
+// enforces reports whether a session's pick applies under active (A8): the
+// trigger reads enforcing, the session was considered while it did, and
+// it has not changed since. So a flip to enforcing applies to the sessions
+// considered after it, a session considered in shadow (or before the
+// trigger left enforcing and came back) never changes model, and a flip
+// out of enforcing applies at once.
+func (r routerActive) enforces(row sqlcgen.SessionRouting) bool {
+	if r.mode != modelrouter.ModeEnforcing || modelrouter.Mode(row.Mode) != modelrouter.ModeEnforcing {
+		return false
+	}
+	return !r.changedAt.Valid || !row.ConsideredAt.Time.Before(r.changedAt.Time)
 }
 
 // routerEnabled reports whether this actor holds the stores the router
 // reads and writes; an actor a test builds without them never routes.
 func (a *Actor) routerEnabled() bool {
 	return a.stores.platformSettings != nil && a.stores.sessionRouting != nil
+}
+
+// readRouterMode reads the trigger in tx, and when it last changed, with
+// no version: what the pick's write and the hold need. A missing
+// platform_settings row reads as shadow.
+func (a *Actor) readRouterMode(ctx context.Context, tx pgx.Tx) (routerActive, error) {
+	row, err := a.stores.platformSettings.WithTx(tx).ModelRouterActive(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return routerActive{mode: modelrouter.ModeShadow}, nil
+	}
+	if err != nil {
+		return routerActive{}, fmt.Errorf("sessionactor: read the model router's trigger: %w", err)
+	}
+	return routerActive{mode: modelrouter.Mode(row.ModelRouterMode), changedAt: row.ModeChangedAt}, nil
 }
 
 // readRouterActive reads the trigger and the active version in tx. A
@@ -87,7 +130,7 @@ func (a *Actor) readRouterActive(ctx context.Context, tx pgx.Tx) (routerActive, 
 	if err != nil {
 		return routerActive{}, fmt.Errorf("sessionactor: read the model router's trigger: %w", err)
 	}
-	out := routerActive{mode: modelrouter.Mode(row.ModelRouterMode), paramsID: row.ParametersID}
+	out := routerActive{mode: modelrouter.Mode(row.ModelRouterMode), changedAt: row.ModeChangedAt, paramsID: row.ParametersID}
 	if row.ParametersID.Valid {
 		if err := json.Unmarshal(row.ParametersContent, &out.params); err != nil {
 			return routerActive{}, fmt.Errorf("sessionactor: decode the model router's active version: %w", err)
@@ -103,6 +146,12 @@ func (a *Actor) routerOverdueSeconds() float64 {
 	return routerOverdue(a.timeouts).Seconds()
 }
 
+// readRouting reads the session's routing record in tx, with this actor's
+// bounds: the overdue one and the decision's grace.
+func (a *Actor) readRouting(ctx context.Context, tx pgx.Tx) (sqlcgen.GetSessionRoutingRow, error) {
+	return a.stores.sessionRouting.WithTx(tx).Get(ctx, a.sessionID, a.routerOverdueSeconds(), a.timeouts.ModelRouterRatingGrace.Seconds())
+}
+
 // routerOverdue is how long after a rating started an undecided,
 // unanswered session is decided late.
 func routerOverdue(t platform.Timeouts) time.Duration {
@@ -110,10 +159,16 @@ func routerOverdue(t platform.Timeouts) time.Duration {
 }
 
 // armRouterDeadline arms the actor's model router deadline to fire after
-// d, replacing any armed before.
+// d, unless one armed before fires sooner: the handler reads the record
+// again whenever it fires, and arms what is left.
 func (a *Actor) armRouterDeadline(d time.Duration) {
+	d = max(d, 0)
+	at := time.Now().Add(d)
+	if a.routerDeadline != nil && !a.routerDeadlineAt.After(at) {
+		return
+	}
 	a.stopRouterDeadline()
-	a.routerDeadline = time.NewTimer(max(d, 0))
+	a.routerDeadline, a.routerDeadlineAt = time.NewTimer(d), at
 }
 
 // stopRouterDeadline disarms the actor's model router deadline.
@@ -136,10 +191,13 @@ func (a *Actor) routerDeadlineC() <-chan time.Time {
 // pendingRouterDeadline is how long an actor taking a session over waits
 // before deciding its rating late (A6): the time left until it is overdue,
 // 0 when it is already, for a session undecided whose rating started and
-// never answered; ok is false for any other session. A record that cannot
-// be read arms the full bound (logged), so the deadline reads it again.
+// never answered, or until the decision's deadline when that is sooner for
+// a session considered in enforcing whose first turn could be sent (its
+// turn waits on the decision); ok is false for any other session. A record
+// that cannot be read arms the full bound (logged), so the deadline reads
+// it again.
 func pendingRouterDeadline(ctx context.Context, store *postgres.SessionRoutingStore, t platform.Timeouts, sessionID pgtype.UUID, logger *slog.Logger) (time.Duration, bool) {
-	got, err := store.Get(ctx, sessionID, routerOverdue(t).Seconds())
+	got, err := store.Get(ctx, sessionID, routerOverdue(t).Seconds(), t.ModelRouterRatingGrace.Seconds())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false
 	}
@@ -151,7 +209,11 @@ func pendingRouterDeadline(ctx context.Context, store *postgres.SessionRoutingSt
 	if row.DecidedAt.Valid || row.AnsweredAt.Valid || !row.RatingStartedAt.Valid {
 		return 0, false
 	}
-	return platform.MicrosecondsToDuration(got.UntilOverdueUs), true
+	left := platform.MicrosecondsToDuration(got.UntilOverdueUs)
+	if modelrouter.Mode(row.Mode) == modelrouter.ModeEnforcing && row.ReadyAt.Valid {
+		left = min(left, platform.MicrosecondsToDuration(got.UntilGraceUs))
+	}
+	return left, true
 }
 
 // considerRouting considers the session for the model router inside a
@@ -221,7 +283,7 @@ func (a *Actor) considerRoutingIn(ctx context.Context, tx pgx.Tx, sessionRow sql
 		return pendingRouting{}, err
 	}
 	routing := a.stores.sessionRouting.WithTx(tx)
-	if _, err := routing.Get(ctx, a.sessionID, a.routerOverdueSeconds()); err == nil {
+	if _, err := a.readRouting(ctx, tx); err == nil {
 		return pendingRouting{considered: true}, nil
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return pendingRouting{}, fmt.Errorf("sessionactor: read the session's routing: %w", err)
@@ -314,11 +376,16 @@ func (a *Actor) startRating(in appmodelrouter.RateInput) {
 // decides the session when it is not decided yet: an answer after the
 // decision's deadline is recorded late and read as no rating (§50.4). With
 // the trigger off by the time it arrives, nothing is written (S4).
+//
+// In enforcing, the decision releases the session's first turn waiting on
+// it (routerHold): a dispatch evaluation follows the commit at once.
 func (a *Actor) handleRatingAnswered(ctx context.Context, cmd RatingAnswered) error {
 	if !a.routerEnabled() {
 		return nil
 	}
-	return a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	release := false
+	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		release = false
 		active, err := a.readRouterActive(ctx, tx)
 		if err != nil || active.mode == modelrouter.ModeOff {
 			return err
@@ -357,27 +424,36 @@ func (a *Actor) handleRatingAnswered(ctx context.Context, cmd RatingAnswered) er
 		if row.Late {
 			rating = modelrouter.Rating{Status: modelrouter.RatingLate}
 		}
+		release = active.enforces(row)
 		return a.decideRouting(ctx, tx, row, rating)
 	})
+	if err != nil || !release {
+		return err
+	}
+	return a.handleEnsureDispatched(ctx)
 }
 
 // handleRouterDeadline is the actor's model router deadline (A6): a session
 // whose rating started and never answered is decided late once the call's
-// bound and the grace have passed, with no new turn needed, and the
-// deadline is armed again for the time left when the database's clock says
-// it has not passed yet. With the trigger off, nothing is written (S4).
+// bound and the grace have passed, with no new turn needed, or, in
+// enforcing, once the decision's deadline has passed (its first turn
+// waits on it, routerHold); the deadline is armed again for the time left
+// when the database's clock says neither has passed yet. In enforcing, a
+// decision made here is followed by a dispatch evaluation, which sends the
+// turn it released. With the trigger off, nothing is written (S4).
 func (a *Actor) handleRouterDeadline(ctx context.Context) error {
 	if !a.routerEnabled() {
 		return nil
 	}
 	rearm := time.Duration(-1)
+	release := false
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rearm = -1
+		rearm, release = -1, false
 		active, err := a.readRouterActive(ctx, tx)
 		if err != nil || active.mode == modelrouter.ModeOff {
 			return err
 		}
-		got, err := a.stores.sessionRouting.WithTx(tx).Get(ctx, a.sessionID, a.routerOverdueSeconds())
+		got, err := a.readRouting(ctx, tx)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -385,20 +461,31 @@ func (a *Actor) handleRouterDeadline(ctx context.Context) error {
 			return fmt.Errorf("sessionactor: read the session's routing: %w", err)
 		}
 		row := got.SessionRouting
+		enforces := active.enforces(row)
 		switch {
 		case row.DecidedAt.Valid || row.AnsweredAt.Valid || !row.RatingStartedAt.Valid:
 			return nil
-		case got.Overdue:
+		case got.Overdue || (enforces && got.PastGrace):
+			release = enforces
 			return a.decideRouting(ctx, tx, row, modelrouter.Rating{Status: modelrouter.RatingLate})
 		default:
 			rearm = platform.MicrosecondsToDuration(got.UntilOverdueUs)
+			if enforces && row.ReadyAt.Valid {
+				rearm = min(rearm, platform.MicrosecondsToDuration(got.UntilGraceUs))
+			}
 			return nil
 		}
 	})
-	if err == nil && rearm >= 0 {
+	if err != nil {
+		return err
+	}
+	if rearm >= 0 {
 		a.armRouterDeadline(rearm)
 	}
-	return err
+	if !release {
+		return nil
+	}
+	return a.handleEnsureDispatched(ctx)
 }
 
 // decideRouting decides a routed session (§50.4, §50.5) under the version
@@ -487,7 +574,7 @@ func (a *Actor) writeRouterTurn(ctx context.Context, tx pgx.Tx, sessionRow sqlcg
 	}
 	routing := a.stores.sessionRouting.WithTx(tx)
 	var row *sqlcgen.SessionRouting
-	got, err := routing.Get(ctx, a.sessionID, a.routerOverdueSeconds())
+	got, err := a.readRouting(ctx, tx)
 	switch {
 	case err == nil:
 		if !got.SessionRouting.ReadyAt.Valid {
@@ -500,22 +587,32 @@ func (a *Actor) writeRouterTurn(ctx context.Context, tx pgx.Tx, sessionRow sqlcg
 		return fmt.Errorf("read the session's routing: %w", err)
 	}
 
+	// A turn carrying the pick was written in this round, before the
+	// dispatch gate, under the trigger at enforcing (applyRouterPick takes
+	// a pick back in every round it no longer applies to): its record says
+	// so, whatever a later read of the trigger in this round says.
+	applied := routerApplied(target)
+	mode := string(active.mode)
+	if applied {
+		mode = string(modelrouter.ModeEnforcing)
+	}
 	reason := modelrouter.TurnSessionNotRouted
 	switch {
-	case namesModelOrEffort(target):
+	case explicitChoice(target):
 		reason = modelrouter.TurnExplicitChoice
 	case row != nil && routedReason(row.Reason):
 		reason = modelrouter.TurnSessionPick
+		if !applied && active.mode == modelrouter.ModeEnforcing && !active.enforces(*row) {
+			reason = modelrouter.TurnDecidedInShadow
+		}
 	}
-	applied := false
-	mode := string(active.mode)
 	params := sqlcgen.RecordTurnRouterParams{
 		ID: target.ID, RouterMode: &mode, RouterApplied: &applied, RouterReason: strRef(string(reason)),
 		RouterRanModel: nonEmpty(a.runtimeOffer.EffectiveModel(sessionAgentRuntime(sessionRow), stringOrEmpty(target.ModelID))),
 	}
 	if row != nil {
 		params.RouterParametersID = row.ParametersID
-		if reason == modelrouter.TurnSessionPick && row.DecidedAt.Valid {
+		if reason != modelrouter.TurnExplicitChoice && reason != modelrouter.TurnSessionNotRouted && row.DecidedAt.Valid {
 			params.RouterPickModel, params.RouterPickEffort = row.PickModel, row.PickEffort
 		}
 	}
@@ -560,10 +657,135 @@ func anyDispatched(turns []sqlcgen.Turn) bool {
 	return false
 }
 
-// namesModelOrEffort reports whether t names a model or an effort: an
-// explicit choice the router never overrides (§50.3).
+// namesModelOrEffort reports whether t names a model or an effort.
 func namesModelOrEffort(t sqlcgen.Turn) bool {
 	return (t.ModelID != nil && *t.ModelID != "") || (t.Effort != nil && *t.Effort != "")
+}
+
+// explicitChoice reports whether t names a model or an effort of its own:
+// a choice the router never overrides (§50.3). A model and an effort the
+// router wrote (router_applied) are its pick, not a choice.
+func explicitChoice(t sqlcgen.Turn) bool {
+	return !routerApplied(t) && namesModelOrEffort(t)
+}
+
+// routerApplied reports whether t carries the router's pick, written by
+// enforcing (applyRouterPick).
+func routerApplied(t sqlcgen.Turn) bool {
+	return t.RouterApplied != nil && *t.RouterApplied
+}
+
+// applyRouterPick is enforcing's write of the session's pick onto target,
+// a pending turn the dispatch round is about to gate (§50.5, A9): in the
+// round's transaction, before the dispatch gate's checks, so the gate
+// checks the routed model, the prompt sends it, and every reader of
+// turns.model_id (the spend cap, the analytics, the turns read) reads it.
+// The pick applies to a turn never dispatched naming neither model nor
+// effort, in a session enforcing routes now (routerActive.enforces) and
+// decided; its model is left unnamed when it is the runtime's default
+// (the turn runs it as it would anyway, and the gate checks what it
+// checks today), its effort when it is the default level. A session whose
+// decision's deadline has passed with no answer is decided late here
+// first (A6), so a round that finds the deadline passed (an actor taking
+// the session over) never sends the turn on the model it would have run.
+// A pick written in an earlier round that no longer applies (the trigger
+// left enforcing before the turn was sent) is taken back. It returns
+// target as it now stands. A read or a write that fails is returned, as
+// the gate's own are: the round fails and is tried again, and is never
+// read as enforcing (S5).
+func (a *Actor) applyRouterPick(ctx context.Context, tx pgx.Tx, target sqlcgen.Turn) (sqlcgen.Turn, error) {
+	if !a.routerEnabled() || target.RouterMode != nil || explicitChoice(target) {
+		return target, nil
+	}
+	active, err := a.readRouterMode(ctx, tx)
+	if err != nil {
+		return target, err
+	}
+	var want sqlcgen.ApplyTurnRouterPickParams
+	if active.mode == modelrouter.ModeEnforcing {
+		got, err := a.readRouting(ctx, tx)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return target, fmt.Errorf("sessionactor: read the session's routing: %w", err)
+		}
+		row := got.SessionRouting
+		if active.enforces(row) && !row.DecidedAt.Valid && !row.AnsweredAt.Valid && row.RatingStartedAt.Valid && got.PastGrace {
+			if err := a.decideRouting(ctx, tx, row, modelrouter.Rating{Status: modelrouter.RatingLate}); err != nil {
+				return target, err
+			}
+			if got, err = a.readRouting(ctx, tx); err != nil {
+				return target, fmt.Errorf("sessionactor: read the session's routing: %w", err)
+			}
+			row = got.SessionRouting
+		}
+		if active.enforces(row) && row.DecidedAt.Valid && routedReason(row.Reason) {
+			applied := true
+			want.RouterApplied = &applied
+			if modelrouter.Source(stringOrEmpty(row.PickSource)) != modelrouter.SourceDefault {
+				want.ModelID, want.Effort = row.PickModel, row.PickEffort
+			}
+		}
+	}
+	if (want.RouterApplied != nil) == routerApplied(target) {
+		return target, nil
+	}
+	want.ID = target.ID
+	written, err := a.stores.turn.WithTx(tx).ApplyRouterPick(ctx, want)
+	if err != nil {
+		return target, fmt.Errorf("sessionactor: write the model router's pick onto the turn: %w", err)
+	}
+	if written {
+		target.ModelID, target.Effort, target.RouterApplied = want.ModelID, want.Effort, want.RouterApplied
+	}
+	return target, nil
+}
+
+// routerHold reports how long the session's first turn, about to be sent
+// (target), waits for the decision in enforcing (A6): from the instant it
+// could first be sent (ready_at, recorded here then) until the decision's
+// deadline, the grace later, and no longer; nil when it is not held: the
+// trigger not enforcing the session, the session decided or its rating not
+// in flight, the turn not the session's first, or the deadline passed. A
+// later turn never waits. The round that holds the turn sends nothing; the
+// decision (handleRatingAnswered) or the deadline (handleRouterDeadline,
+// armed for the time returned) evaluates again, and the session's dispatch
+// timer, armed for the same instant, does so too for an actor that takes
+// the session over. A read or a write that fails is returned, as
+// applyRouterPick's are.
+func (a *Actor) routerHold(ctx context.Context, tx pgx.Tx, turns []sqlcgen.Turn, target sqlcgen.Turn) (*time.Duration, error) {
+	if !a.routerEnabled() || target.RouterMode != nil || namesModelOrEffort(target) || anyDispatched(turns) {
+		return nil, nil
+	}
+	active, err := a.readRouterMode(ctx, tx)
+	if err != nil || active.mode != modelrouter.ModeEnforcing {
+		return nil, err
+	}
+	got, err := a.readRouting(ctx, tx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sessionactor: read the session's routing: %w", err)
+	}
+	row := got.SessionRouting
+	if !active.enforces(row) || row.DecidedAt.Valid || row.AnsweredAt.Valid || !row.RatingStartedAt.Valid {
+		return nil, nil
+	}
+	if !row.ReadyAt.Valid {
+		if err := a.stores.sessionRouting.WithTx(tx).RecordReady(ctx, a.sessionID); err != nil {
+			return nil, fmt.Errorf("sessionactor: record the first turn ready: %w", err)
+		}
+		if got, err = a.readRouting(ctx, tx); err != nil {
+			return nil, fmt.Errorf("sessionactor: read the session's routing: %w", err)
+		}
+	}
+	wait := platform.MicrosecondsToDuration(got.UntilGraceUs)
+	if got.PastGrace || wait <= 0 {
+		return nil, nil
+	}
+	if err := a.stores.timer.WithTx(tx).ArmDispatchAfter(ctx, a.sessionID, wait); err != nil {
+		return nil, fmt.Errorf("sessionactor: arm the dispatch timer for the model router's deadline: %w", err)
+	}
+	return &wait, nil
 }
 
 // routedReason reports whether a session's recorded reason is a routed

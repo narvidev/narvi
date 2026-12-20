@@ -224,11 +224,13 @@ ORDER BY v.created_at DESC, v.id;
 
 -- name: GetModelRouterActive :one
 -- What the session actor reads each time the router decides (technical
--- plan §50.1): the trigger and the active version, its name and content.
--- pgx.ErrNoRows when the row is missing, which reads as shadow with no
--- version. Run inside the deciding transaction, with no cache.
+-- plan §50.1): the trigger, when it last changed (NULL while never), and
+-- the active version, its name and content. pgx.ErrNoRows when the row is
+-- missing, which reads as shadow with no version. Run inside the deciding
+-- transaction, with no cache.
 SELECT
     p.model_router_mode,
+    p.model_router_mode_changed_at AS mode_changed_at,
     v.id AS parameters_id,
     v.version AS parameters_version,
     v.content AS parameters_content

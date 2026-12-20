@@ -8,13 +8,21 @@
 -- its rating started more than overdue_seconds ago, so an answer lost with
 -- an actor that stopped is decided late rather than never), and how many
 -- microseconds remain until it would be, 0 once it is or when no rating is
--- pending. pgx.ErrNoRows when the router never considered the session.
+-- pending. past_grace is whether the decision's deadline has passed
+-- (grace_seconds after ready_at, the instant the session's first turn
+-- could be sent: RecordSessionRoutingAnswer's late, read before an answer
+-- comes), and until_grace_us how many microseconds remain until it does,
+-- 0 once it has or while ready_at is not recorded. pgx.ErrNoRows when the
+-- router never considered the session.
 SELECT
     sqlc.embed(r),
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
         AND r.rating_started_at < now() - make_interval(secs => sqlc.arg('overdue_seconds')::float8))::boolean AS overdue,
     COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
-        (r.rating_started_at + make_interval(secs => sqlc.arg('overdue_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
+        (r.rating_started_at + make_interval(secs => sqlc.arg('overdue_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us,
+    (r.ready_at IS NOT NULL AND now() > r.ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8))::boolean AS past_grace,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_grace_us
 FROM session_routing r
 WHERE r.session_id = sqlc.arg('session_id');
 
@@ -36,8 +44,10 @@ ON CONFLICT (session_id) DO NOTHING
 RETURNING *;
 
 -- name: RecordSessionRoutingReady :exec
--- Records the instant the session's first turn was dispatched, from which
--- the decision's deadline runs. Set once.
+-- Records the instant the session's first turn could be sent, from which
+-- the decision's deadline runs: its first dispatch, or, in enforcing, the
+-- round that holds it for the decision while its sandbox is ready. Set
+-- once.
 UPDATE session_routing
 SET ready_at = now()
 WHERE session_id = sqlc.arg('session_id') AND ready_at IS NULL;

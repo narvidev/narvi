@@ -1069,8 +1069,27 @@ WHERE id = sqlc.arg('id') AND router_mode IS NULL;
 
 -- name: FillTurnRouterPicks :exec
 -- Writes a session's pick onto its turns dispatched before the decision
--- landed and following it (router_reason session_pick, no pick yet).
+-- landed and following it, or recording what it would have run
+-- (router_reason session_pick or decided_in_shadow, no pick yet).
 UPDATE turns
 SET router_pick_model = sqlc.narg('pick_model'),
     router_pick_effort = sqlc.narg('pick_effort')
-WHERE session_id = sqlc.arg('session_id') AND router_reason = 'session_pick' AND router_pick_model IS NULL;
+WHERE session_id = sqlc.arg('session_id') AND router_reason IN ('session_pick', 'decided_in_shadow') AND router_pick_model IS NULL;
+
+-- name: ApplyTurnRouterPick :execrows
+-- Enforcing's write of the session's pick onto a pending turn (technical
+-- plan §50.5, migrations/000214), in the dispatch round's transaction
+-- before the dispatch gate checks the turn: model_id and effort take the
+-- pick and router_applied is true; or, given NULLs, a pick applied in an
+-- earlier round that no longer applies (the trigger left enforcing before
+-- the turn was dispatched) is taken back, the turn naming none again. Only
+-- a pending turn never dispatched (router_mode NULL, S11's write-once
+-- guard: a re-send keeps what its first dispatch ran) that names neither
+-- model nor effort or carries the router's own pick, so a person's choice
+-- is never overwritten. 0 rows when the turn is none of those.
+UPDATE turns
+SET model_id = sqlc.narg('model_id'),
+    effort = sqlc.narg('effort'),
+    router_applied = sqlc.narg('router_applied')
+WHERE id = sqlc.arg('id') AND status = 'pending' AND router_mode IS NULL
+  AND (router_applied IS TRUE OR (COALESCE(model_id, '') = '' AND COALESCE(effort, '') = ''));

@@ -18880,7 +18880,9 @@ type SessionTurn struct {
 	// The model the turn was dispatched with, as the turn records it
 	// (turns.model_id): the id the request named, as typed, which no request
 	// validates against a pattern, so this property carries none. Null when the turn
-	// named none.
+	// named none, unless the model router applied its pick to it (technical plan
+	// §50.5, enforcing; router.applied once it is dispatched): then the pick, the
+	// runtime's default left null.
 	ModelId SessionTurnModelId `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// True for a plan-mode turn (turns.plan_mode).
@@ -18932,7 +18934,10 @@ type SessionTurnEffort *string
 
 // The model the turn was dispatched with, as the turn records it (turns.model_id):
 // the id the request named, as typed, which no request validates against a
-// pattern, so this property carries none. Null when the turn named none.
+// pattern, so this property carries none. Null when the turn named none, unless
+// the model router applied its pick to it (technical plan §50.5, enforcing;
+// router.applied once it is dispatched): then the pick, the runtime's default left
+// null.
 type SessionTurnModelId *string
 
 // OPTIONAL (technical plan §50.6): what the model router recorded of this turn at
@@ -18940,7 +18945,10 @@ type SessionTurnModelId *string
 // turn has not been dispatched, or it was dispatched before the router existed).
 // In shadow it never changes what the turn ran: compare pickModel with ranModel.
 type SessionTurnRouter struct {
-	// Whether the turn ran on the router's pick. Always false in shadow.
+	// Whether the turn ran on the router's pick, written onto the turn before it was
+	// dispatched: only in enforcing, for a turn naming neither model nor effort in a
+	// session considered while the trigger read enforcing and unchanged since. Always
+	// false in shadow.
 	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
 
 	// The trigger when the turn was dispatched. An open enum.
@@ -18953,8 +18961,8 @@ type SessionTurnRouter struct {
 	// The pick's effort; null for the runtime's default level, or no pick.
 	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
 
-	// For session_pick, the session's pick, "provider/model"; null otherwise, or
-	// while the session is not decided yet.
+	// For session_pick and decided_in_shadow, the session's pick, "provider/model";
+	// null otherwise, or while the session is not decided yet.
 	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
 
 	// The model the turn was dispatched with, its own or the runtime's default the
@@ -18962,8 +18970,12 @@ type SessionTurnRouter struct {
 	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
 
 	// session_pick: the turn named neither model nor effort and follows its session's
-	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
-	// was not routed, or was never considered. An open enum.
+	// pick (applied says whether it ran on it); explicit_choice: it named one and ran
+	// it; session_not_routed: its session was not routed, or was never considered;
+	// decided_in_shadow: the trigger read enforcing, but the session was considered
+	// while it did not (in shadow, or before the trigger last turned to enforcing),
+	// so the turn ran what it would have run without the router, pickModel recording
+	// what it would have picked. An open enum.
 	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 }
 
@@ -19231,8 +19243,9 @@ func (j *SetAutomationModelRequest) UnmarshalJSON(value []byte) error {
 // authz.ActionManageModelRouter, from an interactive session). reason is trimmed
 // and must be 1 to 500 characters: blank is refused 400 "reason is required",
 // longer 400 "reason must be at most 500 characters", one holding a NUL 400. The
-// mode the trigger already has is refused 409, and so is enforcing until it
-// exists. Answers 200 with the ModelRouter; the change and its
+// mode the trigger already has is refused 409. In enforcing, a routed session's
+// turns naming neither model nor effort run on the router's pick (technical plan
+// §50.5). Answers 200 with the ModelRouter; the change and its
 // model_router.mode_changed audit row commit together.
 type SetModelRouterModeRequest struct {
 	// The mode to set.
@@ -20680,7 +20693,10 @@ func (j *TurnPlatformSwitchOffRequest) UnmarshalJSON(value []byte) error {
 // What the model router recorded of one turn at its first dispatch (technical plan
 // §50.6), written once: a re-send keeps it.
 type TurnRouterRecord struct {
-	// Whether the turn ran on the router's pick. Always false in shadow.
+	// Whether the turn ran on the router's pick, written onto the turn before it was
+	// dispatched: only in enforcing, for a turn naming neither model nor effort in a
+	// session considered while the trigger read enforcing and unchanged since. Always
+	// false in shadow.
 	Applied bool `json:"applied" yaml:"applied" mapstructure:"applied"`
 
 	// The trigger when the turn was dispatched. An open enum.
@@ -20693,8 +20709,8 @@ type TurnRouterRecord struct {
 	// The pick's effort; null for the runtime's default level, or no pick.
 	PickEffort TurnRouterRecordPickEffort `json:"pickEffort" yaml:"pickEffort" mapstructure:"pickEffort"`
 
-	// For session_pick, the session's pick, "provider/model"; null otherwise, or
-	// while the session is not decided yet.
+	// For session_pick and decided_in_shadow, the session's pick, "provider/model";
+	// null otherwise, or while the session is not decided yet.
 	PickModel TurnRouterRecordPickModel `json:"pickModel" yaml:"pickModel" mapstructure:"pickModel"`
 
 	// The model the turn was dispatched with, its own or the runtime's default the
@@ -20702,8 +20718,12 @@ type TurnRouterRecord struct {
 	RanModel TurnRouterRecordRanModel `json:"ranModel" yaml:"ranModel" mapstructure:"ranModel"`
 
 	// session_pick: the turn named neither model nor effort and follows its session's
-	// pick; explicit_choice: it named one and ran it; session_not_routed: its session
-	// was not routed, or was never considered. An open enum.
+	// pick (applied says whether it ran on it); explicit_choice: it named one and ran
+	// it; session_not_routed: its session was not routed, or was never considered;
+	// decided_in_shadow: the trigger read enforcing, but the session was considered
+	// while it did not (in shadow, or before the trigger last turned to enforcing),
+	// so the turn ran what it would have run without the router, pickModel recording
+	// what it would have picked. An open enum.
 	Reason TurnRouterRecordReason `json:"reason" yaml:"reason" mapstructure:"reason"`
 }
 
@@ -20744,8 +20764,8 @@ type TurnRouterRecordParametersVersion *string
 // The pick's effort; null for the runtime's default level, or no pick.
 type TurnRouterRecordPickEffort *string
 
-// For session_pick, the session's pick, "provider/model"; null otherwise, or while
-// the session is not decided yet.
+// For session_pick and decided_in_shadow, the session's pick, "provider/model";
+// null otherwise, or while the session is not decided yet.
 type TurnRouterRecordPickModel *string
 
 // The model the turn was dispatched with, its own or the runtime's default the
@@ -20754,6 +20774,7 @@ type TurnRouterRecordRanModel *string
 
 type TurnRouterRecordReason string
 
+const TurnRouterRecordReasonDecidedInShadow TurnRouterRecordReason = "decided_in_shadow"
 const TurnRouterRecordReasonExplicitChoice TurnRouterRecordReason = "explicit_choice"
 const TurnRouterRecordReasonSessionNotRouted TurnRouterRecordReason = "session_not_routed"
 const TurnRouterRecordReasonSessionPick TurnRouterRecordReason = "session_pick"
@@ -20762,6 +20783,7 @@ var enumValues_TurnRouterRecordReason = []interface{}{
 	"session_pick",
 	"explicit_choice",
 	"session_not_routed",
+	"decided_in_shadow",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -23100,63 +23122,7 @@ type WorkflowStepRunDecision struct {
 	Value interface{}
 }
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
-	nil,
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunDecision {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
-	}
-	*j = WorkflowStepRunDecision(v)
-	return nil
-}
-
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
-	nil,
-}
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
@@ -23180,18 +23146,65 @@ func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
+	nil,
+}
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunDecision {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
+	}
+	*j = WorkflowStepRunDecision(v)
+	return nil
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
+	nil,
+}
 
 type WorkflowStepRunStatus string
-
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -23255,6 +23268,21 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	var v string
@@ -23283,13 +23311,9 @@ var enumValues_WorkflowStepRunStatus = []interface{}{
 	"cancelled",
 }
 
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
 type SessionTurnRouter_0 = TurnRouterRecord
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
 type SessionRouting_0 = SessionRoutingDecision
 
@@ -23302,5 +23326,3 @@ type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration

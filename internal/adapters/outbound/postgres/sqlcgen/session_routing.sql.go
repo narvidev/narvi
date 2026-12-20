@@ -83,13 +83,17 @@ SELECT
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
         AND r.rating_started_at < now() - make_interval(secs => $1::float8))::boolean AS overdue,
     COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
-        (r.rating_started_at + make_interval(secs => $1::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
+        (r.rating_started_at + make_interval(secs => $1::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us,
+    (r.ready_at IS NOT NULL AND now() > r.ready_at + make_interval(secs => $2::float8))::boolean AS past_grace,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.ready_at + make_interval(secs => $2::float8) - now())) * 1000000), 0)::bigint AS until_grace_us
 FROM session_routing r
-WHERE r.session_id = $2
+WHERE r.session_id = $3
 `
 
 type GetSessionRoutingParams struct {
 	OverdueSeconds float64     `json:"overdue_seconds"`
+	GraceSeconds   float64     `json:"grace_seconds"`
 	SessionID      pgtype.UUID `json:"session_id"`
 }
 
@@ -97,6 +101,8 @@ type GetSessionRoutingRow struct {
 	SessionRouting SessionRouting `json:"session_routing"`
 	Overdue        bool           `json:"overdue"`
 	UntilOverdueUs int64          `json:"until_overdue_us"`
+	PastGrace      bool           `json:"past_grace"`
+	UntilGraceUs   int64          `json:"until_grace_us"`
 }
 
 // session_routing (technical plan §50.3 to §50.6, migrations/000214): what
@@ -107,9 +113,14 @@ type GetSessionRoutingRow struct {
 // its rating started more than overdue_seconds ago, so an answer lost with
 // an actor that stopped is decided late rather than never), and how many
 // microseconds remain until it would be, 0 once it is or when no rating is
-// pending. pgx.ErrNoRows when the router never considered the session.
+// pending. past_grace is whether the decision's deadline has passed
+// (grace_seconds after ready_at, the instant the session's first turn
+// could be sent: RecordSessionRoutingAnswer's late, read before an answer
+// comes), and until_grace_us how many microseconds remain until it does,
+// 0 once it has or while ready_at is not recorded. pgx.ErrNoRows when the
+// router never considered the session.
 func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingParams) (GetSessionRoutingRow, error) {
-	row := q.db.QueryRow(ctx, getSessionRouting, arg.OverdueSeconds, arg.SessionID)
+	row := q.db.QueryRow(ctx, getSessionRouting, arg.OverdueSeconds, arg.GraceSeconds, arg.SessionID)
 	var i GetSessionRoutingRow
 	err := row.Scan(
 		&i.SessionRouting.SessionID,
@@ -135,6 +146,8 @@ func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingPa
 		&i.SessionRouting.DefaultCause,
 		&i.Overdue,
 		&i.UntilOverdueUs,
+		&i.PastGrace,
+		&i.UntilGraceUs,
 	)
 	return i, err
 }
@@ -267,8 +280,10 @@ SET ready_at = now()
 WHERE session_id = $1 AND ready_at IS NULL
 `
 
-// Records the instant the session's first turn was dispatched, from which
-// the decision's deadline runs. Set once.
+// Records the instant the session's first turn could be sent, from which
+// the decision's deadline runs: its first dispatch, or, in enforcing, the
+// round that holds it for the decision while its sandbox is ready. Set
+// once.
 func (q *Queries) RecordSessionRoutingReady(ctx context.Context, sessionID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, recordSessionRoutingReady, sessionID)
 	return err

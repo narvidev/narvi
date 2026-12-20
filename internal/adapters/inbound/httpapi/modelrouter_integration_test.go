@@ -164,8 +164,8 @@ func routerState(ctx context.Context, t *testing.T, rig testRig) (mode, active s
 // administrator turns it off and back to shadow, each change answering
 // the router with who, when and the trimmed reason, and writing one
 // model_router.mode_changed row naming the mode before and after; setting
-// the mode it has is refused 409, and so is enforcing, which changes
-// nothing.
+// the mode it has is refused 409 and changes nothing; enforcing is set like
+// any other mode.
 func TestModelRouter_TriggerDefaultsAndChanges(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -200,20 +200,25 @@ func TestModelRouter_TriggerDefaultsAndChanges(t *testing.T) {
 	if status := rig.doJSON(t, http.MethodPut, "/api/model-router/mode", []byte(`{"mode":"off","reason":"again"}`), nil, adminToken); status != http.StatusConflict {
 		t.Fatalf("PUT the mode it has: status = %d, want 409", status)
 	}
-	rec := routerDo(t, rig, http.MethodPut, "/api/model-router/mode", []byte(`{"mode":"enforcing","reason":"turn it on"}`), adminToken)
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not available yet") {
-		t.Fatalf("PUT enforcing: status %d, body %s; want 409 saying enforcing is not available yet", rec.Code, rec.Body.String())
-	}
 	if mode, _, _, audits := routerState(ctx, t, rig); mode != "off" || audits != 1 {
-		t.Fatalf("after the refusals: mode %q, %d audit rows; want off and the one row", mode, audits)
+		t.Fatalf("after the refusal: mode %q, %d audit rows; want off and the one row", mode, audits)
+	}
+
+	var on restdtos.ModelRouter
+	if status := rig.doJSON(t, http.MethodPut, "/api/model-router/mode", []byte(`{"mode":"enforcing","reason":"turn it on"}`), &on, adminToken); status != http.StatusOK || on.Mode != restdtos.ModelRouterModeEnforcing {
+		t.Fatalf("PUT enforcing: status %d, mode %q; want 200 and enforcing", status, on.Mode)
+	}
+	if mode, _, _, _ := routerState(ctx, t, rig); mode != "enforcing" {
+		t.Fatalf("platform_settings.model_router_mode = %q after the enforcing, want enforcing", mode)
 	}
 
 	var back restdtos.ModelRouter
 	if status := rig.doJSON(t, http.MethodPut, "/api/model-router/mode", []byte(`{"mode":"shadow","reason":"collect again"}`), &back, adminToken); status != http.StatusOK || back.Mode != restdtos.ModelRouterModeShadow {
 		t.Fatalf("PUT shadow: status %d, mode %q; want 200 and shadow", status, back.Mode)
 	}
-	if details, _ := routerAuditRows(ctx, t, rig, "model_router.mode_changed"); len(details) != 2 || details[1]["from"] != "off" || details[1]["to"] != "shadow" {
-		t.Fatalf("model_router.mode_changed rows = %v, want a second one, off to shadow", details)
+	if details, _ := routerAuditRows(ctx, t, rig, "model_router.mode_changed"); len(details) != 3 ||
+		details[1]["from"] != "off" || details[1]["to"] != "enforcing" || details[2]["from"] != "enforcing" || details[2]["to"] != "shadow" {
+		t.Fatalf("model_router.mode_changed rows = %v, want two more, off to enforcing then enforcing to shadow", details)
 	}
 }
 

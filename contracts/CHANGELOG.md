@@ -10,6 +10,27 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.63.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.5): `decided_in_shadow`, a value of the open
+  enum `TurnRouterRecord.reason`, listed in `manifest.json`'s `openEnums`:
+  the trigger read enforcing when the turn was dispatched, but its session
+  was considered while it did not (in shadow, or before the trigger last
+  turned to enforcing), so the turn ran what it would have run without the
+  router, `pickModel` recording what it would have picked. An enum value
+  added to an open enum: MINOR (row 11).
+- Changed, descriptions only (PATCH, within this MINOR):
+  `SessionTurn.modelId` is the router's pick for a turn the router applied
+  it to (enforcing), the runtime's default left null;
+  `TurnRouterRecord.applied` is true only in enforcing, for a turn naming
+  neither model nor effort in a session considered while the trigger read
+  enforcing and unchanged since; `TurnRouterRecord.pickModel` is carried for
+  `decided_in_shadow` too; `SetModelRouterModeRequest` no longer refuses
+  `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
+  stops answering, no schema change).
+
 ## [1.62.0]
 
 ### rest/v1/dtos.schema.json
