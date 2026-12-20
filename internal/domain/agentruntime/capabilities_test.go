@@ -18,6 +18,7 @@ func TestDeclared(t *testing.T) {
 		allow           []Capability
 		providers       map[providercredential.Provider][]providercredential.Kind
 		credentialOf    map[providercredential.Provider]providercredential.Provider
+		notDelivered    map[providercredential.Provider]string
 		openProviders   bool
 		closedCatalogue bool
 	}{
@@ -48,6 +49,8 @@ func TestDeclared(t *testing.T) {
 			},
 			// openai-codex reads the session's openai credential.
 			credentialOf: map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
+			// The ChatGPT link does not reach pi yet.
+			notDelivered: map[providercredential.Provider]string{ProviderOpenAICodex: "the ChatGPT link"},
 			// pi's set_model refuses a model its catalogue does not list.
 			closedCatalogue: true,
 		},
@@ -75,6 +78,9 @@ func TestDeclared(t *testing.T) {
 			if !maps.Equal(got.CredentialOf, tc.credentialOf) {
 				t.Errorf("Declared(%q).CredentialOf = %v, want %v", tc.name, got.CredentialOf, tc.credentialOf)
 			}
+			if !maps.Equal(got.NotDelivered, tc.notDelivered) {
+				t.Errorf("Declared(%q).NotDelivered = %v, want %v", tc.name, got.NotDelivered, tc.notDelivered)
+			}
 			if got.OpenProviders != tc.openProviders || got.ClosedCatalogue != tc.closedCatalogue {
 				t.Errorf("Declared(%q) OpenProviders, ClosedCatalogue = %v, %v; want %v, %v", tc.name, got.OpenProviders, got.ClosedCatalogue, tc.openProviders, tc.closedCatalogue)
 			}
@@ -95,6 +101,9 @@ func scribble(c Capabilities) {
 	c.Providers["otherlab"] = []providercredential.Kind{providercredential.KindAPIKey}
 	if c.CredentialOf != nil {
 		c.CredentialOf["otherlab"] = providercredential.ProviderAnthropic
+	}
+	if c.NotDelivered != nil {
+		c.NotDelivered["otherlab"] = "a key"
 	}
 }
 

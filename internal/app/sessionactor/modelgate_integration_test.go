@@ -71,6 +71,12 @@ func piRunsReviews(c *agentruntime.Capabilities) {
 	slices.Sort(c.Allow)
 }
 
+// piLinkDelivered declares pi as it is once the ChatGPT link reaches it:
+// openai-codex no longer refused as not delivered.
+func piLinkDelivered(c *agentruntime.Capabilities) {
+	c.NotDelivered = nil
+}
+
 // piRunsNoGoogle declares a pi that does not run google.
 func piRunsNoGoogle(c *agentruntime.Capabilities) {
 	delete(c.Providers, providercredential.ProviderGoogle)
@@ -184,15 +190,18 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 	unservedReason := gateEffortReason(t, runtimeTestPiModel, unserved)
 	emptyReason := gateEffortReason(t, runtimeTestPiModel, "")
 	// A linked ChatGPT account's models (openai-codex, docs/DECISIONS.md):
-	// a linked user's openai/<id> stays refused, naming openai-codex/<id>,
-	// and openai-codex/<id> on an openai API key is refused, its credential
-	// read for openai.
+	// a linked user's openai/<id> stays refused, naming openai-codex/<id>;
+	// on the link, and on anything else, openai-codex/<id> is refused,
+	// named, until the link reaches pi (the pull request that delivers it
+	// runs the link's turns); once it does, openai-codex/<id> on an openai
+	// API key is refused, its credential read for openai.
 	linkedID := gateLinkedModel(t)
 	linkedOpenAI, linkedCodex := "openai/"+linkedID, "openai-codex/"+linkedID
 	linkedReason := "this session's runtime `pi` cannot run the model `" + linkedOpenAI + "`: the credential this session resolves for `openai` is `oauth`, " +
 		"and `pi` accepts only `api_key` for it; on that credential `pi` runs this model as `" + linkedCodex + "`"
 	codexKeyReason := "this session's runtime `pi` cannot run the model `" + linkedCodex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
 		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
+	notDeliveredReason := "this session's runtime `pi` cannot run the model `" + linkedCodex + "`: `openai-codex` runs on the ChatGPT link, which does not reach `pi` yet"
 	for _, tc := range []struct {
 		name string
 		// kind is "web" or "review"; workflow attaches A to a workflow
@@ -218,7 +227,10 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		{name: "oauth_winner", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: modelGateOpenAI, modelB: runtimeTestPiModel, want: oauthReason},
 		{name: "pi_default_model", kind: "web", piModel: modelGateOpenAI, linked: true, modelB: runtimeTestPiModel, want: oauthReason},
 		{name: "oauth_winner_linked_model_named", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: linkedOpenAI, modelB: runtimeTestPiModel, want: linkedReason},
-		{name: "openai_codex_on_an_api_key", kind: "web", piModel: runtimeTestPiModel, openAIKey: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: codexKeyReason},
+		{name: "openai_codex_on_an_api_key_once_delivered", kind: "web", piModel: runtimeTestPiModel, edit: piLinkDelivered, openAIKey: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: codexKeyReason},
+		{name: "openai_codex_on_an_api_key_not_delivered", kind: "web", piModel: runtimeTestPiModel, openAIKey: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: notDeliveredReason},
+		{name: "openai_codex_on_the_link_not_delivered", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: notDeliveredReason},
+		{name: "openai_codex_pi_default_model_not_delivered", kind: "web", piModel: linkedCodex, linked: true, modelB: runtimeTestPiModel, want: notDeliveredReason},
 		{name: "review_attempt", kind: "review", piModel: runtimeTestPiModel, edit: piRunsReviews, modelA: modelGateUnlisted, modelB: runtimeTestPiModel, want: unlistedReason},
 		{name: "workflow_step", kind: "web", workflow: true, piModel: runtimeTestPiModel, modelA: modelGateUnlisted, want: unlistedReason},
 		{name: "unserved_effort", kind: "web", piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
@@ -377,11 +389,14 @@ func gateLinkedModel(t *testing.T) string {
 	return ""
 }
 
-// TestDispatchGate_ChatGPTAccountModelRuns: on pi, a turn on a linked
-// ChatGPT account's model (openai-codex), named by the turn or by pi's
-// default model, is dispatched when the session resolves the ChatGPT link
-// for openai, the credential openai-codex runs on (docs/DECISIONS.md).
-func TestDispatchGate_ChatGPTAccountModelRuns(t *testing.T) {
+// TestDispatchGate_ChatGPTAccountModelRunsOnceDelivered: on pi as it is
+// once the ChatGPT link reaches it (piLinkDelivered, the declaration the
+// pull request delivering the link ships), a turn on a linked ChatGPT
+// account's model (openai-codex), named by the turn or by pi's default
+// model, is dispatched when the session resolves the link for openai, the
+// credential openai-codex runs on (docs/DECISIONS.md). Until then
+// TestDispatchGate_ModelTheRuntimeCannotRun refuses the same turns.
+func TestDispatchGate_ChatGPTAccountModelRunsOnceDelivered(t *testing.T) {
 	codex := "openai-codex/" + gateLinkedModel(t)
 	for _, tc := range []struct {
 		name    string
@@ -398,7 +413,7 @@ func TestDispatchGate_ChatGPTAccountModelRuns(t *testing.T) {
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", creator)
 			turn := modelGateTurn(ctx, t, pool, sessionID, tc.model, false)
 
-			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, tc.piModel, nil))
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, tc.piModel, piLinkDelivered))
 			settle(ctx, t, rig.actor)
 
 			got, err := narvipg.NewTurnStore(pool).Get(ctx, turn.ID)

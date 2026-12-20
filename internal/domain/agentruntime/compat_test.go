@@ -37,6 +37,10 @@ func TestCheckModel(t *testing.T) {
 		CredentialOf:    map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
 		ClosedCatalogue: true,
 	}
+	// delivered is pi once the ChatGPT link reaches it: openai-codex no
+	// longer marked not delivered.
+	delivered, _ := Declared(Pi)
+	delivered.NotDelivered = nil
 	// haikuLevels stands for a model's levels as the resolver reads them:
 	// this package reads no catalogue.
 	haikuLevels := []string{"off", "minimal", "low", "medium", "high"}
@@ -101,13 +105,19 @@ func TestCheckModel(t *testing.T) {
 		{name: "oauth at an unserved effort", have: pi, facts: ModelFacts{Model: "openai/gpt-5.4", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI},
 		// openai-codex, a linked ChatGPT account's models: pi runs it on
 		// the session's openai credential when that credential is the
-		// ChatGPT link, and on nothing else (docs/DECISIONS.md). The ids
-		// are made up: the facts say what the catalogue lists.
-		{name: "openai-codex on the link", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}},
-		{name: "openai-codex on an api key", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}, want: RefusalCredentialKind, wantPr: ProviderOpenAICodex},
-		{name: "openai-codex with no resolved credential", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true}},
+		// ChatGPT link, and on nothing else (docs/DECISIONS.md). The link
+		// does not reach pi yet, so pi refuses it whatever the session
+		// resolves; delivered is pi once it does. The ids are made up: the
+		// facts say what the catalogue lists.
+		{name: "openai-codex on the link, not delivered yet", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}, want: RefusalCredentialNotDelivered, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex with no resolved credential, not delivered yet", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true}, want: RefusalCredentialNotDelivered, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex at an unserved effort, not delivered yet", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalCredentialNotDelivered, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex on the link, delivered", have: delivered, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}},
+		{name: "openai-codex with no resolved credential, delivered", have: delivered, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true}},
+		{name: "openai-codex at an unserved effort, delivered", have: delivered, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalEffortNotServed, wantPr: ProviderOpenAICodex, wantEffort: "turbo"},
+		{name: "openai-codex on an api key, not delivered yet", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}, want: RefusalCredentialNotDelivered, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex on an api key, delivered", have: delivered, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}, want: RefusalCredentialKind, wantPr: ProviderOpenAICodex},
 		{name: "openai-codex unlisted", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-nonexistent", ResolvedKind: oauth}, want: RefusalNotInCatalogue, wantPr: ProviderOpenAICodex},
-		{name: "openai-codex at an unserved effort", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalEffortNotServed, wantPr: ProviderOpenAICodex, wantEffort: "turbo"},
 		{name: "openai-codex on opencode", have: openCode, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}},
 		{name: "openai-codex on closed providers", have: closed, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}, want: RefusalProviderNotRun, wantPr: ProviderOpenAICodex},
 		// A linked user's openai/<id> stays refused, and names
@@ -277,6 +287,16 @@ func TestRuntimeModelMessage(t *testing.T) {
 			refusal: ModelRefusal{Reason: RefusalCredentialKind, Model: "openai-codex/gpt-linked-1", Provider: ProviderOpenAICodex, Kind: providercredential.KindAPIKey},
 			want: "this session's runtime `pi` cannot run the model `openai-codex/gpt-linked-1`: `openai-codex` runs on the credential this session resolves for `openai`, " +
 				"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`",
+		},
+		{
+			name: "credential not delivered", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalCredentialNotDelivered, Model: "openai-codex/gpt-linked-1", Provider: ProviderOpenAICodex},
+			want:    "this session's runtime `pi` cannot run the model `openai-codex/gpt-linked-1`: `openai-codex` runs on the ChatGPT link, which does not reach `pi` yet",
+		},
+		{
+			name: "credential not delivered, none named", runtime: Pi, have: Capabilities{},
+			refusal: ModelRefusal{Reason: RefusalCredentialNotDelivered, Model: "openai-codex/gpt-linked-1", Provider: ProviderOpenAICodex},
+			want:    "this session's runtime `pi` cannot run the model `openai-codex/gpt-linked-1`: `openai-codex` runs on a credential, which does not reach `pi` yet",
 		},
 		{
 			name: "credential kind, two accepted", runtime: OpenCode, have: twoKinds,

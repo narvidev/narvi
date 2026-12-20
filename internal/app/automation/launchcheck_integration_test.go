@@ -3,10 +3,14 @@
 package automation_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,8 +207,14 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 	}
 	// A linked ChatGPT account's model (openai-codex), read from the
 	// catalogue: pi runs it on the target's openai credential, the ChatGPT
-	// link alone (docs/DECISIONS.md).
+	// link alone, and refuses it on the link too, named, until the link
+	// reaches pi (docs/DECISIONS.md).
 	codex := launchTestCodexModel(t)
+	notDelivered := "the automation's runtime `pi` cannot run the model `" + codex + "`: `openai-codex` runs on the ChatGPT link, which does not reach `pi` yet"
+	codexOnKey := "the automation's runtime `pi` cannot run the model `" + codex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
+		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
+	// linkDelivered is pi once the ChatGPT link reaches it.
+	linkDelivered := func(c *agentruntime.Capabilities) { c.NotDelivered = nil }
 	for _, tc := range []struct {
 		name string
 		// offer is the deployment's; nil offers OpenCode alone.
@@ -222,14 +232,17 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		added string
 		// want is the refusal; "" launches the run.
 		want domainautomation.LaunchRefusal
+		// wantRefusal, when set, is the sentence the refusal is logged
+		// with.
+		wantRefusal string
 	}{
 		{name: "unknown", offer: launchTestOffer(t, launchTestPiModel, nil), pin: "nope", want: domainautomation.LaunchRuntimeUnknown},
 		{name: "unconfigured", pin: "pi", want: domainautomation.LaunchRuntimeUnconfigured},
 		{name: "capability", offer: launchTestOffer(t, launchTestPiModel, noCompaction), pin: "pi", want: domainautomation.LaunchRuntimeCapability},
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
-		{name: "model, openai-codex on an openai api key", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel},
-		{name: "control, openai-codex on an openai oauth credential", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth"},
+		{name: "model, openai-codex on an openai api key, once delivered", offer: launchTestOffer(t, codex, linkDelivered), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexOnKey},
+		{name: "model, openai-codex on an openai oauth credential, not delivered yet", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel, wantRefusal: notDelivered},
 		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -257,7 +270,16 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 				})
 			}
 
+			var logs *lockedBuffer
+			if tc.wantRefusal != "" {
+				logs = captureDefaultLog(t)
+			}
 			inv, run := f.fireOnce(t, auto, targets)
+			if logs != nil {
+				if got := logs.refusals(t); !slices.Contains(got, tc.wantRefusal) {
+					t.Fatalf("refusals logged %q, want %q", got, tc.wantRefusal)
+				}
+			}
 			if tc.want == "" {
 				if run.Status != sqlcgen.AutomationRunStatusStarting || run.FailureReason != nil {
 					t.Fatalf("run status %s reason %v, want it launched", run.Status, run.FailureReason)
@@ -290,6 +312,52 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lockedBuffer is a log destination safe to write from several
+// goroutines.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// refusals are the "refusal" attributes of every record logged so far.
+func (b *lockedBuffer) refusals(t *testing.T) []string {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for _, line := range bytes.Split(b.buf.Bytes(), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var record map[string]any
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatalf("a log line is not JSON: %q: %v", line, err)
+		}
+		if refusal, ok := record["refusal"].(string); ok {
+			out = append(out, refusal)
+		}
+	}
+	return out
+}
+
+// captureDefaultLog sends the default logger, which the fan-out logs a
+// refusal through, to a buffer until the test ends. No test of this
+// package runs in parallel.
+func captureDefaultLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	b := &lockedBuffer{}
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(b, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	return b
 }
 
 // launchTestCodexModel is the first model pi's catalogue lists under

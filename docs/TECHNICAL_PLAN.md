@@ -12848,7 +12848,10 @@ the dispatch gate and the automation launch check read the resolved kind for. So
 runs on the ChatGPT link (§29.4) and is refused `credential_kind` on an API key, and a linked
 user's `openai/<id>`, still refused, names `openai-codex/<id>` where the catalogue lists it; a
 model id is never rewritten. The token reaches pi in the pull request after (§29.6 is amended
-there); until then a turn on `openai-codex` fails at pi, which holds no credential for it.
+there); until then pi's declaration marks `openai-codex` not delivered
+(`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
+naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
+and every entry that runs the check.
 
 ### 45.4 Phasing
 
