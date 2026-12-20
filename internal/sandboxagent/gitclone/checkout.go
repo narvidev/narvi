@@ -9,14 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/environment"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
-	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
@@ -61,18 +59,17 @@ const PullHeadLocalRef = "refs/narvi/pull-head"
 // tracks and the target lacks (1), the read-tree that resets the index to
 // the target and the update-index that puts those entries back (2),
 // ls-files and the update-index that clears those bits (2), the
-// sparse-checkout set and the five-process mirror to the runtime's config
-// (6), the forced checkout and the runtime HEAD write its move causes (2),
-// clean (1), the sparse-checkout set that checks the scope holds (1) and
-// rev-parse HEAD (1). Each of those two update-index steps runs only when it
-// has an entry to write. An unscoped repo takes at most 15: the
-// sparse-checkout disable and its mirror (6) in place of the five sparse
-// steps before the checkout, and no check after it. Clearing an operation a
-// turn left in progress spawns nothing. TestCheckoutPullRef_SpawnCount pins
-// every path.
+// sparse-checkout set (1), the forced checkout (1), clean (1), the
+// sparse-checkout set that checks the scope holds (1) and rev-parse HEAD
+// (1). Each of those two update-index steps runs only when it has an entry
+// to write. An unscoped repo takes at most 9: the sparse-checkout disable
+// (1) in place of the three sparse steps before the checkout, and no check
+// after it. Clearing an operation a turn left in progress, and re-owning
+// the worktree after the fetch, spawn nothing.
+// TestCheckoutPullRef_SpawnCount pins every path.
 const (
 	PullCheckoutNetworkGitSpawns  = 1
-	PullCheckoutMaxLocalGitSpawns = 18
+	PullCheckoutMaxLocalGitSpawns = 12
 )
 
 // PullCheckoutResult is one repo's outcome from CheckoutPullRef.
@@ -94,14 +91,18 @@ type PullCheckoutResult struct {
 // which keeps every pull request's head as refs/pull/<number>/head
 // (technical plan §21.1, §30.4) -- and leaves the worktree exactly at
 // wantSHA, or at the ref's tip when wantSHA is "" (the boot, which has no
-// recorded head to ask for). Every step goes through runGit's own choke
-// point, gitdir.Run, against the agent-owned git-dir:
+// recorded head to ask for). The fetch runs as sandbox-agent through the
+// agent-owned git-dir; every later git step runs as the runtime, rt, on
+// the runtime's own .git (technical plan §30.5):
 //
 //  1. repo.Name, ref, wantSHA and pathScope are validated before anything
 //     is spawned; an invalid one is PullCheckoutFailed.
 //  2. `fetch origin --no-tags -- +<ref>:refs/narvi/pull-head`, with the
 //     per-invocation credential helper, bounded by fetchTimeout. A
-//     failure is PullCheckoutFetchFailed.
+//     failure is PullCheckoutFetchFailed. The fetch writes the runtime's
+//     objects and refs as sandbox-agent, so the worktree is re-owned for
+//     the runtime (chownRepo) right after it, whatever its outcome, before
+//     any runtime step runs.
 //  3. `rev-parse --verify --quiet refs/narvi/pull-head^{commit}` gives
 //     RefSHA.
 //  4. The target is wantSHA, or RefSHA when wantSHA is "". A wantSHA that
@@ -109,11 +110,11 @@ type PullCheckoutResult struct {
 //     ref that lags the push that made it, or a head that moved past it
 //     and was never fetched -- is PullCheckoutSHAAbsent, and the worktree
 //     is left as it was.
-//  5. Whatever a previous turn left in the shared index and in the
-//     runtime's .git is reset before anything is checked out, and no file
-//     is written into the worktree doing so. An operation the turn left in
-//     progress (a merge, cherry-pick, revert, rebase, am or bisect that
-//     stopped) is forgotten by clearInterruptedOperation: the runtime's own
+//  5. Whatever a previous turn left in the index and in the runtime's .git
+//     is reset before anything is checked out, and no file is written into
+//     the worktree doing so. An operation the turn left in progress (a
+//     merge, cherry-pick, revert, rebase, am or bisect that stopped) is
+//     forgotten by clearInterruptedOperation: the runtime's own
 //     --continue, --abort or `bisect reset` would otherwise act on it over
 //     the checked-out tree and move it off the target. Then the index is
 //     made the union of the target's tree and every entry the index had
@@ -141,24 +142,18 @@ type PullCheckoutResult struct {
 //     ever writing an out-of-scope path (§14.1). Here set may leave a
 //     changed file, or an untracked one in the way, and says so: the forced
 //     checkout discards them, and step 7 fails the checkout if it did not.
-//     Both are mirrored to the runtime's config.
 //  6. `checkout --force --detach <target> --`, then `clean -ffd`: every
 //     tracked change, staged or not, is discarded, and every untracked
 //     file that is not ignored is removed, nested repositories included.
-//     Ignored files are kept, so what setup.sh installed survives. The
-//     detached HEAD is synced out to the runtime's worktree by gitdir.Run
-//     (gitdir.SyncHeadOut).
+//     Ignored files are kept, so what setup.sh installed survives.
 //  7. A scoped session's patterns are set again, and a path git leaves on
 //     disk despite them fails the checkout: the worktree is then not the
 //     target's scoped tree (§14.1).
 //  8. `rev-parse HEAD` gives HeadSHA, which must be the target.
 //
-// chownRepo re-owns the worktree for the runtime (nil skips it) on every
-// outcome from the fetch on, whatever it is: the fetch, the checkout and
-// the rest ran as sandbox-agent's own identity, and a sha_absent fetch
-// alone can leave new object directories the runtime could not write to.
-// A failed re-own fails a checkout that had succeeded, and is added to the
-// error of one that had not.
+// chownRepo nil skips the re-own (a caller whose runtime is this process's
+// own uid). A failed re-own fails the checkout, and is added to the error
+// of a fetch that had failed.
 //
 // It is never a caller's job to know the ref is fresh: the fetch is the
 // first step every time. A review session is read-only and never pushes
@@ -168,14 +163,17 @@ func CheckoutPullRef(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
-	cred *syscall.Credential,
+	rt gitdir.Runtime,
 	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	ref, wantSHA string,
 	pathScope []string,
 	fetchTimeout, stepTimeout, stopGrace time.Duration,
-) (result PullCheckoutResult) {
+) PullCheckoutResult {
 	if err := validatePullCheckout(repo, ref, wantSHA, pathScope); err != nil {
+		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: err}
+	}
+	if err := checkSameWorkspace(layout, rt); err != nil {
 		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: err}
 	}
 	credHelperArg, err := CredHelperGitArg()
@@ -183,39 +181,36 @@ func CheckoutPullRef(
 		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: fmt.Errorf("gitclone: determine credential helper: %w", err)}
 	}
 	handle := layout.Repo(repo.Name)
-
-	defer func() {
-		if chownRepo == nil {
-			return
-		}
-		if err := chownRepo(handle.WorkTree); err != nil {
-			reown := fmt.Errorf("gitclone: re-own %s for the runtime: %w", repo.Name, err)
-			if result.Outcome == PullCheckoutCheckedOut {
-				result.Outcome, result.HeadSHA, result.Err = PullCheckoutFailed, "", reown
-				return
-			}
-			result.Err = fmt.Errorf("%w; %w", result.Err, reown)
-		}
-	}()
+	workTree := handle.WorkTree
 
 	fetchArgs := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--no-tags", "--", "+"+ref+":"+PullHeadLocalRef)
-	if _, err := runGitStep(ctx, sup, handle, cred, fetchArgs, fetchTimeout, stopGrace); err != nil {
-		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, err)}
+	_, fetchErr := networkGitStep(ctx, sup, handle, fetchArgs, fetchTimeout, stopGrace)
+	if chownRepo != nil {
+		if err := chownRepo(workTree); err != nil {
+			reown := fmt.Errorf("gitclone: re-own %s for the runtime after its fetch: %w", repo.Name, err)
+			if fetchErr != nil {
+				return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w; %w", ref, repo.Name, fetchErr, reown)}
+			}
+			return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: reown}
+		}
+	}
+	if fetchErr != nil {
+		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, fetchErr)}
 	}
 
-	refSHA, found, err := resolveCommit(ctx, sup, handle, cred, PullHeadLocalRef, stepTimeout, stopGrace)
+	refSHA, found, err := resolveCommit(ctx, sup, rt, workTree, PullHeadLocalRef, stepTimeout, stopGrace)
 	if err != nil {
 		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: fmt.Errorf("gitclone: read %s for %s: %w", ref, repo.Name, err)}
 	}
 	if !found {
 		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: fmt.Errorf("gitclone: %s for %s was fetched but names no commit", ref, repo.Name)}
 	}
-	result = PullCheckoutResult{RefSHA: refSHA}
+	result := PullCheckoutResult{RefSHA: refSHA}
 
 	target := refSHA
 	if wantSHA != "" {
 		target = wantSHA
-		if _, found, err := resolveCommit(ctx, sup, handle, cred, target, stepTimeout, stopGrace); err != nil {
+		if _, found, err := resolveCommit(ctx, sup, rt, workTree, target, stepTimeout, stopGrace); err != nil {
 			result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: look up %s in %s: %w", target, repo.Name, err)
 			return result
 		} else if !found {
@@ -225,45 +220,42 @@ func CheckoutPullRef(
 		}
 	}
 
-	if err := clearInterruptedOperation(layout.WorkspaceDir, repo.Name); err != nil {
+	if err := clearInterruptedOperation(rt.WorkspaceDir, repo.Name); err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: clear the operation a turn left in progress in %s: %w", repo.Name, err)
 		return result
 	}
-	if err := resetIndexToTarget(ctx, sup, handle, cred, target, stepTimeout, stopGrace); err != nil {
+	if err := resetIndexToTarget(ctx, sup, rt, workTree, target, stepTimeout, stopGrace); err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: reset the index of %s to %s: %w", repo.Name, target, err)
 		return result
 	}
 
 	scoped := len(pathScope) > 0
 	if scoped {
-		err = prepareScopedEntries(ctx, sup, layout, repo.Name, cred, stepTimeout, stopGrace)
+		err = prepareScopedEntries(ctx, sup, rt, repo.Name, stepTimeout, stopGrace)
 		if err == nil {
 			// What set leaves on disk here -- a changed out-of-scope file,
 			// an untracked file in the way -- the forced checkout discards,
 			// and the check after it fails the checkout on anything left.
-			_, err = sparseCheckoutSet(ctx, sup, handle, cred, pathScope, stepTimeout, stopGrace)
-		}
-		if err == nil {
-			err = gitdir.MirrorSparseCheckout(ctx, sup, handle, cred, stepTimeout, stopGrace)
+			_, err = sparseCheckoutSet(ctx, sup, rt, workTree, pathScope, stepTimeout, stopGrace)
 		}
 	} else {
-		err = disableSparseCheckout(ctx, sup, handle, cred, stepTimeout, stopGrace)
+		err = disableSparseCheckout(ctx, sup, rt, workTree, stepTimeout, stopGrace)
 	}
 	if err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: reset the sparse state of %s: %w", repo.Name, err)
 		return result
 	}
 
-	if _, err := runGitStep(ctx, sup, handle, cred, []string{"checkout", "--quiet", "--force", "--detach", target, "--"}, stepTimeout, stopGrace); err != nil {
+	if _, err := localGitStep(ctx, sup, rt, workTree, []string{"checkout", "--quiet", "--force", "--detach", target, "--"}, stepTimeout, stopGrace); err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: check out %s in %s: %w", target, repo.Name, err)
 		return result
 	}
-	if _, err := runGitStep(ctx, sup, handle, cred, []string{"clean", "-ffd", "--quiet"}, stepTimeout, stopGrace); err != nil {
+	if _, err := localGitStep(ctx, sup, rt, workTree, []string{"clean", "-ffd", "--quiet"}, stepTimeout, stopGrace); err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: clean %s: %w", repo.Name, err)
 		return result
 	}
 	if scoped {
-		left, err := sparseCheckoutSet(ctx, sup, handle, cred, pathScope, stepTimeout, stopGrace)
+		left, err := sparseCheckoutSet(ctx, sup, rt, workTree, pathScope, stepTimeout, stopGrace)
 		if err != nil {
 			result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: check the path scope of %s: %w", repo.Name, err)
 			return result
@@ -274,7 +266,7 @@ func CheckoutPullRef(
 		}
 	}
 
-	headSHA, err := runGitStep(ctx, sup, handle, cred, []string{"rev-parse", "HEAD"}, stepTimeout, stopGrace)
+	headSHA, err := localGitStep(ctx, sup, rt, workTree, []string{"rev-parse", "HEAD"}, stepTimeout, stopGrace)
 	if err != nil {
 		result.Outcome, result.Err = PullCheckoutFailed, fmt.Errorf("gitclone: read HEAD of %s: %w", repo.Name, err)
 		return result
@@ -298,8 +290,8 @@ func CheckoutPullRef(
 // entry to write. An entry that collides with one of target's paths (a
 // file where target has a directory, or the reverse) replaces it, as it
 // stood in the previous index.
-func resetIndexToTarget(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, target string, timeout, stopGrace time.Duration) error {
-	listed, err := runGitStepRaw(ctx, sup, repo, cred, []string{"diff-index", "--cached", "-z", "--no-renames", "--diff-filter=AU", target, "--"}, nil, timeout, stopGrace)
+func resetIndexToTarget(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, target string, timeout, stopGrace time.Duration) error {
+	listed, err := localGitStepRaw(ctx, sup, rt, workTree, []string{"diff-index", "--cached", "-z", "--no-renames", "--diff-filter=AU", target, "--"}, nil, timeout, stopGrace)
 	if err != nil {
 		return err
 	}
@@ -307,18 +299,19 @@ func resetIndexToTarget(ctx context.Context, sup *supervisor.Supervisor, repo gi
 	if err != nil {
 		return fmt.Errorf("read what the index tracks and %s lacks: %w", target, err)
 	}
-	if _, err := runGitStep(ctx, sup, repo, cred, []string{"read-tree", "--reset", "-i", target}, timeout, stopGrace); err != nil {
+	if _, err := localGitStep(ctx, sup, rt, workTree, []string{"read-tree", "--reset", "-i", target}, timeout, stopGrace); err != nil {
 		return err
 	}
 	if len(info) == 0 {
 		return nil
 	}
-	_, err = runGitStepRaw(ctx, sup, repo, cred, []string{"update-index", "-z", "--index-info"}, info, timeout, stopGrace)
+	_, err = localGitStepRaw(ctx, sup, rt, workTree, []string{"update-index", "-z", "--index-info"}, info, timeout, stopGrace)
 	return err
 }
 
 // emptyBlobSHA1 is the object name of the empty blob in a SHA-1
-// repository, which the agent's git-dir always is (gitdir.Seed).
+// repository. A SHA-256 repository is not supported: its target sha would
+// fail reposource.ValidateCommitSHA before any git runs.
 const emptyBlobSHA1 = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 // droppedIndexInfo turns the -z output of `diff-index --cached --no-renames
@@ -393,9 +386,9 @@ var interruptedOperationState = []string{
 }
 
 // clearInterruptedOperation removes every interruptedOperationState entry
-// from the .git of repoName's worktree under workspaceDir. They live only
-// in the runtime's .git, never in the agent-owned git-dir, so no agent git
-// command can clear them. The worktree and its .git are reached through
+// from the .git of repoName's worktree under workspaceDir; git itself
+// offers no command that forgets them all without acting on them. The
+// worktree and its .git are reached through
 // openRealDir, from an os.Root opened at the workspace directory, which the
 // session config names: a symlink the runtime made of either is never
 // followed, to another repo of the workspace or out of it, and makes the
@@ -507,10 +500,9 @@ func removeTurnsDirectory(root *os.Root, repoName, path string) error {
 //     --skip-worktree` and wrote, in scope or not. Only those: every other
 //     bit is the scoped session's own, and `sparse-checkout set`
 //     recomputes it. git clears such a bit itself when it reads the index
-//     with sparse-checkout on in the reading config, as every scoped
-//     checkout leaves the agent's; but a boot's Seed imports the runtime's
-//     setting, which the runtime may have turned off, and a git older than
-//     that rule never clears it. Left set on a present file the target
+//     with sparse-checkout on in the repository's config; but the runtime
+//     may have turned it off since, and a git older than that rule never
+//     clears it. Left set on a present file the target
 //     does not change, the bit would keep the file through the forced
 //     checkout as it is; cleared, the file is an ordinary change the
 //     forced checkout discards, rewriting it in scope and removing it out
@@ -520,13 +512,13 @@ func removeTurnsDirectory(root *os.Root, repoName, path string) error {
 // opened at the workspace directory, as clearInterruptedOperation's
 // removals are. An index path that is not local to the worktree is
 // refused: git never writes one, so the index was written by hand.
-func prepareScopedEntries(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, name string, cred *syscall.Credential, timeout, stopGrace time.Duration) error {
-	repo := layout.Repo(name)
-	out, err := runGitStep(ctx, sup, repo, cred, []string{"ls-files", "-s", "-v", "-z"}, timeout, stopGrace)
+func prepareScopedEntries(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, name string, timeout, stopGrace time.Duration) error {
+	workTree := workTreeOf(rt, name)
+	out, err := localGitStep(ctx, sup, rt, workTree, []string{"ls-files", "-s", "-v", "-z"}, timeout, stopGrace)
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(layout.WorkspaceDir)
+	root, err := os.OpenRoot(rt.WorkspaceDir)
 	if err != nil {
 		return err
 	}
@@ -564,7 +556,7 @@ func prepareScopedEntries(ctx context.Context, sup *supervisor.Supervisor, layou
 	if len(present) == 0 {
 		return nil
 	}
-	_, err = runGitStep(ctx, sup, repo, cred, append([]string{"update-index", "--no-skip-worktree", "--"}, present...), timeout, stopGrace)
+	_, err = localGitStep(ctx, sup, rt, workTree, append([]string{"update-index", "--no-skip-worktree", "--"}, present...), timeout, stopGrace)
 	return err
 }
 
@@ -593,101 +585,22 @@ func validatePullCheckout(repo sessionconfig.SessionConfigReposElem, ref, wantSH
 	return nil
 }
 
-// errGitStepExit marks a git step that ran and exited non-zero, as opposed
-// to one that could not be spawned or did not finish.
-var errGitStepExit = errors.New("git exited non-zero")
-
-// gitStepStderrMaxBytes bounds how much of a failed step's stderr its
-// error carries: the end, where git says why.
-const gitStepStderrMaxBytes = 1024
-
-// runGitStep runs `git <args...>` against repo through gitdir.Run, bounded
-// by timeout, and returns its trimmed stdout. A non-zero exit is an error
-// wrapping errGitStepExit and carrying the end of git's stderr, so a
-// failed fetch says why (an authentication refusal, a missing ref, ...).
-func runGitStep(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, args []string, timeout, stopGrace time.Duration) (string, error) {
-	out, err := runGitStepRaw(ctx, sup, repo, cred, args, nil, timeout, stopGrace)
-	return strings.TrimSpace(out), err
-}
-
-// runGitStepRaw is runGitStep with stdin, when it is not nil, fed to git,
-// and git's stdout returned as it is, for a -z output whose first or last
-// path may start or end with a space.
-func runGitStepRaw(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, args []string, stdin []byte, timeout, stopGrace time.Duration) (string, error) {
-	var stdout, stderr bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, args...),
-		Env:    githarden.Env(nil),
-		Stdout: &stdout,
-		Stderr: &stderr,
-	}
-	if stdin != nil {
-		spec.Stdin = bytes.NewReader(stdin)
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
-	name := gitStepName(args)
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", name, err)
-	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git %s: %w", name, result.Err)
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: %w (%d): %s", name, errGitStepExit, result.ExitCode, stderrTail(stderr.String()))
-	}
-	return stdout.String(), nil
-}
-
-// gitStepName is the subcommand args runs, for an error: the first
-// argument that is not a "-c <key=value>" pair. The credential helper's
-// path never reaches an error this way.
-func gitStepName(args []string) string {
-	for i := 0; i < len(args); i++ {
-		if args[i] == "-c" {
-			i++
-			continue
-		}
-		return args[i]
-	}
-	return "(none)"
-}
-
-// stderrTail is the end of s, trimmed, at most gitStepStderrMaxBytes.
-func stderrTail(s string) string {
-	s = strings.TrimSpace(s)
-	if len(s) <= gitStepStderrMaxBytes {
-		return s
-	}
-	return "..." + s[len(s)-gitStepStderrMaxBytes:]
-}
-
 // resolveCommit runs `git rev-parse --verify --quiet <rev>^{commit}`: the
 // commit rev names and true when there is one, "" and false when there is
 // none (exit 1), and an error for anything else. The ^{commit} peel makes
 // git read the object, so a full sha absent from the repository is not
 // echoed back as if it were there.
-func resolveCommit(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, rev string, timeout, stopGrace time.Duration) (string, bool, error) {
-	var stdout bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, "rev-parse", "--verify", "--quiet", rev+"^{commit}"),
-		Env:    githarden.Env(nil),
-		Stdout: &stdout,
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
+func resolveCommit(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, rev string, timeout, stopGrace time.Duration) (string, bool, error) {
+	stdout, _, exitCode, err := localGitRun(ctx, sup, rt, workTree, []string{"rev-parse", "--verify", "--quiet", rev + "^{commit}"}, nil, timeout, stopGrace)
 	if err != nil {
-		return "", false, fmt.Errorf("git rev-parse --verify: %w", err)
+		return "", false, err
 	}
-	if result.Err != nil {
-		return "", false, fmt.Errorf("git rev-parse --verify: %w", result.Err)
-	}
-	switch result.ExitCode {
+	switch exitCode {
 	case 0:
-		return strings.TrimSpace(stdout.String()), true, nil
+		return strings.TrimSpace(stdout), true, nil
 	case 1:
 		return "", false, nil
 	default:
-		return "", false, fmt.Errorf("git rev-parse --verify: exited %d", result.ExitCode)
+		return "", false, fmt.Errorf("git rev-parse --verify: exited %d", exitCode)
 	}
 }

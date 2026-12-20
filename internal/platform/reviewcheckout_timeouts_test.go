@@ -14,7 +14,7 @@ import (
 // the steps gitclone.CheckoutPullRef spawns: platform cannot import
 // gitclone, which imports platform, so its two counts are copied here and
 // fail this test when they drift apart. With the shipped values, one fetch
-// (90s) and 18 local steps (30s), each plus the 10s stop grace: 13m40s.
+// (90s) and 12 local steps (30s), each plus the 10s stop grace: 9m40s.
 func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	t.Parallel()
 
@@ -29,9 +29,9 @@ func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 
 	to := platform.DefaultTimeouts()
 	const grace = 10 * time.Second
-	want := (90*time.Second + grace) + 18*(30*time.Second+grace)
-	if want != 13*time.Minute+40*time.Second {
-		t.Fatalf("hand-computed ceiling = %s, want 13m40s -- fix this test's arithmetic", want)
+	want := (90*time.Second + grace) + 12*(30*time.Second+grace)
+	if want != 9*time.Minute+40*time.Second {
+		t.Fatalf("hand-computed ceiling = %s, want 9m40s -- fix this test's arithmetic", want)
 	}
 	if got := to.ReviewCheckoutAttemptCeiling(); got != want {
 		t.Errorf("ReviewCheckoutAttemptCeiling() = %s, want %s", got, want)
@@ -41,7 +41,7 @@ func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	to.GitFetchStepTimeout += time.Second
 	to.GitSyncStepTimeout += time.Second
 	to.ProcessStopGracePeriod += time.Second
-	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+2*time.Second+18*2*time.Second; got != moved {
+	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+2*time.Second+12*2*time.Second; got != moved {
 		t.Errorf("ReviewCheckoutAttemptCeiling() with each bound a second longer = %s, want %s", got, moved)
 	}
 }

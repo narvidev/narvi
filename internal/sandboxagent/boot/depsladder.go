@@ -10,11 +10,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
-	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
@@ -397,39 +395,33 @@ var builtSHAPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 // likewise returned as a genuine error -- §19.6's own "any git error on
 // this check is conservative: ineligible, fall through to full setup.sh".
 //
-// §30.5: run via gitdir.Run -- the SAME choke point
-// (SyncHeadIn/SyncHeadOut bracket around a githarden.Args-hardened spawn,
-// through sup, never a bare exec.CommandContext) every other sandbox-agent
-// git invocation now uses -- rather than the bare, unhardened
-// `exec.CommandContext("git", "-C", repoDir, ...)` this used to run
-// directly against the runtime-owned worktree .git. This diff never moves
-// HEAD, so gitdir.Run's own SyncHeadOut bracket is always a no-op here in
-// practice; SyncHeadIn still runs first, keeping the agent-owned HEAD this
-// spawn implicitly resolves "HEAD" against up to date with whatever the
-// runtime currently has checked out.
-func setupUnchangedSinceBuild(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, builtSHA string, timeout, stopGrace time.Duration) (bool, error) {
+// §30.5: run as the runtime, on the runtime's own .git, through
+// gitdir.Runtime.Run (rt) -- never as sandbox-agent: whatever the runtime
+// configured in its repository (a diff driver, a textconv filter) runs
+// with the runtime's own rights. Its answer is the runtime's HEAD and the
+// runtime's objects, as before.
+func setupUnchangedSinceBuild(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, repoDir, builtSHA string, timeout, stopGrace time.Duration) (bool, error) {
 	if !builtSHAPattern.MatchString(builtSHA) {
-		return false, fmt.Errorf("boot: image manifest built_repo_shas entry for %s is not a well-formed git object id: %q", repo.WorkTree, builtSHA)
+		return false, fmt.Errorf("boot: image manifest built_repo_shas entry for %s is not a well-formed git object id: %q", repoDir, builtSHA)
 	}
 
-	spec := supervisor.Spec{
-		Path: "git",
-		Args: githarden.Args(repo, "diff", "--quiet", builtSHA, "HEAD", "--", string(dependencyManifestSetupFilename)),
-		Env:  githarden.Env(nil),
+	cmd := gitdir.LocalGit{
+		WorkTree: repoDir,
+		Args:     []string{"diff", "--quiet", builtSHA, "HEAD", "--", string(dependencyManifestSetupFilename)},
 	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
+	result, err := rt.Run(ctx, sup, cmd, timeout, stopGrace)
 	if err != nil {
-		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: %w", builtSHA, repo.WorkTree, err)
+		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: %w", builtSHA, repoDir, err)
 	}
 	switch {
 	case result.Err != nil:
-		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: %w", builtSHA, repo.WorkTree, result.Err)
+		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: %w", builtSHA, repoDir, result.Err)
 	case result.ExitCode == 0:
 		return true, nil
 	case result.ExitCode == 1:
 		return false, nil
 	default:
-		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: exited %d", builtSHA, repo.WorkTree, result.ExitCode)
+		return false, fmt.Errorf("boot: git diff --quiet %s HEAD -- setup.sh in %s: exited %d", builtSHA, repoDir, result.ExitCode)
 	}
 }
 
@@ -545,7 +537,7 @@ const (
 // affect DeltaEligible below -- setupUnchangedSinceBuild diffs two
 // COMMITS via git's own object store, never the working tree, so
 // sparse-checkout has no bearing on its own correctness.
-func ComputeSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, cred *syscall.Credential, manifest ImageManifest, manifestFound bool, scoped bool, workspaceDir string, currentSHAs map[string]string, timeout, stopGrace time.Duration) map[string]SetupRerunLadder {
+func ComputeSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, manifest ImageManifest, manifestFound bool, scoped bool, workspaceDir string, currentSHAs map[string]string, timeout, stopGrace time.Duration) map[string]SetupRerunLadder {
 	ladder := make(map[string]SetupRerunLadder, len(currentSHAs))
 	for name := range currentSHAs {
 		repoDir := filepath.Join(workspaceDir, name)
@@ -557,8 +549,7 @@ func ComputeSetupRerunLadder(ctx context.Context, sup *supervisor.Supervisor, la
 		var eligible bool
 		if manifestFound {
 			if builtSHA, ok := manifest.BuiltRepoShas[name]; ok {
-				repo := layout.Repo(name)
-				unchanged, err := setupUnchangedSinceBuild(ctx, sup, repo, cred, builtSHA, timeout, stopGrace)
+				unchanged, err := setupUnchangedSinceBuild(ctx, sup, rt, repoDir, builtSHA, timeout, stopGrace)
 				eligible = err == nil && unchanged
 			}
 		}

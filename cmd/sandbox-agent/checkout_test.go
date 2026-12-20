@@ -239,6 +239,7 @@ func newRepoCheckoutHandler(t *testing.T, adapter *opencode.Adapter) *commandHan
 	h := newCheckoutTestHandler(t, adapter)
 	h.sup = supervisor.New()
 	h.cfg.RuntimeUID, h.cfg.RuntimeGID = uint32(os.Getuid()), uint32(os.Getgid())
+	h.cred = runtimeCredentialFor(h.cfg)
 	wt := filepath.Join(h.cfg.WorkspaceDir, "widgets")
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main", wt},
@@ -253,7 +254,7 @@ func newRepoCheckoutHandler(t *testing.T, adapter *opencode.Adapter) *commandHan
 		t.Fatalf("gitdir.EnsureRoot: %v", err)
 	}
 	h.layout = gitdir.Layout{Root: root, WorkspaceDir: h.cfg.WorkspaceDir}
-	if err := gitdir.Seed(context.Background(), h.sup, h.layout.Repo("widgets"), h.cfg.SessionConfig.Repos[0].Url, nil,
+	if err := gitdir.Seed(context.Background(), h.sup, h.layout.Repo("widgets"), h.cfg.SessionConfig.Repos[0].Url,
 		h.timeouts.GitSyncStepTimeout, h.timeouts.ProcessStopGracePeriod); err != nil {
 		t.Fatalf("gitdir.Seed: %v", err)
 	}

@@ -79,7 +79,7 @@
 // WorkflowCanvas.tsx) are both exported for direct render-safety testing;
 // every read-only render of that text goes through the T/truncateForDisplay
 // path MembersPanel.tsx established, never dangerouslySetInnerHTML.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { CreateWorkflowDefinitionRequest, WorkflowBinding, WorkflowDefinition, WorkflowEdge, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
@@ -340,11 +340,18 @@ export function WorkflowEditorView() {
 
   const [selectedDefinitionId, setSelectedDefinitionId] = useState<string | null>(null)
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null)
-  const [draft, setDraft] = useState<WorkflowDraft | null>(null)
-  const [learnedRefusalMessage, setLearnedRefusalMessage] = useState<string | null>(null)
+  // What the editor holds for the definition it shows, in one state: the
+  // draft, the definition it was loaded from (the canvas is keyed on it,
+  // below), and a refusal a save of it was answered with. A save's answer
+  // can land after a switch to another definition; it updates this state
+  // through a check, in the same update, that the draft still belongs to the
+  // definition it saved, so an answer about one definition never lands on
+  // another.
+  const [editing, setEditing] = useState<{ definitionId: string; draft: WorkflowDraft; learnedRefusal: string | null } | null>(null)
+  const draft = editing?.draft ?? null
+  const draftDefinitionId = editing?.definitionId ?? null
   const [creatingForLane, setCreatingForLane] = useState<WorkflowLaneValue | null>(null)
   const [duplicatingId, setDuplicatingId] = useState<string | null>(null)
-  const lastSyncedId = useRef<string | null>(null)
 
   const selectedDefinition = definitions.find((d) => d.id === selectedDefinitionId) ?? null
 
@@ -363,25 +370,24 @@ export function WorkflowEditorView() {
   // landed, ours or someone else's). Step selection/learned-refusal state
   // is only reset on an actual definition SWITCH, never on a same-
   // definition version bump -- see this file's own top comment for why a
-  // background refetch of an UNCHANGED version is safe to leave alone.
+  // background refetch of an UNCHANGED version is safe to leave alone. A
+  // switch loads the other definition's saved document: the draft of the
+  // one left is dropped, there is no unsaved-changes prompt.
   useEffect(() => {
     if (!selectedDefinition) {
-      setDraft(null)
+      setEditing(null)
       setSelectedStepId(null)
-      lastSyncedId.current = null
       return
     }
-    const isSwitch = lastSyncedId.current !== selectedDefinition.id
-    setDraft(draftFromDefinition(selectedDefinition))
-    if (isSwitch) {
-      setSelectedStepId(null)
-      setLearnedRefusalMessage(null)
-    }
-    lastSyncedId.current = selectedDefinition.id
+    const isSwitch = draftDefinitionId !== selectedDefinition.id
+    const loaded = draftFromDefinition(selectedDefinition)
+    setEditing((cur) => ({ definitionId: selectedDefinition.id, draft: loaded, learnedRefusal: isSwitch ? null : (cur?.learnedRefusal ?? null) }))
+    if (isSwitch) setSelectedStepId(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDefinition?.id, selectedDefinition?.version])
 
   const preemptiveRefusal = selectedDefinition ? structuralRefusalFor(selectedDefinition) : null
+  const learnedRefusalMessage = editing && editing.definitionId === selectedDefinition?.id ? editing.learnedRefusal : null
   const effectiveRefusalMessage = preemptiveRefusal?.message ?? learnedRefusalMessage
   const effectiveReadOnly = effectiveRefusalMessage !== null
 
@@ -390,28 +396,37 @@ export function WorkflowEditorView() {
 
   const saveMutation = useMutation({
     mutationFn: ({ id, body }: { id: string; body: WorkflowDraft }) => putWorkflowDefinition(id, { name: body.name, steps: asNonEmptySteps(body.steps) }),
-    onSuccess: (doc) => {
-      setLearnedRefusalMessage(null)
-      setDraft(draftFromDefinition(doc))
+    // Both answers touch the editor only if its draft still belongs to the
+    // definition saved; after a switch, the list's refetch is all the answer
+    // changes (coming back to the saved definition loads its new version).
+    onSuccess: (doc, { id }) => {
+      setEditing((cur) => (cur?.definitionId === id ? { definitionId: id, draft: draftFromDefinition(doc), learnedRefusal: null } : cur))
       void queryClient.invalidateQueries({ queryKey: workflowDefinitionQueryKeys.list() })
     },
-    onError: (err) => {
-      if (err instanceof ApiError && err.status === 409) setLearnedRefusalMessage(err.message)
+    onError: (err, { id }) => {
+      if (err instanceof ApiError && err.status === 409) {
+        const message = err.message
+        setEditing((cur) => (cur?.definitionId === id ? { ...cur, learnedRefusal: message } : cur))
+      }
     },
   })
 
   const createMutation = useMutation({
     mutationFn: (body: CreateWorkflowDefinitionRequest) => createWorkflowDefinition(body),
-    onSuccess: (doc) => {
+    // The new definition is opened only if the one shown when it was asked
+    // for is still shown: opening it after a switch would be a second switch
+    // nobody asked for, dropping the draft of the definition switched to.
+    onMutate: () => ({ shownWhenSent: selectedDefinitionId }),
+    onSuccess: (doc, _body, sent) => {
       void queryClient.invalidateQueries({ queryKey: workflowDefinitionQueryKeys.list() })
-      setSelectedDefinitionId(doc.id)
+      setSelectedDefinitionId((cur) => (cur === sent.shownWhenSent ? doc.id : cur))
       setCreatingForLane(null)
       setDuplicatingId(null)
     },
   })
 
   function mutateDraft(fn: (prev: WorkflowDraft) => WorkflowDraft) {
-    setDraft((prev) => (prev ? fn(prev) : prev))
+    setEditing((cur) => (cur ? { ...cur, draft: fn(cur.draft) } : cur))
   }
 
   function updateStep(stepId: string, patch: Partial<WorkflowStepDefinition>) {
@@ -501,7 +516,15 @@ export function WorkflowEditorView() {
           {selectedDefinition ? (
             <>
               {!effectiveReadOnly ? (
-                <input className="btn wfdefname-input" style={{ textAlign: 'left' }} value={draft?.name ?? ''} onChange={(e) => setDraft((d) => d && { ...d, name: e.target.value })} />
+                <input
+                  className="btn wfdefname-input"
+                  style={{ textAlign: 'left' }}
+                  value={draft?.name ?? ''}
+                  onChange={(e) => {
+                    const name = e.target.value
+                    mutateDraft((d) => ({ ...d, name }))
+                  }}
+                />
               ) : (
                 <span className="wfdefname">
                   <T text={selectedDefinition.name} />
@@ -608,7 +631,22 @@ export function WorkflowEditorView() {
 
           <section className="wfmain">
             {selectedDefinition && draft ? (
-              <WorkflowCanvas steps={draft.steps} selectedStepId={selectedStepId} readOnly={effectiveReadOnly} onSelectStep={setSelectedStepId} onPositionChange={handlePositionChange} />
+              // One canvas per definition: the canvas frames its graph once,
+              // when it mounts (fitView), so the key mounts a new one, framed
+              // on its own steps, each time another definition is shown, and
+              // never for an edit, a drag, a save or a refetch of the same
+              // one. The key is the definition the draft was loaded from,
+              // not the one picked: on the render a pick lands, the draft
+              // still holds the previous definition's steps, and the new
+              // canvas must never mount on them.
+              <WorkflowCanvas
+                key={draftDefinitionId}
+                steps={draft.steps}
+                selectedStepId={selectedStepId}
+                readOnly={effectiveReadOnly}
+                onSelectStep={setSelectedStepId}
+                onPositionChange={handlePositionChange}
+              />
             ) : (
               <div className="session-state">
                 <p>Select a workflow definition from the list to view its graph.</p>
@@ -642,7 +680,7 @@ export function WorkflowEditorView() {
                       {emptyPromptCount} step{emptyPromptCount === 1 ? '' : 's'} still need a prompt template before this can be saved.
                     </p>
                   )}
-                  {saveMutation.isError && !learnedRefusalMessage && (
+                  {saveMutation.isError && saveMutation.variables?.id === selectedDefinition.id && !learnedRefusalMessage && (
                     <p className="sidebar-notice" role="alert">
                       {saveMutation.error instanceof ApiError ? <T text={saveMutation.error.message} /> : 'Save failed.'}
                     </p>
