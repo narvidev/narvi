@@ -159,6 +159,10 @@
           },
           "description": "Who started this session (technical plan §13.3, §6.3): the creator's user id and display name, and nothing else about their account (no email, role or disabled flag), read with the session in one statement. Every role that may read a session reads it, a viewer included, as a session's presence already names the people connected to it (§6.2). Carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present: null when createdBy is null, a session no person started or one whose creator's account was deleted (sessions.created_by is ON DELETE SET NULL, migrations/000004_sessions.up.sql). Every other response that carries a Session leaves the key out: GET /api/sessions and narvi_list_sessions, POST /api/sessions and narvi_create_session, a replayed create included."
         },
+        "routing": {
+          "anyOf": [{ "$ref": "#/$defs/SessionRoutingDecision" }, { "type": "null" }],
+          "description": "OPTIONAL (technical plan §50.3 to §50.6): what the model router decided for this session, carried by GET /api/sessions/{sessionID} and its MCP twin narvi_get_session alone, where the key is always present, null when the router never considered the session (the trigger was off at its first turn). The other responses leave the key out. Readable by every role that may read the session."
+        },
         "activity": {
           "$ref": "#/$defs/SessionListActivity",
           "description": "What this session's work is doing now, as GET /api/sessions/{sessionID}/status answers for it at the list's own snapshot (technical plan §43.20, §12.2 item 1): the status chip's inputs, SessionListActivity. Carried by GET /api/sessions and its MCP twin narvi_list_sessions alone, on every row. Every other response that carries a Session leaves the key out: GET /api/sessions/{sessionID} and narvi_get_session, POST /api/sessions and narvi_create_session, a replayed create included; what one session is doing is its status route's to say."
@@ -488,6 +492,10 @@
           ],
           "pattern": "^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$",
           "description": "That runtime's version as the control plane pinned it at dispatch (turns.runtime_version, §45.3), never a version the sandbox reports, TurnFacts.runtimeVersion's pattern. Null whenever runtimeName is, and when no version was pinned for the runtime."
+        },
+        "router": {
+          "anyOf": [{ "$ref": "#/$defs/TurnRouterRecord" }, { "type": "null" }],
+          "description": "OPTIONAL (technical plan §50.6): what the model router recorded of this turn at its first dispatch, absent when it recorded nothing (the trigger was off, or the turn has not been dispatched, or it was dispatched before the router existed). In shadow it never changes what the turn ran: compare pickModel with ranModel."
         }
       }
     },
@@ -8537,6 +8545,57 @@
           "minLength": 1,
           "description": "Why the switch is turned off: 1 to 500 characters after trimming, kept with the off, shown on Settings while it holds, and written to the audit log."
         }
+      }
+    },
+    "TurnRouterRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the model router recorded of one turn at its first dispatch (technical plan §50.6), written once: a re-send keeps it.",
+      "required": ["mode", "applied", "reason", "pickModel", "pickEffort", "parametersVersion", "ranModel"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["shadow", "enforcing"], "description": "The trigger when the turn was dispatched. An open enum." },
+        "applied": { "type": "boolean", "description": "Whether the turn ran on the router's pick. Always false in shadow." },
+        "reason": {
+          "type": "string",
+          "enum": ["session_pick", "explicit_choice", "session_not_routed"],
+          "description": "session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum."
+        },
+        "pickModel": { "type": ["string", "null"], "description": "For session_pick, the session's pick, \"provider/model\"; null otherwise, or while the session is not decided yet." },
+        "pickEffort": { "type": ["string", "null"], "description": "The pick's effort; null for the runtime's default level, or no pick." },
+        "parametersVersion": { "type": ["string", "null"], "pattern": "^rp-[0-9a-f]{12}$", "description": "The version the session was decided under (ModelRouterVersion.version); null when no version was active." },
+        "ranModel": { "type": ["string", "null"], "description": "The model the turn was dispatched with, its own or the runtime's default the control plane knows; null when the runtime picks its own." }
+      }
+    },
+    "SessionRoutingDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.",
+      "required": ["mode", "reason", "level", "pickModel", "pickEffort", "source", "parametersVersion", "calibrated", "late"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["shadow", "enforcing"], "description": "The trigger when the session was considered. An open enum." },
+        "reason": {
+          "type": ["string", "null"],
+          "enum": ["review", "child_session", "explicit_choice", "runtime_not_routed", "no_parameters", "personal_credential", "rated", "rating_late", "rating_failed", "rating_invalid", "uncalibrated", null],
+          "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum."
+        },
+        "level": {
+          "type": ["string", "null"],
+          "enum": ["XS", "S", "M", "L", "XL", null],
+          "description": "The level the session was rated at, or taken without a usable rating; null when it was not routed, or is not decided yet."
+        },
+        "pickModel": { "type": ["string", "null"], "description": "The model the session's turns naming none follow, \"provider/model\": the level's, its fallback's, or the default the turn would have run; null when not routed or not decided yet." },
+        "pickEffort": { "type": ["string", "null"], "description": "The pick's effort; null for the runtime's default level, or no pick." },
+        "source": {
+          "type": ["string", "null"],
+          "enum": ["level", "fallback", "default", null],
+          "description": "Where the pick came from; null when there is no pick. An open enum."
+        },
+        "parametersVersion": { "type": ["string", "null"], "pattern": "^rp-[0-9a-f]{12}$", "description": "The version the session was considered under; null when none was active." },
+        "calibrated": {
+          "anyOf": [{ "$ref": "#/$defs/ModelRouterCalibration" }, { "type": "null" }],
+          "description": "The calibrated distribution the level was read from; null when the rating was not usable."
+        },
+        "late": { "type": "boolean", "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied." }
       }
     },
     "ModelRouter": {

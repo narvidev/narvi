@@ -1,13 +1,17 @@
 // sessionStatus.ts -- decision 1 ("Statuses that tell the truth", mockups
 // Session view): "cancelled, failed · timeout, booting, completed -- four
 // semantic colors, four meanings. No more 'Failed' badge on a session
-// that was merely stopped." This module is the ONE place that taxonomy is
-// derived (from a restdtos.Session's own status/failureReason, plus its
-// sandboxStatus when the caller is the sidebar list -- see Session.
-// sandboxStatus's own schema doc comment for why GET /api/sessions/{id}
-// never carries it) -- both the sidebar (SessionSidebar.tsx) and the
-// session header consume this SAME function, so the two can never drift
-// into showing a different chip for the same session.
+// that was merely stopped." This module is the ONE place a session's
+// status chip is derived, from its activity (deriveActivityChip, in
+// decision 1's words as decision 71 amends it), and the boot's progression
+// (deriveBootProgress, decision 2). The Session view's header, the
+// sidebar's rows and the Sessions list view's rows all take the chip from
+// headerChip over a status read (§12.2 item 1): the header's read is GET
+// /api/sessions/{sessionID}/status, a row's the activity GET /api/sessions
+// serves with it (Session.activity, listedStatusRead), and sessionRowView
+// draws every row, so a row and the header given the same inputs can never
+// show a different chip. Session.status, derived only when a turn ends,
+// takes no part in any of them.
 import type { Session, SessionActivity } from '@narvi/contracts/rest-dtos'
 
 export type StatusTone = 'run' | 'ok' | 'warn' | 'crit' | 'neutral'
@@ -22,7 +26,7 @@ export interface StatusChip {
 // FIXED 4-stage progression the rail's own "Sandbox" transitions list
 // already draws literally (mockups.html: "spawning -> connecting",
 // "connecting -> booting", ..., "booting -> ready") -- reused here as the
-// honest denominator for the sidebar's compact "booting n/m" badge.
+// honest denominator for a sessions list row's boot bar (sessionRowView).
 //
 // This is a real, DELIBERATE approximation, not a wire guarantee: the
 // sandbox_status Postgres enum (migrations/000006_sandboxes.up.sql) is
@@ -49,9 +53,9 @@ const STAGE_INDEX: Record<string, number> = { pending: 1, spawning: 1, connectin
  * deriveBootProgress returns {index, total} while sandboxStatus is still
  * on the pre-ready path, or null once ready (or for any status this
  * module does not consider "booting" -- snapshotting/suspect/stopped/
- * failed/null all read as "not a boot-progress state" here; the session-
- * level status/failureReason are what characterize those instead, see
- * deriveStatusChip below).
+ * failed/null all read as "not a boot-progress state" here; the session's
+ * activity is what characterizes those instead, see deriveActivityChip
+ * below).
  */
 export function deriveBootProgress(sandboxStatus: string | null): { index: number; total: number } | null {
   if (sandboxStatus === null) return null
@@ -98,53 +102,17 @@ export function isStillBooting(
 }
 
 /**
- * deriveStatusChip is the single source of truth for a session's status
- * chip, everywhere one is rendered. sandboxStatus is optional -- GET
- * /api/sessions/{id} (the single-session header) never carries one (see
- * this module's own top comment), so an 'active' session there without a
- * known sandbox status renders as the honest, unspecific "active" rather
- * than guessing "running".
- */
-export function deriveStatusChip(session: Pick<Session, 'status' | 'failureReason'>, sandboxStatus?: string | null): StatusChip {
-  switch (session.status) {
-    case 'cancelled':
-      return { tone: 'neutral', label: 'cancelled' }
-    case 'failed':
-      return {
-        tone: 'crit',
-        label: session.failureReason ? `failed · ${session.failureReason}` : 'failed',
-      }
-    case 'completed':
-      return { tone: 'ok', label: 'completed' }
-    case 'created':
-      return { tone: 'neutral', label: 'created' }
-    case 'active': {
-      const boot = sandboxStatus === undefined ? null : deriveBootProgress(sandboxStatus)
-      if (boot !== null) {
-        return { tone: 'warn', label: `booting ${boot.index}/${boot.total}` }
-      }
-      return { tone: 'run', label: sandboxStatus === undefined ? 'active' : 'running' }
-    }
-    default:
-      // Exhaustive per the current session_status enum -- an unrecognized
-      // value (a future enum member this client predates) still renders
-      // something honest rather than throwing past the whole sidebar.
-      return { tone: 'neutral', label: String(session.status) }
-  }
-}
-
-/**
  * ActivityChipInputs are the status chip's inputs and nothing else (§12.2
  * item 1; mockups decision 1 as decision 71 amends it): the session's
  * activity, the human gate it awaits, and how its last run
  * ended, with the values and rules of the fields of the same names on
  * GET /api/sessions/{sessionID}/status (SessionActivity, technical plan
  * §43.20). The four fields, not a whole SessionActivity: the list read
- * will carry exactly these on every row (Session.activity, §43.20), so
- * every row can take this derivation over the same inputs. The
- * sandbox's status takes no part, and neither does Session.status, which
- * is derived only when a turn ends and can read completed while a turn
- * runs.
+ * carries exactly these on every row (Session.activity, SessionListActivity,
+ * §43.20), so every row takes this derivation over the same inputs as
+ * the header. The sandbox's status takes no part, and neither does
+ * Session.status, which is derived only when a turn ends and can read
+ * completed while a turn runs.
  */
 export interface ActivityChipInputs {
   activity: SessionActivity['activity']
@@ -164,8 +132,8 @@ export const STATUS_NOT_READ_CHIP: StatusChip = { tone: 'neutral', label: 'statu
  * its activity, in decision 1's words: queued, running, delivering,
  * scheduled, awaiting, idle, and once finished how the last run ended,
  * completed, failed with its reason, cancelled, or finished when no turn
- * ran. The Session view's header and its open row use it, and every row of
- * the sessions list is to (§12.2 item 1).
+ * ran. The Session view's header and every row of the sessions list use
+ * it, through headerChip (§12.2 item 1).
  */
 export function deriveActivityChip(inputs: ActivityChipInputs): StatusChip {
   switch (inputs.activity) {
@@ -201,9 +169,56 @@ export function deriveActivityChip(inputs: ActivityChipInputs): StatusChip {
 /** What the view knows of the status read: not answered yet, failed, or its answer. */
 export type StatusReadState = { state: 'pending' } | { state: 'failed' } | { state: 'answered'; activity: ActivityChipInputs }
 
-/** headerChip is the chip the header and the open session's row show: the activity's once the status read answers, and one that claims no state before that or when the latest read failed. */
+/** headerChip is the chip the header and every row of the sessions list show: the activity's once the status read answers, and one that claims no state before that or when the latest read failed. */
 export function headerChip(read: StatusReadState): StatusChip {
   if (read.state === 'pending') return READING_STATUS_CHIP
   if (read.state === 'failed') return STATUS_NOT_READ_CHIP
   return deriveActivityChip(read.activity)
+}
+
+/**
+ * listedStatusRead is a row's status read as GET /api/sessions serves it:
+ * Session.activity, the status route's answer for that session at the
+ * list's snapshot (§43.20), so as stale as the list's last read. A row
+ * without it, served by a binary that predates the list's activity, is a
+ * read that failed: the row says status not read, the words decision 1
+ * gives a header whose read failed, never Session.status.
+ */
+export function listedStatusRead(session: Pick<Session, 'activity'>): StatusReadState {
+  return session.activity === undefined ? { state: 'failed' } : { state: 'answered', activity: session.activity }
+}
+
+/** What a row of the sessions list draws for its session: its chip and, beside it, the boot's progression as the row's bar. */
+export interface SessionRowView {
+  chip: StatusChip
+  /** Decision 2's progression, the row's bar; null when the row draws none. */
+  boot: { index: number; total: number } | null
+}
+
+/**
+ * sessionRowView is the ONE derivation of a row of the sessions list, in
+ * the sidebar and in the Sessions list view (§12.2 item 1): its chip is the
+ * header's, headerChip over the row's status read, and while that read says
+ * queued and the sandbox is on its pre-ready path, decision 2's progression
+ * is the row's bar, never the chip's words. A row other than the open
+ * session's reads the list (listedStatusRead, with the list's
+ * Session.sandboxStatus); the open session's row reads the Session view's
+ * own status read (openRowView).
+ */
+export function sessionRowView(read: StatusReadState, sandboxStatus: string | null): SessionRowView {
+  const queued = read.state === 'answered' && read.activity.activity === 'queued'
+  return { chip: headerChip(read), boot: queued ? deriveBootProgress(sandboxStatus) : null }
+}
+
+/** The Session view's own status read of the open session: the answer carries the sandbox's status beside the chip's inputs (SessionActivity). */
+export type ViewStatusRead = { state: 'pending' } | { state: 'failed' } | { state: 'answered'; activity: ActivityChipInputs & Pick<SessionActivity, 'sandboxStatus'> }
+
+/**
+ * openRowView is the open session's row: the header's chip and, from the
+ * same answer, its sandbox's status for the bar, so the row, the header and
+ * the state panel tell one read, read again at each turn's end and after
+ * its suggestedDelaySeconds, never mixed with the list's older snapshot.
+ */
+export function openRowView(read: ViewStatusRead): SessionRowView {
+  return sessionRowView(read, read.state === 'answered' ? read.activity.sandboxStatus : null)
 }

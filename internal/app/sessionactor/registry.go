@@ -227,6 +227,13 @@ type storeBundle struct {
 	// dispatch gate and prompt (probegate.go).
 	addedModel      *postgres.AddedModelStore
 	addedModelProbe *postgres.AddedModelProbeStore
+
+	// platformSettings and sessionRouting are the model router's
+	// (technical plan §50, modelrouter.go): the trigger and the active
+	// version, read in each deciding transaction, and what the router
+	// decided for the session.
+	platformSettings *postgres.PlatformSettingsStore
+	sessionRouting   *postgres.SessionRoutingStore
 }
 
 // providerCredentialLister is storeBundle.providerCredential over store:
@@ -268,6 +275,8 @@ func newStoreBundle(pool *pgxpool.Pool, platformShadow bool) storeBundle {
 		sessionGuard:         turnguard.New(pool, nil, platformShadow),
 		addedModel:           postgres.NewAddedModelStore(pool),
 		addedModelProbe:      postgres.NewAddedModelProbeStore(pool),
+		platformSettings:     postgres.NewPlatformSettingsStore(pool),
+		sessionRouting:       postgres.NewSessionRoutingStore(pool),
 	}
 }
 
@@ -544,6 +553,16 @@ type Registry struct {
 	// single-session ownership must not allow.
 	group errgroup.Group
 
+	// routerRater is the control plane's model port the model router's
+	// rating calls go through (technical plan §50.4,
+	// RegistryOptions.ModelRouterRater); nil means no call is made and a
+	// routed session is decided as a failed rating. routerTasks tracks
+	// those calls (modelrouter.go's startRating), each bounded by the
+	// port client's own timeout and cut by the lifecycle context; Shutdown
+	// waits for them.
+	routerRater ports.LLM
+	routerTasks errgroup.Group
+
 	// lifecycleCtx is the parent context every actor's run loop derives
 	// its own cancellation from -- intentionally the PROCESS's lifetime
 	// (supplied once at construction), never any individual caller's
@@ -686,6 +705,7 @@ func NewRegistry(
 		repoAccess:              repoAccess,
 		epistemicCheckDefault:   epistemicCheckDefault,
 		autonomy:                gate,
+		routerRater:             opt.ModelRouterRater,
 		lifecycleCtx:            lifecycleCtx,
 		cancel:                  cancel,
 	}
@@ -702,6 +722,13 @@ func NewRegistry(
 // this is a trailing variadic struct rather than more required
 // positional parameters.
 type RegistryOptions struct {
+	// ModelRouterRater is the control plane's model port the model
+	// router's rating calls go through (technical plan §50.4), its client
+	// bounded by Timeouts.ModelRouterRatingTimeout. Nil makes no call: a
+	// routed session is then decided as a failed rating, and nothing a
+	// session runs changes either way.
+	ModelRouterRater ports.LLM
+
 	// GitHubOutbound is §8.2's ("sentinels + suggestions", §17.2) own
 	// addition: §12.5's GitHub outbound axis (platform.Config.
 	// GitHubOutbound), whose bot credential pushpr.go's own
@@ -1115,10 +1142,15 @@ func (r *Registry) HasGitHubOutboundSwitch() bool {
 
 // Shutdown cancels every live actor's run loop (each releases its
 // advisory lock and evicts itself as it exits, per Actor.shutdown), waits
-// for all of them to finish, then closes the lock connection for good.
+// for all of them to finish, then for the model router's rating calls,
+// then closes the lock connection for good. The actors first: an actor is
+// what starts a rating call (routerTasks.Go), so once they have all ended
+// no call can start while that wait runs; a call ending after the cancel
+// drops its outcome rather than spawn an actor (startRating).
 func (r *Registry) Shutdown() error {
 	r.cancel()
 	err := r.group.Wait()
+	_ = r.routerTasks.Wait()
 	r.locks.Close()
 	return err
 }

@@ -268,6 +268,23 @@ type Actor struct {
 	// (handleSandboxEvent). Single-goroutine, like pendingBroadcast.
 	heldBehindDelivery bool
 
+	// routingConsidered is whether the model router has considered this
+	// session (modelrouter.go's considerRouting), or never will: once true,
+	// a dispatch evaluation reads nothing more for it. Single-goroutine,
+	// like pendingBroadcast; a successor actor reads it again once.
+	routingConsidered bool
+	// pendingRouting is what the evaluation in flight considered, applied
+	// once it commits (settleRouting) and dropped otherwise
+	// (discardRouting). Single-goroutine, like pendingBroadcast.
+	pendingRouting pendingRouting
+	// routerDeadline is the model router's in-actor deadline (A6,
+	// modelrouter.go's handleRouterDeadline), nil when none is armed: armed
+	// when a rating starts, and by the hydration of an actor taking over a
+	// session whose rating never answered (routerDeadlineOnStart, the time
+	// left until then). Single-goroutine, like pendingBroadcast.
+	routerDeadline        *time.Timer
+	routerDeadlineOnStart *time.Duration
+
 	// turnEnded is whether the CURRENT transact attempt wrote a terminal
 	// turn status through turnWrites (turnstatus.go): transact then wakes
 	// the re-review debounce in the same transaction, before it commits
@@ -391,6 +408,10 @@ func (a *Actor) run(ctx context.Context) error {
 
 	idleTimer := time.NewTimer(a.timeouts.ActorIdleTTL)
 	defer idleTimer.Stop()
+	if a.routerDeadlineOnStart != nil {
+		a.armRouterDeadline(*a.routerDeadlineOnStart)
+	}
+	defer a.stopRouterDeadline()
 
 	for {
 		select {
@@ -411,6 +432,19 @@ func (a *Actor) run(ctx context.Context) error {
 			// checked here; see doc.go for the same documented gap.
 			a.logger.Info("sessionactor: evicting self: idle TTL elapsed with no commands")
 			return nil
+
+		case <-a.routerDeadlineC():
+			// The model router's deadline (A6): handled as a command, in
+			// turn with the mailbox's, and counted as activity.
+			a.routerDeadline = nil
+			if err := a.handle(ctx, routerDeadlinePassed{}); err != nil {
+				if errors.Is(err, ErrStaleEpoch) {
+					a.logger.Error("sessionactor: stale epoch detected -- a newer actor has taken over; evicting self", "error", err)
+					return err
+				}
+				a.logger.Error("sessionactor: command handling failed", "error", err)
+			}
+			resetTimer(idleTimer, a.timeouts.ActorIdleTTL)
 
 		case cmd, ok := <-a.mailbox:
 			if !ok {
@@ -433,15 +467,20 @@ func (a *Actor) run(ctx context.Context) error {
 				a.logger.Error("sessionactor: command handling failed", "error", err)
 			}
 
-			if !idleTimer.Stop() {
-				select {
-				case <-idleTimer.C:
-				default:
-				}
-			}
-			idleTimer.Reset(a.timeouts.ActorIdleTTL)
+			resetTimer(idleTimer, a.timeouts.ActorIdleTTL)
 		}
 	}
+}
+
+// resetTimer stops t, drains a fire not yet taken, and arms it for d.
+func resetTimer(t *time.Timer, d time.Duration) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
+		}
+	}
+	t.Reset(d)
 }
 
 // shutdown finishes tearing the actor down after run's own deferred

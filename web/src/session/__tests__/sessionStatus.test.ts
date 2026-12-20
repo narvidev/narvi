@@ -1,36 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { deriveBootProgress, deriveStatusChip, isStillBooting } from '../sessionStatus'
-
-describe('deriveStatusChip', () => {
-  it('renders cancelled as neutral (decision 1: "no more Failed badge on a session that was merely stopped")', () => {
-    expect(deriveStatusChip({ status: 'cancelled', failureReason: null })).toEqual({ tone: 'neutral', label: 'cancelled' })
-  })
-
-  it('renders failed with its persisted reason, never a bare "Failed"', () => {
-    expect(deriveStatusChip({ status: 'failed', failureReason: 'timeout' })).toEqual({ tone: 'crit', label: 'failed · timeout' })
-  })
-
-  it('renders completed as ok', () => {
-    expect(deriveStatusChip({ status: 'completed', failureReason: null })).toEqual({ tone: 'ok', label: 'completed' })
-  })
-
-  it('renders an active session with a booting sandboxStatus as "booting n/m"', () => {
-    expect(deriveStatusChip({ status: 'active', failureReason: null }, 'booting')).toEqual({ tone: 'warn', label: 'booting 3/4' })
-  })
-
-  it('renders an active session with a ready sandboxStatus as "running"', () => {
-    expect(deriveStatusChip({ status: 'active', failureReason: null }, 'ready')).toEqual({ tone: 'run', label: 'running' })
-  })
-
-  it('renders an active session with sandboxStatus omitted (GetSession never populates it) as the honest, unspecific "active"', () => {
-    expect(deriveStatusChip({ status: 'active', failureReason: null })).toEqual({ tone: 'run', label: 'active' })
-  })
-
-  it('never crashes on an unrecognized status value', () => {
-    expect(() => deriveStatusChip({ status: 'some_future_status' as never, failureReason: null })).not.toThrow()
-  })
-})
+import { deriveBootProgress, isStillBooting } from '../sessionStatus'
 
 describe('deriveBootProgress', () => {
   it('maps pending/spawning to 1/4 (folded together -- neither is one of the mockup\'s own 4 named nodes on its own), connecting to 2/4, booting to 3/4', () => {

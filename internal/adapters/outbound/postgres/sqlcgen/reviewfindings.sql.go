@@ -848,7 +848,7 @@ type UpsertReviewFindingRow struct {
 // its suggested fix was recorded, never committed. A verdict that does not
 // restate a finding writes nothing to its row, so silence reopens nothing.
 // A finding a later whole review confirmed fixed (status 'fixed',
-// §22.1.2, migrations/000214) is reopened the same way: a verdict restating
+// §22.1.2, migrations/000215) is reopened the same way: a verdict restating
 // it says the defect is back, and the reopen clears fixed_head_sha, which
 // is set only while the status is 'fixed'.
 // A late write for the fix that preceded the reopen leaves the reopened

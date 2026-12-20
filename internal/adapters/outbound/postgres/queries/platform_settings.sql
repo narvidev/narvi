@@ -221,3 +221,17 @@ SELECT
 FROM model_router_parameters v
 LEFT JOIN users u ON u.id = v.created_by
 ORDER BY v.created_at DESC, v.id;
+
+-- name: GetModelRouterActive :one
+-- What the session actor reads each time the router decides (technical
+-- plan §50.1): the trigger and the active version, its name and content.
+-- pgx.ErrNoRows when the row is missing, which reads as shadow with no
+-- version. Run inside the deciding transaction, with no cache.
+SELECT
+    p.model_router_mode,
+    v.id AS parameters_id,
+    v.version AS parameters_version,
+    v.content AS parameters_content
+FROM platform_settings p
+LEFT JOIN model_router_parameters v ON v.id = p.model_router_parameters_id
+WHERE p.id = 1;

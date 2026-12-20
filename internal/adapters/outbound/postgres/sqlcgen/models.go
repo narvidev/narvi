@@ -2596,6 +2596,30 @@ type Session struct {
 	AddedModelProbeID      pgtype.UUID           `json:"added_model_probe_id"`
 }
 
+type SessionRouting struct {
+	SessionID              pgtype.UUID        `json:"session_id"`
+	Mode                   string             `json:"mode"`
+	ParametersID           pgtype.UUID        `json:"parameters_id"`
+	ConsideredAt           pgtype.Timestamptz `json:"considered_at"`
+	Reason                 *string            `json:"reason"`
+	RaterModel             *string            `json:"rater_model"`
+	RatingStartedAt        pgtype.Timestamptz `json:"rating_started_at"`
+	AnsweredAt             pgtype.Timestamptz `json:"answered_at"`
+	Answer                 *string            `json:"answer"`
+	LatencyMs              *int64             `json:"latency_ms"`
+	CostUsd                pgtype.Numeric     `json:"cost_usd"`
+	RawDistribution        []byte             `json:"raw_distribution"`
+	Late                   bool               `json:"late"`
+	ReadyAt                pgtype.Timestamptz `json:"ready_at"`
+	DecidedAt              pgtype.Timestamptz `json:"decided_at"`
+	Level                  *string            `json:"level"`
+	CalibratedDistribution []byte             `json:"calibrated_distribution"`
+	PickModel              *string            `json:"pick_model"`
+	PickEffort             *string            `json:"pick_effort"`
+	PickSource             *string            `json:"pick_source"`
+	DefaultCause           *string            `json:"default_cause"`
+}
+
 type SessionTimer struct {
 	ID        pgtype.UUID        `json:"id"`
 	SessionID pgtype.UUID        `json:"session_id"`
@@ -2685,6 +2709,13 @@ type Turn struct {
 	RuntimeVersion            *string               `json:"runtime_version"`
 	UnpricedSteps             int32                 `json:"unpriced_steps"`
 	ReviewGivenFindings       []string              `json:"review_given_findings"`
+	RouterMode                *string               `json:"router_mode"`
+	RouterApplied             *bool                 `json:"router_applied"`
+	RouterReason              *string               `json:"router_reason"`
+	RouterPickModel           *string               `json:"router_pick_model"`
+	RouterPickEffort          *string               `json:"router_pick_effort"`
+	RouterParametersID        pgtype.UUID           `json:"router_parameters_id"`
+	RouterRanModel            *string               `json:"router_ran_model"`
 }
 
 type TurnStepCost struct {
