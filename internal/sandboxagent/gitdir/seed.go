@@ -27,13 +27,15 @@ var unsupportedGitDirEntries = []string{"reftable", "shallow"}
 // and the runtime worktree's own .git via a symlink, so that the network
 // commands still run on the agent git-dir (RunNetwork: the boot and
 // checkout fetches, ls-remote, the pushes) read and write the runtime's
-// objects and refs. isDir distinguishes a directory symlink
-// (objects/refs/logs/info) from a file symlink (packed-refs/index); every
-// symlink Seed creates is ABSOLUTE, never relative, so it resolves
-// correctly regardless of which uid or working directory later reads
-// through it. HEAD is deliberately absent from this list -- git refuses a
-// symlinked HEAD outright, and no network command reads it: the agent
-// git-dir keeps the HEAD git init gave it.
+// objects and refs, and nothing else: none of them reads an index or
+// info/ (exclude, attributes, sparse-checkout), which the runtime's own
+// git alone uses now. isDir distinguishes a directory symlink
+// (objects/refs/logs) from a file symlink (packed-refs); every symlink
+// Seed creates is ABSOLUTE, never relative, so it resolves correctly
+// regardless of which uid or working directory later reads through it.
+// HEAD is deliberately absent from this list -- git refuses a symlinked
+// HEAD outright, and no network command reads it: the agent git-dir keeps
+// the HEAD git init gave it.
 var sharedEntries = []struct {
 	name  string
 	isDir bool
@@ -41,9 +43,7 @@ var sharedEntries = []struct {
 	{"objects", true},
 	{"refs", true},
 	{"logs", true},
-	{"info", true},
 	{"packed-refs", false},
-	{"index", false},
 }
 
 // Seed builds repo.GitDir from scratch, idempotent -- safe to call again
@@ -110,7 +110,7 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 		return fmt.Errorf("gitdir: seed: remove agent refs: %w", err)
 	}
 
-	// (3) six symlinks, ABSOLUTE targets.
+	// (3) the shared entries, symlinks with ABSOLUTE targets.
 	for _, entry := range sharedEntries {
 		target := filepath.Join(runtimeGitDir, entry.name)
 		link := filepath.Join(repo.GitDir, entry.name)
@@ -154,7 +154,7 @@ func Seed(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, 
 
 // tightenPermissions restricts repo.GitDir itself and the two real,
 // agent-written files directly inside it (config, HEAD) to owner-only --
-// deliberately NOT recursive into the six shared symlinks: a symlink's own
+// deliberately NOT recursive into the shared symlinks: a symlink's own
 // mode is not a meaningful security boundary on Linux, and chmod-ing
 // through one would follow it onto the runtime-owned target, which this
 // function must never touch the permissions of.

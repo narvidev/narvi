@@ -234,6 +234,49 @@ func TestRunNetwork_AllowsAnOrdinaryRealWorktree(t *testing.T) {
 	runHardened(ctx, t, sup, repo, "status", "--porcelain")
 }
 
+// TestSeed_SharesNeitherTheIndexNorInfo: the network commands, the agent
+// git-dir's only users, read no index and nothing under info/, so Seed
+// shares neither. A command through the agent git-dir sees an empty
+// index whatever the runtime staged, while it still reads the runtime's
+// refs.
+func TestSeed_SharesNeitherTheIndexNorInfo(t *testing.T) {
+	base := t.TempDir()
+	workspaceDir := filepath.Join(base, "workspace")
+	wt := filepath.Join(workspaceDir, "repo1")
+	initRunTestRepo(t, wt)
+	if err := os.WriteFile(filepath.Join(wt, "staged.txt"), []byte("staged\n"), 0o644); err != nil {
+		t.Fatalf("write staged.txt: %v", err)
+	}
+	runGitForRunTest(t, wt, "add", "staged.txt")
+
+	gitDirRoot := filepath.Join(base, "gitdirs")
+	if err := gitdir.EnsureRoot(gitDirRoot); err != nil {
+		t.Fatalf("gitdir.EnsureRoot: %v", err)
+	}
+	repo := gitdir.Layout{Root: gitDirRoot, WorkspaceDir: workspaceDir}.Repo("repo1")
+	sup := supervisor.New()
+	ctx := context.Background()
+	if err := gitdir.Seed(ctx, sup, repo, "https://example.invalid/repo1.git", 10*time.Second, 5*time.Second); err != nil {
+		t.Fatalf("gitdir.Seed: %v", err)
+	}
+
+	for _, name := range []string{"index", "info"} {
+		if _, err := os.Lstat(filepath.Join(repo.GitDir, name)); !os.IsNotExist(err) {
+			t.Errorf("the agent git-dir has %s (lstat: %v), want none", name, err)
+		}
+	}
+	if out, _ := runHardened(ctx, t, sup, repo, "ls-files"); out != "" {
+		t.Errorf("ls-files through the agent git-dir = %q, want nothing: the runtime's index is not shared", out)
+	}
+	want, err := exec.Command("git", "-C", wt, "rev-parse", "refs/heads/main").Output()
+	if err != nil {
+		t.Fatalf("the runtime's rev-parse: %v", err)
+	}
+	if got, _ := runHardened(ctx, t, sup, repo, "rev-parse", "refs/heads/main"); got != string(want) {
+		t.Errorf("rev-parse refs/heads/main through the agent git-dir = %q, want the runtime's %q", got, want)
+	}
+}
+
 // TestSessionConfigEnvVar_MatchesBoot pins gitdir's own duplicated
 // sessionConfigEnvVar constant (run.go's own doc comment explains the
 // import-cycle reason it is duplicated rather than imported from boot)
@@ -272,24 +315,21 @@ func assertSymlink(t *testing.T, path, context string) {
 }
 
 // TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations is a
-// PERMANENT pin (queued from this package's own implementer notes) of a
-// property this package has always relied on but never directly tested:
-// the agent-side packed-refs/index symlinks are FILE symlinks (unlike
-// objects/refs/logs/info, which are DIRECTORY symlinks a plain rename
-// could never silently replace). git's own lockfile-and-rename write
-// path -- used by `pack-refs`, `gc`, and a stash pop's own index
-// reapplication -- resolves a symlink at the final path component and
-// renames its own lockfile OVER THE RESOLVED TARGET, never replacing the
-// symlink itself with a real file (seed.go's own doc comment, and the F1
-// finding notes this package's own review left on record, both measured
-// this directly for `index`). This test pins the SAME property for real,
-// routine git maintenance operations run through the agent-owned
-// git-dir -- `git pack-refs --all`, `git gc --prune=now`, and a `stash
-// pop --index` whose OWN refs/stash entry is itself PACKED (not loose)
-// -- so a future git release that changes this lockfile semantics (e.g.
-// unlinks and recreates the final path instead of renaming over it) goes
-// RED here immediately, rather than silently corrupting the split
-// git-dir shape in production.
+// PERMANENT pin of a property this package has always relied on: the
+// agent-side packed-refs symlink is a FILE symlink (unlike objects/refs/
+// logs, which are DIRECTORY symlinks a plain rename could never silently
+// replace). git's own lockfile-and-rename write path -- used by
+// `pack-refs` and `gc` -- resolves a symlink at the final path component
+// and renames its own lockfile OVER THE RESOLVED TARGET, never replacing
+// the symlink itself with a real file. This test pins that for
+// `git pack-refs --all` and `git gc --prune=now` run through the
+// agent-owned git-dir, and pins that the link still reads the runtime's
+// refs once the runtime's own git has rewritten packed-refs (popping a
+// stash whose refs/stash entry is itself PACKED) -- so a future git
+// release that changes this lockfile semantics (e.g. unlinks and
+// recreates the final path instead of renaming over it) goes RED here
+// immediately, rather than silently splitting the shared refs in
+// production.
 func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 	base := t.TempDir()
 	workspaceDir := filepath.Join(base, "workspace")
@@ -309,36 +349,12 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 		t.Fatalf("gitdir.Seed: %v", err)
 	}
 
-	// Production runs only network commands on the agent git-dir, and none
-	// reads its HEAD, which stays the one git init gave it (master or main,
-	// by the git's own default). This test runs local maintenance through
-	// it, a commit included, so it points that HEAD at the runtime's branch
-	// itself.
-	runGitForRunTest(t, wt, "--git-dir", repo.GitDir, "symbolic-ref", "HEAD", "refs/heads/main")
-
 	packedRefsPath := filepath.Join(repo.GitDir, "packed-refs")
-	indexPath := filepath.Join(repo.GitDir, "index")
 	assertSymlink(t, packedRefsPath, "Seed")
-	assertSymlink(t, indexPath, "Seed")
-
-	// runAgent's own -c user.name/user.email pair gives the agent-side
-	// commit below (step (2)) an identity: the agent-owned git-dir's
-	// config carries none (only the RUNTIME repo's own .git/config, set
-	// by initRunTestRepo, does), and unlike macOS, Linux never
-	// auto-detects one from the host -- without this, `git commit`
-	// refuses (exit 128, "unable to auto-detect email address") on every
-	// Linux CI runner, silently, because runHardened is the only thing
-	// that now notices (see this package's own review notes: the OLD
-	// runAgent checked only the runner's returned error, never git's own
-	// exit code, so this exact failure passed CI green on macOS -- where
-	// user.email auto-detects from the host -- and only failed on Linux,
-	// at the LATER `git log` assertion, several lines removed from its
-	// real cause). Test-only identity: production Seed/agent config never
-	// sets one, because production sandbox-agent never commits.
-	runAgent := func(args ...string) {
+	runAgent := func(args ...string) string {
 		t.Helper()
-		full := append([]string{"-c", "user.name=T", "-c", "user.email=t@example.com"}, args...)
-		runHardened(ctx, t, sup, repo, full...)
+		out, _ := runHardened(ctx, t, sup, repo, args...)
+		return out
 	}
 
 	// (1) `git pack-refs --all`, through the agent-owned git-dir --
@@ -346,18 +362,15 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 	runAgent("pack-refs", "--all")
 	assertSymlink(t, packedRefsPath, "pack-refs --all")
 
-	// (2) An agent-side commit (writes the index via `git add`), then
-	// `git gc --prune=now`, through the agent-owned git-dir -- rewrites
-	// packed-refs, objects, AND index.
+	// (2) A runtime commit, then `git gc --prune=now` through the
+	// agent-owned git-dir -- rewrites packed-refs and objects.
 	if err := os.WriteFile(filepath.Join(wt, "gc-trigger.txt"), []byte("gc\n"), 0o644); err != nil {
 		t.Fatalf("write gc-trigger.txt: %v", err)
 	}
-	runAgent("add", "gc-trigger.txt")
-	assertSymlink(t, indexPath, "add")
-	runAgent("commit", "-qm", "trigger gc")
+	runGitForRunTest(t, wt, "add", "gc-trigger.txt")
+	runGitForRunTest(t, wt, "commit", "-qm", "trigger gc")
 	runAgent("gc", "--prune=now")
 	assertSymlink(t, packedRefsPath, "gc --prune=now")
-	assertSymlink(t, indexPath, "gc --prune=now")
 
 	// The runtime's own, entirely unhardened git must still resolve the
 	// gc'd history -- proves the shared objects/refs survived compaction,
@@ -371,8 +384,8 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 	// (3) A stash whose OWN refs/stash entry is itself PACKED (not
 	// loose): the runtime stashes a change, the agent packs ALL refs
 	// (including refs/stash, verified directly against real git), then
-	// the agent pops it -- `stash pop --index` reapplies the INDEX via
-	// the same lockfile-and-rename path.
+	// the runtime pops it, which rewrites packed-refs without refs/stash
+	// via the same lockfile-and-rename path.
 	if err := os.WriteFile(filepath.Join(wt, "f.txt"), []byte("base\n"), 0o644); err != nil {
 		t.Fatalf("write f.txt: %v", err)
 	}
@@ -387,7 +400,7 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 	assertSymlink(t, packedRefsPath, "pack-refs --all (with refs/stash)")
 	// Confirm refs/stash itself is really packed now, not loose --
 	// otherwise this test would not actually be exercising the packed
-	// case P1 exists to pin.
+	// case it exists to pin.
 	if _, statErr := os.Lstat(filepath.Join(wt, ".git", "refs", "stash")); !os.IsNotExist(statErr) {
 		t.Fatalf("loose .git/refs/stash still exists after pack-refs --all (stat err = %v) -- "+
 			"this test's own premise (a PACKED refs/stash) no longer holds", statErr)
@@ -400,9 +413,11 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 		t.Fatalf("packed-refs does not contain refs/stash -- this test's own premise (a PACKED refs/stash) no longer holds:\n%s", packedRefsContent)
 	}
 
-	runAgent("stash", "pop", "--index")
-	assertSymlink(t, packedRefsPath, "stash pop --index (packed refs/stash)")
-	assertSymlink(t, indexPath, "stash pop --index (packed refs/stash)")
+	runGitForRunTest(t, wt, "stash", "pop", "-q", "--index")
+	assertSymlink(t, packedRefsPath, "the runtime's stash pop (packed refs/stash)")
+	if got := runAgent("for-each-ref", "refs/stash"); got != "" {
+		t.Errorf("refs/stash through the agent git-dir after the runtime popped it = %q, want none: the link no longer reads the runtime's packed-refs", got)
+	}
 
 	// The runtime's own worktree must show the popped content.
 	data, err := os.ReadFile(filepath.Join(wt, "f.txt"))
@@ -411,10 +426,5 @@ func TestSharedFileSymlinks_SurviveRealGitMaintenanceOperations(t *testing.T) {
 	}
 	if string(data) != "stashed\n" {
 		t.Errorf("f.txt after popping the packed stash = %q, want %q", data, "stashed\n")
-	}
-	if out, err := exec.Command("git", "-C", wt, "stash", "list").CombinedOutput(); err != nil {
-		t.Fatalf("git -C %s stash list: %v\n%s", wt, err, out)
-	} else if strings.TrimSpace(string(out)) != "" {
-		t.Errorf("git stash list after pop = %q, want empty (the packed stash entry must be gone)", out)
 	}
 }

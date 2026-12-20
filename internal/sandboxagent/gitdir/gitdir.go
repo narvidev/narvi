@@ -13,9 +13,10 @@
 // Network git -- the cold clone, the boot and checkout fetches, ls-remote,
 // the pushes -- still runs as sandbox-agent, root in production, against
 // an AGENT-OWNED git-dir (Seed, RunNetwork): config and hooks its own,
-// objects, refs, packed-refs, logs, info and the index symlinked to the
-// runtime worktree's .git, so what a fetch brings is the runtime's and
-// what the runtime commits is pushable. The private store (EnsureStore)
+// objects, refs, packed-refs and logs symlinked to the runtime worktree's
+// .git, so what a fetch brings is the runtime's and what the runtime
+// commits is pushable. The runtime's index and info/ are not shared: no
+// network command reads them. The private store (EnsureStore)
 // and the pipe between it and the runtime's tree (Transfer) are where
 // those commands go next; the agent git-dir goes with the last of them.
 package gitdir
