@@ -12,7 +12,7 @@ import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { WorkflowState } from '../../demo/workflows'
 import type { CanvasBox, EdgeRoute } from '../workflowGraphModel'
-import { autoPositionForOrder, BACK_EDGE_BOW, definitionBounds, definitionGeometry, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
+import { autoPositionForOrder, BACK_EDGE_BOW, definitionBounds, definitionGeometry, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, framing, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
 
 type Edges = [onStatus: string, toStepId: string][]
 
@@ -79,10 +79,14 @@ describe('stepsToEdges -- each edge routed by the steps\' order', () => {
   for (const c of cases) {
     it(c.name, () => {
       const edges = stepsToEdges(c.steps)
-      expect(Object.fromEntries(edges.map((e) => [e.id, e.data]))).toEqual(c.want)
+      expect(Object.fromEntries(edges.map((e) => [e.id, { route: e.data!.route, lanes: e.data!.lanes, lane: e.data!.lane }]))).toEqual(c.want)
       for (const e of edges) expect(e.type).toBe(WORKFLOW_EDGE_TYPE)
     })
   }
+  it('carries its step\'s order and how many steps it spans, for the canonical routing order', () => {
+    const edges = stepsToEdges([step('a', 1, [['ok', 'c'], ['blocked', 'a']]), step('b', 2), step('c', 3, [['needs_fix', 'b']]), step('d', 4, [['ok', 'gone']])])
+    expect(Object.fromEntries(edges.map((e) => [e.id, [e.data!.fromOrder, e.data!.span]]))).toEqual({ 'a:ok:c': [1, 2], 'a:blocked:a': [1, 0], 'c:needs_fix:b': [3, 1], 'd:ok:gone': [4, Number.MAX_SAFE_INTEGER - 4] })
+  })
 })
 
 interface Point {
@@ -133,6 +137,27 @@ const onBorder = (p: Point, b: Box) => {
   return inX && inY && Math.min(Math.abs(p.x - b.left), Math.abs(p.x - b.right), Math.abs(p.y - b.top), Math.abs(p.y - b.bottom)) < 0.01
 }
 
+/** The four points of a path's cubic: a straight path's two inner points are its thirds. */
+function cubicOf(d: string): Point[] {
+  const p = controlPoints(d)
+  if (p.length === 4) return p
+  const at = (k: number) => ({ x: p[0].x + ((p[1].x - p[0].x) * k) / 3, y: p[0].y + ((p[1].y - p[0].y) * k) / 3 })
+  return [p[0], at(1), at(2), p[1]]
+}
+
+const inBox = (p: Point, b: Box) => p.x > b.left && p.x < b.right && p.y > b.top && p.y < b.bottom
+const toward = (from: Point, to: Point, k: number): Point => {
+  const l = Math.hypot(to.x - from.x, to.y - from.y) || 1
+  return { x: from.x + ((to.x - from.x) * k) / l, y: from.y + ((to.y - from.y) * k) / l }
+}
+
+/** arrowHolds is the arrow's invariant: the line starts on its step's card and ends on its target's, its first control point outside the one and its last outside the other, leaving the one outward and entering the other inward (just before the start and just past the end lie inside the cards), so the arrowhead is drawn outside its target, pointing in. */
+function arrowHolds(path: string, source: CanvasBox, target: CanvasBox): boolean {
+  const [p0, c1, c2, p3] = cubicOf(path)
+  const [s, t] = [edgesOf(source), edgesOf(target)]
+  return onBorder(p0, s) && onBorder(p3, t) && !strictlyInside(c1, s) && !strictlyInside(c2, t) && inBox(toward(p0, c1, -0.75), s) && inBox(toward(p3, c2, -0.75), t)
+}
+
 interface Drawn {
   id: string
   path: string
@@ -166,6 +191,7 @@ function expectApart(steps: WorkflowStepDefinition[], boxes: Record<string, Canv
       expect(e.line.filter((p) => strictlyInside(p, c)), `${e.id}: its line runs under card ${id}`).toEqual([])
       expect(overlap(e.label, c), `${e.id}: its label overlaps card ${id}`).toBe(false)
     }
+    expect(arrowHolds(e.path, boxes[edges[i].source], boxes[edges[i].target]), `${e.id}: leaves its step outward and enters its target inward (${e.path})`).toBe(true)
     expect(onBorder(e.line[0], edgesOf(boxes[edges[i].source])), `${e.id}: starts on its step's card`).toBe(true)
     expect(onBorder(e.line[e.line.length - 1], edgesOf(boxes[edges[i].target])), `${e.id}: ends on its target's card`).toBe(true)
     expect(e.line.filter((p) => strictlyInside(p, e.label, 0)), `${e.id}: its own line runs through its label`).toEqual([])
@@ -340,12 +366,23 @@ describe('edgeGeometry -- a curve that cannot clear stays bounded', () => {
       expect([d.at.x, d.at.y].every(Number.isFinite), `${d.id}: its label`).toBe(true)
     }
   })
-  it('a lane no bow can clear keeps its smallest bow, never the search\'s limit', () => {
+  it('a lane its own side cannot clear takes the other side', () => {
     // a third card over the later card's bottom side, where the edge back
-    // leaves it: no bow takes the line out of that card
+    // leaves it: no bow takes the line out of that card, so it goes above
     const boxes = { a: card(0, 0), b: card(360, 0), c: card(300, 100) }
     const edges = stepsToEdges([step('a', 1), step('b', 2, [['needs_fix', 'a']]), step('c', 3)])
-    expect(definitionGeometry(new Map(Object.entries(boxes)), edges).get(edges[0].id)?.path).toBe(`M402,120 C402,${120 + BACK_EDGE_BOW} 126,${120 + BACK_EDGE_BOW} 126,120`)
+    expect(definitionGeometry(new Map(Object.entries(boxes)), edges).get(edges[0].id)?.path).toBe(`M402,0 C402,${-BACK_EDGE_BOW} 126,${-BACK_EDGE_BOW} 126,0`)
+  })
+  it('a lane no side can clear keeps the route with the fewest breaches, bounded, its own lanes apart', () => {
+    // third cards over the later card's bottom and top sides, where either
+    // arc would leave it
+    const boxes = { a: card(0, 0), b: card(360, 0), c: card(300, 100), d: card(300, -100) }
+    const steps = [step('a', 1), step('b', 2, [['needs_fix', 'a'], ['blocked', 'a']]), step('c', 3), step('d', 4)]
+    const drawn = draw(steps, boxes)
+    for (const d of drawn) for (const p of controlPoints(d.path)) expect(Math.abs(p.y), `${d.id}: ${d.path}`).toBeLessThan(600)
+    expect(overlap(drawn[0].label, drawn[1].label), 'the step\'s own two labels').toBe(false)
+    const own = (i: number, j: number) => Math.min(...drawn[i].line.map((p) => distance(p, drawn[j].label)))
+    expect(own(1, 0), 'the second lane\'s line off the first lane\'s label').toBeGreaterThanOrEqual(2 * EDGE_LABEL_GAP - 0.01)
   })
 })
 
@@ -420,5 +457,226 @@ describe('edgeGeometry -- the sides each route leaves and enters', () => {
     expect(mockups).toContain(`class="wfnode selected" style="left:${startX}px`)
     expect(control1X).toBe(control2X)
     expect(BACK_EDGE_BOW, 'the e-fix path\'s control points, left of the card it leaves').toBe(startX - control1X)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The cases a second look at this routing turned up, each named, and a
+// seeded property test over every layout family the editor produces.
+
+const NINE_HEIGHTS = Array.from({ length: 9 }, (_, i) => 135 + (i * (315 - 135)) / 8)
+const rowOf = (heights: readonly number[]) => Object.fromEntries(heights.map((h, i) => [`s${i + 1}`, card(autoPositionForOrder(i + 1).x, autoPositionForOrder(i + 1).y, h)]))
+
+describe('edgeGeometry -- the cases a second look turned up', () => {
+  it('needs_fix from a 135-high card to a 282-high card beside it enters the card, its arrowhead outside', () => {
+    expectApart([step('s1', 1, [['needs_fix', 's2']]), step('s2', 2)], rowOf([135, 282]))
+  })
+  it('one edge on to the card beside it, over 81 pairs of card heights', () => {
+    for (const h1 of NINE_HEIGHTS) for (const h2 of NINE_HEIGHTS) expectApart([step('s1', 1, [['needs_fix', 's2']]), step('s2', 2)], rowOf([h1, h2]))
+  })
+  it('two loops on a card with another card to its right, over 81 pairs of card heights', () => {
+    for (const lanes of [['needs_fix', 'blocked'], ['blocked', 'ok']]) {
+      for (const h1 of NINE_HEIGHTS) for (const h2 of NINE_HEIGHTS) expectApart([step('s1', 1, lanes.map((l) => [l, 's1'])), step('s2', 2)], rowOf([h1, h2]))
+    }
+  })
+  it('a row of five whose end cards are 313 high: blocked from the first on to the last', () => {
+    expectApart([step('s1', 1, [['blocked', 's5']]), step('s2', 2), step('s3', 3), step('s4', 4), step('s5', 5)], rowOf([313, 160, 160, 160, 313]))
+  })
+  it('takes the smallest bow that clears, to a unit, not the next coarse step', () => {
+    // an edge back whose arc has to pass under a third card between the
+    // two: at the smallest bow, its line keeps a gap (and the half unit a
+    // sampled line keeps over it) from that card, and a unit more bow
+    // takes it at most about a unit further
+    const boxes = { a: card(0, 0), b: card(360, 0), c: card(200, 160, 40, 128) }
+    const [d] = draw([step('a', 1), step('b', 2, [['needs_fix', 'a']]), step('c', 3)], boxes)
+    const gap = Math.min(...d.line.map((p) => distance(p, edgesOf(boxes.c))))
+    expect(gap, d.path).toBeGreaterThanOrEqual(EDGE_LABEL_GAP)
+    expect(gap, d.path).toBeLessThan(EDGE_LABEL_GAP + 0.5 + 1.5)
+  })
+})
+
+describe('framing -- what the canvas frames', () => {
+  it('frames every card, line and label (definitionBounds) at React Flow\'s own 5% margin', () => {
+    const boxes = new Map(Object.entries(rowOf([135, 282, 160])))
+    const edges = stepsToEdges([step('s1', 1, [['ok', 's2'], ['blocked', 's1']]), step('s2', 2, [['needs_fix', 's1']]), step('s3', 3)])
+    expect(framing(boxes, edges)).toEqual({ bounds: definitionBounds(boxes, edges), options: { padding: '5%' } })
+  })
+  it('frames nothing before the cards are measured', () => {
+    const boxes = new Map([['s1', card(0, 0, 0, 0)]])
+    expect(definitionGeometry(boxes, stepsToEdges([step('s1', 1, [['blocked', 's1']])])).size).toBe(0)
+  })
+})
+
+/** mulberry32 is a small seeded generator: the same seed, the same cases. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+interface Case {
+  family: string
+  steps: WorkflowStepDefinition[]
+  boxes: Record<string, CanvasBox>
+}
+
+const STATUSES = ['ok', 'needs_fix', 'blocked']
+
+/** randomEdges wires each status of each step, with probability p, to any step, itself included. */
+function randomEdges(rnd: () => number, n: number, p: number): WorkflowStepDefinition[] {
+  return Array.from({ length: n }, (_, i) => step(`s${i + 1}`, i + 1, STATUSES.filter(() => rnd() < p).map((st) => [st, `s${1 + Math.floor(rnd() * n)}`])))
+}
+const height = (rnd: () => number) => 135 + rnd() * (315 - 135)
+
+function family(name: string, count: number, seed: number, make: (rnd: () => number) => Case): Case[] {
+  const rnd = mulberry32(seed)
+  return Array.from({ length: count }, () => ({ ...make(rnd), family: name }))
+}
+
+const rows = family('row', 300, 1, (rnd) => {
+  const n = 2 + Math.floor(rnd() * 3)
+  return { family: '', steps: randomEdges(rnd, n, 0.4), boxes: rowOf(Array.from({ length: n }, () => height(rnd))) }
+})
+const columns = family('column', 250, 2, (rnd) => {
+  const n = 2 + Math.floor(rnd() * 3)
+  let y = 0
+  const boxes: Record<string, CanvasBox> = {}
+  for (let i = 0; i < n; i++) {
+    const h = height(rnd)
+    boxes[`s${i + 1}`] = card(0, y, h)
+    y += h + 80 + rnd() * 220
+  }
+  return { family: '', steps: randomEdges(rnd, n, 0.4), boxes }
+})
+const fives = family('row of five', 250, 3, (rnd) => ({ family: '', steps: randomEdges(rnd, 5, 0.35), boxes: rowOf(Array.from({ length: 5 }, () => height(rnd))) }))
+const dragged = family('dragged', 300, 4, (rnd) => {
+  const n = 2 + Math.floor(rnd() * 4)
+  const placed: CanvasBox[] = []
+  while (placed.length < n) {
+    const b = card(Math.round(rnd() * 1100), Math.round(rnd() * 800), height(rnd))
+    if (placed.every((o) => b.x + b.width + 24 <= o.x || o.x + o.width + 24 <= b.x || b.y + b.height + 24 <= o.y || o.y + o.height + 24 <= b.y)) placed.push(b)
+  }
+  return { family: '', steps: randomEdges(rnd, n, 0.35), boxes: Object.fromEntries(placed.map((b, i) => [`s${i + 1}`, b])) }
+})
+
+interface Tally {
+  edges: number
+  underCard: number
+  labelOverCard: number
+  labelOverLabel: number
+  lineNearLabel: number
+  arrow: number
+  offOwnLine: number
+  unbounded: number
+}
+
+/** defects counts, edge by edge, every rule a drawn definition can break. */
+function defects(c: Case, t: Tally): string[] {
+  const drawn = draw(c.steps, c.boxes)
+  const edges = stepsToEdges(c.steps)
+  const cards = Object.values(c.boxes).map(edgesOf)
+  const span = cards.reduce((a, b) => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) }))
+  const found: string[] = []
+  const note = (key: keyof Tally, what: string) => {
+    t[key]++
+    found.push(what)
+  }
+  for (const [i, e] of drawn.entries()) {
+    t.edges++
+    if (cards.some((b) => e.line.some((p) => strictlyInside(p, b)))) note('underCard', `${e.id} runs under a card`)
+    if (cards.some((b) => overlap(e.label, b))) note('labelOverCard', `${e.id}'s label over a card`)
+    if (drawn.some((o) => o !== e && overlap(e.label, o.label))) note('labelOverLabel', `${e.id}'s label over a label`)
+    if (drawn.some((o) => o !== e && Math.min(...o.line.map((p) => distance(p, e.label))) < 2 * EDGE_LABEL_GAP - 0.01)) note('lineNearLabel', `a line within two gaps of ${e.id}'s label`)
+    if (!arrowHolds(e.path, c.boxes[edges[i].source], c.boxes[edges[i].target])) note('arrow', `${e.id}'s arrow out of its target: ${e.path}`)
+    const own = Math.min(...e.line.map((p) => distance(p, e.label)))
+    if (own < EDGE_LABEL_GAP - 0.01 || own >= 2 * EDGE_LABEL_GAP) note('offOwnLine', `${e.id}'s label ${own.toFixed(1)} from its line`)
+    if (controlPoints(e.path).some((p) => p.x < span.left - 2000 || p.x > span.right + 2000 || p.y < span.top - 2000 || p.y > span.bottom + 2000)) note('unbounded', `${e.id} unbounded: ${e.path}`)
+  }
+  return found
+}
+
+const tally = (): Tally => ({ edges: 0, underCard: 0, labelOverCard: 0, labelOverLabel: 0, lineNearLabel: 0, arrow: 0, offOwnLine: 0, unbounded: 0 })
+const rate = (t: Tally, k: keyof Tally) => `${k} ${((100 * t[k]) / Math.max(1, t.edges)).toFixed(2)} %`
+
+describe('definitionGeometry -- a seeded property test over every layout family', () => {
+  for (const cases of [rows, columns, fives]) {
+    it(`${cases[0].family}s: ${cases.length} definitions, no rule broken`, () => {
+      const t = tally()
+      const failures = cases.flatMap((c, i) => defects(c, t).map((f) => `${c.family} #${i}: ${f}`))
+      expect(failures.slice(0, 5), `${failures.length} breaches over ${t.edges} edges`).toEqual([])
+      expect(t.edges).toBeGreaterThan(cases.length)
+    })
+  }
+  it(`cards dragged anywhere, apart: ${dragged.length} definitions, every arrow into its target and every curve bounded`, () => {
+    const t = tally()
+    for (const c of dragged) defects(c, t)
+    console.log(`dragged layouts, ${dragged.length} definitions, ${t.edges} edges: ${(['underCard', 'labelOverCard', 'labelOverLabel', 'lineNearLabel', 'offOwnLine'] as const).map((k) => rate(t, k)).join(', ')}`)
+    expect(t.arrow, 'arrows out of their target').toBe(0)
+    expect(t.unbounded, 'unbounded curves').toBe(0)
+  })
+
+  it('routes a definition the same whatever order its steps and edges were added in', () => {
+    const differ: string[] = []
+    for (const c of [...rows.slice(0, 150), ...fives.slice(0, 100)]) {
+      const a = definitionGeometry(new Map(Object.entries(c.boxes)), stepsToEdges(c.steps))
+      const b = definitionGeometry(new Map(Object.entries(c.boxes)), stepsToEdges([...c.steps].reverse()))
+      for (const [id, g] of a) if (b.get(id)?.path !== g.path || b.get(id)?.labelX !== g.labelX || b.get(id)?.labelY !== g.labelY) differ.push(`${c.family}: ${id}`)
+    }
+    expect(differ.slice(0, 5)).toEqual([])
+  })
+
+  it('removing an edge moves another\'s label only when the removed edge, or an edge it moved, was in its way', () => {
+    let removals = 0
+    let moved = 0
+    let far = 0
+    const unexplained: string[] = []
+    const widen = (b: CanvasBox, d: number): Box => ({ left: b.x - d, top: b.y - d, right: b.x + b.width + d, bottom: b.y + b.height + d })
+    for (const c of [...rows.slice(0, 200), ...columns.slice(0, 150), ...fives.slice(0, 150)]) {
+      const edges = stepsToEdges(c.steps)
+      if (edges.length < 2) continue
+      const cards = new Map(Object.entries(c.boxes))
+      const before = definitionGeometry(cards, edges)
+      const gone = edges[Math.floor(edges.length / 2)]
+      const after = definitionGeometry(cards, stepsToEdges(c.steps.map((st) => ({ ...st, edges: st.edges.filter((e) => `${e.fromStepId}:${e.onStatus}:${e.toStepId}` !== gone.id) }))))
+      removals++
+      const changed = [...after.keys()].filter((id) => Math.hypot(after.get(id)!.labelX - before.get(id)!.labelX, after.get(id)!.labelY - before.get(id)!.labelY) > 0.5)
+      for (const id of changed) {
+        moved++
+        if (Math.hypot(after.get(id)!.labelX - before.get(id)!.labelX, after.get(id)!.labelY - before.get(id)!.labelY) > 150) far++
+        const region = [widen(before.get(id)!.bounds, 0), widen(after.get(id)!.bounds, 0)]
+        const near = (b: CanvasBox) => region.some((r) => overlap(widen(b, 2 * EDGE_LABEL_GAP + 1), r))
+        const explained = near(before.get(gone.id)!.bounds) || changed.some((o) => o !== id && (near(before.get(o)!.bounds) || near(after.get(o)!.bounds)))
+        if (!explained) unexplained.push(`${c.family}: ${id} after removing ${gone.id}`)
+      }
+    }
+    console.log(`edge removals: ${removals}, labels moved: ${moved}, moved over 150 units: ${far}`)
+    expect(unexplained.slice(0, 5)).toEqual([])
+  })
+})
+
+describe('definitionGeometry -- within a frame', () => {
+  it('routes 40 steps of three statuses each within a frame', () => {
+    // a row of 40: each step on to the next, back to the one before, and a
+    // loop on itself, 118 edges; the median of nine runs. The budget is a
+    // frame, 16 ms, on a developer's machine; CI's machines are slower, so
+    // there it guards a regression at three frames
+    const steps = Array.from({ length: 40 }, (_, i) => step(`s${i + 1}`, i + 1, [...(i < 39 ? [['ok', `s${i + 2}`] as [string, string]] : []), ...(i > 0 ? [['needs_fix', `s${i}`] as [string, string]] : []), ['blocked', `s${i + 1}`]]))
+    const cards = new Map(Object.entries(rowOf(Array.from({ length: 40 }, (_, i) => 135 + ((i * 37) % 180)))))
+    const edges = stepsToEdges(steps)
+    definitionGeometry(cards, edges)
+    const times: number[] = []
+    for (let i = 0; i < 9; i++) {
+      const t0 = performance.now()
+      definitionGeometry(cards, edges)
+      times.push(performance.now() - t0)
+    }
+    const median = times.sort((a, b) => a - b)[4]
+    console.log(`40 steps, ${edges.length} edges: median ${median.toFixed(2)} ms`)
+    expect(median).toBeLessThan(process.env.CI ? 48 : 16)
   })
 })

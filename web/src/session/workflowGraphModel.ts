@@ -116,11 +116,13 @@ export const EDGE_LABEL_RADIUS = 6
  */
 export type EdgeRoute = 'forward' | 'back' | 'self'
 
-/** WorkflowEdgeData is what WorkflowCanvas's edge needs to route one edge: its route, and its lane among every edge from the same step to the same step (`lanes`, their labels in the step's own edge order; this edge is `lanes[lane]`). */
+/** WorkflowEdgeData is what WorkflowCanvas's edge needs to route one edge: its route, its lane among every edge from the same step to the same step (`lanes`, their labels in the step's own edge order; this edge is `lanes[lane]`), and where it sits in the steps' order (the order of its step, and how many steps it spans) so every definition routes its edges in one canonical order. */
 export interface WorkflowEdgeData extends Record<string, unknown> {
   route: EdgeRoute
   lanes: readonly string[]
   lane: number
+  fromOrder: number
+  span: number
 }
 
 export type WorkflowFlowEdge = Edge<WorkflowEdgeData, 'workflowEdge'>
@@ -149,7 +151,7 @@ export function stepsToEdges(steps: readonly WorkflowStepDefinition[]): Workflow
         source: edge.fromStepId,
         target: edge.toStepId,
         type: WORKFLOW_EDGE_TYPE,
-        data: { route: edgeRoute(edge, orderOf), lanes, lane: lanes.indexOf(edge.onStatus) },
+        data: { route: edgeRoute(edge, orderOf), lanes, lane: lanes.indexOf(edge.onStatus), fromOrder: step.order, span: Math.abs((orderOf.get(edge.toStepId) ?? Number.MAX_SAFE_INTEGER) - step.order) },
         label: edge.onStatus,
         style: { stroke: look.colorVar, strokeWidth: EDGE_STROKE_WIDTH, strokeDasharray: look.dashArray },
         markerEnd: edgeMarkerId(look.tone),
@@ -190,17 +192,24 @@ export function edgeLabelSize(text: string): { width: number; height: number } {
   }
 }
 
-/** BACK_EDGE_BOW is how far a back edge's control points lie past the side it leaves and enters: the mockups' `C 410,300 410,150` 60 units left of the cards' x 470. */
+/** BACK_EDGE_BOW is how far an arc's control points lie past the side it leaves and enters: the mockups' `C 410,300 410,150` 60 units left of the cards' x 470. */
 export const BACK_EDGE_BOW = 60
 
-/** SELF_LOOP is the loop on a step's own top-right corner: it leaves the top side `reach` in from the corner, enters the right side `reach` down from it, its control points `bow` out; each further lane reaches `laneStep` further. */
+/** SELF_LOOP is the loop on a step's own corner: it leaves one side `reach` in from the corner, enters the other side `reach` from it, its control points `bow` out; each further lane reaches `laneStep` further. */
 const SELF_LOOP = { reach: 24, bow: 72, laneStep: 12 } as const
 
-/** BACK_EDGE_LANE_STEP is how much further apart each further lane of back edges leaves and enters its two sides, so two arrowheads never meet. */
-const BACK_EDGE_LANE_STEP = 16
+/** LANE_STEP is how much further apart each further lane of arcs leaves and enters its two sides, so two arrowheads never meet. */
+const LANE_STEP = 16
 
-/** BOW_STEP is the coarse step of the search for the smallest bow that clears (bowSearch), which then narrows the last step down to a unit. */
+/** BOW_STEP is the step of the search for the smallest bow that clears (searchBow), up to BOW_LINEAR; past it the step doubles. The last step is narrowed down to a unit. */
 const BOW_STEP = 8
+const BOW_LINEAR = 64
+
+/** LABEL_CARD_GAP is the least space between a label and any card. */
+const LABEL_CARD_GAP = EDGE_LABEL_GAP / 2
+
+/** SAMPLE_SLACK is added to every distance a line keeps: a line is checked at points about 4 units apart, and may pass a box a little nearer between two of them. */
+const SAMPLE_SLACK = 0.5
 
 /** EdgeGeometry is one edge as the canvas draws it: its SVG path, its label's centre (React Flow's EdgeText centres the label there), and the box holding the whole line and its label (the canvas frames a definition on every card and every such box). */
 export interface EdgeGeometry {
@@ -226,6 +235,13 @@ const unit = (d: Point): Point => {
 }
 const fmt = (p: Point) => `${+p.x.toFixed(2)},${+p.y.toFixed(2)}`
 const edgesOf = (b: CanvasBox): Box => ({ left: b.x, top: b.y, right: b.x + b.width, bottom: b.y + b.height })
+const widen = (b: Box, d: number): Box => ({ left: b.left - d, top: b.top - d, right: b.right + d, bottom: b.bottom + d })
+/** near is whether two boxes lie within d of each other: the prefilter every clearance check runs first. */
+const near = (a: Box, b: Box, d: number) => a.left - d <= b.right && b.left - d <= a.right && a.top - d <= b.bottom && b.top - d <= a.bottom
+const boxOfPoints = (ps: readonly Point[]): Box => ({ left: Math.min(...ps.map((p) => p.x)), top: Math.min(...ps.map((p) => p.y)), right: Math.max(...ps.map((p) => p.x)), bottom: Math.max(...ps.map((p) => p.y)) })
+const union = (a: Box, b: Box): Box => ({ left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) })
+/** extent is how far along the unit vector n a box reaches. */
+const extent = (b: Box, n: Point) => Math.max(dot({ x: b.left, y: b.top }, n), dot({ x: b.right, y: b.top }, n), dot({ x: b.left, y: b.bottom }, n), dot({ x: b.right, y: b.bottom }, n))
 
 /** halfExtent is half a w-by-h box's extent along the unit vector n. */
 const halfExtent = (size: { width: number; height: number }, n: Point) => (Math.abs(n.x) * size.width + Math.abs(n.y) * size.height) / 2
@@ -243,271 +259,425 @@ function exitPoint(box: CanvasBox, p: Point, d: Point): Point {
   return Number.isFinite(k) ? along(p, d, k) : p
 }
 
+const cubicAt = (c: readonly Point[], t: number): Point => {
+  const u = 1 - t
+  const [a, b, d, e] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+  return { x: a * c[0].x + b * c[1].x + d * c[2].x + e * c[3].x, y: a * c[0].y + b * c[1].y + d * c[2].y + e * c[3].y }
+}
+
 /** samples is points along the cubic c, its two ends and its middle (t = 1/2) included, at most about 4 units apart. */
 function samples(c: readonly Point[]): Point[] {
   const reach = Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y) + Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y) + Math.hypot(c[3].x - c[2].x, c[3].y - c[2].y)
   const count = 2 * Math.min(200, Math.max(16, Math.ceil(reach / 8)))
-  const out: Point[] = []
-  for (let i = 0; i <= count; i++) {
-    const t = i / count
-    const u = 1 - t
-    const [a, b, d, e] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
-    out.push({ x: a * c[0].x + b * c[1].x + d * c[2].x + e * c[3].x, y: a * c[0].y + b * c[1].y + d * c[2].y + e * c[3].y })
-  }
-  return out
+  return Array.from({ length: count + 1 }, (_, i) => cubicAt(c, i / count))
 }
 
 const distanceTo = (p: Point, b: Box) => Math.hypot(Math.max(b.left - p.x, 0, p.x - b.right), Math.max(b.top - p.y, 0, p.y - b.bottom))
 const boxDistance = (a: Box, b: Box) => Math.hypot(Math.max(b.left - a.right, 0, a.left - b.right), Math.max(b.top - a.bottom, 0, a.top - b.bottom))
 const strictlyInside = (p: Point, b: Box) => p.x > b.left + 0.5 && p.x < b.right - 0.5 && p.y > b.top + 0.5 && p.y < b.bottom - 0.5
 
-/** outermost is the point of points farthest along n: the middle of the run of points that far, so a straight line's (every point as far) is its midpoint. */
-function outermost(points: readonly Point[], n: Point): Point {
-  const far = Math.max(...points.map((p) => dot(p, n)))
-  const first = points.findIndex((p) => dot(p, n) >= far - 0.01)
-  const last = points.findLastIndex((p) => dot(p, n) >= far - 0.01)
-  return { x: (points[first].x + points[last].x) / 2, y: (points[first].y + points[last].y) / 2 }
+/** outermost is the point of the cubic c farthest along n, found exactly (where the derivative along n is zero, or an end); a line square to n (every point as far) gives its midpoint. */
+function outermost(c: readonly Point[], n: Point): Point {
+  const [a0, a1, a2, a3] = c.map((p) => dot(p, n))
+  if (Math.max(a0, a1, a2, a3) - Math.min(a0, a1, a2, a3) < 0.01) return cubicAt(c, 0.5)
+  // f'(t)/3 = A t^2 + B t + C
+  const [A, B, C] = [a1 - a0 - 2 * (a2 - a1) + (a3 - a2), 2 * (a2 - a1) - 2 * (a1 - a0), a1 - a0]
+  const ts = [0, 1]
+  if (Math.abs(A) < 1e-9) {
+    if (Math.abs(B) > 1e-9) ts.push(-C / B)
+  } else {
+    const disc = B * B - 4 * A * C
+    if (disc >= 0) ts.push((-B + Math.sqrt(disc)) / (2 * A), (-B - Math.sqrt(disc)) / (2 * A))
+  }
+  return ts
+    .filter((t) => t >= 0 && t <= 1)
+    .map((t) => cubicAt(c, t))
+    .reduce((best, p) => (dot(p, n) > dot(best, n) ? p : best))
 }
-
-/** LABEL_CARD_GAP is the least space between a label and any card. */
-const LABEL_CARD_GAP = EDGE_LABEL_GAP / 2
-
-/** SAMPLE_SLACK is added to every distance a line keeps: a line is checked at points about 4 units apart, and may pass a box a little nearer between two of them. */
-const SAMPLE_SLACK = 0.5
 
 /** The cards an edge is drawn among: its own two (it may start and end on their border, never run inside them) and every other card on the canvas (it keeps a gap from them). */
 interface Scene {
   own: Box[]
   others: Box[]
-  /** how far along n the farthest card reaches: no bow needs to go past it and a label */
-  farthest: (n: Point) => number
 }
 
-function sceneOf(source: CanvasBox, target: CanvasBox, others: readonly CanvasBox[]): Scene {
-  const all = [source, target, ...others]
-  return {
-    own: [edgesOf(source), edgesOf(target)],
-    others: others.map(edgesOf),
-    farthest: (n) => Math.max(...all.map((b) => dot(centerOf(b), n) + halfExtent(b, n))),
-  }
+/** A line laid out: its points and the box round them. */
+interface Line {
+  box: Box
+  points: Point[]
 }
 
-/** What earlier edges already hold: their labels and their lines (as points). */
-interface Laidout {
+/** What the groups routed before hold: their labels and their lines. */
+interface Placed {
   labels: Box[]
-  lines: Point[][]
+  lines: Line[]
 }
 
+/** One lane laid out on one candidate route. */
 interface Laid {
   curve: Point[]
   points: Point[]
   at: Point
   label: Box
   straight: boolean
+  /** the box round the curve's control points (which holds the curve) and its label */
+  box: Box
+  bow: number
+}
+
+/** A candidate route for a lane: the curve at a bow, the side its label goes (n), and the largest bow its search tries (worked out only when the search goes past a bow of 0). */
+interface Candidate {
+  curveAt: (bow: number) => Point[]
+  n: Point
+  straight: boolean
+  limit: () => number
+}
+
+/** once is f, worked out the first time it is asked for. */
+function once(f: () => number): () => number {
+  let value: number | undefined
+  return () => (value ??= f())
+}
+
+function layOut(c: Candidate, bow: number, text: string): Laid {
+  const curve = c.curveAt(bow)
+  const points = samples(curve)
+  const size = edgeLabelSize(text)
+  const at = beside(outermost(curve, c.n), c.n, size)
+  const label = boxAround(at, size)
+  return { curve, points, at, label, straight: c.straight, box: union(boxOfPoints(curve), label), bow }
 }
 
 /**
- * layLanes lays out the edges from one step to the same step, its lanes in
- * order, every lane's label past its own curve's outermost point along n
- * (so no part of the curve reaches it). curveFor(k, bow, earlier) gives
- * lane k's curve at a bow along n; earlier is the labels of the lanes
- * before it. Each lane takes the smallest bow at which it clears: its line
- * runs inside neither of its own cards, keeps a gap from every other card
- * and two gaps from every label laid before it (an earlier lane's, or an
- * earlier edge's); its label keeps clear of every card, a gap from every
- * label and two gaps from every line laid before it, so each label stays
- * nearer its own line than any other. The bow is searched in BOW_STEP
- * steps, then narrowed to a unit, up to past the farthest card; a lane
- * that cannot clear (cards touching) keeps its smallest bow, never the
- * search's limit.
+ * breaches counts what a laid lane runs into, each obstacle once: a card
+ * of its own it runs inside, another card its line comes within a gap of,
+ * a label its line comes within two gaps of, a card its label comes within
+ * LABEL_CARD_GAP of, a label its label comes within a gap of, a line its
+ * label comes within two gaps of. `mine` counts those that are the same
+ * step's earlier lanes to the same step. Each check first meets the boxes,
+ * so a line is only measured against what lies near it.
  */
-function layLanes(lanes: readonly string[], n: Point, scene: Scene, before: Laidout, curveFor: (k: number, bow: number, earlier: readonly Box[]) => Point[]): Laid[] {
-  const laid: Laid[] = []
-  for (let k = 0; k < lanes.length; k++) {
-    const size = edgeLabelSize(lanes[k])
-    const ownLabels = laid.map((l) => l.label)
-    const labels = [...before.labels, ...ownLabels]
-    const lines = [...before.lines, ...laid.map((l) => l.points)]
-    const lay = (bow: number): Laid => {
-      const curve = curveFor(k, bow, ownLabels)
-      const points = samples(curve)
-      const at = beside(outermost(points, n), n, size)
-      return { curve, points, at, label: boxAround(at, size), straight: bow === 0 }
-    }
-    const clears = (l: Laid) =>
-      l.points.every((p) => scene.own.every((b) => !strictlyInside(p, b)) && scene.others.every((b) => distanceTo(p, b) >= EDGE_LABEL_GAP + SAMPLE_SLACK) && labels.every((b) => distanceTo(p, b) >= 2 * EDGE_LABEL_GAP + SAMPLE_SLACK)) &&
-      [...scene.own, ...scene.others].every((b) => boxDistance(l.label, b) >= LABEL_CARD_GAP) &&
-      labels.every((b) => boxDistance(l.label, b) >= EDGE_LABEL_GAP) &&
-      lines.every((line) => line.every((p) => distanceTo(p, l.label) >= 2 * EDGE_LABEL_GAP + SAMPLE_SLACK))
-    const base = lay(0)
-    const limit = Math.max(0, scene.farthest(n) - Math.min(dot(base.curve[0], n), dot(base.curve[3], n))) / 0.75 + 4 * (halfExtent(size, n) + 3 * EDGE_LABEL_GAP) * (k + 1)
-    let found: Laid | undefined = clears(base) ? base : undefined
-    for (let bow = BOW_STEP; !found && bow <= limit + BOW_STEP; bow += BOW_STEP) {
-      const l = lay(bow)
-      if (!clears(l)) continue
-      // narrow the last step down to a unit: the smallest bow that clears
-      let [low, high, best] = [bow - BOW_STEP, bow, l]
-      while (high - low > 1) {
-        const mid = (low + high) / 2
-        const m = lay(mid)
-        if (clears(m)) [high, best] = [mid, m]
-        else low = mid
+function breaches(l: Laid, scene: Scene, placed: Placed, mine: readonly Laid[]): { total: number; mine: number } {
+  let total = 0
+  let own = 0
+  const lineNear = (b: Box, d: number) => near(b, l.box, d) && l.points.some((p) => distanceTo(p, b) < d)
+  const labelNearLine = (line: Line) => near(line.box, l.label, 2 * EDGE_LABEL_GAP + SAMPLE_SLACK) && line.points.some((p) => distanceTo(p, l.label) < 2 * EDGE_LABEL_GAP + SAMPLE_SLACK)
+  for (const b of scene.own) {
+    if (near(b, l.box, 0) && l.points.some((p) => strictlyInside(p, b))) total++
+    if (boxDistance(l.label, b) < LABEL_CARD_GAP) total++
+  }
+  for (const b of scene.others) {
+    if (lineNear(b, EDGE_LABEL_GAP + SAMPLE_SLACK)) total++
+    if (boxDistance(l.label, b) < LABEL_CARD_GAP) total++
+  }
+  for (const b of placed.labels) {
+    if (lineNear(b, 2 * EDGE_LABEL_GAP + SAMPLE_SLACK)) total++
+    if (boxDistance(l.label, b) < EDGE_LABEL_GAP) total++
+  }
+  for (const line of placed.lines) if (labelNearLine(line)) total++
+  for (const m of mine) {
+    const hits = (lineNear(m.label, 2 * EDGE_LABEL_GAP + SAMPLE_SLACK) ? 1 : 0) + (boxDistance(l.label, m.label) < EDGE_LABEL_GAP ? 1 : 0) + (labelNearLine(m) ? 1 : 0)
+    total += hits
+    own += hits
+  }
+  return { total, mine: own }
+}
+
+/** endsBlocked is whether a route's ends lie where no bow can take them clear: within a gap of another card, or inside the other card of their own (cards dragged onto each other). */
+function endsBlocked(l: Laid, scene: Scene): boolean {
+  const [start, end] = [l.curve[0], l.curve[3]]
+  return scene.others.some((b) => distanceTo(start, b) < EDGE_LABEL_GAP + SAMPLE_SLACK || distanceTo(end, b) < EDGE_LABEL_GAP + SAMPLE_SLACK) || strictlyInside(start, scene.own[1]) || strictlyInside(end, scene.own[0])
+}
+
+/**
+ * searchBow finds the smallest bow at which a candidate clears: every
+ * BOW_STEP up to BOW_LINEAR, then doubling up to its limit, and the last
+ * step narrowed down to a unit. A candidate whose ends no bow can clear
+ * (endsBlocked) is not searched past its bow of 0.
+ */
+function searchBow(c: Candidate, text: string, clears: (l: Laid) => boolean, scene: Scene): Laid | undefined {
+  const at = (bow: number) => layOut(c, bow, text)
+  let low = 0
+  let laid = at(0)
+  if (clears(laid)) return laid
+  if (endsBlocked(laid, scene)) return undefined
+  for (let bow = BOW_STEP; low < c.limit(); bow = bow < BOW_LINEAR ? bow + BOW_STEP : bow * 2) {
+    const high = Math.min(bow, c.limit())
+    laid = at(high)
+    if (clears(laid)) {
+      let [lo, hi, best] = [low, high, laid]
+      while (hi - lo > 1) {
+        const mid = (lo + hi) / 2
+        const m = at(mid)
+        if (clears(m)) [hi, best] = [mid, m]
+        else lo = mid
       }
-      found = best
+      return best
     }
-    laid.push(found ?? base)
+    low = high
   }
-  return laid
-}
-
-function geometryOf(l: Laid): EdgeGeometry {
-  const [p0, p1, p2, p3] = l.curve
-  const xs = [...l.points.map((p) => p.x), l.label.left, l.label.right]
-  const ys = [...l.points.map((p) => p.y), l.label.top, l.label.bottom]
-  const [left, top] = [Math.min(...xs), Math.min(...ys)]
-  return {
-    path: l.straight ? `M${fmt(p0)} L${fmt(p3)}` : `M${fmt(p0)} C${fmt(p1)} ${fmt(p2)} ${fmt(p3)}`,
-    labelX: l.at.x,
-    labelY: l.at.y,
-    bounds: { x: left, y: top, width: Math.max(...xs) - left, height: Math.max(...ys) - top },
-  }
+  return undefined
 }
 
 /**
- * forwardLanes is the mockups' forward edge: a straight line between the
- * two cards, on the line joining their centres, so a card side by side is
- * joined side to side and a stacked one bottom to top, and the line never
- * crosses either card. Its label sits beside it: above a line that runs
- * more across than down (the mockups' `top:84px` over a line at y 110),
- * right of one that runs more down (`left:562px` beside a line at x 554);
- * that side is n, away from the back edges (below a row, left of a
- * column). A line that would run by another card or an earlier label, or a
- * further lane from the same step to the same step, bows out along n until
- * it clears (layLanes): its two ends leave each card on the ray from the
- * card's centre to the curve's nearer control point, so the curve leaves
- * each card outward, and further lanes fan out past the earlier lanes'
- * labels.
+ * layGroup lays out the edges from one step to the same step, its lanes in
+ * order. Each lane takes its first candidate route (in the route's order of
+ * preference) that clears at some bow, at the smallest such bow; a lane
+ * that clears on no candidate (cards touching or overlapping) takes the
+ * route it tried with the fewest breaches among those that clear the same
+ * step's earlier lanes, so its own lanes never overlap.
  */
-function forwardLanes(s: CanvasBox, t: CanvasBox, lanes: readonly string[], scene: Scene, before: Laidout): Laid[] {
-  const a = centerOf(s)
-  const b = centerOf(t)
-  const u = unit({ x: b.x - a.x, y: b.y - a.y })
-  const across = Math.abs(u.x) >= Math.abs(u.y)
-  const p = { x: u.y, y: -u.x }
-  const n = (across ? p.y > 0 : p.x < 0) ? { x: -p.x, y: -p.y } : p
-  const chord = { x: b.x - a.x, y: b.y - a.y }
-  return layLanes(lanes, n, scene, before, (_k, bow) => {
-    const c1 = along(along(a, chord, 1 / 3), n, bow)
-    const c2 = along(along(a, chord, 2 / 3), n, bow)
-    return [exitPoint(s, a, unit({ x: c1.x - a.x, y: c1.y - a.y })), c1, c2, exitPoint(t, b, unit({ x: c2.x - b.x, y: c2.y - b.y }))]
-  })
+function layGroup(lanes: readonly string[], scene: Scene, placed: Placed, candidatesFor: (k: number, mine: readonly Laid[]) => Candidate[]): Laid[] {
+  const mine: Laid[] = []
+  for (let k = 0; k < lanes.length; k++) {
+    const candidates = candidatesFor(k, mine)
+    // every route tried, with what it runs into, for the fallback
+    const scored: { l: Laid; b: { total: number; mine: number } }[] = []
+    const clears = (l: Laid) => {
+      const b = breaches(l, scene, placed, mine)
+      scored.push({ l, b })
+      return b.total === 0
+    }
+    let laid: Laid | undefined
+    for (const c of candidates) {
+      laid = searchBow(c, lanes[k], clears, scene)
+      if (laid) break
+    }
+    if (!laid) {
+      const own = scored.filter((x) => x.b.mine === 0).sort((x, y) => x.b.total - y.b.total || x.l.bow - y.l.bow)
+      laid = own[0]?.l
+      // no tried route clears the earlier lanes: bow the first candidate
+      // out until it does, a bounded way further
+      for (let bow = candidates[0].limit() + BOW_STEP; !laid && bow <= candidates[0].limit() + 2 * ARC_REACH; bow *= 2) {
+        const l = layOut(candidates[0], bow, lanes[k])
+        if (breaches(l, scene, placed, mine).mine === 0) laid = l
+      }
+      laid ??= scored[0].l
+    }
+    mine.push(laid)
+  }
+  return mine
+}
+
+/** limitFor is, for a loop, a bow at which a curve whose outermost point lies at least 3/4 of the way from its ends to its control points passes every card and label along n, with its own label and the gaps. */
+function limitFor(n: Point, ends: readonly Point[], base: number, scene: Scene, placed: Placed, mine: readonly Laid[], text: string): number {
+  const farthest = Math.max(...[...scene.own, ...scene.others, ...placed.labels, ...placed.lines.map((l) => l.box), ...mine.map((m) => m.box)].map((b) => extent(b, n)))
+  const near = Math.min(...ends.map((p) => dot(p, n)))
+  const far = Math.max(...ends.map((p) => dot(p, n)))
+  const needed = farthest + 2 * halfExtent(edgeLabelSize(text), n) + 4 * EDGE_LABEL_GAP
+  return Math.max(0, (needed - near / 4) / 0.75 - far - base)
 }
 
 /**
- * backLanes is the mockups' edge back to an earlier step (`M470,300 C
- * 410,300 410,150 464,150`): it leaves the later card's side, curves out
- * past both cards and enters the earlier card's same side, away from the
- * forward path between them. Stacked cards use their left side, as the
- * mockups do; cards side by side use their bottom side, since a row's left
- * side faces the cards before it. It leaves and enters a quarter of the
- * side from its middle, toward the other card (the mockups' y 300 and 150
- * on cards centred near 315 and 125), so it never meets a forward edge at
- * a side's middle. Its label sits past the curve's outermost point, outside
- * it (the mockups' `needs_fix` left of the curve). It bows past every card
- * and earlier label it would run by (layLanes). Further lanes leave and
- * enter further apart, outside the earlier lanes' labels, and bow out past
- * them.
+ * arcLimit is the bow at which an arc passes beyond every card and label
+ * it runs by, with the gaps: the search reaches a bow that clears, when
+ * one does. Both of the arc's control points lie at one distance O along
+ * n, so at t its point lies at (1-t)^3 a0 + t^3 a3 + 3t(1-t) O along n
+ * (a0, a3 its ends') and at x0 + (x3 - x0)(3t^2 - 2t^3) across, whatever
+ * O: for each obstacle, the O that puts the arc past it wherever the arc
+ * runs across it follows. An obstacle across an end no bow passes, and one
+ * near an end only a bow out of proportion does: the limit stops at
+ * ARC_REACH past the arc's own span, where the search fails on this side
+ * and the next side, or the fallback, takes the lane.
  */
-function backLanes(s: CanvasBox, t: CanvasBox, lanes: readonly string[], scene: Scene, before: Laidout): Laid[] {
+function arcLimit(n: Point, start: Point, end: Point, scene: Scene, placed: Placed, mine: readonly Laid[], text: string): number {
+  const tangent = { x: Math.abs(n.y), y: Math.abs(n.x) }
+  const [a0, a3, x0, x3] = [dot(start, n), dot(end, n), dot(start, tangent), dot(end, tangent)]
+  const reach = (b: Box) => [Math.min(dot({ x: b.left, y: b.top }, tangent), dot({ x: b.right, y: b.bottom }, tangent)), Math.max(dot({ x: b.left, y: b.top }, tangent), dot({ x: b.right, y: b.bottom }, tangent))]
+  const label = 2 * halfExtent(edgeLabelSize(text), n) + 2 * EDGE_LABEL_GAP
+  const obstacles: [Box, number][] = [
+    ...scene.others.map((b): [Box, number] => [b, EDGE_LABEL_GAP + SAMPLE_SLACK + label]),
+    ...[...placed.labels, ...mine.map((m) => m.label)].map((b): [Box, number] => [b, 2 * EDGE_LABEL_GAP + SAMPLE_SLACK + label]),
+    ...placed.lines.map((l): [Box, number] => [l.box, 2 * EDGE_LABEL_GAP + SAMPLE_SLACK + label]),
+  ]
+  let needed = Math.max(a0, a3) + BACK_EDGE_BOW
+  for (const [b, gap] of obstacles) {
+    const [lo, hi] = reach(widen(b, gap))
+    if (Math.max(lo, Math.min(x0, x3)) > Math.min(hi, Math.max(x0, x3))) continue
+    for (let i = 1; i < 64; i++) {
+      const t = i / 64
+      const x = x0 + (x3 - x0) * (3 * t * t - 2 * t * t * t)
+      if (x < lo || x > hi) continue
+      needed = Math.max(needed, (extent(b, n) + gap - (1 - t) ** 3 * a0 - t ** 3 * a3) / (3 * t * (1 - t)))
+    }
+  }
+  return Math.min(Math.abs(x3 - x0) + ARC_REACH, Math.max(0, Math.ceil(needed - Math.max(a0, a3) - BACK_EDGE_BOW) + BOW_STEP))
+}
+
+/** ARC_REACH is how much further than its own span an arc may bow before its side gives way to another. */
+const ARC_REACH = 360
+
+/** The sides an arc takes away from the edges back: above a row, right of a column (the edges back take the other: below, left). */
+const UP = { x: 0, y: -1 }
+const RIGHT = { x: 1, y: 0 }
+const neg = (p: Point): Point => ({ x: -p.x, y: -p.y })
+
+/**
+ * arc is a curve out of one side of the source card and into the same side
+ * of the target card, n that side's outward normal: it leaves and enters a
+ * quarter of the side from its middle toward the other card (the mockups'
+ * y 300 and 150 on cards centred near 315 and 125), further out for each
+ * lane and outside the same step's earlier labels, never past the side's
+ * ends; both control points lie along n, past the farther end by
+ * BACK_EDGE_BOW and the bow, so the curve leaves the source outward and
+ * enters the target inward, its arrowhead outside the card pointing in.
+ */
+function arc(s: CanvasBox, t: CanvasBox, n: Point, k: number, mine: readonly Laid[], scene: Scene, placed: Placed, text: string): Candidate {
   const a = centerOf(s)
   const b = centerOf(t)
-  const sideBySide = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)
-  const n = sideBySide ? { x: 0, y: 1 } : { x: -1, y: 0 }
   const tangent = { x: Math.abs(n.y), y: Math.abs(n.x) }
   const toward = dot({ x: b.x - a.x, y: b.y - a.y }, tangent) >= 0 ? 1 : -1
-  /** where lane k leaves or enters box: a quarter of the side from its middle toward the other card, further out for each lane and outside the earlier lanes' labels, never past the side's ends */
-  const attach = (box: CanvasBox, c: Point, dir: number, k: number, earlier: readonly Box[]) => {
+  const attach = (box: CanvasBox, c: Point, dir: number) => {
     const half = halfExtent(box, tangent)
-    let at = dot(c, tangent) + dir * (half / 2 - k * BACK_EDGE_LANE_STEP)
-    for (const l of earlier) {
-      const [lo, hi] = [dot({ x: l.left, y: l.top }, tangent), dot({ x: l.right, y: l.bottom }, tangent)]
-      // three gaps: the two a line keeps from a label, and one for the arm's
-      // curl toward the other card as it runs past the label
+    let at = dot(c, tangent) + dir * (half / 2 - k * LANE_STEP)
+    for (const m of mine) {
+      const [lo, hi] = [dot({ x: m.label.left, y: m.label.top }, tangent), dot({ x: m.label.right, y: m.label.bottom }, tangent)]
+      // three gaps: the two a line keeps from a label, and one for the
+      // arm's curl toward the other card as it runs past the label
       at = dir > 0 ? Math.min(at, lo - 3 * EDGE_LABEL_GAP) : Math.max(at, hi + 3 * EDGE_LABEL_GAP)
     }
     at = Math.max(dot(c, tangent) - half + EDGE_LABEL_GAP, Math.min(dot(c, tangent) + half - EDGE_LABEL_GAP, at))
     return along(along(c, n, halfExtent(box, n)), tangent, at - dot(c, tangent))
   }
-  const laid = layLanes(lanes, n, scene, before, (k, bow, earlier) => {
-    const start = attach(s, a, toward, k, earlier)
-    const end = attach(t, b, -toward, k, earlier)
+  const start = attach(s, a, toward)
+  const end = attach(t, b, -toward)
+  const curveAt = (bow: number) => {
     const out = Math.max(dot(start, n), dot(end, n)) + BACK_EDGE_BOW + bow
     return [start, along(start, n, out - dot(start, n)), along(end, n, out - dot(end, n)), end]
-  })
-  return laid.map((l) => ({ ...l, straight: false }))
+  }
+  return { curveAt, n, straight: false, limit: once(() => arcLimit(n, start, end, scene, placed, mine, text)) }
 }
 
 /**
- * loopLanes is an edge to its own step: a loop round the card's top-right
- * corner, out of the top side and into the right side, where no forward or
- * back edge leaves or enters (they use a side's middle, the left side and
- * the bottom side). Its label sits past the loop's outermost point, up and
- * right of the corner. It bows past any card or earlier label there
- * (layLanes); further lanes reach further along both sides and bow out
- * past the earlier lanes' labels.
+ * The forward line: straight between the two cards, on the line joining
+ * their centres, so cards side by side are joined side to side and stacked
+ * ones bottom to top, and the line leaves one card and enters the other
+ * along it. Its label sits beside it: above a line that runs more across
+ * than down (the mockups' `top:84px` over a line at y 110), right of one
+ * that runs more down (`left:562px` beside a line at x 554).
  */
-function loopLanes(s: CanvasBox, lanes: readonly string[], scene: Scene, before: Laidout): Laid[] {
-  const corner = { x: s.x + s.width, y: s.y }
-  const laid = layLanes(lanes, { x: Math.SQRT1_2, y: -Math.SQRT1_2 }, scene, before, (k, grow) => {
-    const reach = Math.min(SELF_LOOP.reach + k * SELF_LOOP.laneStep, s.width, s.height)
-    const bow = SELF_LOOP.bow + grow
-    return [
-      { x: corner.x - reach, y: corner.y },
-      { x: corner.x - reach, y: corner.y - bow },
-      { x: corner.x + bow, y: corner.y + reach },
-      { x: corner.x, y: corner.y + reach },
-    ]
-  })
-  return laid.map((l) => ({ ...l, straight: false }))
+function straight(s: CanvasBox, t: CanvasBox): Candidate {
+  const a = centerOf(s)
+  const b = centerOf(t)
+  const u = unit({ x: b.x - a.x, y: b.y - a.y })
+  const p = { x: u.y, y: -u.x }
+  const n = (Math.abs(u.x) >= Math.abs(u.y) ? p.y > 0 : p.x < 0) ? neg(p) : p
+  const start = exitPoint(s, a, u)
+  const end = exitPoint(t, b, neg(u))
+  const third = (k: number) => ({ x: start.x + ((end.x - start.x) * k) / 3, y: start.y + ((end.y - start.y) * k) / 3 })
+  return { curveAt: () => [start, third(1), third(2), end], n, straight: true, limit: () => 0 }
 }
 
-function lanesOf(route: EdgeRoute, source: CanvasBox, target: CanvasBox, lanes: readonly string[], scene: Scene, before: Laidout): Laid[] {
-  switch (route) {
-    case 'self':
-      return loopLanes(source, lanes, scene, before)
-    case 'back':
-      return backLanes(source, target, lanes, scene, before)
-    default:
-      return forwardLanes(source, target, lanes, scene, before)
+/**
+ * corner is a loop round one corner of a card, (sx, sy) that corner's
+ * outward directions: out of its horizontal side and into its vertical
+ * one, both control points along the sides' outward normals, so it leaves
+ * the card outward and enters it inward. Its label sits past the loop's
+ * outermost point, diagonally out of the corner.
+ */
+function corner(s: CanvasBox, sx: number, sy: number, k: number, mine: readonly Laid[], scene: Scene, placed: Placed, text: string): Candidate {
+  const cx = sx > 0 ? s.x + s.width : s.x
+  const cy = sy < 0 ? s.y : s.y + s.height
+  const reach = Math.min(SELF_LOOP.reach + k * SELF_LOOP.laneStep, s.width - EDGE_LABEL_GAP, s.height - EDGE_LABEL_GAP)
+  const n = { x: sx * Math.SQRT1_2, y: sy * Math.SQRT1_2 }
+  const curveAt = (grow: number) => {
+    const bow = SELF_LOOP.bow + grow
+    return [
+      { x: cx - sx * reach, y: cy },
+      { x: cx - sx * reach, y: cy + sy * bow },
+      { x: cx + sx * bow, y: cy - sy * reach },
+      { x: cx, y: cy - sy * reach },
+    ]
   }
+  return { curveAt, n, straight: false, limit: once(() => limitFor(n, [{ x: cx, y: cy }], 0, scene, placed, mine, text) * 1.5) }
+}
+
+/**
+ * candidates gives a lane's routes in their order of preference.
+ * - forward: the straight line (the first lane only), then an arc on the
+ *   label's side, away from the edges back (above a row, right of a
+ *   column), then an arc on the other side;
+ * - back: an arc out of the later card's side and into the earlier card's
+ *   same side, below a row and left of a column as the mockups draw it
+ *   (`M470,300 C 410,300 410,150 464,150`; a row's left side faces the
+ *   cards before it), then the other side;
+ * - self: a loop round the card's top-right corner, where no line leaves or
+ *   enters (they use a side's middle or a quarter from it), then the other
+ *   corners.
+ * Rows and columns are told apart by the cards' centres.
+ */
+function candidates(route: EdgeRoute, s: CanvasBox, t: CanvasBox, k: number, mine: readonly Laid[], scene: Scene, placed: Placed, text: string): Candidate[] {
+  if (route === 'self') {
+    return [
+      [1, -1],
+      [-1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([sx, sy]) => corner(s, sx, sy, k, mine, scene, placed, text))
+  }
+  const a = centerOf(s)
+  const b = centerOf(t)
+  const row = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y)
+  const away = row ? UP : RIGHT
+  const sides = route === 'back' ? [neg(away), away] : [away, neg(away)]
+  const arcs = sides.map((n) => arc(s, t, n, k, mine, scene, placed, text))
+  return route === 'forward' && k === 0 ? [straight(s, t), ...arcs] : arcs
+}
+
+function geometryOf(l: Laid): EdgeGeometry {
+  const [p0, p1, p2, p3] = l.curve
+  const box = union(boxOfPoints(l.points), l.label)
+  return {
+    path: l.straight ? `M${fmt(p0)} L${fmt(p3)}` : `M${fmt(p0)} C${fmt(p1)} ${fmt(p2)} ${fmt(p3)}`,
+    labelX: l.at.x,
+    labelY: l.at.y,
+    bounds: { x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top },
+  }
+}
+
+function sceneOf(source: CanvasBox, target: CanvasBox, others: readonly CanvasBox[]): Scene {
+  return { own: [edgesOf(source), edgesOf(target)], others: others.map(edgesOf) }
+}
+
+function layEdges(route: EdgeRoute, s: CanvasBox, t: CanvasBox, lanes: readonly string[], scene: Scene, placed: Placed): Laid[] {
+  return layGroup(lanes, scene, placed, (k, mine) => candidates(route, s, t, k, mine, scene, placed, lanes[k]))
 }
 
 /**
  * definitionGeometry routes every edge of a definition among all its cards
- * (cards maps a step's id to its card), as the mockups draw each route
- * (forwardLanes, backLanes, loopLanes): the edges from one step to the same
- * step together, in their lanes, and each such group clear of every card
- * and of the labels and lines of the groups before it, in the edges'
- * order. An edge whose step or target has no card is left out, as React
- * Flow leaves it out.
+ * (cards maps a step's id to its card): the edges from one step to the
+ * same step together, in their lanes (layGroup), each group clear of every
+ * card and of the labels and lines of the groups before it. The groups go
+ * in one canonical order, whatever the order the edges were added in:
+ * loops first, then the shorter spans of the steps' order before the
+ * longer, then by the step's order, so arcs nest and an edge is only moved
+ * by one in its way. Nothing is routed before every card is measured. An
+ * edge whose step or target has no card is left out, as React Flow leaves
+ * it out.
  */
 export function definitionGeometry(cards: ReadonlyMap<string, CanvasBox>, edges: readonly WorkflowFlowEdge[]): Map<string, EdgeGeometry> {
   const out = new Map<string, EdgeGeometry>()
-  const before: Laidout = { labels: [], lines: [] }
+  if ([...cards.values()].some((b) => !(b.width > 0 && b.height > 0))) return out
+  const placed: Placed = { labels: [], lines: [] }
   const groups = new Map<string, WorkflowFlowEdge[]>()
   for (const e of edges) {
     const key = `${e.source}>${e.target}`
     groups.set(key, [...(groups.get(key) ?? []), e])
   }
-  for (const group of groups.values()) {
+  const rank = (g: WorkflowFlowEdge[]) => [g[0].data?.span ?? Number.MAX_SAFE_INTEGER, g[0].data?.fromOrder ?? 0, g[0].source, g[0].target] as const
+  const ordered = [...groups.values()].sort((x, y) => {
+    const [a, b] = [rank(x), rank(y)]
+    return a[0] - b[0] || a[1] - b[1] || a[2].localeCompare(b[2]) || a[3].localeCompare(b[3])
+  })
+  for (const group of ordered) {
     const first = group[0]
     const [s, t] = [cards.get(first.source), cards.get(first.target)]
     if (!s || !t || !first.data) continue
     const lanes = first.data.lanes.length > 0 ? first.data.lanes : ['']
-    const laid = lanesOf(first.data.route, s, t, lanes, sceneOf(s, t, othersOf(cards, first.source, first.target)), before)
+    const laid = layEdges(first.data.route, s, t, lanes, sceneOf(s, t, othersOf(cards, first.source, first.target)), placed)
     for (const e of group) out.set(e.id, geometryOf(laid[Math.max(0, Math.min(laid.length - 1, e.data?.lane ?? 0))]))
-    before.labels.push(...laid.map((l) => l.label))
-    before.lines.push(...laid.map((l) => l.points))
+    placed.labels.push(...laid.map((l) => l.label))
+    placed.lines.push(...laid.map((l) => ({ box: boxOfPoints(l.points), points: l.points })))
   }
   return out
 }
@@ -515,7 +685,7 @@ export function definitionGeometry(cards: ReadonlyMap<string, CanvasBox>, edges:
 /** edgeGeometry routes one edge, with the other lanes from its step to its target, among its own two cards and others, as definitionGeometry does with no earlier edge. */
 export function edgeGeometry(data: WorkflowEdgeData, source: CanvasBox, target: CanvasBox, others: readonly CanvasBox[] = []): EdgeGeometry {
   const lanes = data.lanes.length > 0 ? data.lanes : ['']
-  const laid = lanesOf(data.route, source, target, lanes, sceneOf(source, target, others), { labels: [], lines: [] })
+  const laid = layEdges(data.route, source, target, lanes, sceneOf(source, target, others), { labels: [], lines: [] })
   return geometryOf(laid[Math.max(0, Math.min(laid.length - 1, data.lane))])
 }
 
@@ -525,6 +695,15 @@ export function definitionBounds(cards: ReadonlyMap<string, CanvasBox>, edges: r
   if (boxes.length === 0) return null
   const [left, top] = [Math.min(...boxes.map((b) => b.x)), Math.min(...boxes.map((b) => b.y))]
   return { x: left, y: top, width: Math.max(...boxes.map((b) => b.x + b.width)) - left, height: Math.max(...boxes.map((b) => b.y + b.height)) - top }
+}
+
+/** FRAME_PADDING is the margin round a framed definition on each side, as a share of the canvas: React Flow's own fitView default (a bare number would be pixels). */
+export const FRAME_PADDING = '5%'
+
+/** framing is what the canvas frames a definition on: the box (definitionBounds) and the margin, as fitBounds takes them. */
+export function framing(cards: ReadonlyMap<string, CanvasBox>, edges: readonly WorkflowFlowEdge[]): { bounds: CanvasBox; options: { padding: typeof FRAME_PADDING } } | null {
+  const bounds = definitionBounds(cards, edges)
+  return bounds ? { bounds, options: { padding: FRAME_PADDING } } : null
 }
 
 /** cardsOf is every card on the canvas by step id, as React Flow holds it: where it is (mid-drag included) and the size it measured. */
