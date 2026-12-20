@@ -5,7 +5,9 @@
 // read when a review is offered; and choosing the Summary from an anchored
 // Timeline the reader reached from a line steps back, as Back to the summary
 // does, leaving no entry behind; and a history whose read stopped short of
-// its end is said so, never as loading, the reading landing on what it holds.
+// its end is said so, never as loading, the reading landing on what it holds,
+// Read again offered, the session's actions kept, and nothing the cut log
+// holds read as a turn running or as the session's cost.
 //
 // Plain Node: the route is resolved inline in a probe mounted with
 // react-dom's client renderer (fixtures/headless.tsx), the parts with hooks
@@ -33,6 +35,7 @@ import { authQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
 import type {} from '../../routeTree.gen'
 import { Route } from '../../routes/session/$sessionId'
 import { READING_STORAGE_KEY } from '../readingState'
+import { HISTORY_NOT_READ_IN_FULL } from '../statePanelModel'
 import type { SessionStreamSnapshot } from '../../ws/sessionStream'
 import type { EventEnvelope, SyncState } from '../../ws/types'
 import { buttonNamed, click, headlessContainer, nodesIn, resolve, textOf, type Host, type Resolved } from './fixtures/headless'
@@ -64,10 +67,10 @@ vi.mock('../../api/endpoints', async (importOriginal) => {
   return { ...actual, listDecisionInbox: vi.fn(never), getSessionActivity: vi.fn(never), getSessionResult: vi.fn(never), listSessionTurns: vi.fn(never), listPlans: vi.fn(never), getSession: vi.fn(never), getMe: vi.fn(never) }
 })
 
-const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[], syncState: 'complete' as SyncState }))
+const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[], syncState: 'complete' as SyncState, readAgain: (() => {}) as () => void }))
 vi.mock('../useSessionStream', async () => {
   const { initialSessionActivityState } = await import('../../ws/reducer')
-  const snapshot = (): SessionStreamSnapshot => ({
+  const snapshot = (): SessionStreamSnapshot & { readAgain: () => void } => ({
     connectionStatus: 'open',
     syncState: stream.syncState,
     events: stream.events,
@@ -77,6 +80,7 @@ vi.mock('../useSessionStream', async () => {
     serverReportsSandbox: true,
     correlationIdState: null,
     participantsState: [],
+    readAgain: () => stream.readAgain(),
   })
   return { useSessionStream: () => snapshot() }
 })
@@ -121,6 +125,7 @@ beforeEach(() => {
   routeSearch.value = {}
   routeSearch.navigations = []
   stream.syncState = 'complete'
+  stream.readAgain = vi.fn()
   vi.mocked(listDecisionInbox).mockClear()
 })
 
@@ -412,16 +417,30 @@ describe('a reading lands once the view above it has settled', () => {
     routeSearch.value = { reading: 'timeline', event: anchor }
     await show(['SessionSummary'])
     expect(landings).toEqual([`scroll ${anchor}`, `focus ${anchor}`])
-    expect(syncBanners()).toEqual(["The session's history could not be read in full"])
+    expect(syncBanners()).toEqual([HISTORY_NOT_READ_IN_FULL])
   })
 
-  it('lands nothing for an event the history read does not hold, the banner saying the history could not be read in full', async () => {
-    seed(twoTurns())
-    stream.syncState = 'failed'
-    routeSearch.value = { reading: 'timeline', event: 'step-9999' }
+  // MUTATION TEST: drop historyLoaded from the route's settled, or leave a
+  // failed history out of it, and re-run -- the history read to its end, or
+  // its read stopped short, the view never settles, and the event a later
+  // read brings is never landed on.
+  it.each(['complete', 'failed'] as const)('lands nothing for an event the history read does not hold (%s), then lands on it once a later read brings it', async (syncState) => {
+    const log = twoTurns()
+    const held = log.events.length
+    log.turn([{ text: 'A later turn.', calls: 1 }])
+    const anchor = `step-${log.events.filter((e) => e.type === 'step_start').at(-1)?.id}`
+    seed(log)
+    stream.events = log.events.slice(0, held)
+    stream.syncState = syncState
+    routeSearch.value = { reading: 'timeline', event: anchor }
     await show(['SessionSummary'])
+    expect(findId(drawn.tree, anchor)).toBeNull()
     expect(landings).toEqual([])
-    expect(syncBanners()).toEqual(["The session's history could not be read in full"])
+    expect(syncBanners()).toEqual(syncState === 'failed' ? [HISTORY_NOT_READ_IN_FULL] : [])
+    // A later read brings the event: the view has settled, and lands on it.
+    stream.events = [...log.events]
+    await show(['SessionSummary'])
+    expect(landings).toEqual([`scroll ${anchor}`, `focus ${anchor}`])
   })
 
   it('gives the focus back to a Summary line only once the view has settled', async () => {
@@ -438,31 +457,137 @@ describe('a reading lands once the view above it has settled', () => {
   })
 })
 
-/** The words of the sync and connection banners drawn over the reading. */
+function hasClass(node: Host, name: string): boolean {
+  return typeof node.props.className === 'string' && node.props.className.split(' ').includes(name)
+}
+
+/** The words of the sync and connection banners, each as its live region says it. */
 function syncBanners(): string[] {
   return nodesIn(drawn.tree, 'div')
-    .filter((d) => typeof d.props.className === 'string' && d.props.className.split(' ').includes('sync-banner'))
-    .map(textOf)
+    .filter((d) => hasClass(d, 'sync-banner'))
+    .map((d) => (d.props.role === 'status' ? textOf(d) : nodesIn(d.children, 'span').filter((x) => x.props.role === 'status').map(textOf).join('')))
+}
+
+/** The banner of a history whose read stopped short, which lasts: in the flow, under the reading switch. */
+function heldBanner(): Host | undefined {
+  return nodesIn(drawn.tree, 'div').find((d) => hasClass(d, 'sync-banner-held'))
+}
+
+/** The Timeline's cards drawn streaming. */
+function streamingCards(): Host[] {
+  return nodesIn(drawn.tree, 'div').filter((d) => hasClass(d, 'stream'))
 }
 
 describe('a history whose read stopped short of its end, the route mounted', () => {
-  // MUTATION TEST: hand the panel and the Summary no historyFailed, or draw
-  // the Syncing banner for 'failed' too, and re-run -- the view says the
-  // history is loading while nothing reads it.
-  it('is said could not be read in full by the banner, the panel and the Summary, and nowhere said loading', async () => {
+  // MUTATION TEST: draw this banner in the overlay again, or drop its Read
+  // again, and re-run -- a banner that lasts covers the reading's top, and
+  // the reader has no way to read the history again.
+  it('is said by a banner in the flow, under the reading switch, whose Read again reads the history again', async () => {
+    seed(twoTurns())
+    stream.syncState = 'failed'
+    await show(['SessionTimelineBody'])
+    const wrap = nodesIn(drawn.tree, 'div').find((d) => hasClass(d, 'svswitch-wrap'))
+    expect(wrap?.children.flatMap((n) => (typeof n === 'string' ? [] : [String(n.props.className)]))).toEqual(['sync-overlay', 'svswitch', 'sync-banner sync-banner-held'])
+    expect(syncBanners()).toEqual([HISTORY_NOT_READ_IN_FULL])
+    const banner = heldBanner()
+    if (banner === undefined) throw new Error('no banner for the history')
+    await act(async () => click(buttonNamed(banner.children, 'Read again')))
+    expect(stream.readAgain).toHaveBeenCalledTimes(1)
+  })
+
+  // MUTATION TEST: rank history_failed above the activity again and re-run
+  // -- the status read answered, the panel hides the session's state and
+  // its actions behind the history's read.
+  it("keeps the session's state and its actions once the status read answered, said nowhere as loading", async () => {
     seed(twoTurns())
     stream.syncState = 'failed'
     await show(['SessionTimelineBody'])
     const words = drawn.tree.map(textOf).join(' ')
-    expect(syncBanners()).toEqual(["The session's history could not be read in full"])
-    expect(words).toContain('History not read in full')
-    // The banner, the panel's fact, and the Summary's cost and turns.
-    expect(words.split("The session's history could not be read in full")).toHaveLength(5)
-    expect(words).toContain("The session's history could not be read: nothing here says what waits on you.")
+    expect(words).toContain('Completed')
+    expect(words).not.toContain('History not read in full')
+    expect(nodesIn(drawn.tree, 'button').map(textOf)).toContain('Reply')
+    expect(words).toContain('Nothing waits on you.')
+    // The Summary's cost and its turns: the history could not be read in full.
+    expect(words.split(HISTORY_NOT_READ_IN_FULL)).toHaveLength(4)
     expect(words).not.toContain('Syncing session history')
     expect(words).not.toContain('Loading history')
     expect(words).not.toContain("Reading the session's history")
-    expect(nodesIn(drawn.tree, 'Composer')[0]?.props.historyLoading).toBe(false)
+  })
+
+  // MUTATION TEST: hand the panel the status read's Read again whatever its
+  // state (drop the route's readAgain choice) and re-run -- the panel's Read
+  // again reads the status again, never the history.
+  it('offers Read again in the panel while the status read is pending, which reads the history again, the banner offering none', async () => {
+    seed(twoTurns())
+    client.removeQueries({ queryKey: sessionQueryKeys.activity(SESSION) })
+    stream.syncState = 'failed'
+    await show(['SessionTimelineBody'])
+    expect(drawn.tree.map(textOf).join(' ')).toContain('History not read in full')
+    expect(nodesIn(heldBanner()?.children ?? [], 'button')).toEqual([])
+    await act(async () => click(buttonNamed(drawn.tree, 'Read again')))
+    expect(stream.readAgain).toHaveBeenCalledTimes(1)
+  })
+
+  // MUTATION TEST: let the log lock Send whatever the history (drop logWhole
+  // from logTurnLive), or draw the cut turn streaming (drop logWhole from
+  // the Timeline), and re-run -- a log cut mid-turn locks Send on a finished
+  // session, says a turn runs, and streams its card.
+  it('a log cut mid-turn on a finished session locks nothing and streams nothing; read to its end, the same log does', async () => {
+    const log = twoTurns()
+    log.turn([{ text: 'Its end never read.', calls: 1 }], { open: true })
+    seed(log)
+    stream.syncState = 'failed'
+    routeSearch.value = { reading: 'timeline' }
+    await show(['SessionSummary'])
+    const composer = () => nodesIn(drawn.tree, 'Composer')[0]?.props
+    expect(composer()).toMatchObject({ hasOpenTurn: false, lockLine: null, historyFailed: true, historyLoading: false })
+    expect(streamingCards()).toEqual([])
+    expect(nodesIn(drawn.tree, 'ToolCallList').at(-1)?.props.turnState).toBe('unread')
+    stream.syncState = 'complete'
+    await show(['SessionSummary'])
+    expect(composer()).toMatchObject({ hasOpenTurn: true, lockLine: 'The log shows a turn running: Send unlocks when it ends', historyFailed: false })
+    expect(streamingCards()).toHaveLength(1)
+    expect(nodesIn(drawn.tree, 'ToolCallList').at(-1)?.props.turnState).toBe('live')
+  })
+
+  // MUTATION TEST: hand the panel the log whatever the history (drop
+  // logWhole from the route's log) and re-run -- the panel reads a turn cut
+  // mid-way: a quiet counted from its last event, and Open turn.
+  it('a running turn read from a cut log: the panel says it runs from the status read alone, no quiet, no turn to open', async () => {
+    const log = twoTurns()
+    log.turn([{ text: 'Its end never read.', calls: 2 }], { open: true })
+    seed(log)
+    client.setQueryData(sessionQueryKeys.activity(SESSION), activity({ activity: 'running', settled: false, inFlightTurn: { turnId: 't3', state: 'processing', dispatchedAt: '2026-12-18T14:03:00Z' }, suggestedDelaySeconds: 5 }))
+    stream.syncState = 'failed'
+    await show(['SessionTimelineBody', 'SessionSummary'])
+    const cut = drawn.tree.map(textOf).join(' ')
+    expect(cut).toContain('is running')
+    for (const said of ['so far', 'Jump to live', 'Open turn', 'No recent event']) expect(cut).not.toContain(said)
+    // Read to its end, the same log: the panel opens its turn, quiet since its last event.
+    stream.syncState = 'complete'
+    await show(['SessionTimelineBody', 'SessionSummary'])
+    const whole = drawn.tree.map(textOf).join(' ')
+    expect(whole).toContain('No recent event')
+    expect(whole).toContain('Open turn')
+  })
+
+  // MUTATION TEST: hand the header and the rail the cost whatever the
+  // history (drop historyLoaded from either) and re-run -- a figure summed
+  // from a partial log shows while the Summary gives none.
+  it.each([
+    ['its read stopped short', 'failed', HISTORY_NOT_READ_IN_FULL],
+    ['being read', 'syncing', "Reading the session's history…"],
+  ] as const)("gives no cost in the header and says the Summary's words in the rail while the history is %s", async (_case, syncState, words) => {
+    seed(twoTurns())
+    stream.syncState = syncState
+    // The readings kept opaque: the Summary's hooks grow once the history is read.
+    await show(['SessionTimelineBody', 'SessionSummary'])
+    expect(nodesIn(drawn.tree, 'SessionHeader')[0]?.props.cost).toBeNull()
+    expect(nodesIn(drawn.tree, 'SessionRail')[0]?.props.costUnread).toBe(words)
+    stream.syncState = 'complete'
+    await show(['SessionTimelineBody', 'SessionSummary'])
+    expect(nodesIn(drawn.tree, 'SessionHeader')[0]?.props.cost).not.toBeNull()
+    expect(nodesIn(drawn.tree, 'SessionRail')[0]?.props.costUnread).toBeNull()
   })
 
   it('is said loading, and only loading, while a pass reads it', async () => {
@@ -471,8 +596,9 @@ describe('a history whose read stopped short of its end, the route mounted', () 
     await show(['SessionTimelineBody'])
     const words = drawn.tree.map(textOf).join(' ')
     expect(syncBanners()).toEqual(['Syncing session history…'])
+    expect(heldBanner()).toBeUndefined()
     expect(words).toContain('Loading history')
     expect(words).not.toContain('could not be read in full')
-    expect(nodesIn(drawn.tree, 'Composer')[0]?.props.historyLoading).toBe(true)
+    expect(nodesIn(drawn.tree, 'Composer')[0]?.props).toMatchObject({ historyLoading: true, historyFailed: false })
   })
 })

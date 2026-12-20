@@ -43,15 +43,15 @@ afterEach(async () => {
   server = undefined
 })
 
-function newStream(sessionId: string, queryClient: QueryClient, fetchHistoryTimeoutMs?: number): SessionStream {
+function newStream(sessionId: string, queryClient: QueryClient, timing: { fetchHistoryTimeoutMs?: number; minFetchHistoryIntervalMs?: number } = {}): SessionStream {
   return new SessionStream({
     sessionId,
     wsUrl: server!.urlFor(sessionId),
     clientId: 'client-1',
     getToken: () => Promise.resolve('tok'),
     queryClient,
-    minFetchHistoryIntervalMs: 0,
-    fetchHistoryTimeoutMs,
+    minFetchHistoryIntervalMs: timing.minFetchHistoryIntervalMs ?? 0,
+    fetchHistoryTimeoutMs: timing.fetchHistoryTimeoutMs,
     backoff: { initialMs: 5, maxMs: 20, factor: 2 },
   })
 }
@@ -61,6 +61,11 @@ function syncStatesSeen(s: SessionStream): string[] {
   const seen: string[] = []
   s.subscribe(() => seen.push(s.getSnapshot().syncState))
   return seen
+}
+
+/** nextFrameWithin resolves with the client's next frame, or null when none comes within `ms`. */
+function nextFrameWithin(conn: FakeConnection, ms: number): Promise<unknown> {
+  return Promise.race([conn.nextMessage(), new Promise((resolve) => setTimeout(() => resolve(null), ms))])
 }
 
 /** openWithUnansweredBackfill connects, subscribes with `events`, and reads the backfill's fetch_history, leaving it unanswered. */
@@ -328,7 +333,7 @@ describe('SessionStream', () => {
   // reaches 'failed', or claims a gap complete that no reply closed.
   it('a fetch_history that times out with the socket open ends the pass as "failed", never "complete", and a later pass that reaches nextCursor: null makes it "complete"', async () => {
     server = await FakeClientWsServer.start()
-    stream = newStream('sess-timeout', new QueryClient(), 50)
+    stream = newStream('sess-timeout', new QueryClient(), { fetchHistoryTimeoutMs: 50 })
     const seen = syncStatesSeen(stream)
     const conn = await openWithUnansweredBackfill('sess-timeout', [fakeEvent(1)])
 
@@ -350,7 +355,7 @@ describe('SessionStream', () => {
 
   it('a failed pass is forced back to "syncing" when the connection then drops, and the reconnect\'s pass makes it "complete"', async () => {
     server = await FakeClientWsServer.start()
-    stream = newStream('sess-timeout-drop', new QueryClient(), 50)
+    stream = newStream('sess-timeout-drop', new QueryClient(), { fetchHistoryTimeoutMs: 50 })
     const firstConn = await openWithUnansweredBackfill('sess-timeout-drop', [fakeEvent(1)])
     await waitFor(() => stream!.getSnapshot().syncState === 'failed')
 
@@ -390,6 +395,104 @@ describe('SessionStream', () => {
     await drainOneBackfillRound(secondConn, [], null)
     await waitFor(() => stream!.getSnapshot().syncState === 'complete')
     expect(seen).not.toContain('failed')
+  })
+
+  // MUTATION TEST: drop readAgain's pass (an empty body) and re-run -- a
+  // history whose read stopped short is never read again on Read again.
+  it('readAgain after a failed pass reads from the log\'s highest id, "syncing" then "complete"', async () => {
+    server = await FakeClientWsServer.start()
+    stream = newStream('sess-read-again', new QueryClient(), { fetchHistoryTimeoutMs: 50 })
+    const conn = await openWithUnansweredBackfill('sess-read-again', [fakeEvent(1)])
+    await waitFor(() => stream!.getSnapshot().syncState === 'failed')
+    const seen = syncStatesSeen(stream)
+
+    const backfill = drainOneBackfillRound(conn, [fakeEvent(2)], null)
+    stream.readAgain()
+    expect(await backfill).toMatchObject({ type: 'fetch_history', cursor: '1' })
+    await waitFor(() => stream!.getSnapshot().syncState === 'complete')
+    expect(seen).toEqual(['syncing', 'syncing', 'complete'])
+    expect(stream.getSnapshot().events.map((e) => e.id)).toEqual([1, 2])
+  })
+
+  // MUTATION TEST: let readAgain run a pass whatever is in flight (drop its
+  // backfillInFlight guard, which leaves a second pass owed, or bypass the
+  // lock) and re-run -- a Read again during a pass reads the history once
+  // more, or fails the pass in flight.
+  it('readAgain while a pass is in flight starts nothing, and owes no pass after it', async () => {
+    server = await FakeClientWsServer.start()
+    stream = newStream('sess-read-again-in-flight', new QueryClient())
+    const conn = await openWithUnansweredBackfill('sess-read-again-in-flight', [fakeEvent(1)])
+    const seen = syncStatesSeen(stream)
+
+    stream.readAgain()
+    expect(stream.getSnapshot().syncState).toBe('syncing')
+    conn.send({ events: [fakeEvent(2)], nextCursor: null })
+    await waitFor(() => stream!.getSnapshot().syncState === 'complete')
+    expect(await nextFrameWithin(conn, 150)).toBeNull()
+    expect(seen).not.toContain('failed')
+    expect(stream.getSnapshot().syncState).toBe('complete')
+  })
+
+  // MUTATION TEST: drop readAgain's open guard and re-run -- a Read again
+  // on a closed connection runs a pass that fails on it.
+  it('readAgain on a connection not open does nothing the reconnect would not', async () => {
+    server = await FakeClientWsServer.start()
+    stream = newStream('sess-read-again-closed', new QueryClient())
+    const firstConn = await openWithUnansweredBackfill('sess-read-again-closed', [fakeEvent(1)])
+    const secondConnPromise = server.waitForConnection()
+    firstConn.close(1011, 'simulated drop')
+    await waitFor(() => stream!.getSnapshot().connectionStatus !== 'open' && stream!.getSnapshot().lastError !== null)
+    const before = stream.getSnapshot()
+    stream.readAgain()
+    expect(stream.getSnapshot()).toBe(before)
+    // No pass tried on the closed connection: none fails on it.
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(stream.getSnapshot().lastError).toBe(before.lastError)
+    expect(stream.getSnapshot().syncState).toBe('syncing')
+    const secondConn = await secondConnPromise
+    await secondConn.nextMessage()
+    secondConn.send(subscribedPayload('sess-read-again-closed', [fakeEvent(1)]))
+    await drainOneBackfillRound(secondConn, [], null)
+    await waitFor(() => stream!.getSnapshot().syncState === 'complete')
+  })
+
+  // MUTATION TEST: remove runBackfill's backfillInFlight lock, or release
+  // it before the pass ends, and re-run -- a live event read while a pass
+  // waits between two pages starts a second, overlapping pass: both send,
+  // the second takes the first's reply and completes, and the first then
+  // times out and writes a stale "failed" over the newer "complete".
+  it('a live event during a pass owes one pass after it: never two passes at once, never a stale "failed" after "complete"', async () => {
+    server = await FakeClientWsServer.start()
+    stream = newStream('sess-race', new QueryClient(), { fetchHistoryTimeoutMs: 300, minFetchHistoryIntervalMs: 40 })
+    const seen = syncStatesSeen(stream)
+    const connPromise = server.waitForConnection()
+    stream.start()
+    const conn = await connPromise
+    await conn.nextMessage()
+    conn.send(subscribedPayload('sess-race', [fakeEvent(1)]))
+
+    // The server answers every fetch_history: a first page, the last page,
+    // then nothing new. A live event arrives just after the first page,
+    // while the pass waits out the spacing before asking for the next.
+    const pages = [
+      { events: [fakeEvent(2)], nextCursor: '2' },
+      { events: [fakeEvent(3)], nextCursor: null },
+    ]
+    const cursors: (string | null)[] = []
+    for (;;) {
+      const frame = await nextFrameWithin(conn, 800)
+      if (frame === null) break
+      cursors.push((frame as { cursor: string | null }).cursor)
+      conn.send(pages[cursors.length - 1] ?? { events: [], nextCursor: null })
+      if (cursors.length === 1) conn.send({ type: 'artifact', extra: 'broadcast' })
+    }
+
+    // One pass at a time: the first page, its next one, then the pass the
+    // live event owed, from the newest id.
+    expect(cursors).toEqual(['1', '2', '3'])
+    expect(seen).not.toContain('failed')
+    expect(stream.getSnapshot().syncState).toBe('complete')
+    expect(stream.getSnapshot().events.map((e) => e.id)).toEqual([1, 2, 3])
   })
 
   // §12.2 item 1: state.sandbox (client.go's own sandboxWireMap) is the ONLY

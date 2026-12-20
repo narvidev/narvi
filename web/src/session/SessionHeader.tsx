@@ -65,7 +65,8 @@ export function SessionHeader({
   /** The status chip: headerChip over the status read (sessionStatus.ts). */
   chip: StatusChip
   model: TimelineModel
-  cost: CostRollup
+  /** The cost rollup; null while the history is not read to its end, when the Summary gives no cost either: the header then gives no cost and no tool-call count from the partial log. */
+  cost: CostRollup | null
   participants: Participant[]
   /** The result read's answer, for the pull requests' links; null before it answers or when it failed. */
   outcome?: SessionOutcome | null
@@ -83,11 +84,13 @@ export function SessionHeader({
   // right for rendering a timeline and wrong for a total that must include
   // sub-task spend. The result was two different session totals on the same
   // screen, a few hundred pixels apart, with the smaller one here.
-  const totalCost = cost.sessionUsd
+  const totalCost = cost === null ? null : cost.sessionUsd
   let toolCalls = 0
-  for (const turn of model.turns) {
-    for (const step of turn.steps) {
-      toolCalls += step.toolCalls.length
+  if (cost !== null) {
+    for (const turn of model.turns) {
+      for (const step of turn.steps) {
+        toolCalls += step.toolCalls.length
+      }
     }
   }
 

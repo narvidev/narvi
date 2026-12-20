@@ -3,12 +3,14 @@
 // what happens next, who may act and the actions, for each
 // SessionActivity.activity, each awaiting.kind and each lastRun.outcome,
 // while the history loads, when its read stopped short of its end, while the
-// status read has not answered, and when it failed. The state is read, never inferred: it comes from GET
+// status read has not answered, and when it failed. The state is read, never
+// inferred: it comes from GET
 // /api/sessions/{sessionID}/status (SessionActivity) and GET
 // /api/sessions/{sessionID}/result (SessionOutcome). The event log only
 // names what the state already says -- the open turn's calls, the call
 // still waiting for its result, the last boot phase -- and never a state the
-// status read contradicts. StatePanel.tsx renders this model.
+// status read contradicts; a log not read to its end names nothing (log:
+// null). StatePanel.tsx renders this model.
 import type { SessionActivity, SessionOutcome, SessionOutcomePullRequest, SessionOutcomeReview } from '@narvi/contracts/rest-dtos'
 
 import { formatUsd } from './money'
@@ -27,6 +29,11 @@ export const NO_RECENT_EVENT_MS = 60_000
 
 /** What the panel, the Summary and the sync banner say when the history's read stopped short of its end, in the words of the view's other failed reads. */
 export const HISTORY_NOT_READ_IN_FULL = "The session's history could not be read in full"
+
+/** What the Summary, the rail and the composer say in place of what the log would show while the history is not read to its end: being read, or its read stopped short. */
+export function historyNotReadLine(historyFailed: boolean): string {
+  return historyFailed ? HISTORY_NOT_READ_IN_FULL : "Reading the session's history…"
+}
 
 
 export type PanelTone = 'live' | 'ok' | 'warn' | 'crit' | 'neutral'
@@ -106,7 +113,7 @@ export interface LogOpenTurn {
 export interface PanelInput {
   /** True once the history has been read to its end at least once (the stream's first complete sync). */
   historyLoaded: boolean
-  /** True when the history, never read to its end yet, stopped being read short of it (the stream's 'failed'): what the log holds is all there is until a live event or a reconnect reads on. */
+  /** True when the history, never read to its end yet, stopped being read short of it (the stream's 'failed'): what the log holds is all there is until Read again, a live event or a reconnect reads on. */
   historyFailed: boolean
   eventCount: number
   status: { state: 'pending' } | { state: 'failed'; failedAt: number } | { state: 'answered'; activity: SessionActivity }
@@ -119,12 +126,18 @@ export interface PanelInput {
   turnRank: (turnId: string) => number | null
   /** The oldest queued turn the turns read holds: its id and when it was sent. */
   oldestPending: { id: string; createdAt: string } | null
+  /**
+   * What the event log says, or null while the log is not read to its end
+   * (the history loading, or its read stopped short): a cut log can stop
+   * mid-turn, so it then names no open turn, no call, no last event, no boot
+   * phase and no failure to open, and no quiet is counted from it.
+   */
   log: {
     openTurn: LogOpenTurn | null
     /** The latest event of the log: its type and when it was stored. */
     lastEvent: { type: string; at: string } | null
     bootPhases: readonly BootPhase[]
-  }
+  } | null
   /** The plan awaiting approval as the plans read holds it, matched by awaiting.id; null before it answers. */
   plan: { version: number } | null
   build: { modelId: string | null; effort: string | null }
@@ -135,6 +148,9 @@ export interface PanelInput {
 }
 
 const PRE_READY = new Set(['pending', 'spawning', 'connecting', 'booting'])
+
+/** What a log not read to its end says: nothing. */
+const UNREAD_LOG: NonNullable<PanelInput['log']> = { openTurn: null, lastEvent: null, bootPhases: [] }
 
 export function timeOfDay(at: string | number): string {
   return new Date(at).toLocaleTimeString()
@@ -263,12 +279,20 @@ function action(kind: PanelActionKind, label: string, filled = false, href?: str
 
 /**
  * derivePanel is the panel for one moment. Precedence: a failed status read
- * first (it is actionable, Read again), then a history not read to its end,
- * still loading or read short of it (the panel concludes nothing), then a
- * status read not answered yet, then the activity the read answered.
+ * first (it is actionable, Read again), then a history still loading (the
+ * panel concludes nothing), then a history whose read stopped short while
+ * the status read has not answered (actionable, Read again), then a status
+ * read not answered yet, then the activity the read answered. Once the
+ * status read answers, a history read short of its end hides none of the
+ * session's actions: the activity is the status read's, the view's banner
+ * says the history is not read in full and offers Read again, and the
+ * panel reads nothing from the cut log (log: null).
  */
 export function derivePanel(input: PanelInput): PanelModel {
   const { status, rights, reader, creatorName } = input
+  const log = input.log ?? UNREAD_LOG
+  // The quiet is counted from the log's last event: none from a cut log.
+  const stale = input.log !== null && input.quiet.stale
 
   if (status.state === 'failed') {
     return {
@@ -283,20 +307,7 @@ export function derivePanel(input: PanelInput): PanelModel {
       actions: [action('read_again', 'Read again')],
     }
   }
-  if (!input.historyLoaded && input.historyFailed) {
-    return {
-      key: 'history_failed',
-      tone: 'neutral',
-      mark: '?',
-      overline: 'History not read in full',
-      fact: [HISTORY_NOT_READ_IN_FULL],
-      when: [{ nw: `${input.eventCount} event${input.eventCount === 1 ? '' : 's'}` }, ' read'],
-      next: ['Nothing is concluded until the history is complete.'],
-      who: null,
-      actions: [],
-    }
-  }
-  if (!input.historyLoaded) {
+  if (!input.historyLoaded && !input.historyFailed) {
     return {
       key: 'history_loading',
       tone: 'neutral',
@@ -307,6 +318,19 @@ export function derivePanel(input: PanelInput): PanelModel {
       next: ['Nothing is concluded until the history is complete.'],
       who: null,
       actions: [],
+    }
+  }
+  if (!input.historyLoaded && input.historyFailed && status.state === 'pending') {
+    return {
+      key: 'history_failed',
+      tone: 'neutral',
+      mark: '?',
+      overline: 'History not read in full',
+      fact: [HISTORY_NOT_READ_IN_FULL],
+      when: [{ nw: `${input.eventCount} event${input.eventCount === 1 ? '' : 's'}` }, ' read'],
+      next: ['Nothing is concluded until the history is complete.'],
+      who: null,
+      actions: [action('read_again', 'Read again')],
     }
   }
   if (status.state === 'pending') {
@@ -346,14 +370,14 @@ export function derivePanel(input: PanelInput): PanelModel {
     case 'queued': {
       const pending = input.oldestPending
       const queuedName = turnName(pending === null ? null : input.turnRank(pending.id), 'A turn')
-      if (input.quiet.stale) {
-        const lastPhase = input.log.bootPhases[input.log.bootPhases.length - 1]
+      if (stale) {
+        const lastPhase = log.bootPhases[log.bootPhases.length - 1]
         const since = pending !== null ? Date.parse(pending.createdAt) : input.quiet.sinceMs
         const when: Seg[] | null =
           lastPhase !== undefined
             ? [`last boot phase: ${lastPhase.phase} · `, { nw: timeOfDay(lastPhase.startedAt) }]
-            : input.log.lastEvent !== null
-              ? [`last event: ${eventWords(input.log.lastEvent.type)} · `, { nw: timeOfDay(input.log.lastEvent.at) }]
+            : log.lastEvent !== null
+              ? [`last event: ${eventWords(log.lastEvent.type)} · `, { nw: timeOfDay(log.lastEvent.at) }]
               : null
         return {
           key: 'queued_quiet',
@@ -374,7 +398,7 @@ export function derivePanel(input: PanelInput): PanelModel {
         overline: 'Queued, not started',
         fact: [`${queuedName} is queued, not started`],
         when: pending === null ? null : ['sent ', { nw: timeOfDay(pending.createdAt) }],
-        next: queuedNext(activity.sandboxStatus, input.log.bootPhases),
+        next: queuedNext(activity.sandboxStatus, log.bootPhases),
         who: null,
         actions: [],
       }
@@ -384,9 +408,9 @@ export function derivePanel(input: PanelInput): PanelModel {
       const inFlight = activity.inFlightTurn
       const rank = inFlight === null ? null : input.turnRank(inFlight.turnId)
       const name = turnName(rank, 'The open turn')
-      const open = input.log.openTurn
+      const open = log.openTurn
       const reviewer = input.review === 'review_session' ? 'reviewer' : 'agent'
-      if (input.quiet.stale) {
+      if (stale) {
         const call = open?.openCall ?? null
         if (call !== null) {
           const summary = callSummary(call.input)
@@ -402,7 +426,7 @@ export function derivePanel(input: PanelInput): PanelModel {
             actions: [action('open_call', 'Open call'), ...stopAction],
           }
         }
-        const last = input.log.lastEvent
+        const last = log.lastEvent
         return {
           key: 'live_quiet',
           tone: 'warn',
@@ -417,7 +441,7 @@ export function derivePanel(input: PanelInput): PanelModel {
       }
       const calls = open?.calls ?? 0
       const fact = calls === 0 ? `${name} is running` : `${name} is running, ${calls} call${calls === 1 ? '' : 's'} so far`
-      const last = input.log.lastEvent
+      const last = log.lastEvent
       const when: Seg[] | null = last === null ? null : ['last event ', { nw: timeOfDay(last.at) }, ' · ', { nw: `${ago(Date.parse(last.at))} ago` }]
       const jump = open !== null ? [action('jump_live', 'Jump to live')] : []
       const gate = activity.awaiting
@@ -608,7 +632,8 @@ export function derivePanel(input: PanelInput): PanelModel {
         when,
         next: [RESUME_EXPLANATION],
         who: whoMayLine('resume', reader, creatorName, rights, rights.prompt),
-        actions: [...(rights.prompt ? [action('resume', 'Resume turn', true)] : []), action('open_failure', 'Open failure')],
+        // Open failure opens the failed turn's card in the log: none in a cut log.
+        actions: [...(rights.prompt ? [action('resume', 'Resume turn', true)] : []), ...(input.log !== null ? [action('open_failure', 'Open failure')] : [])],
       }
     }
 

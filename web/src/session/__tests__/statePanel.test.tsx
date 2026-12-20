@@ -15,6 +15,11 @@ import type { PanelActionsState, StopSessionState } from '../useSessionActions'
 import { RESUME_EXPLANATION } from '../Timeline'
 import { ABSENT_REVIEW, activity, NOW, outcome, panelInput, pullRequest, READERS, REVIEWED } from './fixtures/statePanel'
 
+/** The log an input names; a log not read to its end (null) names nothing. */
+function logOf(input: PanelInput): NonNullable<PanelInput['log']> {
+  return input.log ?? { openTurn: null, lastEvent: null, bootPhases: [] }
+}
+
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactRouter>()
   const { createElement } = await import('react')
@@ -80,10 +85,11 @@ describe('the panel in each state (decision 67)', () => {
     expect(model.actions).toEqual([])
   })
 
-  // MUTATION TEST: drop derivePanel's history_failed branch and re-run --
-  // a history whose read stopped short says it is still loading.
-  it('a history whose read stopped short of its end: says so, counts the events read, concludes nothing', () => {
-    const model = derivePanel({ ...panelInput(running), historyLoaded: false, historyFailed: true })
+  // MUTATION TEST: drop derivePanel's history_failed branch, or its Read
+  // again, and re-run -- a history whose read stopped short, the status read
+  // pending, says it is still loading, or offers no way to read it again.
+  it('a history whose read stopped short, the status read pending: says so, counts the events read, offers Read again', () => {
+    const model = derivePanel({ ...panelInput({ state: 'pending' }), historyLoaded: false, historyFailed: true, log: null })
     expect(model.key).toBe('history_failed')
     const t = text(model)
     expect(t).toContain('History not read in full')
@@ -92,8 +98,58 @@ describe('the panel in each state (decision 67)', () => {
     expect(t).toContain('Nothing is concluded until the history is complete.')
     expect(t).not.toContain('Loading history')
     expect(model.tone).toBe('neutral')
-    expect(model.actions).toEqual([])
-    // Read to its end once, the history stays loaded: a later pass that stops short changes nothing here.
+    // Read again, as a failed status read offers it: the same control, the same words.
+    const statusFailed = derivePanel(panelInput({ state: 'failed', failedAt: NOW }))
+    expect(model.actions).toEqual(statusFailed.actions)
+    expect(model.actions).toEqual([{ kind: 'read_again', label: 'Read again', filled: false }])
+  })
+
+  // MUTATION TEST: rank history_failed above the activity again (drop the
+  // status read's pending from its branch) and re-run -- a history read
+  // short of its end hides Approve, Resume, Stop and who may act, though
+  // the status read answered them.
+  it.each(['idle', 'delivering', 'scheduled', 'plan', 'step', 'escalation', 'completed', 'stopped', 'noRun'])(
+    'a history read short of its end, the status read answered: %s keeps its state, its actions and who may act',
+    (state) => {
+      const input = everyState(READERS.creator)[state]
+      if (input === undefined) throw new Error(`no state ${state}`)
+      const whole = derivePanel(input)
+      const cut = derivePanel({ ...input, historyLoaded: false, historyFailed: true, log: null })
+      expect(cut.key).toBe(whole.key)
+      expect(cut.fact).toEqual(whole.fact)
+      expect(cut.actions).toEqual(whole.actions)
+      expect(cut.who).toBe(whole.who)
+    },
+  )
+
+  it('a history read short of its end, a failed run: Resume and who may resume, no failure to open in a cut log', () => {
+    const input = everyState(READERS.creator).failed
+    if (input === undefined) throw new Error('no failed state')
+    const cut = derivePanel({ ...input, historyLoaded: false, historyFailed: true, log: null })
+    expect(cut.key).toBe('failed')
+    expect(labels(cut)).toEqual(['Resume turn'])
+    expect(cut.who).toBe(derivePanel(input).who)
+  })
+
+  // MUTATION TEST: read the log whatever it holds (drop `?? UNREAD_LOG`'s
+  // null, the quiet's guard, or Open failure's) and re-run -- a cut log
+  // names an open call, a last event, a quiet or a failure to open.
+  it('a log not read to its end names nothing: no call, no last event, no quiet, no failure to open', () => {
+    const states = everyState(READERS.creator)
+    const live = derivePanel({ ...states.live!, log: null })
+    expect(live.key).toBe('live')
+    expect(segText(live.fact)).toBe('Turn 3 is running')
+    expect(live.when).toBeNull()
+    expect(labels(live)).toEqual([])
+    const quiet = derivePanel({ ...states.liveQuiet!, log: null })
+    expect(quiet.key).toBe('live')
+    const queuedQuiet = derivePanel({ ...states.queuedQuiet!, log: null })
+    expect(queuedQuiet.key).toBe('queued')
+    expect(labels(derivePanel({ ...states.failed!, log: null }))).toEqual(['Resume turn'])
+    expect(labels(derivePanel(states.failed!))).toEqual(['Resume turn', 'Open failure'])
+  })
+
+  it('a history read to its end once stays loaded: a later pass that stops short changes nothing here', () => {
     expect(derivePanel({ ...panelInput(running), historyFailed: true }).key).toBe('live')
   })
 
@@ -133,7 +189,7 @@ describe('the panel in each state (decision 67)', () => {
       ...input,
       oldestPending: { id: 't4', createdAt: '2026-12-18T14:39:02Z' },
       log: {
-        ...input.log,
+        ...logOf(input),
         bootPhases: [
           { phase: 'clone', startedAt: '2026-12-18T14:39:03Z', endedAt: '2026-12-18T14:39:06Z', seconds: 3.1, open: false },
           { phase: 'deps', startedAt: '2026-12-18T14:39:06Z', endedAt: null, seconds: null, open: true },
@@ -180,7 +236,7 @@ describe('the panel in each state (decision 67)', () => {
 
   it('live, no event for 60 s, no call open: Turn 3 has sent nothing, Open turn and Stop session', () => {
     const input = everyState(READERS.creator).liveQuiet
-    const model = derivePanel({ ...input, log: { ...input.log, openTurn: { ...OPEN_TURN, openCall: null }, lastEvent: { type: 'token', at: '2026-12-18T14:36:00Z' } } })
+    const model = derivePanel({ ...input, log: { ...logOf(input), openTurn: { ...OPEN_TURN, openCall: null }, lastEvent: { type: 'token', at: '2026-12-18T14:36:00Z' } } })
     expect(segText(model.fact)).toBe('Turn 3 has sent nothing for 4 min')
     expect(segText(model.when)).toContain("last event: the agent's text · ")
     expect(labels(model)).toEqual(['Open turn', 'Stop session'])
@@ -191,7 +247,7 @@ describe('the panel in each state (decision 67)', () => {
     const model = derivePanel({
       ...input,
       oldestPending: { id: 't4', createdAt: '2026-12-18T14:36:00Z' },
-      log: { ...input.log, bootPhases: [{ phase: 'deps', startedAt: '2026-12-18T14:36:30Z', endedAt: null, seconds: null, open: true }] },
+      log: { ...logOf(input), bootPhases: [{ phase: 'deps', startedAt: '2026-12-18T14:36:30Z', endedAt: null, seconds: null, open: true }] },
     })
     expect(model.key).toBe('queued_quiet')
     expect(segText(model.fact)).toBe('Turn 4 queued 4 min ago, no event since')
@@ -324,7 +380,7 @@ describe('zero values the mockups draw', () => {
 
   it('a running turn with no call yet says no count', () => {
     const input = everyState(READERS.creator).live
-    expect(segText(derivePanel({ ...input, log: { ...input.log, openTurn: { ...OPEN_TURN, calls: 0, openCall: null } } }).fact)).toBe('Turn 3 is running')
+    expect(segText(derivePanel({ ...input, log: { ...logOf(input), openTurn: { ...OPEN_TURN, calls: 0, openCall: null } } }).fact)).toBe('Turn 3 is running')
   })
 
   it('a completed run that opened no pull request, and an unpriced run never shown as $0', () => {

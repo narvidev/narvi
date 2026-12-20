@@ -19,7 +19,7 @@ import { classifyStepCost } from './costRollup'
 import { formatUsd } from './money'
 import type { Reader, SessionRights } from './sessionRights'
 import type { StatusChip } from './sessionStatus'
-import { HISTORY_NOT_READ_IN_FULL, reviewChip, type PanelAction, type PanelModel, type Seg } from './statePanelModel'
+import { historyNotReadLine, reviewChip, type PanelAction, type PanelModel, type Seg } from './statePanelModel'
 import { MAX_RENDERED_TURNS } from './timelineModel'
 import type { StepNode, TimelineModel, TurnNode } from './timelineModel'
 import { indexSessionTurns } from './turnRuntime'
@@ -238,7 +238,9 @@ function forYouOf(input: SummaryInput): ForYouState {
   if (input.status.state === 'failed') unread.push("the session's state")
   if (input.result.state === 'failed') unread.push("the session's result")
   if (input.readerRead === 'failed') unread.push('who you are')
-  if (!input.historyLoaded && input.historyFailed) unread.push("the session's history")
+  // The history is not among them: what waits on the reader is the status
+  // and the result reads' to say (the panel's and the review's items), and a
+  // history read short of its end hides none of it (derivePanel).
   const known = input.readerRead === 'answered'
   const items = [
     ...(known && input.status.state === 'answered' ? panelItems(input.panel, input.rights) : []),
@@ -465,7 +467,7 @@ function resultsOf(input: SummaryInput, rows: readonly SessionTurn[], rowOf: (re
 }
 
 function costOf(input: SummaryInput, rankOf: (id: string) => number | null): Seg[] {
-  if (!input.historyLoaded) return [input.historyFailed ? HISTORY_NOT_READ_IN_FULL : "Reading the session's history…"]
+  if (!input.historyLoaded) return [historyNotReadLine(input.historyFailed)]
   const out: Seg[] = input.sessionUsd === null ? [{ nw: 'cost not reported yet' }] : [{ nw: formatUsd(input.sessionUsd) }, ' this session']
   if (input.unpricedSteps > 0) out.push(' and ', { nw: `${input.unpricedSteps} step${input.unpricedSteps === 1 ? '' : 's'} unpriced` })
   const status = input.status

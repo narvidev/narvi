@@ -14,7 +14,7 @@ import { browserDocument, useLandOnce, type FocusDocument } from './anchorFocus'
 import { formatUsd } from './money'
 import type { Reading } from './readingState'
 import { PanelActionButton, type PanelTargets } from './StatePanel'
-import { HISTORY_NOT_READ_IN_FULL, type Seg } from './statePanelModel'
+import { historyNotReadLine, type Seg } from './statePanelModel'
 import { firstSentence, hoursMinutes, summaryLineId, type ForYouItem, type SummaryModel, type SummaryRow, type SummaryStep, type SummaryTurn } from './summaryModel'
 import type { TimelineNotice } from './timelineModel'
 import { isSafeHref } from './urlSafety'
@@ -367,7 +367,7 @@ export function SessionSummary({ model, run, focusAnchor, landReady = true, hist
       {model.turns.map((turn) => (
         <TurnCard key={turn.key} turn={turn} focusAnchor={focusAnchor} onOpenEvent={onOpenEvent} />
       ))}
-      {model.turns.length === 0 && model.queued.length === 0 && <p className="fl">{historyLoaded ? 'No turn has run yet.' : historyFailed ? HISTORY_NOT_READ_IN_FULL : "Reading the session's history…"}</p>}
+      {model.turns.length === 0 && model.queued.length === 0 && <p className="fl">{historyLoaded ? 'No turn has run yet.' : historyNotReadLine(historyFailed)}</p>}
 
       {model.hiddenTurns > 0 && (
         <p className="fl">

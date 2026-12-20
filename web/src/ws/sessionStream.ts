@@ -48,7 +48,8 @@ import { isPlainObject } from './util'
 // timed out: the server dropped the request, or the socket died without a
 // 'close' yet) ends as 'failed', never 'complete': no pass is reading the
 // gap, and a view must not keep saying it is being read. The next live
-// broadcast, or the backfill a reconnect starts, runs a new pass.
+// broadcast, the backfill a reconnect starts, or the view's Read again
+// (readAgain below) runs a new pass.
 export interface SessionStreamSnapshot {
   connectionStatus: ConnectionStatus
   syncState: SyncState
@@ -227,6 +228,18 @@ export class SessionStream {
 
   stop(): void {
     this.transport.stop()
+  }
+
+  /**
+   * readAgain is the view's Read again on a history whose read stopped short
+   * ('failed'): a new backfill pass from the log's highest id, through the
+   * same serialised path a live broadcast takes. Nothing while a pass is in
+   * flight (it reads on to the end, or fails, on its own), and nothing on a
+   * connection not open (the reconnect's subscribe starts its own pass).
+   */
+  readAgain(): void {
+    if (this.backfillInFlight || this.connectionStatus !== 'open') return
+    void this.runBackfill()
   }
 
   getSnapshot(): SessionStreamSnapshot {
