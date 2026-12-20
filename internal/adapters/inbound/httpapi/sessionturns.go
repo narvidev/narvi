@@ -66,7 +66,27 @@ func sessionTurnsToDTO(rows []sqlcgen.ListSessionTurnsRow, limit int) restdtos.L
 			PlanMode:            row.PlanMode,
 			RuntimeName:         row.RuntimeName,
 			RuntimeVersion:      row.RuntimeVersion,
+			Router:              turnRouterDTO(row),
 		}
 	}
 	return restdtos.ListSessionTurnsResponse{Turns: out, Truncated: truncated}
+}
+
+// turnRouterDTO is a turn's model router record (technical plan §50.6),
+// nil when it recorded none: its mode is unset until the turn's first
+// dispatch, and while the trigger is off.
+func turnRouterDTO(row sqlcgen.ListSessionTurnsRow) *restdtos.SessionTurnRouter {
+	if row.RouterMode == nil || row.RouterReason == nil {
+		return nil
+	}
+	applied := row.RouterApplied != nil && *row.RouterApplied
+	return &restdtos.SessionTurnRouter{
+		Mode:              restdtos.TurnRouterRecordMode(*row.RouterMode),
+		Applied:           applied,
+		Reason:            restdtos.TurnRouterRecordReason(*row.RouterReason),
+		PickModel:         row.RouterPickModel,
+		PickEffort:        row.RouterPickEffort,
+		ParametersVersion: row.RouterParametersVersion,
+		RanModel:          row.RouterRanModel,
+	}
 }

@@ -91,6 +91,10 @@ func sessionRowToDTO(s sqlcgen.Session, sandboxStatus *sqlcgen.SandboxStatus) re
 type sessionReadDTO struct {
 	restdtos.Session
 	Creator *restdtos.SessionCreator `json:"creator"`
+	// Routing is the model router's decision (technical plan §50.6),
+	// always present on this read: null when the router never considered
+	// the session.
+	Routing *restdtos.SessionRouting `json:"routing"`
 }
 
 // sessionReadToDTO converts GetSessionWithCreator's row into
@@ -99,7 +103,40 @@ func sessionReadToDTO(row sqlcgen.GetSessionWithCreatorRow) sessionReadDTO {
 	return sessionReadDTO{
 		Session: sessionToDTO(row.Session),
 		Creator: sessionCreatorDTO(row.Session.CreatedBy, row.CreatorDisplayName),
+		Routing: sessionRoutingDTO(row),
 	}
+}
+
+// sessionRoutingDTO is the model router's decision for the session read in
+// GetSessionWithCreator's one statement (technical plan §50.6): nil (null
+// on the wire) when the router never considered it.
+func sessionRoutingDTO(row sqlcgen.GetSessionWithCreatorRow) *restdtos.SessionRouting {
+	if row.RoutingMode == nil {
+		return nil
+	}
+	out := &restdtos.SessionRouting{
+		Mode:              restdtos.SessionRoutingDecisionMode(*row.RoutingMode),
+		PickModel:         row.RoutingPickModel,
+		PickEffort:        row.RoutingPickEffort,
+		ParametersVersion: row.RoutingParametersVersion,
+		Late:              row.RoutingLate != nil && *row.RoutingLate,
+	}
+	if row.RoutingReason != nil {
+		out.Reason = &restdtos.SessionRoutingDecisionReason{Value: *row.RoutingReason}
+	}
+	if row.RoutingLevel != nil {
+		out.Level = &restdtos.SessionRoutingDecisionLevel{Value: *row.RoutingLevel}
+	}
+	if row.RoutingPickSource != nil {
+		out.Source = &restdtos.SessionRoutingDecisionSource{Value: *row.RoutingPickSource}
+	}
+	if len(row.RoutingCalibrated) > 0 {
+		var c restdtos.SessionRoutingCalibrated
+		if json.Unmarshal(row.RoutingCalibrated, &c) == nil {
+			out.Calibrated = &c
+		}
+	}
+	return out
 }
 
 // sessionCreatorDTO names a session's creator by user id and display name,

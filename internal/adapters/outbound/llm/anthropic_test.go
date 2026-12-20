@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -455,5 +456,46 @@ func TestAnthropicAdapter_Complete_UnrecognizedModel(t *testing.T) {
 	}
 	if llmErr.Code != ports.CodeUnsupportedProvider {
 		t.Errorf("Code = %q, want %q", llmErr.Code, ports.CodeUnsupportedProvider)
+	}
+}
+
+// TestAnthropicAdapter_SingleAttempt_NeverRetries: with SingleAttempt, a
+// call the provider fails with a retryable status is one request, so the
+// request timeout bounds the whole call (the model router's rater,
+// technical plan §50.4); without it the SDK's own retries follow.
+func TestAnthropicAdapter_SingleAttempt_NeverRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		single       bool
+		wantRequests int32
+	}{
+		{name: "one attempt", single: true, wantRequests: 1},
+		{name: "the SDK's retries", single: false, wantRequests: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("retry-after-ms", "1")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"type":"error","error":{"type":"api_error","message":"boom"}}`))
+			}))
+			defer server.Close()
+
+			adapter := New(Config{
+				Provider:      ProviderAnthropic,
+				APIKey:        "test-api-key",
+				BaseURL:       server.URL,
+				Timeout:       5 * time.Second,
+				SingleAttempt: tc.single,
+			})
+			if _, err := adapter.Complete(context.Background(), testRequest()); err == nil {
+				t.Fatal("Complete() error = nil, want the provider's failure")
+			}
+			if got := requests.Load(); got != tc.wantRequests {
+				t.Fatalf("%d requests, want %d", got, tc.wantRequests)
+			}
+		})
 	}
 }
