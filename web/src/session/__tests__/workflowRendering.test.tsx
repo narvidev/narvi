@@ -16,6 +16,7 @@ import type { WorkflowBinding, WorkflowDefinition, WorkflowStepDefinition } from
 
 import { DefinitionRow } from '../WorkflowEditorView'
 import { WorkflowStepNode } from '../WorkflowCanvas'
+import { WorkflowStepEditor } from '../WorkflowStepEditor'
 import type { StepNode } from '../workflowGraphModel'
 
 const XSS_IMG = '<img src=x onerror=alert(1)>'
@@ -188,5 +189,20 @@ describe('DefinitionRow -- adversarial definition name stays text', () => {
       )
       expect(html, `${refusal} row must offer duplicate`).toMatch(/Duplicate/i)
     }
+  })
+})
+
+describe('WorkflowStepEditor -- the routing chips take the edges\' own tones', () => {
+  // The rail's chip for an edge reads the same mapping as the canvas
+  // (workflowFormat.ts's edgeStatusLook): a status outside the closed
+  // vocabulary is neutral here too, never crit.
+  it('gives ok, needs_fix, blocked and an unknown status the ok, warn, crit and neutral chips', () => {
+    const edges = ['ok', 'needs_fix', 'blocked', 'retry_later'].map((onStatus) => ({ fromStepId: 's1', onStatus, toStepId: 's1' })) as WorkflowStepDefinition['edges']
+    const step = baseStep({ id: 's1', edges })
+    const html = renderToStaticMarkup(
+      <WorkflowStepEditor step={step} allSteps={[step]} readOnly isBuiltIn={false} canDelete={false} onChange={() => {}} onDelete={() => {}} onMove={() => {}} onAddEdge={() => {}} onRemoveEdge={() => {}} />,
+    )
+    const chips = Object.fromEntries([...html.matchAll(/<span class="chip ([^"]+)"><span class="dot"><\/span>([^<]+)<\/span>/g)].map((m) => [m[2], m[1]]))
+    expect(chips).toEqual({ ok: 'ok', needs_fix: 'warn', blocked: 'crit', retry_later: 'neutral' })
   })
 })

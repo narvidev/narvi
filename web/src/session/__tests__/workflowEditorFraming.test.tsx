@@ -21,8 +21,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import type * as Endpoints from '../../api/endpoints'
-import type { Member, WorkflowDefinition, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
-import { getMe, listWorkflowBindings, listWorkflowDefinitions, putWorkflowDefinition } from '../../api/endpoints'
+import type { CreateWorkflowDefinitionRequest, Member, UpdateWorkflowDefinitionRequest, WorkflowDefinition, WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
+import { createWorkflowDefinition, getMe, listWorkflowBindings, listWorkflowDefinitions, putWorkflowDefinition } from '../../api/endpoints'
+import { ApiError } from '../../api/http'
 import { WorkflowCanvas } from '../WorkflowCanvas'
 import { WorkflowEditorView } from '../WorkflowEditorView'
 import { WorkflowStepEditor } from '../WorkflowStepEditor'
@@ -30,7 +31,7 @@ import { buttonNamed, click, headlessContainer, nodesIn, resolve, textOf, type H
 
 vi.mock('../../api/endpoints', async (importOriginal) => {
   const actual = await importOriginal<typeof Endpoints>()
-  return { ...actual, getMe: vi.fn(), listWorkflowDefinitions: vi.fn(), listWorkflowBindings: vi.fn(), putWorkflowDefinition: vi.fn() }
+  return { ...actual, getMe: vi.fn(), listWorkflowDefinitions: vi.fn(), listWorkflowBindings: vi.fn(), putWorkflowDefinition: vi.fn(), createWorkflowDefinition: vi.fn() }
 })
 
 function step(id: string, order: number, overrides: Partial<WorkflowStepDefinition> = {}): WorkflowStepDefinition {
@@ -79,6 +80,7 @@ beforeEach(() => {
   vi.mocked(listWorkflowDefinitions).mockImplementation(async () => ({ definitions: structuredClone(served) }))
   vi.mocked(listWorkflowBindings).mockResolvedValue({ bindings: [] })
   vi.mocked(putWorkflowDefinition).mockReset()
+  vi.mocked(createWorkflowDefinition).mockReset()
 })
 
 afterEach(async () => {
@@ -228,5 +230,126 @@ describe('the workflow editor frames each definition when it is shown', () => {
     await run(() => click(rowNamed('Alpha')))
     expect(canvasSteps()).toEqual(ALPHA.steps)
     expect(canvasProp<string | null>('selectedStepId')).toBeNull()
+  })
+})
+
+/** A promise the test settles when it chooses: a request still in flight until then. */
+function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+const nameField = () => {
+  const found = nodesIn(latestTree(), 'input').filter((i) => String(i.props.className ?? '').includes('wfdefname-input'))
+  if (found.length !== 1) throw new Error(`expected one name field, found ${found.length}`)
+  return found[0] as Host
+}
+const rootText = () => textOf({ tag: 'root', props: {}, children: latestTree() })
+
+describe('an answer that lands after a switch never lands on the definition switched to', () => {
+  /** Alpha edited and saved, the save held in flight, then a switch to Beta. */
+  async function saveAlphaThenSwitch(): Promise<{ id: string; body: UpdateWorkflowDefinitionRequest; reply: ReturnType<typeof deferred<WorkflowDefinition>> }[]> {
+    const puts: { id: string; body: UpdateWorkflowDefinitionRequest; reply: ReturnType<typeof deferred<WorkflowDefinition>> }[] = []
+    vi.mocked(putWorkflowDefinition).mockImplementation((id, body) => {
+      const reply = deferred<WorkflowDefinition>()
+      puts.push({ id, body, reply })
+      return reply.promise
+    })
+    await show()
+    await run(() => canvasProp<(id: string | null) => void>('onSelectStep')('alpha-1'))
+    await run(() => (stepEditor().props.onChange as (p: Partial<WorkflowStepDefinition>) => void)({ promptTemplate: 'saved prompt' }))
+    await run(() => click(buttonNamed(latestTree(), 'Save')))
+    expect(puts.map((p) => p.id)).toEqual(['def-a'])
+    await run(() => click(rowNamed('Beta')))
+    expect(canvas().key).toBe('def-b')
+    return puts
+  }
+
+  function expectBetaAsSaved() {
+    expect(canvas().key).toBe('def-b')
+    expect(canvasSteps()).toEqual(BETA.steps)
+    expect(nameField().props.value).toBe('Beta')
+    expect(rootText()).not.toContain('Read-only.')
+    // at no commit did a canvas hold another definition's steps
+    for (const c of everyCanvas()) expect(c.owners).toEqual([c.key])
+  }
+
+  // MUTATION TEST: drop the definition check from saveMutation's onSuccess
+  // (always load the answer into the draft) -- Beta's canvas then holds
+  // Alpha's steps and the next Save PUTs Alpha's document onto Beta.
+  it('a save\'s success: Beta keeps its own document, the next Save sends Beta\'s, and Alpha opens at its saved version', async () => {
+    const puts = await saveAlphaThenSwitch()
+    const saved = definition('def-a', 'Alpha', [step('alpha-1', 1, { ...ALPHA.steps[0], promptTemplate: 'saved prompt' }), ALPHA.steps[1]], 2)
+    served = [saved, BETA]
+    await run(() => puts[0].reply.resolve(structuredClone(saved)))
+    expectBetaAsSaved()
+
+    await run(() => click(buttonNamed(latestTree(), 'Save')))
+    expect(puts.map((p) => p.id)).toEqual(['def-a', 'def-b'])
+    expect(puts[1].body).toEqual({ name: 'Beta', steps: BETA.steps })
+
+    await run(() => click(rowNamed('Alpha')))
+    expect(canvas().key).toBe('def-a')
+    expect(canvasSteps().find((s) => s.id === 'alpha-1')?.promptTemplate).toBe('saved prompt')
+    expect(rootText()).toContain('v2')
+  })
+
+  // MUTATION TEST: drop the definition check from saveMutation's onError --
+  // Alpha's 409 then makes Beta read-only.
+  it('a save\'s conflict (409): Beta does not become read-only and keeps its own document', async () => {
+    const puts = await saveAlphaThenSwitch()
+    await run(() => puts[0].reply.reject(new ApiError(409, 'This definition is bound now.', null)))
+    expectBetaAsSaved()
+    expect(rootText()).not.toContain('This definition is bound now.')
+    expect(buttonNamed(latestTree(), 'Save').props.disabled).toBe(false)
+  })
+
+  // MUTATION TEST: show the save error whatever definition it concerns --
+  // Alpha's failure then reads as Beta's.
+  it('a save\'s error: Beta shows no error of Alpha\'s and keeps its own document', async () => {
+    const puts = await saveAlphaThenSwitch()
+    await run(() => puts[0].reply.reject(new ApiError(500, 'Alpha could not be saved.', null)))
+    expectBetaAsSaved()
+    expect(rootText()).not.toContain('Alpha could not be saved.')
+  })
+
+  /** A duplicate of Alpha asked for and held in flight. */
+  async function duplicateAlpha(): Promise<ReturnType<typeof deferred<WorkflowDefinition>>> {
+    const reply = deferred<WorkflowDefinition>()
+    vi.mocked(createWorkflowDefinition).mockImplementation((_body: CreateWorkflowDefinitionRequest) => reply.promise)
+    await show()
+    await run(() => click(buttonNamed(latestTree(), 'Duplicate')))
+    const form = nodesIn(latestTree(), 'DuplicateForm')
+    expect(form).toHaveLength(1)
+    await run(() => (form[0].props.onSubmit as (name: string) => void)('Alpha copy'))
+    expect(createWorkflowDefinition).toHaveBeenCalledTimes(1)
+    return reply
+  }
+  const COPY = definition('def-c', 'Alpha copy', [step('copy-1', 1)])
+
+  it('a create answered with nothing switched in between opens the new definition', async () => {
+    const reply = await duplicateAlpha()
+    served = [ALPHA, BETA, COPY]
+    await run(() => reply.resolve(structuredClone(COPY)))
+    expect(canvas().key).toBe('def-c')
+  })
+
+  // MUTATION TEST: open the created definition whatever is shown -- the
+  // answer then switches away from Beta and drops its draft.
+  it('a create answered after a switch leaves the definition switched to, and its draft, as they are', async () => {
+    const reply = await duplicateAlpha()
+    await run(() => click(rowNamed('Beta')))
+    await run(() => canvasProp<(id: string | null) => void>('onSelectStep')('beta-1'))
+    await run(() => (stepEditor().props.onChange as (p: Partial<WorkflowStepDefinition>) => void)({ promptTemplate: 'beta draft' }))
+    served = [ALPHA, BETA, COPY]
+    await run(() => reply.resolve(structuredClone(COPY)))
+    expect(canvas().key).toBe('def-b')
+    expect(canvasSteps().find((s) => s.id === 'beta-1')?.promptTemplate).toBe('beta draft')
+    expect(rowNamed('Alpha copy')).toBeDefined()
   })
 })

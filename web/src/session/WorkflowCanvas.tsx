@@ -92,13 +92,15 @@ const NODE_TYPES: NodeTypes = { workflowStep: WorkflowStepNode }
  * EDGE_MARKER) once per edge look, in that look's colour, under the id each
  * edge's markerEnd names. An svg of no size rather than a hidden one: a
  * marker defined inside a display:none svg is not drawn by every browser.
+ * markerUnits is SVG's default, written out: the marker scales with the
+ * stroke, as the mockups' does.
  */
 function EdgeMarkers() {
   return (
     <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
       <defs>
         {EDGE_MARKER_LOOKS.map((look) => (
-          <marker key={look.tone} id={edgeMarkerId(look.tone)} markerWidth={EDGE_MARKER.width} markerHeight={EDGE_MARKER.height} refX={EDGE_MARKER.refX} refY={EDGE_MARKER.refY} orient="auto">
+          <marker key={look.tone} id={edgeMarkerId(look.tone)} markerWidth={EDGE_MARKER.width} markerHeight={EDGE_MARKER.height} refX={EDGE_MARKER.refX} refY={EDGE_MARKER.refY} orient="auto" markerUnits="strokeWidth">
             <path d={EDGE_MARKER.path} style={{ fill: look.colorVar }} />
           </marker>
         ))}

@@ -91,17 +91,20 @@ export const EDGE_MARKER_LOOKS: readonly EdgeStatusLook[] = [...EDGE_STATUSES, '
  * masks the edge with the canvas's own level, never a tint"), opaque. The
  * text takes the edge's tone.
  *
- * React Flow draws the background as an SVG rect around the text's own box,
- * which differs from the .flowtag's box twice over. A stroke straddles the
- * rect's edge where a CSS border lies outside the padding, so half the
- * border is added to each padding. And SVG text has no line box: the
- * .flowtag's text sits in an 18 px line (the page's line-height of 1.5 at
- * 12 px), 4.5 px taller than the 13.5 px box the mono stack's glyphs give
- * SVG text, so half of that is added above and below. The rect then has the
- * .flowtag's outer size, 24 px high for every label and 16 px wider than
- * its text.
+ * React Flow draws the background as an SVG rect around the text's own box
+ * (getBBox, measured once when the label mounts), which differs from the
+ * .flowtag's box twice over. A stroke straddles the rect's edge where a CSS
+ * border lies outside the padding, so half the border is added to each
+ * padding. And SVG text has no line box: the .flowtag's text sits in an
+ * 18 px line (the page's line-height of 1.5 at 12 px), 4 px taller than the
+ * 14 px box of the glyphs, so half of that is added above and below. The
+ * label's text is drawn with geometricPrecision: hinted, its box depended on
+ * the zoom the canvas had when the label mounted (15.5 px at zoom 0.32,
+ * 13.5 px at 0.74), and so did the label's height; unhinted, it is 14 px at
+ * every zoom. The rect then has the .flowtag's outer size, 24 px
+ * high and 16 px wider than its text.
  */
-const FLOWTAG = { paddingX: 7, paddingY: 2, border: 1, lineBox: 18, glyphBox: 13.5 } as const
+export const FLOWTAG = { paddingX: 7, paddingY: 2, border: 1, lineBox: 18, glyphBox: 14 } as const
 export const EDGE_LABEL_PADDING: [number, number] = [FLOWTAG.paddingX + FLOWTAG.border / 2, FLOWTAG.paddingY + FLOWTAG.border / 2 + (FLOWTAG.lineBox - FLOWTAG.glyphBox) / 2]
 export const EDGE_LABEL_RADIUS = 6
 
@@ -119,7 +122,7 @@ export function stepsToEdges(steps: readonly WorkflowStepDefinition[]): Edge[] {
         label: edge.onStatus,
         style: { stroke: look.colorVar, strokeWidth: EDGE_STROKE_WIDTH, strokeDasharray: look.dashArray },
         markerEnd: edgeMarkerId(look.tone),
-        labelStyle: { fill: look.colorVar, fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', fontWeight: 400 },
+        labelStyle: { fill: look.colorVar, fontFamily: 'var(--mono)', fontSize: 'var(--text-label)', fontWeight: 400, textRendering: 'geometricPrecision' },
         labelBgStyle: { fill: 'var(--surface)', stroke: 'var(--line)', strokeWidth: 1 },
         labelBgPadding: EDGE_LABEL_PADDING,
         labelBgBorderRadius: EDGE_LABEL_RADIUS,
