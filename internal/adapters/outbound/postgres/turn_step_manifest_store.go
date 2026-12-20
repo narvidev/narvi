@@ -78,3 +78,12 @@ func optionalText(s string) *string {
 	}
 	return &s
 }
+
+// ListDecisionTraceTurns returns the turns the aggregate of units' presence
+// folds (technical plan §52.7): the newest maxTurns turns of every session,
+// or of the sessions one of whose repositories is repo ("owner/name") when
+// repo is not "", newest first, each with how many of its steps have a
+// manifest and how many have a cost and none.
+func (s *TurnStore) ListDecisionTraceTurns(ctx context.Context, repo string, maxTurns int32) ([]sqlcgen.ListDecisionTraceTurnsRow, error) {
+	return s.q.ListDecisionTraceTurns(ctx, sqlcgen.ListDecisionTraceTurnsParams{Repo: repo, MaxTurns: maxTurns})
+}

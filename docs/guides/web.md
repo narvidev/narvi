@@ -1075,6 +1075,29 @@ The un-scoped sibling of `GET /api/repos/{owner}/{repo}/review-analytics`
 below — same `authz.ActionViewAnalytics` gate (every role, including
 viewer).
 
+**What was in the agents' context**
+
+```json narvi-command
+{"name": "Read each unit's presence across the deployment's sessions", "route": "GET /api/decision-trace/units"}
+```
+
+Each unit a pi step's request held, by origin (a skill, an instruction
+file, an ADR, a file of a repository, pi's or Narvi's own text, a tool's
+declaration) then by version (a git id, or a sha256 of platform text):
+the steps, turns and sessions it was in, the steps it entered at, and
+when it was first and last seen, folded from the step manifests of the
+newest turns. `coverage` says what that is over: every step of those
+turns on any runtime, those with a manifest, and those whose listing was
+read, with `share` the last over the first; an OpenCode turn records no
+manifest and lowers it. `?repo=owner/name` keeps the sessions on that
+repository, `?kind=adr` (or any kind) the units of that kind. Bounded: the
+newest 1000 turns at most, whole, while their manifests stay within
+10,000, with `truncated` set when older turns were left out and `since`
+the oldest turn read; the 500 most present origins, each with its 20 most
+recently seen versions. No text, and no keyed digest of content: a turn's
+prompt and tool results are never aggregated. Same
+`authz.ActionViewAnalytics` gate (every role, including viewer).
+
 **Your profile**
 
 ```json narvi-command
