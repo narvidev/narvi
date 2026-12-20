@@ -140,7 +140,8 @@ func TestApplyFindingStatuses(t *testing.T) {
 // against GetLatest itself: an attempt is the newest exactly when the
 // verdict it is about to record is the one GetLatest returns; a verdict
 // already recorded for a later attempt, or for the same attempt time at a
-// later post time, ranks above it; another pull request's verdicts, those
+// later post time, ranks above it, and so does a tie on both keys; another
+// pull request's verdicts, those
 // of the same number in another repository, and an attempt with no
 // creation time do not count.
 func TestIsNewestAttempt(t *testing.T) {
@@ -198,5 +199,20 @@ func TestIsNewestAttempt(t *testing.T) {
 	record(t, 5, tie)
 	if !newest(t, 5, tie) {
 		t.Error("a recorded verdict with the same attempt time and an earlier post time reads as above")
+	}
+	// A tie on both keys, which only the random id would break: a verdict
+	// recorded in this very transaction, with no attempt, at its now().
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var postedAt pgtype.Timestamptz
+	if err := tx.QueryRow(ctx, `INSERT INTO review_verdicts (repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable)
+		VALUES ($1, 6, 'sha-1', 'low', 'ok', '[]', 1, 'adequate', 'none', 'auto', 'auto') RETURNING created_at`, repo).Scan(&postedAt); err != nil {
+		t.Fatalf("record a verdict in the transaction: %v", err)
+	}
+	if got, err := verdicts.WithTx(tx).IsNewestAttempt(ctx, repo, 6, postedAt); err != nil || got {
+		t.Errorf("a tie on both keys reads as the newest (%v, %v)", got, err)
 	}
 }
