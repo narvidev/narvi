@@ -81,6 +81,7 @@ export function panelInput(status: PanelInput['status'], options: { reader?: Rea
   const review = reviewSessionKnowledge(result)
   return {
     historyLoaded: true,
+    historyFailed: false,
     eventCount: 412,
     status,
     result,

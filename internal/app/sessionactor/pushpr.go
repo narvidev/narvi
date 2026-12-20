@@ -333,7 +333,9 @@ func anyRepoHasExplicitBranch(repos []sessionconfig.SessionConfigReposElem) bool
 // Returns (nil, nil) -- not an error -- for every case where there is
 // genuinely nothing to complete: no turn currently Processing (a
 // redelivery of an already-handled execution_complete, or one that
-// arrived with nothing ever dispatched), or an unrecognized Outcome.
+// arrived with nothing ever dispatched), an end naming another prompt
+// than the Processing turn's (endsAnotherPrompt: an earlier turn's end,
+// which completes nothing), or an unrecognized Outcome.
 // Returns a non-nil *pushSignal only when the completed trigger was
 // genuinely TriggerComplete (a failed/cancelled turn has nothing to
 // push) AND the session names at least one repo.
@@ -490,6 +492,12 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 			}
 		}
 		a.logger.Warn("sessionactor: execution_complete arrived with no turn in processing; ignoring")
+		return nil, nil, nil
+	}
+	if endsAnotherPrompt(evt.PromptMessageId, processing.DispatchedMessageID) {
+		a.logger.Warn("sessionactor: execution_complete names another prompt than the processing turn's; it ends an earlier turn, ignoring",
+			"prompt_message_id", *evt.PromptMessageId, "turn_id", processing.ID.String(),
+			"dispatched_message_id", *processing.DispatchedMessageID, "gen", sandboxRow.Gen)
 		return nil, nil, nil
 	}
 
@@ -1789,3 +1797,17 @@ func prBody(pushed sandboxws.PushCompleteReposElem) string {
 // repo-URL parsing knowledge) and deleted both forks. See that function's
 // own doc comment for the full rationale; this call site now uses it
 // directly, above.
+
+// endsAnotherPrompt reports whether an agent's execution_complete naming
+// prompt ends another prompt than the one the Processing turn was last
+// sent with, dispatched: the agent's resend of an end the control plane
+// already handled, or the late end of a turn the control plane ended
+// while its agent ran on (a turn_deadline). Such an end never ends the
+// current turn (technical plan §3.3), one of the criteria a runtime bump
+// must keep. An end naming no prompt, from an agent built before
+// contracts 1.42.0, and a turn dispatched before its prompt's id was
+// recorded (migration 000131) cannot be joined, and are read as before:
+// the end ends the Processing turn.
+func endsAnotherPrompt(prompt, dispatched *string) bool {
+	return prompt != nil && *prompt != "" && dispatched != nil && *dispatched != "" && *prompt != *dispatched
+}

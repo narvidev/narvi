@@ -326,6 +326,18 @@ describe('while the history loads, the Summary concludes nothing from the log', 
     expect(segText(loading.cost)).toBe("Reading the session's history…")
     expect(summaryOf(log).turns).toHaveLength(2)
   })
+
+  // MUTATION TEST: say the cost as reading whether or not the history's read
+  // failed (drop historyFailed from costOf) and re-run -- the Summary says
+  // it is reading a history nothing reads.
+  it('says the history could not be read in full once its read stopped short, still drawing no turn and no spend', () => {
+    const log = new SessionLog()
+    log.turn([{ text: 'One.', usd: 0.5 }])
+    log.turn([{ text: 'Two, its end never read.', usd: 0.25 }], { open: true })
+    const failed = summaryOf(log, { historyLoaded: false, historyFailed: true })
+    expect(failed.turns).toEqual([])
+    expect(segText(failed.cost)).toBe("The session's history could not be read in full")
+  })
 })
 
 describe('For you concludes nothing before the status, the result and the reader are read', () => {
@@ -360,6 +372,23 @@ describe('For you concludes nothing before the status, the result and the reader
 
   it('lists nothing and names nothing unread only once all three answered', () => {
     expect(summaryOf(log, { status: finished, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, readerRead: 'answered' }).forYou).toEqual({ state: 'answered', items: [], unread: [] })
+  })
+
+  // MUTATION TEST: name the history among forYouOf's unread again and
+  // re-run -- For you says what waits is not known, though the status read
+  // answered it and a history read short of its end hides none of it.
+  it('a history read short of its end, the status read answered: lists what the status read says waits, the history not named unread', () => {
+    const panel = derivePanel(panelInput(failedRun, { extra: { historyLoaded: false, historyFailed: true, log: null } }))
+    expect(panel.key).toBe('failed')
+    const model = summaryOf(log, { status: failedRun, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, readerRead: 'answered', panel, historyLoaded: false, historyFailed: true })
+    expect(model.forYou).toMatchObject({ state: 'answered', unread: [] })
+    expect(model.forYou.state === 'answered' ? model.forYou.items.map((i) => i.kind) : []).toEqual(['act'])
+  })
+
+  it('reads while the history read stopped short and the status read is pending', () => {
+    const panel = derivePanel(panelInput({ state: 'pending' }, { extra: { historyLoaded: false, historyFailed: true, log: null } }))
+    expect(panel.key).toBe('history_failed')
+    expect(summaryOf(log, { status: { state: 'pending' }, result: { state: 'answered', outcome: outcome() }, reader: READERS.creator, readerRead: 'answered', panel, historyLoaded: false, historyFailed: true }).forYou).toEqual({ state: 'reading' })
   })
 
   // MUTATION TEST: drop history_loading from forYouOf's guard and re-run --
