@@ -146,7 +146,7 @@ func shadowLedgerSummaryToDTO(summary shadowoperator.Summary) restdtos.ShadowLed
 	return restdtos.ShadowLedgerSummary{
 		RepoFullName:          summary.RepoFullName,
 		LiveEgressEnabled:     summary.LiveEgressEnabled,
-		LiveEgressPromotedAt:  restdtos.ShadowLedgerSummaryLiveEgressPromotedAt(summary.LiveEgressPromotedAt),
+		LiveEgressPromotedAt:  summary.LiveEgressPromotedAt,
 		PendingShadowEraCount: summary.PendingShadowEraCount,
 		Categories:            categories,
 		TotalCount:            summary.TotalCount,
