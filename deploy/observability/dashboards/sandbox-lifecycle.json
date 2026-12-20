@@ -1,6 +1,6 @@
 {
   "title": "Narvi — Sandbox Lifecycle",
-  "description": "Spawn/boot latency and watchdog health for the sandbox lifecycle: how long it takes a sandbox to become usable, and how reliably the liveness watchdogs detect a genuinely dead one without false-alarming on a slow-but-alive one. Panels correspond to §5.3's own metric list (docs/TECHNICAL_PLAN.md) plus IMPLEMENTATION_PLAN.md row 77's named 'orphans' and 'boot p95' subjects. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift test (go test ./internal/ops/...) — a panel referencing a renamed or removed metric fails that build.",
+  "description": "Spawn/boot latency and watchdog health for the sandbox lifecycle: how long it takes a sandbox to become usable, and how reliably the liveness watchdogs detect a genuinely dead one without false-alarming on a slow-but-alive one; then what replaces a gen (the runway gate and its rotations, snapshot restores by provenance and by conversation, fresh lineages and their recaps, §35), boots accepted without evidence, sandboxes stopped by a demotion, and the image builds (§19, Step 26's streak alert ImageBuildFailureStreakAny). The first panels correspond to §5.3's own metric list (docs/TECHNICAL_PLAN.md) plus IMPLEMENTATION_PLAN.md row 77's named 'orphans' and 'boot p95' subjects; the rest were added under technical plan §51.1. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift and reverse checks (go test ./internal/ops/...): a panel referencing a renamed or removed metric fails that build.",
   "panels": [
     {
       "id": "spawn-latency-p95",
@@ -79,6 +79,111 @@
       "type": "counter_rate",
       "metrics": ["orphans_reaped"],
       "unit": "{sandbox}/min"
+    },
+    {
+      "id": "runway-gate-rate",
+      "title": "Runway gate decisions (rate)",
+      "description": "Rate of sandbox_runway_gate_total by action and reason (technical plan §35.3): before a turn is sent to a live sandbox the gate measures its runway, its lifetime deadline less now, against min(RotationRunwayFloor, lifetime/6). pass with a reason is a rotation declined (turn in flight, suspect, no snapshot); hold is a turn waiting on a rotation's snapshot or a sign of life; rotate is a sandbox snapshotted, retired and restored before the turn; retire, suspect and revert close a rotation. A hold rate that climbs while rotate stays flat is turns waiting on rotations that do not finish (§9.3 scenario 18).",
+      "type": "counter_rate",
+      "metrics": ["sandbox_runway_gate_total"],
+      "unit": "{decision}/hour"
+    },
+    {
+      "id": "rotation-restore-rate",
+      "title": "Rotations restored (rate)",
+      "description": "Rate of sandbox_rotation_restore_total by outcome: rotated (restored from the rotation's own snapshot), fell_back (its snapshot was not taken; restored from the one before, with a persisted warning), fresh (nothing to restore, spawned fresh). A fell_back or fresh share that grows is rotation snapshots failing, each one a sandbox that lost work it had not pushed.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_rotation_restore_total"],
+      "unit": "{claim}/hour"
+    },
+    {
+      "id": "snapshot-restore-provenance-rate",
+      "title": "Snapshot restores by provenance (rate)",
+      "description": "Rate of sandbox_snapshot_restore_total by provenance (compatible, incompatible, unknown) and outcome (restored, refused): restores decided on what the agent that minted the snapshot reported about itself (technical plan §35.5b). A refused rate after a release is snapshots minted by an agent below the restore floor, each spawned fresh with a session warning.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_snapshot_restore_total"],
+      "unit": "{restore}/hour"
+    },
+    {
+      "id": "restore-conversation-rate",
+      "title": "Restores by conversation held (rate)",
+      "description": "Rate of sandbox_restore_conversation_total by outcome: held, differs, none, unknown (technical plan §35.5): whether the restored sandbox's prompts name the agent conversation the session held when the snapshot was recorded. differs is logged at WARN with both ids; a share that grows is restores resuming the wrong conversation.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_restore_conversation_total"],
+      "unit": "{restore}/hour"
+    },
+    {
+      "id": "fresh-lineage-rate",
+      "title": "Fresh lineages (rate)",
+      "description": "Rate of sandbox_fresh_lineage_total by cause and carried: sandboxes spawned fresh in place of an earlier gen of a session that had a turn dispatched, so the agent there has neither its conversation nor work it did not push, and its first turn carries a recap (technical plan §35.5, §9.3 scenario 19). Every announced loss counts once with carried=false; a cause that dominates says where the losses come from (no_snapshot, restore_refused, stuck_respawn, a retiring gate).",
+      "type": "counter_rate",
+      "metrics": ["sandbox_fresh_lineage_total"],
+      "unit": "{claim}/hour"
+    },
+    {
+      "id": "continuity-recap-rate",
+      "title": "Continuity recaps (rate)",
+      "description": "Rate of turn_continuity_recap_total by outcome: attached, trimmed, no_room (the recap did not fit the gen's prompt bound and waits for the next turn, logged at WARN), delivered. Read against the fresh lineages above: every lineage owes one recap, so attached plus trimmed should track it and no_room should stay rare.",
+      "type": "counter_rate",
+      "metrics": ["turn_continuity_recap_total"],
+      "unit": "{recap}/hour"
+    },
+    {
+      "id": "boot-evidence-fallback-rate",
+      "title": "Boots accepted without evidence (rate)",
+      "description": "Rate of sandbox_boot_evidence_fallback_total: sandboxes moved Booting to Ready by §3.2's boot-evidence fallback after BootEvidenceFallback with heartbeats still arriving. Only an agent built before the 2026-09-28 fix reaches it, so a steady rate is snapshot or image lineages old enough to rebuild.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_boot_evidence_fallback_total"],
+      "unit": "{sandbox}/hour"
+    },
+    {
+      "id": "demotions-terminated-rate",
+      "title": "Sandboxes stopped by a repository demotion (rate)",
+      "description": "Rate of demotions_terminated: live sandboxes the reconciler stopped because a repository-demotion sweep flagged them (technical plan §30.4). Each is a live session a demotion cut short.",
+      "type": "counter_rate",
+      "metrics": ["demotions_terminated"],
+      "unit": "{sandbox}/hour"
+    },
+    {
+      "id": "image-build-duration-p95",
+      "title": "Image build duration (p95)",
+      "description": "95th percentile of image_build_duration_seconds by phase (claim, refresh) and outcome: one real SandboxProvider.BuildImage call (§19.9). Sizes the dependency cache's win and catches a regression.",
+      "type": "histogram_quantile",
+      "metrics": ["image_build_duration_seconds"],
+      "quantile": 0.95,
+      "unit": "s"
+    },
+    {
+      "id": "image-build-attempt-rate",
+      "title": "Image build attempts (rate)",
+      "description": "Rate of image_build_attempt_total by phase (claim, refresh) and outcome (success, failure): every real BuildImage attempt. The failure share is outcome=failure over all; a share that rises across every fingerprint is the provider or the base image, one fingerprint alone is its repository.",
+      "type": "counter_rate",
+      "metrics": ["image_build_attempt_total"],
+      "unit": "{attempt}/hour"
+    },
+    {
+      "id": "image-build-failure-streak-rate",
+      "title": "Image builds failing in a streak (rate)",
+      "description": "Rate of image_build_failure_streak: attempts that landed at or past ImageBuildStreakThreshold (3) consecutive failures of their fingerprint. Any increase alerts (ImageBuildFailureStreakAny, Step 26's streak alert); docs/runbooks/image-builds.md.",
+      "type": "counter_rate",
+      "metrics": ["image_build_failure_streak"],
+      "unit": "{attempt}/hour"
+    },
+    {
+      "id": "image-build-permanently-failed-rate",
+      "title": "Image builds given up (rate)",
+      "description": "Rate of image_build_permanently_failed: fingerprints marked permanently failed (a repository URL naming an unsupported source-control host) and never retried.",
+      "type": "counter_rate",
+      "metrics": ["image_build_permanently_failed"],
+      "unit": "{fingerprint}/day"
+    },
+    {
+      "id": "image-refresh-claim-reclaimed-rate",
+      "title": "Stale image refresh claims reclaimed (rate)",
+      "description": "Rate of image_refresh_claim_reclaimed: refresh claims left by a crash, a SIGTERM or an eviction between claim and record, found stale past ImageRefreshClaimStaleAfter and reclaimed. Occasional around deploys; a steady rate is refreshes dying mid-build.",
+      "type": "counter_rate",
+      "metrics": ["image_refresh_claim_reclaimed"],
+      "unit": "{claim}/day"
     }
   ]
 }

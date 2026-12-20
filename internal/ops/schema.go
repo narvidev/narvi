@@ -133,9 +133,10 @@ type Alert struct {
 	// this file's own convention — e.g. "OutboxLagHigh").
 	Name        string `json:"name"`
 	Description string `json:"description"`
-	// Metrics names every OTel instrument this alert's Condition reads —
-	// exactly 1 for a single-instrument threshold, exactly 2
-	// (numerator, denominator) for a ratio condition.
+	// Metrics names every OTel instrument this alert's Condition reads,
+	// and nothing else: CheckAlertConditions (readers.go) fails a
+	// condition naming an instrument this list omits, or a listed one the
+	// condition never reads.
 	Metrics []string `json:"metrics"`
 	// Condition is a short, human-readable trigger expression (not
 	// executable by this repo — no alerting backend is pinned, see
@@ -147,15 +148,11 @@ type Alert struct {
 	// guess someone will silence" (this Step's own brief). Where a real
 	// platform.Timeouts constant grounds the number, this names it.
 	ThresholdDerivation string `json:"thresholdDerivation"`
-	// Runbook is a repo-relative path to the runbook this alert should
-	// send an operator to (e.g. "docs/runbooks/outbox-lag.md") — optional:
-	// most alerts as shipped name one, but AutoMergeAuthDeadLetterAny
-	// (deploy/observability/alerts/reliability.json, docs/
-	// TECHNICAL_PLAN.md §17's own automerge dead-letter fix) deliberately
-	// leaves this empty rather than pointing at an unrelated existing
-	// runbook page — TestAlertRunbooksExist (drift_test.go) only checks a
-	// NON-empty Runbook actually resolves to a real file, never requires
-	// one.
+	// Runbook is a repo-relative path to the runbook this alert sends an
+	// operator to (e.g. "docs/runbooks/outbox-delivery.md"). Every alert
+	// names one (technical plan §51.1): TestAlertRunbooksExist
+	// (drift_test.go) fails an empty one and one that does not resolve to
+	// a real file.
 	Runbook string `json:"runbook,omitempty"`
 
 	sourcePath string
