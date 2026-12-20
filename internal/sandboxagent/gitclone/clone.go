@@ -1,13 +1,11 @@
 package gitclone
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
@@ -61,7 +59,13 @@ type CloneResult struct {
 // A repo with a Ref (a pull request's review session, technical plan
 // §21.1, §30.4) is cloned without its Branch, then CheckoutPullRef checks
 // out the ref's tip, detached, and applies pathScope in
-// applySparseCheckout's place. A review never boots on a tree other than
+// applySparseCheckout's place.
+//
+// The clone runs as sandbox-agent; every later local git step -- the
+// sparse-checkout, the pull request checkout's own local steps, the
+// fallback checkout of the head branch -- runs as the runtime, rt, on the
+// runtime's own .git (technical plan §30.5), once the clone is the
+// runtime's. A review never boots on a tree other than
 // its head: when the ref cannot be fetched, the spec's head branch is
 // checked out from the clone (checkOutClonedHeadBranch), and with none to
 // check out the repo fails, fatally for the primary one.
@@ -75,29 +79,20 @@ type CloneResult struct {
 // cloned. results always reflects every repo actually attempted (in
 // order), regardless of outcome.
 // layout is this sandbox's own gitdir.Layout (Root = boot.Config.
-// GitDirRoot, WorkspaceDir = workspaceDir -- the two must agree; callers
-// build layout with the SAME workspaceDir this function derives its own
-// dir from). cred is the runtime's own *syscall.Credential
-// (§30.5) -- threaded through to gitdir.Seed (whose own sparse-checkout
-// import reads the runtime's worktree config AS the runtime) and to
-// applySparseCheckout's own gitdir.Run/MirrorSparseCheckout calls.
-// chownRepo re-owns one freshly-cloned-and-seeded repo's own worktree for
-// the isolated agent runtime (boot.ChownWorkspaceForRuntime, threaded in
-// as a plain func to avoid this package importing boot at all) --
-// deliberately called HERE, per repo, immediately after Seed, rather than
-// once at the very end of the whole boot sequence the way the flow this
-// replaces did: sandbox-agent's own later writes into this same
-// repo (hooks, the AGENTS.md manifest) still succeed regardless of this
-// chown's outcome when sandbox-agent runs as root (the real production
-// case) or as the same uid as the runtime (tests) -- see
-// boot.ChownWorkspaceForRuntime's own doc comment for why the runtime
-// needs this at all. nil is accepted (skips the chown -- the dev/test
-// default) for callers with no runtime identity to re-own for.
+// GitDirRoot, WorkspaceDir = workspaceDir); rt is the runtime's identity
+// (gitdir.Runtime), whose WorkspaceDir must be the layout's. chownRepo
+// re-owns one freshly-cloned-and-seeded repo's own worktree for the
+// isolated agent runtime (boot.ChownWorkspaceForRuntime, threaded in as a
+// plain func to avoid this package importing boot at all) -- called HERE,
+// per repo, immediately after Seed and before any runtime step: the clone
+// wrote the tree as sandbox-agent, and the runtime's git must own what it
+// writes into. nil is accepted (skips the chown) for a caller whose
+// runtime is this process's own uid.
 func CloneAll(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
-	cred *syscall.Credential,
+	rt gitdir.Runtime,
 	chownRepo func(dir string) error,
 	repos []sessionconfig.SessionConfigReposElem,
 	pathScope []string,
@@ -109,6 +104,9 @@ func CloneAll(
 
 	if err := environment.ValidatePathScope(pathScope); err != nil {
 		return nil, fmt.Errorf("gitclone: invalid path scope: %w", err)
+	}
+	if err := checkSameWorkspace(layout, rt); err != nil {
+		return nil, err
 	}
 
 	workspaceDir := layout.WorkspaceDir
@@ -139,16 +137,12 @@ func CloneAll(
 			cloneErr = cloneOne(ctx, sup, credHelperArg, repo, dir, cloneTimeout, stopGrace)
 		}
 
-		// §30.5: seed this repo's own agent-owned git-dir
-		// IMMEDIATELY after a successful clone, before any later git
-		// invocation (applySparseCheckout, below, or anything a caller
-		// does afterward) ever runs against it -- see
-		// internal/sandboxagent/gitdir's own package doc comment for the
-		// shape this builds.
-		var repoHandle githarden.Repo
+		// §30.5: seed this repo's own agent-owned git-dir, which the
+		// network steps still use (the pull request ref's fetch below),
+		// then hand the clone to the runtime before any of its own git
+		// steps runs.
 		if cloneErr == nil {
-			repoHandle = layout.Repo(repo.Name)
-			cloneErr = gitdir.Seed(ctx, sup, repoHandle, repo.Url, cred, cloneTimeout, stopGrace)
+			cloneErr = gitdir.Seed(ctx, sup, layout.Repo(repo.Name), repo.Url, cloneTimeout, stopGrace)
 		}
 		if cloneErr == nil && chownRepo != nil {
 			cloneErr = chownRepo(dir)
@@ -160,23 +154,21 @@ func CloneAll(
 			// ref that cannot be fetched falls back to the spec's head
 			// branch, as the clone would have checked it out before refs
 			// existed, and with no head branch to fall back to the repo
-			// fails.
-			checkout := CheckoutPullRef(ctx, sup, layout, cred, chownRepo, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
+			// fails. CheckoutPullRef re-owns the tree after its fetch, so
+			// the fallback runs on a tree that is the runtime's.
+			checkout := CheckoutPullRef(ctx, sup, layout, rt, chownRepo, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
 			switch checkout.Outcome {
 			case PullCheckoutCheckedOut:
 			case PullCheckoutFetchFailed:
-				cloneErr = checkOutClonedHeadBranch(ctx, sup, repoHandle, cred, repo, checkout.Err, cloneTimeout, stopGrace)
+				cloneErr = checkOutClonedHeadBranch(ctx, sup, rt, repo, checkout.Err, cloneTimeout, stopGrace)
 				if cloneErr == nil && scoped {
-					cloneErr = applySparseCheckout(ctx, sup, repoHandle, cred, pathScope, cloneTimeout, stopGrace)
-				}
-				if cloneErr == nil && chownRepo != nil {
-					cloneErr = chownRepo(dir)
+					cloneErr = applySparseCheckout(ctx, sup, rt, dir, pathScope, cloneTimeout, stopGrace)
 				}
 			default:
 				cloneErr = checkout.Err
 			}
 		} else if cloneErr == nil && scoped {
-			cloneErr = applySparseCheckout(ctx, sup, repoHandle, cred, pathScope, cloneTimeout, stopGrace)
+			cloneErr = applySparseCheckout(ctx, sup, rt, dir, pathScope, cloneTimeout, stopGrace)
 		}
 		results = append(results, CloneResult{Repo: repo, Primary: primary, Dir: dir, Err: cloneErr})
 
@@ -209,11 +201,10 @@ func CloneAll(
 // (sync.go), never via CloneAll's fresh, guaranteed-clean checkout -- but
 // letting it pass silently here would be exactly the §14.1 bypass this
 // whole function exists to prevent, so this is guarded here, once, for
-// every caller: stderr is captured, and this call is forced to the "C"
-// locale (LC_ALL=C, appended so it wins over any ambient value -- see
-// exec.Cmd's own "last duplicate wins" documented Env behavior) so that
-// git's own warning text is captured deterministically rather than
-// depending on the sandbox's ambient locale. Any stderr output at all,
+// every caller: stderr is captured, and the runtime's environment fixes
+// the "C" locale (LC_ALL=C, gitdir.Runtime's allowlist) so that git's own
+// warning text is captured deterministically rather than depending on the
+// sandbox's ambient locale. Any stderr output at all,
 // alongside a successful (0) exit code, is treated as this exact failure
 // mode and returned as a real error -- git's own sparse-checkout set
 // produces NO stderr output at all on an unqualified success (verified
@@ -234,8 +225,8 @@ func CloneAll(
 // beginning with "-" passes ValidatePathScope's own glob-SYNTAX check
 // (path.Match's own grammar does not forbid a leading "-"), so this is a
 // real, not merely theoretical, defense-in-depth gap were "--" omitted.
-func applySparseCheckout(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, patterns []string, timeout, stopGrace time.Duration) error {
-	left, err := sparseCheckoutSet(ctx, sup, repo, cred, patterns, timeout, stopGrace)
+func applySparseCheckout(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, patterns []string, timeout, stopGrace time.Duration) error {
+	left, err := sparseCheckoutSet(ctx, sup, rt, workTree, patterns, timeout, stopGrace)
 	if err != nil {
 		return err
 	}
@@ -253,73 +244,39 @@ func applySparseCheckout(ctx context.Context, sup *supervisor.Supervisor, repo g
 			left,
 		)
 	}
-
-	// §14.1's own path-scope enforcement must be visible to BOTH sides
-	// (the agent's own later `git status`, a runtime `git diff`, each
-	// consulting its own copy of core.sparseCheckout) -- mirror the value
-	// this call just set into the runtime's own worktree config too. See
-	// gitdir.MirrorSparseCheckout's own doc comment.
-	if err := gitdir.MirrorSparseCheckout(ctx, sup, repo, cred, timeout, stopGrace); err != nil {
-		return fmt.Errorf("git sparse-checkout set: mirror to runtime config: %w", err)
-	}
 	return nil
 }
 
 // sparseCheckoutSet runs the `sparse-checkout set --no-cone -- <patterns>`
-// applySparseCheckout is built on, and nothing else: it neither mirrors the
-// result to the runtime's config nor judges git's warnings. It returns
-// git's stderr, trimmed, when git exits 0 -- empty on an unqualified
-// success, and otherwise naming every path git left on disk despite the
-// patterns (a changed file, an unmerged entry, an untracked file in the
-// way) -- and an error when git could not run or exited non-zero.
-// applySparseCheckout fails on any such path; CheckoutPullRef tolerates
-// them before its forced checkout, which discards them, and fails on any
-// that are left after it.
-func sparseCheckoutSet(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, patterns []string, timeout, stopGrace time.Duration) (string, error) {
-	// `sparse-checkout set` materializes newly-in-scope paths into the
-	// working tree -- exactly the class of operation that can run a
-	// content filter, merge driver, or transport command a repository's
-	// own .gitattributes/.git/config names (see internal/sandboxagent/
-	// githarden's own doc comment). §30.5 closes that
-	// structurally: this call now runs against repo's own agent-owned
-	// git-dir (githarden.Args(repo, ...), via gitdir.Run), never the
-	// runtime-owned worktree .git this function used to spawn against
-	// directly -- true both on cloneOne's fresh-clone call just above in
-	// this file AND on syncOne's identical call (sync.go) against an
-	// already-existing repo, where the agent runtime has already had a
-	// full turn to write its own worktree .git/config.
+// applySparseCheckout is built on, and nothing else: it does not judge
+// git's warnings. It returns git's stderr, trimmed, when git exits 0 --
+// empty on an unqualified success, and otherwise naming every path git
+// left on disk despite the patterns (a changed file, an unmerged entry, an
+// untracked file in the way) -- and an error when git could not run or
+// exited non-zero. applySparseCheckout fails on any such path;
+// CheckoutPullRef tolerates them before its forced checkout, which
+// discards them, and fails on any that are left after it.
+//
+// `sparse-checkout set` materializes newly-in-scope paths into the working
+// tree -- exactly the class of operation that can run a content filter,
+// merge driver, or transport command a repository's own .gitattributes/
+// .git/config names. It runs as the runtime, on the runtime's own .git
+// (technical plan §30.5), so whatever the runtime configured runs with the
+// runtime's own rights, and git's own sparse-checkout machinery writes the
+// runtime's own config and info/sparse-checkout, which every later git of
+// the runtime reads: nothing has to be copied anywhere afterwards. Its
+// environment is the runtime's allowlist, whose LC_ALL=C keeps git's
+// warning text the stable, English string applySparseCheckout reads.
+func sparseCheckoutSet(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, patterns []string, timeout, stopGrace time.Duration) (string, error) {
 	args := append([]string{"sparse-checkout", "set", "--no-cone", "--"}, patterns...)
-
-	var stderr bytes.Buffer
-	spec := supervisor.Spec{
-		Path: "git",
-		Args: githarden.Args(repo, args...),
-		// Inherit the ambient environment (matching every other call site
-		// in this package -- see cloneOne's own doc comment for the full
-		// "why nil/inherit is deliberate" reasoning) EXCEPT locale: LC_ALL=C
-		// is appended last so it always wins (exec.Cmd's own documented
-		// "last duplicate key wins" Env behavior), forcing git's own
-		// warning text below to a known, stable, English string regardless
-		// of the sandbox's ambient locale. Wrapped in githarden.Env so
-		// GIT_ALLOW_PROTOCOL still wins last, after LC_ALL -- order between
-		// those two does not matter (distinct keys), but every hardened
-		// invocation builds its env through Env so the value can never
-		// drift or be forgotten at one call site.
-		Env:    githarden.Env(append(os.Environ(), "LC_ALL=C")),
-		Stderr: &stderr,
-	}
-
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
+	_, stderr, exitCode, err := localGitRun(ctx, sup, rt, workTree, args, nil, timeout, stopGrace)
 	if err != nil {
 		return "", fmt.Errorf("git sparse-checkout set: %w", err)
 	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git sparse-checkout set: %w", result.Err)
+	if exitCode != 0 {
+		return "", fmt.Errorf("git sparse-checkout set: exited %d: %s", exitCode, stderrTail(stderr))
 	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git sparse-checkout set: exited %d", result.ExitCode)
-	}
-	return strings.TrimSpace(stderr.String()), nil
+	return strings.TrimSpace(stderr), nil
 }
 
 // isSparseCheckoutEnabled runs `git -C <dir> config --type=bool
@@ -339,30 +296,20 @@ func sparseCheckoutSet(ctx context.Context, sup *supervisor.Supervisor, repo git
 // running disable when it was never enabled, to avoid a wasted subprocess
 // on the overwhelming common case"), but an ambiguous/broken check is not
 // safe to treat as "definitely not enabled" either.
-func isSparseCheckoutEnabled(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, timeout, stopGrace time.Duration) (bool, error) {
-	var stdout bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, "config", "--type=bool", "core.sparseCheckout"),
-		Env:    githarden.Env(nil),
-		Stdout: &stdout,
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
+func isSparseCheckoutEnabled(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, timeout, stopGrace time.Duration) (bool, error) {
+	stdout, _, exitCode, err := localGitRun(ctx, sup, rt, workTree, []string{"config", "--type=bool", "core.sparseCheckout"}, nil, timeout, stopGrace)
 	if err != nil {
 		return false, fmt.Errorf("git config core.sparseCheckout: %w", err)
 	}
-	if result.Err != nil {
-		return false, fmt.Errorf("git config core.sparseCheckout: %w", result.Err)
-	}
-	switch result.ExitCode {
+	switch exitCode {
 	case 0:
-		return strings.TrimSpace(stdout.String()) == "true", nil
+		return strings.TrimSpace(stdout) == "true", nil
 	case 1:
 		// The key is simply unset -- sparse-checkout has never been enabled
 		// for this working tree. Not an error.
 		return false, nil
 	default:
-		return false, fmt.Errorf("git config core.sparseCheckout: exited %d", result.ExitCode)
+		return false, fmt.Errorf("git config core.sparseCheckout: exited %d", exitCode)
 	}
 }
 
@@ -386,55 +333,31 @@ func isSparseCheckoutEnabled(ctx context.Context, sup *supervisor.Supervisor, re
 // overwhelming common case (a workspace that was never sparse to begin
 // with) costs exactly one cheap `git config` subprocess, never a second,
 // wasted `sparse-checkout disable` invocation.
-func disableSparseCheckoutIfEnabled(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, timeout, stopGrace time.Duration) error {
-	enabled, err := isSparseCheckoutEnabled(ctx, sup, repo, cred, timeout, stopGrace)
+func disableSparseCheckoutIfEnabled(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, timeout, stopGrace time.Duration) error {
+	enabled, err := isSparseCheckoutEnabled(ctx, sup, rt, workTree, timeout, stopGrace)
 	if err != nil {
 		return fmt.Errorf("determine whether sparse-checkout is enabled: %w", err)
 	}
 	if !enabled {
 		return nil
 	}
-	return disableSparseCheckout(ctx, sup, repo, cred, timeout, stopGrace)
+	return disableSparseCheckout(ctx, sup, rt, workTree, timeout, stopGrace)
 }
 
-// disableSparseCheckout runs `sparse-checkout disable` whatever the
-// agent-owned config says, then mirrors the result to the runtime's config.
-// git clears every skip-worktree bit in the index doing so -- one a previous
-// turn set with `update-index --skip-worktree` too, with no sparse config
-// at all (verified against real git) -- and turns sparse-checkout off. It
-// exits 0 when a path whose bit it clears is already present, leaving that
-// file as an ordinary change. CheckoutPullRef runs it before every unscoped
-// checkout: the agent-owned config, which disableSparseCheckoutIfEnabled
-// reads, learns of a runtime's own sparse-checkout only at the next Seed.
-func disableSparseCheckout(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, timeout, stopGrace time.Duration) error {
-	// `sparse-checkout disable` re-materializes every previously-excluded
-	// path into the working tree -- the same class of operation as
-	// applySparseCheckout's own identical call just above in this file,
-	// and reached the same way, from syncOne against an already-existing
-	// repo. §30.5 closes the class this used to be exposed to
-	// the same way applySparseCheckout's own call does: through repo's
-	// own agent-owned git-dir, via gitdir.Run, never the runtime-owned
-	// worktree .git directly.
-	spec := supervisor.Spec{
-		Path: "git",
-		Args: githarden.Args(repo, "sparse-checkout", "disable"),
-		Env:  githarden.Env(nil),
-	}
-	result, err := gitdir.Run(ctx, sup, repo, cred, spec, timeout, stopGrace)
-	if err != nil {
+// disableSparseCheckout runs `sparse-checkout disable`, as the runtime on
+// its own .git, whatever the config says. git clears every skip-worktree
+// bit in the index doing so -- one a previous turn set with `update-index
+// --skip-worktree` too, with no sparse config at all (verified against real
+// git) -- and turns sparse-checkout off in the runtime's config. It exits
+// 0 when a path whose bit it clears is already present, leaving that file
+// as an ordinary change. CheckoutPullRef runs it before every unscoped
+// checkout, for those bits. `sparse-checkout disable` re-materializes
+// every previously-excluded path into the working tree -- the same class
+// of operation as sparseCheckoutSet's, run as the runtime for the same
+// reason.
+func disableSparseCheckout(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, timeout, stopGrace time.Duration) error {
+	if _, err := localGitStep(ctx, sup, rt, workTree, []string{"sparse-checkout", "disable"}, timeout, stopGrace); err != nil {
 		return fmt.Errorf("git sparse-checkout disable: %w", err)
-	}
-	if result.Err != nil {
-		return fmt.Errorf("git sparse-checkout disable: %w", result.Err)
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("git sparse-checkout disable: exited %d", result.ExitCode)
-	}
-
-	// Mirror the disabled state to the runtime's own worktree config too --
-	// same reasoning as applySparseCheckout's own identical mirror call.
-	if err := gitdir.MirrorSparseCheckout(ctx, sup, repo, cred, timeout, stopGrace); err != nil {
-		return fmt.Errorf("git sparse-checkout disable: mirror to runtime config: %w", err)
 	}
 	return nil
 }
@@ -447,13 +370,16 @@ func disableSparseCheckout(ctx context.Context, sup *supervisor.Supervisor, repo
 // in the spec (a pull request from a fork, or one whose head could not be
 // resolved), or one the base repository does not have, it is an error: the
 // clone's default branch is never a review's tree. refErr is the fetch's
-// own failure, carried into both the warning and the error.
-func checkOutClonedHeadBranch(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, cred *syscall.Credential, spec sessionconfig.SessionConfigReposElem, refErr error, stepTimeout, stopGrace time.Duration) error {
+// own failure, carried into both the warning and the error. It runs as
+// the runtime, on its own .git, so the tracking configuration `checkout
+// -B` sets from origin/<branch> is the runtime's own config.
+func checkOutClonedHeadBranch(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, spec sessionconfig.SessionConfigReposElem, refErr error, stepTimeout, stopGrace time.Duration) error {
 	if spec.Branch == nil {
 		return fmt.Errorf("gitclone: %s for %s could not be fetched, and the spec names no head branch to fall back to (a review never boots on another tree): %w", *spec.Ref, spec.Name, refErr)
 	}
 	branch := *spec.Branch
-	onOrigin, err := remoteBranchExists(ctx, sup, repo, cred, branch, stepTimeout, stopGrace)
+	workTree := workTreeOf(rt, spec.Name)
+	onOrigin, err := remoteBranchExists(ctx, sup, rt, workTree, branch, stepTimeout, stopGrace)
 	if err != nil {
 		return fmt.Errorf("gitclone: look up head branch %s of %s: %w", branch, spec.Name, err)
 	}
@@ -462,12 +388,8 @@ func checkOutClonedHeadBranch(ctx context.Context, sup *supervisor.Supervisor, r
 	}
 	platform.Logger(ctx).Warn("gitclone: pull request ref could not be fetched at boot, checking out its head branch from the clone",
 		"repo", spec.Name, "ref", *spec.Ref, "branch", branch, "error", refErr)
-	if _, err := runGitStep(ctx, sup, repo, cred, []string{"checkout", "--quiet", "--force", "-B", branch, "refs/remotes/origin/" + branch, "--"}, stepTimeout, stopGrace); err != nil {
+	if _, err := localGitStep(ctx, sup, rt, workTree, []string{"checkout", "--quiet", "--force", "-B", branch, "refs/remotes/origin/" + branch, "--"}, stepTimeout, stopGrace); err != nil {
 		return fmt.Errorf("gitclone: check out head branch %s of %s: %w", branch, spec.Name, err)
-	}
-	if err := mirrorBranchUpstreamFunc(ctx, sup, repo, cred, branch, stepTimeout, stopGrace); err != nil {
-		platform.Logger(ctx).Warn("gitclone: mirror upstream tracking onto runtime config failed, checkout itself already succeeded",
-			"repo", spec.Name, "branch", branch, "error", err)
 	}
 	return nil
 }
@@ -516,9 +438,10 @@ func validateRepoSpec(repo sessionconfig.SessionConfigReposElem) error {
 // The internal checkout `git clone` performs as its own last step is
 // safe for the same reason a missing filter driver is a no-op passthrough
 // (gitattributes(5)): there is no config yet for .gitattributes' filter=
-// attribute to resolve against. Every LATER git invocation against this
-// same, now-runtime-owned, repository does not get that same protection
-// for free -- see internal/sandboxagent/githarden's own doc comment.
+// attribute to resolve against. Every LATER local git invocation against
+// this same, now-runtime-owned, repository runs as the runtime instead
+// (technical plan §30.5), so what the runtime writes into its config runs
+// only with its own rights.
 func cloneOne(
 	ctx context.Context,
 	sup *supervisor.Supervisor,

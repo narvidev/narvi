@@ -114,24 +114,26 @@ func TestHardeningFlags_NeutralisesEveryRepoSettableCommandKey(t *testing.T) {
 	// redirect the one surviving transport) and is settable from the
 	// repository's own .git/config, which the agent runtime owns.
 	want := map[string]string{
-		"credential.helper":    "",
-		"core.hooksPath":       "/dev/null",
-		"core.sshCommand":      "",
-		"diff.external":        "",
-		"core.pager":           "cat",
-		"core.fsmonitor":       "",
-		"protocol.allow":       "never",
-		"protocol.https.allow": "always",
-		"protocol.http.allow":  "never",
-		"protocol.file.allow":  "never",
-		"protocol.git.allow":   "never",
-		"protocol.ssh.allow":   "never",
-		"protocol.ext.allow":   "never",
-		"protocol.ftp.allow":   "never",
-		"protocol.ftps.allow":  "never",
-		"core.gitProxy":        "none",
-		"http.proxy":           "",
-		"remote.origin.proxy":  "",
+		"credential.helper":       "",
+		"core.hooksPath":          "/dev/null",
+		"core.sshCommand":         "",
+		"diff.external":           "",
+		"core.pager":              "cat",
+		"core.fsmonitor":          "",
+		"fetch.recurseSubmodules": "false",
+		"submodule.recurse":       "false",
+		"protocol.allow":          "never",
+		"protocol.https.allow":    "always",
+		"protocol.http.allow":     "never",
+		"protocol.file.allow":     "never",
+		"protocol.git.allow":      "never",
+		"protocol.ssh.allow":      "never",
+		"protocol.ext.allow":      "never",
+		"protocol.ftp.allow":      "never",
+		"protocol.ftps.allow":     "never",
+		"core.gitProxy":           "none",
+		"http.proxy":              "",
+		"remote.origin.proxy":     "",
 	}
 
 	got := Args(soloRepo("/workspace/repo"), "status")
@@ -861,5 +863,69 @@ func TestArgs_RealHTTPSCloneAndFetchStillWork(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the armed uploadpack command ran over a smart-HTTP transport -- it is supposed to be inert there")
+	}
+}
+
+// TestArgs_FetchNeverRecursesIntoSubmodules: a fetch through Args never
+// runs git in a submodule of its work tree, not even in one the fetched
+// commits move and whose .gitmodules entry asks to be fetched
+// recursively. The three beats of the transport tests above: git's own
+// default fetches the submodule (CONTROL), Args does not (FIXED), and
+// Args without its two recursion keys does again (MUTATION). A
+// submodule fetch shows in the submodule repository's FETCH_HEAD.
+func TestArgs_FetchNeverRecursesIntoSubmodules(t *testing.T) {
+	reposParent := t.TempDir()
+	server := startLocalHTTPSGitServer(t, reposParent)
+
+	subDir := filepath.Join(reposParent, "sub")
+	gitInRepo(t, "", "init", "-q", subDir)
+	gitInRepo(t, subDir, "commit", "-q", "--allow-empty", "-m", "first")
+	superDir := filepath.Join(reposParent, "super")
+	gitInRepo(t, "", "init", "-q", superDir)
+	gitInRepo(t, superDir, "submodule", "add", "-q", "--", server.URL+"/sub", "sub")
+	gitInRepo(t, superDir, "config", "-f", ".gitmodules", "submodule.sub.fetchRecurseSubmodules", "true")
+	gitInRepo(t, superDir, "add", "-A")
+	gitInRepo(t, superDir, "commit", "-qm", "add sub")
+
+	// Each beat fetches into a clone of its own, its submodule populated,
+	// once the upstream submodule has moved.
+	clone := func(name string) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), name)
+		gitInRepo(t, "", "clone", "-q", "--", server.URL+"/super", dir)
+		gitInRepo(t, dir, "submodule", "update", "-q", "--init")
+		return dir
+	}
+	control, fixed, mutated := clone("control"), clone("fixed"), clone("mutated")
+
+	gitInRepo(t, subDir, "commit", "-q", "--allow-empty", "-m", "second")
+	gitInRepo(t, filepath.Join(superDir, "sub"), "pull", "-q")
+	gitInRepo(t, superDir, "add", "sub")
+	gitInRepo(t, superDir, "commit", "-qm", "move sub")
+
+	// fetchedSub runs `git <args...>` and reports whether it wrote the
+	// FETCH_HEAD of dir's submodule repository.
+	fetchedSub := func(dir string, args []string) bool {
+		t.Helper()
+		fetchHead := filepath.Join(dir, ".git", "modules", "sub", "FETCH_HEAD")
+		before, _ := os.ReadFile(fetchHead)
+		cmd := exec.Command("git", args...)
+		cmd.Env = gitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		}
+		after, _ := os.ReadFile(fetchHead)
+		return string(before) != string(after)
+	}
+
+	if !fetchedSub(control, []string{"-C", control, "fetch", "origin"}) {
+		t.Fatal("control: git's own fetch did not fetch the submodule, so this test proves nothing")
+	}
+	if fetchedSub(fixed, Args(soloRepo(fixed), "fetch", "origin")) {
+		t.Error("a fetch through Args fetched a submodule of its work tree")
+	}
+	recursion := []string{"fetch.recurseSubmodules=false", "submodule.recurse=false"}
+	if !fetchedSub(mutated, argsWithout(soloRepo(mutated), recursion, "fetch", "origin")) {
+		t.Error("mutation: without its recursion keys a fetch through Args still did not fetch the submodule, so another flag is doing their job")
 	}
 }

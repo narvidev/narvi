@@ -58,8 +58,8 @@ func storeConfig(repoURL string) [][2]string {
 //     and which git reads as a bare repository. Anything else at that path
 //     is removed (os.RemoveAll, which removes a symlink without following
 //     it) and a store is built in its place: notably a shared agent
-//     git-dir, whose objects, refs, logs, info, packed-refs and index are
-//     symlinks into the runtime's tree. No git command runs against such a
+//     git-dir, whose objects, refs, logs and packed-refs are symlinks
+//     into the runtime's tree. No git command runs against such a
 //     directory: the symlink check comes first.
 //   - A new store is `git init --bare --template= --shared=0600`, chmod
 //     0700.
