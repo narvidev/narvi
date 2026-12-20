@@ -95,7 +95,7 @@ func pushTestStrPtr(s string) *string { return &s }
 // h.layout.Repo(repoSpec.Name), not filepath.Join(h.cfg.WorkspaceDir, ...).
 // With a zero-value gitdir.Layout, Layout.Repo returns a RELATIVE,
 // nonexistent path ({WorkTree:"widgets", GitDir:"widgets"}), so
-// gitdir.Run's own assertRealDir guard rejects every call immediately with
+// gitdir.RunNetwork's own assertRealDir guard rejects every call immediately with
 // "no such directory" -- an unrelated, structural reason that has nothing
 // to do with the validators this file exists to prove. That made every
 // "rejected before any real git process runs" proof below vacuous: a
@@ -104,7 +104,7 @@ func pushTestStrPtr(s string) *string { return &s }
 // Wiring a real gitdir.Layout AND actually seeding the repo's agent-owned
 // git-dir (gitdir.Seed, exactly like gitclone.SyncAll/CloneAll do before
 // any push is ever attempted in production) restores a real target: a
-// validator regression now really does reach gitdir.Run and spawn git,
+// validator regression now really does reach gitdir.RunNetwork and spawn git,
 // which the spawn count in the tests below can actually catch.
 func newSeededPushTestHandler(t *testing.T, workspaceDir string, repoNames ...string) *commandHandler {
 	t.Helper()
@@ -118,7 +118,7 @@ func newSeededPushTestHandler(t *testing.T, workspaceDir string, repoNames ...st
 	for _, name := range repoNames {
 		dir := filepath.Join(workspaceDir, name)
 		initRealGitRepoForPushTest(t, dir)
-		if err := gitdir.Seed(context.Background(), sup, layout.Repo(name), "https://example.invalid/"+name+".git", nil,
+		if err := gitdir.Seed(context.Background(), sup, layout.Repo(name), "https://example.invalid/"+name+".git",
 			platform.DefaultTimeouts().GitSyncStepTimeout, platform.DefaultTimeouts().ProcessStopGracePeriod); err != nil {
 			t.Fatalf("gitdir.Seed(%s): %v", name, err)
 		}

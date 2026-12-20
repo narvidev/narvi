@@ -96,7 +96,7 @@ func (h *commandHandler) checkout(cmd sandboxws.Checkout) sandboxws.CheckoutResu
 				fmt.Sprintf("this session has no repo named %q", want.Name)))
 			continue
 		}
-		out := gitclone.CheckoutPullRef(h.runCtx, h.sup, h.layout, h.cred, chownRepo, repo, want.Ref, want.Sha, pathScope,
+		out := gitclone.CheckoutPullRef(h.runCtx, h.sup, h.layout, gitRuntimeFor(h.cfg, h.cred), chownRepo, repo, want.Ref, want.Sha, pathScope,
 			h.timeouts.GitFetchStepTimeout, h.timeouts.GitSyncStepTimeout, h.timeouts.ProcessStopGracePeriod)
 		errText := ""
 		if out.Err != nil {

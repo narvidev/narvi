@@ -14,8 +14,8 @@
 // invocation now names an AGENT-OWNED git-dir instead, via Repo/Args below
 // -- `git -C <worktree> --git-dir=<agent-dir> --work-tree=<worktree>`. The
 // agent-dir holds agent-owned config and hooks (internal/sandboxagent/
-// gitdir.Seed); data that carries no command (objects, refs, the index,
-// ...) is shared with the runtime's own .git via symlink, so runtime
+// gitdir.Seed); data that carries no command (objects, refs, packed-refs,
+// logs) is shared with the runtime's own .git via symlink, so runtime
 // commits stay pushable and vice versa, but nothing sandbox-agent's git
 // reads was ever written by the runtime.
 //
@@ -121,6 +121,18 @@ func hardeningFlags() []string {
 
 		// core.fsmonitor names a command git runs on ordinary operations.
 		"-c", "core.fsmonitor=",
+
+		// A fetch recurses into the submodules of its work tree by
+		// default ("on-demand"), running git again in each submodule's
+		// own repository, which the runtime owns; a push does when
+		// submodule.recurse is set. Nothing sandbox-agent fetches or
+		// pushes is ever a submodule's. Set on the command line, these
+		// two keys turn recursion off whatever a config file says, and a
+		// fetch with recursion off never reads a .gitmodules entry's own
+		// fetchRecurseSubmodules at all (verified against real git:
+		// TestArgs_FetchNeverRecursesIntoSubmodules).
+		"-c", "fetch.recurseSubmodules=false",
+		"-c", "submodule.recurse=false",
 
 		// -- transport class: which underlying connection mechanism git
 		// uses to reach a remote at all.
