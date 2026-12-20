@@ -27,7 +27,7 @@ import type {} from '../../routeTree.gen'
 import { Route } from '../../routes/session/$sessionId'
 import { SessionsListView } from '../SessionsListView'
 import type { SessionStreamSnapshot } from '../../ws/sessionStream'
-import type { EventEnvelope } from '../../ws/types'
+import type { EventEnvelope, SyncState } from '../../ws/types'
 import { activity, outcome, REVIEWED } from './fixtures/statePanel'
 import { chipsIn, ROW_CASES } from './fixtures/listRows'
 
@@ -48,13 +48,13 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 })
 
 // The session's stream, connected, its history read to its end: no event,
-// unless a test sets the events it holds.
-const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[] }))
+// unless a test sets the events it holds or how far its history was read.
+const stream = vi.hoisted(() => ({ events: [] as EventEnvelope[], syncState: 'complete' as SyncState }))
 vi.mock('../useSessionStream', async () => {
   const { initialSessionActivityState } = await import('../../ws/reducer')
   const snapshot = (): SessionStreamSnapshot => ({
     connectionStatus: 'open',
-    syncState: 'complete',
+    syncState: stream.syncState,
     events: stream.events,
     activity: initialSessionActivityState,
     lastError: null,
@@ -329,6 +329,7 @@ describe('Stop session in the rail (decision 68)', () => {
 
 afterEach(() => {
   stream.events = []
+  stream.syncState = 'complete'
   routeSearch.value = {}
   vi.useRealTimers()
 })
@@ -391,6 +392,33 @@ describe("the composer's Send follows the rule of POST /turns: a viewer and anot
     stream.events = [{ id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: 'read', input: {} }, createdAt: '2026-12-18T14:00:00Z' }]
     const html = composer(render({ status: COMPLETED_RUN, result: outcome(), me: member('member') }))
     expect(html).toContain('The log shows a turn running: Send unlocks when it ends')
+  })
+
+  // MUTATION TEST: let the log decide a turn runs whatever the history (drop
+  // logWhole from the route's logTurnLive), or drop historyFailed from the
+  // composer's line, and re-run -- a log cut mid-turn says a turn runs on a
+  // finished session, where the history could not be read in full.
+  it('a log cut mid-turn, the history read short of its end: the line says so, no turn running, and the header and the rail give no cost', () => {
+    stream.events = [
+      { id: 1, type: 'tool_call', payload: { messageId: 'm1', callId: 'c1', toolName: 'read', input: {} }, createdAt: '2026-12-18T14:00:00Z' },
+      { id: 2, type: 'step_finish', payload: { messageId: 'm1', stepId: 's1', cost: { inputTokens: 10, outputTokens: 5, usd: 0.12 } }, createdAt: '2026-12-18T14:00:01Z' },
+    ]
+    stream.syncState = 'failed'
+    const html = render({ status: COMPLETED_RUN, result: outcome(), me: member('member') }).replace(/&#x27;/g, "'")
+    // The composer's own status line, above its field.
+    const line = (page: string) => /<p class="cstat"[^>]*>([^<]*)<\/p>/.exec(composer(page))?.[1]
+    expect(line(html)).toBe("The session's history could not be read in full")
+    expect(composer(html)).not.toContain('The log shows a turn running')
+    const head = /<header class="sess-head">([\s\S]*?)<\/header>/.exec(html)?.[1] ?? ''
+    expect(head).not.toContain('tool call')
+    expect(head).not.toContain('$')
+    const rail = /<aside class="rail"[\s\S]*$/.exec(html)?.[0] ?? ''
+    expect(rail).toContain("<h3>Cost</h3><p class=\"rail-empty\">The session's history could not be read in full</p>")
+    // Read to its end, the same log: its turn locks Send, and its cost shows.
+    stream.syncState = 'complete'
+    const whole = render({ status: COMPLETED_RUN, result: outcome(), me: member('member') })
+    expect(line(whole)).toBe('The log shows a turn running: Send unlocks when it ends')
+    expect(/<header class="sess-head">([\s\S]*?)<\/header>/.exec(whole)?.[1] ?? '').toContain('1 tool call')
   })
 })
 

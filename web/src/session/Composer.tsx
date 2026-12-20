@@ -87,6 +87,7 @@ export function Composer({
   sandboxStatus,
   hasOpenTurn,
   historyLoading = false,
+  historyFailed = false,
   lockLine = null,
   mayPrompt,
   mayNotWrite = null,
@@ -95,8 +96,10 @@ export function Composer({
   sessionRuntime: string
   sandboxStatus: string | null
   hasOpenTurn: boolean
-  /** True until the session's history has been read to its end. */
+  /** True while the session's history is being read, before it was read to its end once; false once its read stopped short of it. */
   historyLoading?: boolean
+  /** True once the history, never read to its end, stopped being read short of it: the status line says so where it would say it loads. */
+  historyFailed?: boolean
   /** Why Send is locked while hasOpenTurn, in the status line's words ("Turn 3 is open: Send unlocks when it ends"); null for a plain one. */
   lockLine?: string | null
   /** Whether the view offers this reader a reply: POST /api/sessions/{sessionID}/turns' rule (sessionRights.ts). */
@@ -180,6 +183,7 @@ export function Composer({
     refusal: sendTurn.refusal,
     mayNotWrite: mayPrompt ? null : mayNotWrite,
     historyLoading,
+    historyFailed,
     hasOpenTurn,
     lockLine,
     sandboxStatus,
