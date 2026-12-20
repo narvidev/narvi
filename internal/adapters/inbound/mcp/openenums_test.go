@@ -37,6 +37,9 @@ const (
 	openCreateTurnStatus  = "rest/v1/dtos.schema.json#/$defs/CreateTurnResponse/properties/status"
 	openDropReason        = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason"
 	openAwaitingKind      = "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind"
+	openRoutingMode       = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/mode"
+	openRoutingReason     = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/reason"
+	openRoutingSource     = "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/source"
 	openListAwaitingKind  = "rest/v1/dtos.schema.json#/$defs/SessionListActivity/properties/awaiting/properties/kind"
 	openEnumTestSessionID = "5b1c1e2e-6b1a-4b1a-9b1a-6b1a4b1a9b1a"
 	openEnumTestPlanID    = "6c2d2f3f-7c2b-4c2b-8c2b-7c2b5c2b8c2b"
@@ -75,13 +78,25 @@ const openEnumTestSession = `{
 	"sandboxStatus": null,
 	"buildModelId": null,
 	"buildEffort": null,
-	"runtime": "opencode"
+	"runtime": "opencode",
+	"routing": {
+		"mode": "shadow",
+		"reason": "rated",
+		"level": "M",
+		"pickModel": "anthropic/claude-fable-5",
+		"pickEffort": null,
+		"source": "level",
+		"parametersVersion": "rp-0123456789ab",
+		"calibrated": null,
+		"late": false
+	}
 }`
 
 // openEnumTestListedSession is openEnumTestSession as the list serves it:
 // with its activity (technical plan §43.20), a plan awaiting approval, so
 // the list's open awaiting.kind is exercised. Every tool whose output is a
-// Session publishes the field, which only the list sets.
+// Session publishes the field, which only the list sets. It carries a
+// routing decision too (technical plan §50.6), as the single read does.
 const openEnumTestListedSession = `{
 	"id": "` + openEnumTestSessionID + `",
 	"title": null,
@@ -101,6 +116,17 @@ const openEnumTestListedSession = `{
 		"activity": "awaiting_approval",
 		"awaiting": {"kind": "plan"},
 		"lastRun": {"outcome": "completed", "failureReason": null}
+	},
+	"routing": {
+		"mode": "enforcing",
+		"reason": "rating_late",
+		"level": "L",
+		"pickModel": "anthropic/claude-sonnet-5",
+		"pickEffort": "high",
+		"source": "fallback",
+		"parametersVersion": "rp-0123456789ab",
+		"calibrated": null,
+		"late": true
 	}
 }`
 
@@ -118,6 +144,9 @@ var openEnumBodies = map[string]struct {
 		at: map[string]string{
 			"/status":                 openSessionStatus,
 			"/spawnSource":            openSessionSource,
+			"/routing/mode":           openRoutingMode,
+			"/routing/reason":         openRoutingReason,
+			"/routing/source":         openRoutingSource,
 			"/activity/awaiting/kind": openListAwaitingKind,
 		},
 	},
@@ -127,6 +156,9 @@ var openEnumBodies = map[string]struct {
 			"/sessions/0/status":                 openSessionStatus,
 			"/sessions/0/spawnSource":            openSessionSource,
 			"/sessions/1/spawnSource":            openSessionSource,
+			"/sessions/0/routing/mode":           openRoutingMode,
+			"/sessions/1/routing/reason":         openRoutingReason,
+			"/sessions/1/routing/source":         openRoutingSource,
 			"/sessions/0/activity/awaiting/kind": openListAwaitingKind,
 		},
 	},

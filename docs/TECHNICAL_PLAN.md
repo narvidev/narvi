@@ -12827,6 +12827,20 @@ applies; a sub-agent runs at the turn's resolved model and effort, and one pi re
 which runs the same rule, refuses the same effort `never_started` earlier, so only a catalogue skew
 between the control plane and the agent reaches this refusal (docs/DECISIONS.md).
 
+**Amendment (2026-12-19, Step 272's sixth pull request, docs/DECISIONS.md): a report of every
+stored model and effort pi cannot run.** `control-plane runtime-references [-json]`, a read-only
+subcommand beside `serve`, `seed` and `routes`, reads in one read-only transaction every stored
+model and effort a turn on pi would run on (pending turns, the build model and effort of every
+session not archived, workflow steps, automations' models) and the configured ones
+(`NARVI_PI_DEFAULT_MODEL`, and `NARVI_REVIEW_MODEL_DEEP` at the deep review path's effort), and
+checks each through `CheckModel` against pi as the deployment offers it, read through
+`modelcatalog.Resolver` as the dispatch gate reads it: a reference naming no model is read on pi's
+default model, and an OpenCode effort name pi serves under another passes. It prints each refused
+reference with its table, row id, owner and refusal, as text or one JSON document, applies no
+migration, writes nothing and exits 0 whatever it finds. The operator runs it before pi becomes the
+default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
+met at use, where the gate and the entries refuse the same references and name them.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -14312,6 +14326,19 @@ Words used in this section:
   distributions (with the same rater and instruction, otherwise "not comparable"), so two settings are
   compared on like sessions. What the picks would have cost reads "not measured" until Step 291
   records a turn's tokens.
+
+- **As shipped (the Step's third pull request):** `session_routing` and the turns' `router_*`
+  columns (migration `000214`); a session is considered at the first turn it dispatches, once that
+  turn passed the stop gate, the dispatch refusals and the session guard, inside the dispatch
+  evaluation's transaction under a savepoint, and no active version is tried before a person's
+  credential, so a session no version could route reads no credential; the rating is one request,
+  never retried, its schema naming no numeric bound; the decision's deadline runs from the
+  session's first dispatch (`ready_at`), and a rating that never answers is decided late by an
+  in-actor deadline, armed again by an actor taking the session over; with the trigger off, an
+  answer or a deadline in flight writes nothing; a candidate no credential resolves for is never
+  picked; a turn dispatched before its session's decision lands gets the pick written when it lands;
+  a calibration label's columns come with the readout. `Session.routing` and `SessionTurn.router`
+  serve the records (contracts 1.62.0).
 
 ### 50.7 What a person sees
 

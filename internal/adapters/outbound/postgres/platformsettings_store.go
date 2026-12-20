@@ -143,3 +143,12 @@ func (s *PlatformSettingsStore) ModelRouterParameters(ctx context.Context, id pg
 func (s *PlatformSettingsStore) ListModelRouterParameters(ctx context.Context) ([]sqlcgen.ListModelRouterParametersRow, error) {
 	return s.q.ListModelRouterParameters(ctx)
 }
+
+// ModelRouterActive returns what the session actor reads each time the
+// model router decides (technical plan §50.1): the trigger, and the active
+// version's id, name and content (invalid and nil while none is active).
+// pgx.ErrNoRows when the row is missing, which reads as shadow with no
+// version.
+func (s *PlatformSettingsStore) ModelRouterActive(ctx context.Context) (sqlcgen.GetModelRouterActiveRow, error) {
+	return s.q.GetModelRouterActive(ctx)
+}
