@@ -3454,3 +3454,13 @@
 :root:has(.svswitch-wrap) {
   scrollbar-gutter: stable;
 }
+
+/* the history's read stopped short: its banner stays until a read reaches
+   the end, so it takes its place in the flow under the reading switch, with
+   Read again beside its words, rather than covering the reading's top */
+.sync-banner-held {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+}

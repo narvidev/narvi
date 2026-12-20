@@ -26,7 +26,12 @@ import { buildClientWsUrl } from '../ws/url'
  * from the server's own point of view (§6.2's subscribe{token,clientId}),
  * never reused across a stream teardown/recreate.
  */
-export function useSessionStream(sessionId: string): SessionStreamSnapshot {
+export interface SessionStreamView extends SessionStreamSnapshot {
+  /** Read the history again after its read stopped short (SessionStream.readAgain). */
+  readAgain: () => void
+}
+
+export function useSessionStream(sessionId: string): SessionStreamView {
   const queryClient = useQueryClient()
 
   // A new SessionStream is constructed whenever sessionId OR queryClient
@@ -57,5 +62,6 @@ export function useSessionStream(sessionId: string): SessionStreamSnapshot {
     return () => stream.stop()
   }, [stream])
 
-  return useSyncExternalStore((listener) => stream.subscribe(listener), () => stream.getSnapshot())
+  const snapshot = useSyncExternalStore((listener) => stream.subscribe(listener), () => stream.getSnapshot())
+  return useMemo(() => ({ ...snapshot, readAgain: () => stream.readAgain() }), [snapshot, stream])
 }
