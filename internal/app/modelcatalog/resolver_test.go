@@ -114,6 +114,79 @@ func TestResolver(t *testing.T) {
 	}
 }
 
+// TestResolver_Linked: on pi, Facts.Linked is the model as openai-codex
+// lists it, where pi's catalogue lists its id there too: the name a
+// refusal of a linked ChatGPT account's credential on openai/<id> names.
+// It is "" where openai-codex does not list the id, for any other
+// provider, for openai-codex's own models, and on OpenCode. The ids come
+// from the catalogue.
+func TestResolver_Linked(t *testing.T) {
+	t.Parallel()
+	both, openAIOnly := linkedIDs(t)
+	other := ""
+	for _, p := range PiCatalog().Providers {
+		if p.ID != "openai" && p.ID != string(agentruntime.ProviderOpenAICodex) && len(p.Models) > 0 {
+			other = p.ID + "/" + p.Models[0].ID
+			break
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		runtime agentruntime.Name
+		model   string
+		want    string
+	}{
+		{"an openai model openai-codex lists", agentruntime.Pi, "openai/" + both, "openai-codex/" + both},
+		{"an openai model openai-codex does not list", agentruntime.Pi, "openai/" + openAIOnly, ""},
+		{"an unlisted openai model", agentruntime.Pi, "openai/gpt-nonexistent-9", ""},
+		{"an openai-codex model", agentruntime.Pi, "openai-codex/" + both, ""},
+		{"another provider's model", agentruntime.Pi, other, ""},
+		{"no provider", agentruntime.Pi, both, ""},
+		{"OpenCode", agentruntime.OpenCode, "openai/" + both, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			facts, err := NewResolver("1.8.0", 3).Facts(context.Background(), &fakeAdded{}, tc.runtime, tc.model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if facts.Linked != tc.want {
+				t.Errorf("Linked = %q, want %q", facts.Linked, tc.want)
+			}
+		})
+	}
+}
+
+// linkedIDs are, from pi's catalogue, an id openai and openai-codex both
+// list, and one openai lists alone.
+func linkedIDs(t *testing.T) (both, openAIOnly string) {
+	t.Helper()
+	codex := map[string]bool{}
+	var openAI []string
+	for _, p := range PiCatalog().Providers {
+		for _, m := range p.Models {
+			switch p.ID {
+			case string(agentruntime.ProviderOpenAICodex):
+				codex[m.ID] = true
+			case "openai":
+				openAI = append(openAI, m.ID)
+			}
+		}
+	}
+	for _, id := range openAI {
+		switch {
+		case codex[id] && both == "":
+			both = id
+		case !codex[id] && openAIOnly == "":
+			openAIOnly = id
+		}
+	}
+	if both == "" || openAIOnly == "" {
+		t.Fatalf("pi's catalogue lists no id under both openai and openai-codex (%q), or none under openai alone (%q)", both, openAIOnly)
+	}
+	return both, openAIOnly
+}
+
 // TestResolver_ReadErrorIsReturned: a read that fails is never taken as a
 // verdict.
 func TestResolver_ReadErrorIsReturned(t *testing.T) {

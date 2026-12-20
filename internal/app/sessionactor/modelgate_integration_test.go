@@ -11,6 +11,7 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -182,6 +183,16 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 	unserved := gateUnservedEffort(t, runtimeTestPiModel)
 	unservedReason := gateEffortReason(t, runtimeTestPiModel, unserved)
 	emptyReason := gateEffortReason(t, runtimeTestPiModel, "")
+	// A linked ChatGPT account's models (openai-codex, docs/DECISIONS.md):
+	// a linked user's openai/<id> stays refused, naming openai-codex/<id>,
+	// and openai-codex/<id> on an openai API key is refused, its credential
+	// read for openai.
+	linkedID := gateLinkedModel(t)
+	linkedOpenAI, linkedCodex := "openai/"+linkedID, "openai-codex/"+linkedID
+	linkedReason := "this session's runtime `pi` cannot run the model `" + linkedOpenAI + "`: the credential this session resolves for `openai` is `oauth`, " +
+		"and `pi` accepts only `api_key` for it; on that credential `pi` runs this model as `" + linkedCodex + "`"
+	codexKeyReason := "this session's runtime `pi` cannot run the model `" + linkedCodex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
+		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
 	for _, tc := range []struct {
 		name string
 		// kind is "web" or "review"; workflow attaches A to a workflow
@@ -193,7 +204,10 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		// linked: the session's creator holds a provider link, an openai
 		// OAuth credential the session resolves.
 		linked bool
-		modelA string // "" names none
+		// openAIKey: the deployment holds an openai API key, which a
+		// session with no creator resolves.
+		openAIKey bool
+		modelA    string // "" names none
 		// effortA is turn A's effort, none when nil.
 		effortA *string
 		modelB  string // "" for no turn B
@@ -203,6 +217,8 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		{name: "undeclared_provider", kind: "web", piModel: runtimeTestPiModel, edit: piRunsNoGoogle, modelA: modelGateGoogle, modelB: runtimeTestPiModel, want: googleReason},
 		{name: "oauth_winner", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: modelGateOpenAI, modelB: runtimeTestPiModel, want: oauthReason},
 		{name: "pi_default_model", kind: "web", piModel: modelGateOpenAI, linked: true, modelB: runtimeTestPiModel, want: oauthReason},
+		{name: "oauth_winner_linked_model_named", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: linkedOpenAI, modelB: runtimeTestPiModel, want: linkedReason},
+		{name: "openai_codex_on_an_api_key", kind: "web", piModel: runtimeTestPiModel, openAIKey: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: codexKeyReason},
 		{name: "review_attempt", kind: "review", piModel: runtimeTestPiModel, edit: piRunsReviews, modelA: modelGateUnlisted, modelB: runtimeTestPiModel, want: unlistedReason},
 		{name: "workflow_step", kind: "web", workflow: true, piModel: runtimeTestPiModel, modelA: modelGateUnlisted, want: unlistedReason},
 		{name: "unserved_effort", kind: "web", piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
@@ -217,6 +233,9 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 			var creator pgtype.UUID
 			if tc.linked {
 				creator = createLinkedMember(ctx, t, pool, "model-gate-"+tc.name)
+			}
+			if tc.openAIKey {
+				createGlobalCredential(ctx, t, pool, sqlcgen.ProviderCredentialProviderOpenai)
 			}
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, tc.kind, creator)
 			turnA := modelGateTurnAt(ctx, t, pool, sessionID, tc.modelA, tc.effortA, tc.kind == "review")
@@ -330,6 +349,68 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 				if session.FailureReason == nil || *session.FailureReason != sqlcgen.SessionFailureReasonNeverStarted {
 					t.Fatalf("session failure reason %v, want never_started", session.FailureReason)
 				}
+			}
+		})
+	}
+}
+
+// gateLinkedModel is the id of a model pi's catalogue lists under both
+// openai and openai-codex, read from the catalogue.
+func gateLinkedModel(t *testing.T) string {
+	t.Helper()
+	listed := map[string]int{}
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID != "openai" && p.ID != string(agentruntime.ProviderOpenAICodex) {
+			continue
+		}
+		for _, m := range p.Models {
+			listed[m.ID]++
+		}
+	}
+	ids := slices.Sorted(maps.Keys(listed))
+	for _, id := range ids {
+		if listed[id] == 2 {
+			return id
+		}
+	}
+	t.Fatal("pi's catalogue lists no model under both openai and openai-codex")
+	return ""
+}
+
+// TestDispatchGate_ChatGPTAccountModelRuns: on pi, a turn on a linked
+// ChatGPT account's model (openai-codex), named by the turn or by pi's
+// default model, is dispatched when the session resolves the ChatGPT link
+// for openai, the credential openai-codex runs on (docs/DECISIONS.md).
+func TestDispatchGate_ChatGPTAccountModelRuns(t *testing.T) {
+	codex := "openai-codex/" + gateLinkedModel(t)
+	for _, tc := range []struct {
+		name    string
+		piModel string
+		model   string
+	}{
+		{name: "named_by_the_turn", piModel: runtimeTestPiModel, model: codex},
+		{name: "pi_default_model", piModel: codex},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			creator := createLinkedMember(ctx, t, pool, "chatgpt-account-"+tc.name)
+			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", creator)
+			turn := modelGateTurn(ctx, t, pool, sessionID, tc.model, false)
+
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, tc.piModel, nil))
+			settle(ctx, t, rig.actor)
+
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, turn.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing || !got.DispatchedAt.Valid {
+				t.Fatalf("turn %s, dispatched %v; want dispatched", got.Status, got.DispatchedAt.Valid)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 1 {
+				t.Fatalf("prompts sent %d, want the turn's", len(prompts))
 			}
 		})
 	}

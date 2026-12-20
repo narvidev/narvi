@@ -3,6 +3,8 @@ package modelcatalog
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -76,12 +78,20 @@ type Resolution struct {
 // router read: a generated model's variants, or the efforts an active
 // model added in Settings serves at the pin (Efforts); nil otherwise, and
 // on a runtime whose catalogue is open.
+//
+// Facts.Linked is, on pi, the model under a provider pi runs on the same
+// credential as model's (agentruntime.Capabilities.CredentialOf), where
+// pi's catalogue lists it: openai-codex/<id> for openai/<id>, the name a
+// refusal of a linked ChatGPT account's credential names; "" otherwise.
 func (r Resolver) Resolve(ctx context.Context, rows AddedReader, runtime agentruntime.Name, model string) (Resolution, error) {
 	out := Resolution{Facts: agentruntime.ModelFacts{Model: model, Listed: Lists(runtime, model)}}
 	if model == "" || runtime != agentruntime.Pi {
 		return out, nil
 	}
 	provider, id, ok := strings.Cut(model, "/")
+	if ok {
+		out.Facts.Linked = linkedListing(runtime, provider, id)
+	}
 	if out.Facts.Listed {
 		if generated, listed := PiModelOf(provider, id); listed {
 			out.Facts.Levels = generated.Variants
@@ -104,6 +114,22 @@ func (r Resolver) Resolve(ctx context.Context, rows AddedReader, runtime agentru
 	out.Efforts = efforts
 	out.Facts.Levels = efforts
 	return out, nil
+}
+
+// linkedListing is id under a provider runtime runs on provider's
+// credential (agentruntime.Capabilities.CredentialOf), where runtime's
+// catalogue lists it; "" when none does.
+func linkedListing(runtime agentruntime.Name, provider, id string) string {
+	have, _ := agentruntime.Declared(runtime)
+	for _, linked := range slices.Sorted(maps.Keys(have.CredentialOf)) {
+		if string(have.CredentialOf[linked]) != provider {
+			continue
+		}
+		if model := string(linked) + "/" + id; Lists(runtime, model) {
+			return model
+		}
+	}
+	return ""
 }
 
 // Facts is Resolve's facts alone.

@@ -26,6 +26,17 @@ func TestCheckModel(t *testing.T) {
 	closed := Capabilities{Providers: apiKeyOnly()}
 	oauth, apiKey := providercredential.KindOAuth, providercredential.KindAPIKey
 	str := func(s string) *string { return &s }
+	// linkedTakesAnotherKind runs openai-codex on openai's credential of a
+	// kind no session resolves: a refusal of an OAuth openai credential
+	// names no openai-codex model on it.
+	linkedTakesAnotherKind := Capabilities{
+		Providers: map[providercredential.Provider][]providercredential.Kind{
+			providercredential.ProviderOpenAI: {apiKey},
+			ProviderOpenAICodex:               {"token"},
+		},
+		CredentialOf:    map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
+		ClosedCatalogue: true,
+	}
 	// haikuLevels stands for a model's levels as the resolver reads them:
 	// this package reads no catalogue.
 	haikuLevels := []string{"off", "minimal", "low", "medium", "high"}
@@ -39,6 +50,8 @@ func TestCheckModel(t *testing.T) {
 		wantInactive string
 		// wantEffort is a RefusalEffortNotServed's effort.
 		wantEffort string
+		// wantInstead is a RefusalCredentialKind's Instead.
+		wantInstead string
 	}{
 		{name: "empty model on pi", have: pi, facts: ModelFacts{}},
 		{name: "empty model on opencode", have: openCode, facts: ModelFacts{}},
@@ -86,6 +99,26 @@ func TestCheckModel(t *testing.T) {
 		{name: "inactive at an unserved effort", have: pi, facts: ModelFacts{Model: "anthropic/claude-next-1", Effort: str("turbo"), Added: &AddedFacts{Inactive: "probe_failed"}}, want: RefusalModelInactive, wantPr: providercredential.ProviderAnthropic, wantInactive: "probe_failed"},
 		{name: "undeclared provider at an unserved effort", have: anthropicOnly(), facts: ModelFacts{Model: "google/gemini-2.5-pro", Listed: true, Effort: str("turbo")}, want: RefusalProviderNotRun, wantPr: providercredential.ProviderGoogle},
 		{name: "oauth at an unserved effort", have: pi, facts: ModelFacts{Model: "openai/gpt-5.4", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI},
+		// openai-codex, a linked ChatGPT account's models: pi runs it on
+		// the session's openai credential when that credential is the
+		// ChatGPT link, and on nothing else (docs/DECISIONS.md). The ids
+		// are made up: the facts say what the catalogue lists.
+		{name: "openai-codex on the link", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}},
+		{name: "openai-codex on an api key", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}, want: RefusalCredentialKind, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex with no resolved credential", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true}},
+		{name: "openai-codex unlisted", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-nonexistent", ResolvedKind: oauth}, want: RefusalNotInCatalogue, wantPr: ProviderOpenAICodex},
+		{name: "openai-codex at an unserved effort", have: pi, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth, Effort: str("turbo"), Levels: []string{"low"}}, want: RefusalEffortNotServed, wantPr: ProviderOpenAICodex, wantEffort: "turbo"},
+		{name: "openai-codex on opencode", have: openCode, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: apiKey}},
+		{name: "openai-codex on closed providers", have: closed, facts: ModelFacts{Model: "openai-codex/gpt-linked-1", Listed: true, ResolvedKind: oauth}, want: RefusalProviderNotRun, wantPr: ProviderOpenAICodex},
+		// A linked user's openai/<id> stays refused, and names
+		// openai-codex/<id> where the catalogue lists it (Linked); the
+		// model is never rewritten.
+		{name: "a linked user's openai model", have: pi, facts: ModelFacts{Model: "openai/gpt-linked-1", Listed: true, ResolvedKind: oauth, Linked: "openai-codex/gpt-linked-1"}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI, wantInstead: "openai-codex/gpt-linked-1"},
+		{name: "a linked user's openai model, unlisted", have: pi, facts: ModelFacts{Model: "openai/gpt-nonexistent", ResolvedKind: oauth, Linked: "openai-codex/gpt-nonexistent"}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderOpenAI},
+		{name: "an api key on openai, linked name known", have: pi, facts: ModelFacts{Model: "openai/gpt-linked-1", Listed: true, ResolvedKind: apiKey, Linked: "openai-codex/gpt-linked-1"}},
+		{name: "a linked name of another provider's credential", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: oauth, Linked: "openai-codex/claude-haiku-4-5"}, want: RefusalCredentialKind, wantPr: providercredential.ProviderAnthropic},
+		{name: "a linked name whose provider does not take that kind", have: linkedTakesAnotherKind, facts: ModelFacts{Model: "openai/gpt-linked-1", Listed: true, ResolvedKind: oauth, Linked: "openai-codex/gpt-linked-1"}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenAI},
+		{name: "a linked name on a runtime with no linked provider", have: openCode, facts: ModelFacts{Model: "anthropic/claude-opus-4-5", Listed: true, ResolvedKind: oauth, Linked: "openai-codex/claude-opus-4-5"}, want: RefusalCredentialKind, wantPr: providercredential.ProviderAnthropic},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,6 +145,9 @@ func TestCheckModel(t *testing.T) {
 			}
 			if got.Inactive != tc.wantInactive {
 				t.Errorf("refusal names why inactive %q, want %q", got.Inactive, tc.wantInactive)
+			}
+			if got.Instead != tc.wantInstead {
+				t.Errorf("refusal names instead %q, want %q", got.Instead, tc.wantInstead)
 			}
 			if tc.want != RefusalEffortNotServed {
 				if got.Effort != nil {
@@ -144,9 +180,39 @@ func TestKindsMatter(t *testing.T) {
 		{"no provider", pi, "big-pickle", false},
 		{"no model", pi, "", false},
 		{"an undeclared provider", anthropicOnly(), "google/gemini-2.5-pro", false},
+		{"pi, openai-codex", pi, "openai-codex/gpt-linked-1", true},
+		{"opencode, openai-codex", openCode, "openai-codex/gpt-linked-1", false},
+		{"no linked provider, openai-codex", anthropicOnly(), "openai-codex/gpt-linked-1", false},
 	} {
 		if got := KindsMatter(tc.have, tc.model); got != tc.want {
 			t.Errorf("%s: KindsMatter(%q) = %v, want %v", tc.name, tc.model, got, tc.want)
+		}
+	}
+}
+
+func TestCredentialProvider(t *testing.T) {
+	t.Parallel()
+	pi, _ := Declared(Pi)
+	openCode, _ := Declared(OpenCode)
+	for _, tc := range []struct {
+		name   string
+		have   Capabilities
+		model  string
+		want   providercredential.Provider
+		wantOK bool
+	}{
+		{"a table provider", pi, "anthropic/claude-haiku-4-5", providercredential.ProviderAnthropic, true},
+		{"a table provider, as ModelProvider reads it", openCode, " OpenAI/gpt-5.4", providercredential.ProviderOpenAI, true},
+		{"pi's openai-codex reads openai", pi, "openai-codex/gpt-linked-1", providercredential.ProviderOpenAI, true},
+		{"openai-codex, as ModelProvider reads a provider", pi, " OpenAI-Codex/gpt-linked-1", providercredential.ProviderOpenAI, true},
+		{"openai-codex on opencode", openCode, "openai-codex/gpt-linked-1", "", false},
+		{"a provider outside the table", pi, "otherlab/large-1", "", false},
+		{"no provider", pi, "big-pickle", "", false},
+		{"no model", pi, "", "", false},
+	} {
+		got, ok := CredentialProvider(tc.have, tc.model)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("%s: CredentialProvider(%q) = %q, %v; want %q, %v", tc.name, tc.model, got, ok, tc.want, tc.wantOK)
 		}
 	}
 }
@@ -199,6 +265,18 @@ func TestRuntimeModelMessage(t *testing.T) {
 			name: "credential kind", runtime: Pi, have: pi,
 			refusal: ModelRefusal{Reason: RefusalCredentialKind, Model: "openai/gpt-5.4", Provider: providercredential.ProviderOpenAI, Kind: providercredential.KindOAuth},
 			want:    "this session's runtime `pi` cannot run the model `openai/gpt-5.4`: the credential this session resolves for `openai` is `oauth`, and `pi` accepts only `api_key` for it",
+		},
+		{
+			name: "credential kind, the linked model named", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalCredentialKind, Model: "openai/gpt-linked-1", Provider: providercredential.ProviderOpenAI, Kind: providercredential.KindOAuth, Instead: "openai-codex/gpt-linked-1"},
+			want: "this session's runtime `pi` cannot run the model `openai/gpt-linked-1`: the credential this session resolves for `openai` is `oauth`, " +
+				"and `pi` accepts only `api_key` for it; on that credential `pi` runs this model as `openai-codex/gpt-linked-1`",
+		},
+		{
+			name: "credential kind of a linked provider", runtime: Pi, have: pi,
+			refusal: ModelRefusal{Reason: RefusalCredentialKind, Model: "openai-codex/gpt-linked-1", Provider: ProviderOpenAICodex, Kind: providercredential.KindAPIKey},
+			want: "this session's runtime `pi` cannot run the model `openai-codex/gpt-linked-1`: `openai-codex` runs on the credential this session resolves for `openai`, " +
+				"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`",
 		},
 		{
 			name: "credential kind, two accepted", runtime: OpenCode, have: twoKinds,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/automation"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
 	"github.com/narvidev/narvi/piruntime"
@@ -200,6 +201,10 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 	noCompaction := func(c *agentruntime.Capabilities) {
 		c.Allow = slices.DeleteFunc(c.Allow, func(have agentruntime.Capability) bool { return have == agentruntime.Compaction })
 	}
+	// A linked ChatGPT account's model (openai-codex), read from the
+	// catalogue: pi runs it on the target's openai credential, the ChatGPT
+	// link alone (docs/DECISIONS.md).
+	codex := launchTestCodexModel(t)
 	for _, tc := range []struct {
 		name string
 		// offer is the deployment's; nil offers OpenCode alone.
@@ -223,6 +228,8 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		{name: "capability", offer: launchTestOffer(t, launchTestPiModel, noCompaction), pin: "pi", want: domainautomation.LaunchRuntimeCapability},
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
+		{name: "model, openai-codex on an openai api key", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel},
+		{name: "control, openai-codex on an openai oauth credential", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth"},
 		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -283,6 +290,19 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 			}
 		})
 	}
+}
+
+// launchTestCodexModel is the first model pi's catalogue lists under
+// openai-codex, as a turn names it.
+func launchTestCodexModel(t *testing.T) string {
+	t.Helper()
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID == string(agentruntime.ProviderOpenAICodex) && len(p.Models) > 0 {
+			return p.ID + "/" + p.Models[0].ID
+		}
+	}
+	t.Fatal("pi's catalogue lists no openai-codex model")
+	return ""
 }
 
 // createAutomationOn inserts an automation named name whose one target is

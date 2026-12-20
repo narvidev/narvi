@@ -61,10 +61,17 @@ type ModelFacts struct {
 	// a runtime whose catalogue is closed.
 	Listed bool
 	// ResolvedKind is the kind of the credential the session's resolution
-	// picks for Model's provider; "" when none resolves, or when it was not
-	// read because the runtime accepts every kind for that provider
-	// (KindsMatter).
+	// picks for the provider Model runs on (CredentialProvider); "" when
+	// none resolves, or when it was not read because the runtime accepts
+	// every kind for Model's provider (KindsMatter).
 	ResolvedKind providercredential.Kind
+	// Linked is Model under a provider the runtime runs on another kind of
+	// the same credential (Capabilities.CredentialOf), where the runtime's
+	// catalogue lists it: openai-codex/<id> for openai/<id> on pi; ""
+	// otherwise (modelcatalog.Resolver). Read only by a refusal of the
+	// resolved kind, which names it when the runtime accepts that kind for
+	// Linked's provider. Model is never rewritten to it.
+	Linked string
 	// Added is Model as a model added in Settings, read only when the
 	// runtime's catalogue is closed and does not list it; nil when it was
 	// not read or no such model exists.
@@ -81,14 +88,16 @@ type ModelFacts struct {
 
 // ModelRefusal is why a runtime cannot run a model: the reason, the model,
 // its provider as the model names it, for RefusalCredentialKind the kind
-// the session resolves, for RefusalModelInactive why the model added in
-// Settings may not serve (AddedFacts.Inactive), and for
+// the session resolves and the model the runtime runs on that kind
+// instead, if any (ModelFacts.Linked), for RefusalModelInactive why the
+// model added in Settings may not serve (AddedFacts.Inactive), and for
 // RefusalEffortNotServed the effort and the levels the model serves.
 type ModelRefusal struct {
 	Reason   ModelRefusalReason
 	Model    string
 	Provider providercredential.Provider
 	Kind     providercredential.Kind
+	Instead  string
 	Inactive string
 	Effort   *EffortRefusal
 }
@@ -101,12 +110,15 @@ type ModelRefusal struct {
 //     added in Settings that is not active (Added) RefusalModelInactive,
 //     naming why; one that is active goes on to the arms below; any other
 //     RefusalNotInCatalogue;
-//  3. a provider outside Narvi's credential table passes on a runtime
-//     with open providers and is refused RefusalProviderNotRun otherwise;
+//  3. a provider outside Narvi's credential table goes on to the arms
+//     below when the runtime runs it on a table provider's credential
+//     (Capabilities.CredentialOf), passes on a runtime with open
+//     providers, and is refused RefusalProviderNotRun otherwise;
 //  4. a provider the runtime does not declare is refused
 //     RefusalProviderNotRun;
-//  5. a resolved credential of a kind the runtime does not accept for
-//     that provider is refused RefusalCredentialKind;
+//  5. a resolved credential of a kind the runtime does not accept for the
+//     model's provider is refused RefusalCredentialKind, naming Linked
+//     when the runtime accepts that kind for Linked's provider;
 //  6. on a closed catalogue, an effort the model does not serve
 //     (ResolveEffort over Levels) is refused RefusalEffortNotServed; no
 //     effort is the model's default level, always served, and an open
@@ -128,17 +140,26 @@ func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	}
 	provider, inTable := providercredential.ModelProvider(f.Model)
 	if !inTable {
-		if have.OpenProviders {
+		_, linked := have.CredentialOf[named]
+		switch {
+		case linked:
+			provider = named
+		case have.OpenProviders:
 			return ModelRefusal{}, false
+		default:
+			return ModelRefusal{Reason: RefusalProviderNotRun, Model: f.Model, Provider: named}, true
 		}
-		return ModelRefusal{Reason: RefusalProviderNotRun, Model: f.Model, Provider: named}, true
 	}
 	kinds, declared := have.Providers[provider]
 	if !declared {
 		return ModelRefusal{Reason: RefusalProviderNotRun, Model: f.Model, Provider: provider}, true
 	}
 	if f.ResolvedKind != "" && !slices.Contains(kinds, f.ResolvedKind) {
-		return ModelRefusal{Reason: RefusalCredentialKind, Model: f.Model, Provider: provider, Kind: f.ResolvedKind}, true
+		refusal := ModelRefusal{Reason: RefusalCredentialKind, Model: f.Model, Provider: provider, Kind: f.ResolvedKind}
+		if instead := namedProvider(f.Linked); instead != "" && have.CredentialOf[instead] == provider && have.Accepts(instead, f.ResolvedKind) {
+			refusal.Instead = f.Linked
+		}
+		return refusal, true
 	}
 	if have.ClosedCatalogue && f.Effort != nil {
 		if _, effort, refused := ResolveEffort(f.Model, f.Levels, f.Effort, ""); refused {
@@ -148,16 +169,34 @@ func CheckModel(have Capabilities, f ModelFacts) (ModelRefusal, bool) {
 	return ModelRefusal{}, false
 }
 
+// CredentialProvider is the provider of Narvi's credential table whose
+// credential, as the session resolves it, a turn on model runs on, on the
+// runtime have declares: the provider model names when the table holds
+// it, or the one have.CredentialOf maps it to (openai for pi's
+// openai-codex). False for any other model: the session resolves no
+// credential for it.
+func CredentialProvider(have Capabilities, model string) (providercredential.Provider, bool) {
+	if provider, ok := providercredential.ModelProvider(model); ok {
+		return provider, true
+	}
+	provider, ok := have.CredentialOf[namedProvider(model)]
+	return provider, ok
+}
+
 // KindsMatter reports whether have restricts the credential kinds of
-// model's provider, so the caller reads the session's resolution only when
-// it can change CheckModel's answer: false for no model, for a provider
-// outside Narvi's credential table or one the runtime does not declare
-// (CheckModel decides those without a kind), and for a provider the
-// runtime accepts every kind for.
+// model's provider, so the caller reads the session's resolution (for
+// CredentialProvider's provider) only when it can change CheckModel's
+// answer: false for no model, for a provider outside Narvi's credential
+// table the runtime does not run on one in it (CredentialOf) or one the
+// runtime does not declare (CheckModel decides those without a kind), and
+// for a provider the runtime accepts every kind for.
 func KindsMatter(have Capabilities, model string) bool {
 	provider, ok := providercredential.ModelProvider(model)
 	if !ok {
-		return false
+		provider = namedProvider(model)
+		if _, linked := have.CredentialOf[provider]; !linked {
+			return false
+		}
 	}
 	kinds, declared := have.Providers[provider]
 	if !declared {
@@ -208,8 +247,16 @@ func (r ModelRefusal) Why(name Name, have Capabilities) string {
 		for _, k := range have.Providers[r.Provider] {
 			accepted = append(accepted, "`"+string(k)+"`")
 		}
-		return "the credential this session resolves for `" + string(r.Provider) + "` is `" + string(r.Kind) +
+		if credential, linked := have.CredentialOf[r.Provider]; linked {
+			return "`" + string(r.Provider) + "` runs on the credential this session resolves for `" + string(credential) + "`, which is `" +
+				string(r.Kind) + "`, and `" + string(name) + "` accepts only " + strings.Join(accepted, " or ") + " for `" + string(r.Provider) + "`"
+		}
+		why := "the credential this session resolves for `" + string(r.Provider) + "` is `" + string(r.Kind) +
 			"`, and `" + string(name) + "` accepts only " + strings.Join(accepted, " or ") + " for it"
+		if r.Instead != "" {
+			why += "; on that credential `" + string(name) + "` runs this model as `" + r.Instead + "`"
+		}
+		return why
 	case RefusalEffortNotServed:
 		if r.Effort == nil {
 			return "it does not serve the effort asked for"
