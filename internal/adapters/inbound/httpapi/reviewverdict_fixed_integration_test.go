@@ -283,9 +283,9 @@ func TestPostReviewVerdict_RebuttedThenFixedThenConfirmed(t *testing.T) {
 			var err error
 			if tc.recorded {
 				head := "sha-1"
-				_, err = findings.MarkRebuttedAt(ctx, s.repo, s.pr, s.hash, "Handled upstream of this route.", pgtype.UUID{}, &head)
+				_, err = findings.MarkRebuttedAt(ctx, s.repo, s.pr, s.hash, "Handled before this route.", pgtype.UUID{}, &head)
 			} else {
-				_, err = findings.MarkRebutted(ctx, s.repo, s.pr, s.hash, "Handled upstream of this route.", pgtype.UUID{})
+				_, err = findings.MarkRebutted(ctx, s.repo, s.pr, s.hash, "Handled before this route.", pgtype.UUID{})
 			}
 			if err != nil {
 				t.Fatalf("rebut F: %v", err)

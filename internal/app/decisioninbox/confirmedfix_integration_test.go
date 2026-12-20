@@ -79,7 +79,7 @@ func TestConfirmedFix_HoldsNothingForTheInboxTheClickAndTheWorker(t *testing.T) 
 		pr := r.eligiblePR(ctx, t, pool, r.actorGitHubID, r.repoFullName, 81)
 		seed(t, pr.Number, "rebutted-then-fixed")
 		head := "sha-rebutted"
-		if _, err := findings.MarkRebuttedAt(ctx, r.repoFullName, int32(pr.Number), "rebutted-then-fixed", "Redacted upstream of the call.", pgtype.UUID{}, &head); err != nil {
+		if _, err := findings.MarkRebuttedAt(ctx, r.repoFullName, int32(pr.Number), "rebutted-then-fixed", "Redacted before the call.", pgtype.UUID{}, &head); err != nil {
 			t.Fatalf("rebut: %v", err)
 		}
 		if ready, _, worker := answers(t, pr.Number); ready || worker {
