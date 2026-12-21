@@ -14868,7 +14868,12 @@ segment yet, so nothing is stored in production).** Migration 000215 adds
 `sandbox_gen_credentials`. The domain (`decisiontrace.Cut`, `Reconstitute`, `RequestLayout`) cuts a
 request into parts: each span is one part, each gap between spans a part of kind `frame`, a part's
 bytes content-addressed by sha256 and held once per turn; `Reconstitute` checks the whole request's
-sha256, so a missing or altered segment reads as such, never as other bytes. The service is `internal/app/requeststore`, imported only by the composition root, the HTTP
+sha256, so a missing or altered segment reads as such, never as other bytes. A layout announces at
+most `decisiontrace.MaxRequestBytes` (64 MiB, within a turn's bound, so a layout citing one held
+segment many times reads no more than a turn holds) and one length per segment however often it cites
+it, and `Reconstitute` checks each segment's length against its part's before it builds the request:
+what a read allocates is what was held, never only what a layout announced. The service is
+`internal/app/requeststore`, imported only by the composition root, the HTTP
 adapter and the session actor (`traceimportban`). Its key is derived from `NARVI_TRACE_KEY` by HKDF
 under a label of its own (`Keyer.StoreKey`); each row is sealed with AES-256-GCM, a random 12-byte
 nonce in its own column, the associated data binding it to its row (a chunk to its turn, segment,
@@ -14883,7 +14888,12 @@ step past it reads `not_stored: turn_budget`. The decision is taken once per tur
 stores. Turning the store on is refused without the key (409); turning it off locks the
 repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
 transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
-a chunk written while the store is turned off is either deleted with the rest or refused. Both writes
+a chunk written while the store is turned off is either deleted with the rest or refused. A step's
+write takes its session's lock first (`FOR KEY SHARE`, the one its insert's foreign key takes anyway),
+before the setting's and the turn's, as the session actor locks the session (`FOR UPDATE`) before it
+writes the session's turns: neither waits on the other in a cycle. Each write runs in a transaction
+of its own and is never called inside the actor's, where it would wait on its own caller's locks, a
+wait the database does not see as a deadlock. Both writes
 leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
 `GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
 body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
@@ -14895,8 +14905,10 @@ of turns whose end is at or before the cutoff, 100 turns per transaction, and co
 (`request_store_turns_swept`); manifests stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
 the setting under `ActionConfigureRequestStore` (maintainer, admin), and `GET` of a repository's
 settings reads `requestStoreEnabled` (contracts 1.64.0, MINOR). The provider-credential delivery
-records the credential row and scope it served each gen per provider before answering, and a failed
-record answers 500 rather than serving an unrecorded credential.
+records the credential row and scope it serves each gen per provider, once the credential decrypts
+and before answering; a failed record answers 500 rather than serving an unrecorded credential, and
+the sandbox agent retries the fetch as it retries every delivery (`platform.Retry`, a transport error
+or a 5xx, `ProviderCredentialFetchMaxAttempts`), for OpenCode's spawn and before each pi turn.
 
 ### 52.5 The influence measure
 

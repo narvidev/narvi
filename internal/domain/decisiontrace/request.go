@@ -1,7 +1,6 @@
 package decisiontrace
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -22,6 +21,13 @@ const FrameKind = "frame"
 // MaxRequestParts bounds a layout's parts: twice the spans a trace entry
 // is read with, plus one, as many as spans and the gaps between them make.
 const MaxRequestParts = 2*8192 + 1
+
+// MaxRequestBytes bounds the length a layout announces, the sum of its
+// parts: what a read of a stored request may build. At most what one turn
+// stores (platform.MaxTurnRequestStoreBytes, pinned by its tests), so a
+// layout that cites a held segment many times reads no more than a turn
+// may hold.
+const MaxRequestBytes = 64 << 20
 
 // RequestPart is one part of a stored request: the segment it is, by the
 // sha256 of its bytes and their length, and the label of the span it
@@ -68,26 +74,34 @@ func invalidLayout(format string, args ...any) error {
 	return &InvalidLayoutError{Reason: fmt.Sprintf(format, args...)}
 }
 
-// Validate checks l: a hex sha256, at most MaxRequestParts parts, each a
-// non-empty segment named by its hex sha256 with a kind and an optional
-// identifier ref, frame parts unlabelled, and lengths that sum to the
-// request's.
+// Validate checks l: a hex sha256, a length of at most MaxRequestBytes,
+// at most MaxRequestParts parts, each a non-empty segment named by its hex
+// sha256 with a kind and an optional identifier ref, frame parts
+// unlabelled, one length for each segment however often it is cited, and
+// lengths that sum to the request's.
 func (l RequestLayout) Validate() error {
 	switch {
 	case !digestPattern.MatchString(l.SHA256):
 		return invalidLayout("the request's sha256 is not a hex sha256")
 	case l.Bytes < 1:
 		return invalidLayout("the request is empty")
+	case l.Bytes > MaxRequestBytes:
+		return invalidLayout("the request's %d bytes pass the bound of %d", l.Bytes, MaxRequestBytes)
 	case len(l.Parts) == 0 || len(l.Parts) > MaxRequestParts:
 		return invalidLayout("%d parts, want 1 to %d", len(l.Parts), MaxRequestParts)
 	}
 	var total int64
+	sizes := make(map[string]int64, len(l.Parts))
 	for i, p := range l.Parts {
 		switch {
 		case !digestPattern.MatchString(p.SHA256):
 			return invalidLayout("part %d: sha256 is not a hex sha256", i)
 		case p.Bytes < 1:
 			return invalidLayout("part %d is empty", i)
+		// Each part is bounded before it is summed: a length near the
+		// largest int64 would wrap the sum.
+		case p.Bytes > l.Bytes:
+			return invalidLayout("part %d runs past the request's %d bytes", i, l.Bytes)
 		case !kindPattern.MatchString(p.Kind):
 			return invalidLayout("part %d: kind %q is not a kind", i, p.Kind)
 		case p.Ref != "" && !stepIDPattern.MatchString(p.Ref):
@@ -95,6 +109,10 @@ func (l RequestLayout) Validate() error {
 		case p.Kind == FrameKind && p.Ref != "":
 			return invalidLayout("part %d: a frame part carries no ref", i)
 		}
+		if size, seen := sizes[p.SHA256]; seen && size != p.Bytes {
+			return invalidLayout("part %d: its segment is cited with %d bytes and %d", i, size, p.Bytes)
+		}
+		sizes[p.SHA256] = p.Bytes
 		total += p.Bytes
 		if total > l.Bytes {
 			return invalidLayout("the parts run past the request's %d bytes", l.Bytes)
@@ -168,31 +186,39 @@ func Cut(request []byte, spans []RequestSpan) (RequestLayout, []RequestSegment, 
 var ErrSegmentMissing = errors.New("decisiontrace: a segment of the request is not stored")
 
 // ErrRequestCorrupt is returned by Reconstitute when the bytes it read do
-// not match the request's sha256.
+// not match the request's sha256, or a segment's length its part's.
 var ErrRequestCorrupt = errors.New("decisiontrace: the stored request does not match its digests")
 
 // Reconstitute concatenates l's parts, reading each segment through
 // segment, and checks the whole request's sha256: the bytes it returns
-// are the request's, or it returns an error. A segment's own digest is
-// not checked apart: any changed, short or misplaced segment changes the
-// whole request's.
+// are the request's, or it returns an error. Every segment's length is
+// checked against its part's before the request is built, so what is
+// allocated is what was read, never only what the layout announced; a
+// segment's own digest is not checked apart: any changed or misplaced
+// segment changes the whole request's.
 func Reconstitute(l RequestLayout, segment func(sha256 string) ([]byte, bool)) ([]byte, error) {
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
-	var out bytes.Buffer
-	out.Grow(int(l.Bytes))
-	for _, p := range l.Parts {
+	parts := make([][]byte, len(l.Parts))
+	for i, p := range l.Parts {
 		data, ok := segment(p.SHA256)
 		if !ok {
 			return nil, ErrSegmentMissing
 		}
-		out.Write(data)
+		if int64(len(data)) != p.Bytes {
+			return nil, ErrRequestCorrupt
+		}
+		parts[i] = data
 	}
-	if hexSHA256(out.Bytes()) != l.SHA256 {
+	out := make([]byte, 0, l.Bytes)
+	for _, data := range parts {
+		out = append(out, data...)
+	}
+	if hexSHA256(out) != l.SHA256 {
 		return nil, ErrRequestCorrupt
 	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 func hexSHA256(b []byte) string {

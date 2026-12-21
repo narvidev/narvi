@@ -76,6 +76,13 @@ func (s *RequestStore) GetTurn(ctx context.Context, turnID pgtype.UUID) (sqlcgen
 	return s.q.GetTurnRequestStore(ctx, turnID)
 }
 
+// LockSession takes sessionID's FOR KEY SHARE lock to the end of the
+// transaction; pgx.ErrNoRows when the session is gone.
+func (s *RequestStore) LockSession(ctx context.Context, sessionID pgtype.UUID) error {
+	_, err := s.q.LockRequestStoreSession(ctx, sessionID)
+	return err
+}
+
 // LockTurnBytes returns turnID's stored bytes under its row lock.
 func (s *RequestStore) LockTurnBytes(ctx context.Context, turnID pgtype.UUID) (int64, error) {
 	return s.q.LockTurnRequestStoreBytes(ctx, turnID)

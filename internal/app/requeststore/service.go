@@ -36,10 +36,18 @@ var ErrNoTraceKey = errors.New("requeststore: NARVI_TRACE_KEY is unset")
 var ErrStepNotFound = errors.New("requeststore: no such step")
 
 // Service is the request store (technical plan §52.4). Its writes take
-// their locks in one order, a repository's opt-in before a turn's row, so a
-// write that turns a repository off and a write of a turn's request never
-// wait on each other in a cycle; and once a repository is off, a write for
-// a turn that stored under it stores nothing.
+// their locks in one order: the session's (FOR KEY SHARE, a step's write
+// only), then a repository's opt-in, then the turn's row. A session's
+// actor locks the session before it writes the session's turns, and a
+// write that turns a repository off locks the repository before it
+// touches any turn's rows, so none of them waits on a store write in a
+// cycle; and once a repository is off, a write for a turn that stored
+// under it stores nothing.
+//
+// Each write runs in a transaction of its own. Never call one while
+// holding the session's lock or a turn's row (inside the actor's
+// transaction): it would wait on its caller's own transaction, a wait the
+// database cannot see as a deadlock, until the context ends.
 type Service struct {
 	pool      *pgxpool.Pool
 	store     *postgres.RequestStore
@@ -260,6 +268,15 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 	state := StepNotStoring
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		store := s.store.WithTx(tx)
+		// The session first: the step's insert locks it for its foreign
+		// key, and the actor locks it before the turn (the order on
+		// Service).
+		switch err := store.LockSession(ctx, sessionID); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return nil
+		case err != nil:
+			return fmt.Errorf("requeststore: lock the session: %w", err)
+		}
 		turn, err := store.GetTurn(ctx, turnID)
 		if err != nil {
 			return fmt.Errorf("requeststore: read the turn: %w", err)

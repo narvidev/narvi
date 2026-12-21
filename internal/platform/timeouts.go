@@ -888,12 +888,13 @@ type Timeouts struct {
 	CredentialExpiryBuffer time.Duration
 
 	// ProviderCredentialFetchTimeout ("provider credential
-	// injection", §25.1/§25.3) bounds a single call to CP's
+	// injection", §25.1/§25.3) bounds a single attempt at CP's
 	// /sessions/{id}/provider-credentials delivery endpoint
 	// (internal/sandboxagent/credentials.CPClient.FetchProviderCredentials),
-	// made once at `opencode serve` spawn time
-	// (internal/sandboxagent/opencodeproc.Spawn's own caller,
-	// cmd/sandbox-agent/main.go). Not specified in the plan; chosen the
+	// tried up to ProviderCredentialFetchMaxAttempts times at `opencode
+	// serve` spawn time (internal/sandboxagent/opencodeproc.Spawn's own
+	// caller, cmd/sandbox-agent/main.go) and before each pi turn
+	// (cmd/sandbox-agent/piruntime.go). Not specified in the plan; chosen the
 	// SAME as CredentialFetchTimeout's own 10s ("a lightweight mint call,
 	// not a large data transfer") -- this call resolves and decrypts at
 	// most 3 rows server-side, comparably lightweight. Deliberately its
@@ -902,9 +903,25 @@ type Timeouts struct {
 	// own "in-memory-only fetch, no disk cache" design (unlike the SCM
 	// credential-helper's own flock'd disk cache) means this timeout has
 	// no CredentialExpiryBuffer-shaped sibling of its own -- a failed
-	// fetch here is a one-shot, best-effort miss at spawn time, not a
-	// stale-cache question.
+	// fetch here is a best-effort miss at spawn time, not a stale-cache
+	// question.
 	ProviderCredentialFetchTimeout time.Duration
+
+	// ProviderCredentialFetchMaxAttempts/ProviderCredentialFetchRetryBaseDelay/
+	// ProviderCredentialFetchRetryMaxDelay mirror
+	// SandboxSecretFetchMaxAttempts/SandboxSecretFetchRetryBaseDelay/
+	// SandboxSecretFetchRetryMaxDelay's own shape and values, for
+	// cmd/sandbox-agent's fetchResolvedProviderCredentials: a transport
+	// error or a 5xx is retried, a 401/403/404/410 is not
+	// (classifyDeliveryFetchError). The delivery answers 500 when it
+	// cannot record the credential it would serve (technical plan §52.4,
+	// the served credential), so a single attempt would leave a whole gen
+	// without its key over one failed write. Worst case 3x10s+2x2s = 34s,
+	// counted with the other boot-time fetches against FirstConnectBudget
+	// (TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget).
+	ProviderCredentialFetchMaxAttempts    int
+	ProviderCredentialFetchRetryBaseDelay time.Duration
+	ProviderCredentialFetchRetryMaxDelay  time.Duration
 
 	// --- §6.1 standalone additions: no ordering relationship with
 	// either invariant chain above (or with any prior Step's standalone
@@ -5045,6 +5062,10 @@ func DefaultTimeouts() Timeouts {
 		CredentialExpiryBuffer: 5 * time.Minute,  // §5.2, explicit
 
 		ProviderCredentialFetchTimeout: 10 * time.Second, // not specified; chosen, matching CredentialFetchTimeout's own reasoning
+
+		ProviderCredentialFetchMaxAttempts:    3,                      // §52.4; mirrors SandboxSecretFetchMaxAttempts
+		ProviderCredentialFetchRetryBaseDelay: 500 * time.Millisecond, // §52.4; mirrors SandboxSecretFetchRetryBaseDelay
+		ProviderCredentialFetchRetryMaxDelay:  2 * time.Second,        // §52.4; mirrors SandboxSecretFetchRetryMaxDelay
 
 		SandboxWSHeartbeatInterval:   30 * time.Second, // §6.1, explicit
 		SandboxWSDialTimeout:         15 * time.Second, // not specified; chosen

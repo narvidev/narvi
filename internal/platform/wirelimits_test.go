@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/narvidev/narvi/internal/domain/continuity"
+	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/domain/plan"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
@@ -112,6 +113,10 @@ func TestWireLimits_Ordered(t *testing.T) {
 			largerName: "MaxEventFrameBytes", smallerName: "base64(MaxRequestSegmentChunkBytes) + 64 KiB"},
 		{name: "a turn stores at least one maximal chunk", larger: platform.MaxTurnRequestStoreBytes, smaller: platform.MaxRequestSegmentChunkBytes + platform.RequestStoreChunkChargeBytes,
 			largerName: "MaxTurnRequestStoreBytes", smallerName: "MaxRequestSegmentChunkBytes + RequestStoreChunkChargeBytes"},
+		// A stored request reads no more than a turn may hold, however
+		// often its layout cites a segment.
+		{name: "a stored request is read within a turn's bound", larger: platform.MaxTurnRequestStoreBytes, smaller: decisiontrace.MaxRequestBytes,
+			largerName: "MaxTurnRequestStoreBytes", smallerName: "decisiontrace.MaxRequestBytes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

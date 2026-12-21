@@ -1096,14 +1096,18 @@ func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudge
 		time.Duration(to.SandboxSecretFetchMaxAttempts-1)*to.SandboxSecretFetchRetryMaxDelay
 	openCodeConfigWorstCase := time.Duration(to.OpenCodeConfigFetchMaxAttempts)*to.OpenCodeConfigFetchTimeout +
 		time.Duration(to.OpenCodeConfigFetchMaxAttempts-1)*to.OpenCodeConfigFetchRetryMaxDelay
-	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase
+	// The provider credentials are fetched, retried the same way, before
+	// `opencode serve` spawns, inside the same budget (§52.4).
+	providerCredentialWorstCase := time.Duration(to.ProviderCredentialFetchMaxAttempts)*to.ProviderCredentialFetchTimeout +
+		time.Duration(to.ProviderCredentialFetchMaxAttempts-1)*to.ProviderCredentialFetchRetryMaxDelay
+	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase + providerCredentialWorstCase
 
 	if combinedWorstCase >= to.FirstConnectBudget {
-		t.Fatalf("sandbox-secret + opencode-config combined fetch worst case = %v (sandbox-secret %v + opencode-config %v), want < FirstConnectBudget (%v)",
-			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, to.FirstConnectBudget)
+		t.Fatalf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v), want < FirstConnectBudget (%v)",
+			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, to.FirstConnectBudget)
 	}
 	if headroom := to.FirstConnectBudget - combinedWorstCase; headroom < minHeadroom {
-		t.Errorf("sandbox-secret + opencode-config combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
+		t.Errorf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
 			combinedWorstCase, to.FirstConnectBudget, headroom, minHeadroom)
 	}
 }

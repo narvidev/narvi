@@ -10,7 +10,6 @@ import (
 	"sort"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/adapters/outbound/pi"
@@ -127,16 +126,11 @@ func isPiKeyProvider(provider string) bool {
 	return false
 }
 
-// fetchPiAPIKeys fetches the session's provider credentials, as before
-// every pi turn: a rotation between turns restarts pi on the same session.
-func fetchPiAPIKeys(ctx context.Context, cfg boot.Config, timeout time.Duration) ([]piruntime.APIKey, error) {
-	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeout)
-	if err != nil {
-		return nil, fmt.Errorf("build the provider-credentials client: %w", err)
-	}
-	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	resolved, err := client.FetchProviderCredentials(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
+// fetchPiAPIKeys fetches the session's provider credentials, retried as
+// every delivery is, before every pi turn: a rotation between turns
+// restarts pi on the same session.
+func fetchPiAPIKeys(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) ([]piruntime.APIKey, error) {
+	resolved, err := fetchResolvedProviderCredentials(ctx, cfg, timeouts)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +157,7 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 		CapabilityRestricted: cfg.SessionConfig.CapabilityRestricted,
 		SandboxID:            cfg.SessionConfig.SandboxId,
 		APIKeys: func(ctx context.Context) ([]piruntime.APIKey, error) {
-			return fetchPiAPIKeys(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
+			return fetchPiAPIKeys(ctx, cfg, timeouts)
 		},
 		SubAgents: cfg.PiSubAgents,
 	}

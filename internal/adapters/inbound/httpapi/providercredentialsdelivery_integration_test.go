@@ -637,6 +637,44 @@ func TestProviderCredentialsDelivery_RecordsTheServedCredential(t *testing.T) {
 	}
 }
 
+// TestProviderCredentialsDelivery_RecordsOnlyWhatItServes: a credential
+// whose value does not decrypt, or whose OAuth blob does not parse, is not
+// served, and so not recorded as served; the one that is served is.
+func TestProviderCredentialsDelivery_RecordsOnlyWhatItServes(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	user, _ := rig.createAuthenticatedUser(ctx, t)
+	session, err := rig.sessions.Create(ctx, sqlcgen.CreateSessionParams{
+		SpawnSource: sqlcgen.SessionSpawnSourceWeb,
+		CreatedBy:   user.ID,
+		Repos:       []byte(providerCredsRepos),
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	createSandboxWithToken(ctx, t, rig, session.ID, "sandbox-bearer-token")
+	if _, err := rig.providerCredentials.Create(ctx, sqlcgen.ProviderCredentialScopeGlobal, nil, sqlcgen.ProviderCredentialProviderAnthropic, []byte("not a ciphertext")); err != nil {
+		t.Fatalf("create the credential that does not decrypt: %v", err)
+	}
+	if _, err := rig.providerCredentials.UpsertOAuth(ctx, user.ID.String(), sqlcgen.ProviderCredentialProviderOpenai, encryptForTest(t, rig, "not a blob"), time.Now().Add(24*time.Hour)); err != nil {
+		t.Fatalf("UpsertOAuth: %v", err)
+	}
+	if _, err := rig.providerCredentials.Create(ctx, sqlcgen.ProviderCredentialScopeGlobal, nil, sqlcgen.ProviderCredentialProviderGoogle, encryptForTest(t, rig, "deployment-google-key")); err != nil {
+		t.Fatalf("create the credential that decrypts: %v", err)
+	}
+	status, got := postProviderCredentials(t, rig, session.ID.String(), "sandbox-bearer-token", "1")
+	if status != http.StatusOK || len(got.Credentials) != 1 || apiKey(got.Credentials["google"]) != "deployment-google-key" {
+		t.Fatalf("status = %d, credentials %v; want 200 and the google key alone", status, got.Credentials)
+	}
+	rows, err := narvipg.NewRequestStore(rig.pool).ListGenCredentials(ctx, session.ID, 1)
+	if err != nil {
+		t.Fatalf("ListGenCredentials: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Provider != "google" {
+		t.Fatalf("served credentials = %+v, want the google credential alone", rows)
+	}
+}
+
 // TestProviderCredentialsDelivery_ServesNothingItCannotRecord: a record of
 // the served credential that fails answers 500 with no credential in the
 // body, so no gen runs on a credential the deployment cannot name later

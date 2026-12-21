@@ -512,6 +512,27 @@ func TestSetEnabled_OffDeletesInTheSameWrite(t *testing.T) {
 	}
 }
 
+// TestSetEnabled_OffMatchesAnyCase turns a repository off under the case
+// GitHub gives its name: the turn that stored under it (its repositories
+// recorded lower-case) loses its requests all the same.
+func TestSetEnabled_OffMatchesAnyCase(t *testing.T) {
+	r := newRig(t)
+	session, turn := r.storingTurn(t, time.Time{}, "Acme/App")
+	body, spans := request("m", 1)
+	r.send(t, r.svc, session, turn, "m1.main.1.s", body, spans, 1<<20)
+
+	change := r.setRepo(t, "Acme/App", false)
+	if change.SegmentsDeleted == 0 || change.StepsDeleted != 1 {
+		t.Fatalf("SetEnabled(Acme/App, off) = %+v; want its turn's segments and step deleted", change)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turn_request_segments WHERE turn_id = $1`, turn); n != 0 {
+		t.Fatalf("%d segment rows left after the store was turned off", n)
+	}
+	if read := r.read(t, r.svc, session, "m1.main.1.s"); read.State != requeststore.ReadDeleted {
+		t.Fatalf("read after off = %s, want deleted", read.State)
+	}
+}
+
 // TestSetEnabled_OffRacesWrites turns a repository off while its turn's
 // chunks are written: once both are done, nothing of the turn is stored,
 // whichever committed first.
@@ -560,6 +581,185 @@ func TestRequestStore_TurnBudget(t *testing.T) {
 	}
 	if read := r.read(t, r.svc, session, "m1.main.1.s"); read.State != requeststore.ReadNotStored || read.Reason != "turn_budget" {
 		t.Fatalf("read = %s (%s), want not_stored turn_budget", read.State, read.Reason)
+	}
+}
+
+// TestRequestStore_TurnBudgetIsInclusive fills a turn's bound to the byte:
+// a chunk that brings the turn to the bound exactly is stored, and a step
+// whose missing parts would bring it there exactly is incomplete, not past
+// the bound.
+func TestRequestStore_TurnBudgetIsInclusive(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	body, spans := request("m", 1)
+	layout, segments, _ := decisiontrace.Cut(body, spans)
+	var missing int64
+	for _, seg := range segments {
+		missing += int64(len(seg.Data)) + platform.RequestStoreChunkChargeBytes
+	}
+
+	for _, tc := range []struct {
+		step   string
+		stored int64
+		want   requeststore.StepState
+	}{
+		{"at.main.1.s", platform.MaxTurnRequestStoreBytes - missing, requeststore.StepIncomplete},
+		{"past.main.1.s", platform.MaxTurnRequestStoreBytes - missing + 1, requeststore.StepTurnBudget},
+	} {
+		r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, tc.stored)
+		if got, err := r.svc.WriteStep(ctx, session, turn, tc.step, layout); err != nil || got != tc.want {
+			t.Fatalf("WriteStep with %d bytes stored and %d missing = %s, %v; want %s", tc.stored, missing, got, err, tc.want)
+		}
+	}
+
+	seg := segments[0]
+	charge := int64(len(seg.Data)) + platform.RequestStoreChunkChargeBytes
+	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, platform.MaxTurnRequestStoreBytes-charge)
+	if got, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkStored {
+		t.Fatalf("WriteChunk filling the bound exactly = %s, %v; want stored", got, err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND request_store_bytes = $2`, turn, platform.MaxTurnRequestStoreBytes); n != 1 {
+		t.Fatal("the turn's bytes are not at its bound")
+	}
+}
+
+// TestWriteStep_ChecksTheHeldLengths holds a segment with more bytes than
+// the layout announces for it: the segment is not whole, so the step is
+// incomplete, never stored.
+func TestWriteStep_ChecksTheHeldLengths(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	sum := func(s string) string {
+		h := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(h[:])
+	}
+	layout := decisiontrace.RequestLayout{SHA256: sum("abcdef"), Bytes: 6, Parts: []decisiontrace.RequestPart{
+		{SHA256: sum("abc"), Bytes: 3, Kind: "a"},
+		{SHA256: sum("def"), Bytes: 3, Kind: "b"},
+	}}
+	for _, c := range []struct{ sha, data string }{{sum("abc"), "abcd"}, {sum("def"), "def"}} {
+		if got, err := r.svc.WriteChunk(ctx, turn, c.sha, 0, 1, []byte(c.data)); err != nil || got != requeststore.ChunkStored {
+			t.Fatalf("WriteChunk = %s, %v", got, err)
+		}
+	}
+	if got, err := r.svc.WriteStep(ctx, session, turn, "m1.main.1.s", layout); err != nil || got != requeststore.StepIncomplete {
+		t.Fatalf("WriteStep with a segment longer than its part = %s, %v; want incomplete", got, err)
+	}
+}
+
+// TestWriteStep_RefusesAnotherSessionsTurn writes a storing turn's step
+// under a session that is not the turn's, and under one that does not
+// exist: nothing is recorded, and the other session has no such step.
+func TestWriteStep_RefusesAnotherSessionsTurn(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	body, spans := request("m", 1)
+	layout, segments, _ := decisiontrace.Cut(body, spans)
+	for _, seg := range segments {
+		if _, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
+			t.Fatalf("WriteChunk: %v", err)
+		}
+	}
+	other := r.session(t)
+	var gone pgtype.UUID
+	_ = gone.Scan("00000000-0000-0000-0000-00000000dead")
+	for _, sess := range []pgtype.UUID{other, gone} {
+		if got, err := r.svc.WriteStep(ctx, sess, turn, "m1.main.1.s", layout); err != nil || got != requeststore.StepNotStoring {
+			t.Fatalf("WriteStep under a session not the turn's = %s, %v; want not_storing", got, err)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM turn_step_requests WHERE turn_id = $1`, turn); n != 0 {
+		t.Fatalf("%d step rows recorded under another session", n)
+	}
+	if _, err := r.svc.Read(ctx, other, "m1.main.1.s"); !errors.Is(err, requeststore.ErrStepNotFound) {
+		t.Fatalf("Read under the other session = %v, want ErrStepNotFound", err)
+	}
+	if got, err := r.svc.WriteStep(ctx, session, turn, "m1.main.1.s", layout); err != nil || got != requeststore.StepStored {
+		t.Fatalf("WriteStep under the turn's own session = %s, %v; want stored", got, err)
+	}
+}
+
+// TestWriteStep_RacesTheActorsTransaction runs a step's write against a
+// transaction shaped as the session actor's (the session FOR UPDATE, then
+// a write of the turn's row) on the same turn: the step's write waits for
+// the session before it locks the turn, so both commit and neither waits
+// on the other in a cycle.
+func TestWriteStep_RacesTheActorsTransaction(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	body, spans := request("m", 2)
+	layout, segments, _ := decisiontrace.Cut(body, spans)
+	for _, seg := range segments {
+		if _, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
+			t.Fatalf("WriteChunk: %v", err)
+		}
+	}
+
+	actor, err := r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = actor.Rollback(ctx) }()
+	if _, err := sqlcgen.New(actor).GetSessionActorEpochForUpdate(ctx, session); err != nil {
+		t.Fatalf("lock the session as the actor does: %v", err)
+	}
+	var actorPID int32
+	if err := actor.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&actorPID); err != nil {
+		t.Fatalf("read the actor's backend: %v", err)
+	}
+
+	var g errgroup.Group
+	var state requeststore.StepState
+	g.Go(func() error {
+		var err error
+		state, err = r.svc.WriteStep(ctx, session, turn, "m1.main.1.s", layout)
+		return err
+	})
+	waited := waitForABackendBlockedBy(ctx, r, actorPID)
+	var actorErr error
+	if waited == nil {
+		if _, actorErr = actor.Exec(ctx, `UPDATE turns SET status = status WHERE id = $1`, turn); actorErr == nil {
+			actorErr = actor.Commit(ctx)
+		}
+	}
+	_ = actor.Rollback(ctx)
+	writeErr := g.Wait()
+	switch {
+	case waited != nil:
+		t.Fatalf("the step's write never waited on the actor: %v", waited)
+	case actorErr != nil:
+		t.Fatalf("the actor's write of the turn: %v", actorErr)
+	case writeErr != nil:
+		t.Fatalf("WriteStep: %v", writeErr)
+	case state != requeststore.StepStored:
+		t.Fatalf("WriteStep = %s, want stored", state)
+	}
+}
+
+// waitForABackendBlockedBy waits until a backend waits on a lock pid
+// holds, or 30 seconds pass.
+func waitForABackendBlockedBy(ctx context.Context, r *rig, pid int32) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var n int
+		if err := r.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+		}
 	}
 }
 
@@ -687,6 +887,27 @@ func TestSweeper_DeletesAfterRetention(t *testing.T) {
 	}
 	if read := r.read(t, r.svc, session, "m1.main.1.s"); read.State != requeststore.ReadExpired {
 		t.Fatalf("a swept request read %s, want expired", read.State)
+	}
+}
+
+// TestSweeper_SweepsPastOneBatch sweeps more expired turns than two of the
+// sweep's batches hold: one pass deletes them all.
+func TestSweeper_SweepsPastOneBatch(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	const turns = 250
+	ended := r.now.Add(-platform.DefaultTimeouts().RequestStoreRetention - time.Minute)
+	session := r.session(t)
+	for i := range turns {
+		turn := r.turn(t, session, ended)
+		r.exec(t, `INSERT INTO turn_step_requests (session_id, step_id, turn_id, state) VALUES ($1, $2, $3, 'not_segmented')`,
+			session, fmt.Sprintf("t%d.main.1.s", i), turn)
+	}
+	if n, err := r.sweeper.SweepOnce(ctx); err != nil || n != turns {
+		t.Fatalf("SweepOnce = %d turns, %v; want %d", n, err, turns)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turn_step_requests WHERE session_id = $1`, session); n != 0 {
+		t.Fatalf("%d step rows left after the sweep", n)
 	}
 }
 

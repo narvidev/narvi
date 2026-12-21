@@ -3,6 +3,7 @@ package decisiontrace
 import (
 	"bytes"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 )
@@ -159,6 +160,26 @@ func TestRequestLayoutValidate(t *testing.T) {
 		{"parts past the request", with(func(l *RequestLayout) { l.Bytes-- }), false},
 		{"a frame part with a ref", with(func(l *RequestLayout) { l.Parts[0].Kind = FrameKind; l.Parts[0].Ref = "x" }), false},
 		{"a part with no kind", with(func(l *RequestLayout) { l.Parts[0].Kind = "" }), false},
+		{"a segment cited with two lengths", with(func(l *RequestLayout) {
+			last := len(l.Parts) - 1
+			for i := range last {
+				if l.Parts[i].SHA256 == l.Parts[last-1].SHA256 && i != last-1 {
+					l.Parts[last-1].Bytes++
+					l.Parts[last].Bytes--
+					return
+				}
+			}
+			t.Fatal("the layout as cut cites no segment twice")
+		}), false},
+		{"a request announced at 1 GiB", RequestLayout{SHA256: valid.SHA256, Bytes: 1 << 30, Parts: []RequestPart{{SHA256: valid.SHA256, Bytes: 1 << 30, Kind: FrameKind}}}, false},
+		{"one segment cited past the bound", repeated(valid.SHA256, 512<<10, MaxRequestBytes/(512<<10)+1), false},
+		{"one segment cited up to the bound", repeated(valid.SHA256, 512<<10, MaxRequestBytes/(512<<10)), true},
+		{"a part's length that wraps the sum", RequestLayout{SHA256: valid.SHA256, Bytes: 10, Parts: []RequestPart{
+			{SHA256: hexSHA256([]byte("a")), Bytes: 10, Kind: FrameKind},
+			{SHA256: hexSHA256([]byte("b")), Bytes: math.MaxInt64, Kind: FrameKind},
+			{SHA256: hexSHA256([]byte("c")), Bytes: math.MaxInt64, Kind: FrameKind},
+			{SHA256: hexSHA256([]byte("d")), Bytes: 2, Kind: FrameKind},
+		}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -168,6 +189,15 @@ func TestRequestLayoutValidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+// repeated is a layout citing one segment of size bytes n times.
+func repeated(sha string, size int64, n int64) RequestLayout {
+	l := RequestLayout{SHA256: sha, Bytes: size * n}
+	for range n {
+		l.Parts = append(l.Parts, RequestPart{SHA256: sha, Bytes: size, Kind: FrameKind})
+	}
+	return l
 }
 
 func TestReconstitute_RefusesWhatDoesNotMatch(t *testing.T) {
@@ -208,6 +238,19 @@ func TestReconstitute_RefusesWhatDoesNotMatch(t *testing.T) {
 			l.SHA256 = hexSHA256([]byte("another"))
 			return l
 		}(), func(d string) ([]byte, bool) { b, ok := held[d]; return b, ok }, ErrRequestCorrupt},
+		// Bytes moved from one segment to the next leave the whole request
+		// as it was; the lengths still differ from the parts'.
+		{"segments whose lengths are not their parts', the whole unchanged", RequestLayout{
+			SHA256: hexSHA256([]byte("abcdef")), Bytes: 6, Parts: []RequestPart{
+				{SHA256: hexSHA256([]byte("abc")), Bytes: 3, Kind: "a"},
+				{SHA256: hexSHA256([]byte("def")), Bytes: 3, Kind: "b"},
+			},
+		}, func(d string) ([]byte, bool) {
+			if d == hexSHA256([]byte("abc")) {
+				return []byte("abcd"), true
+			}
+			return []byte("ef"), true
+		}, ErrRequestCorrupt},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

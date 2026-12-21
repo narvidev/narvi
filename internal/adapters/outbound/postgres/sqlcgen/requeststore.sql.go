@@ -496,6 +496,23 @@ func (q *Queries) LockRepoRequestStores(ctx context.Context, repos []string) ([]
 	return items, nil
 }
 
+const lockRequestStoreSession = `-- name: LockRequestStoreSession :one
+SELECT s.id FROM sessions AS s WHERE s.id = $1 FOR KEY SHARE
+`
+
+// §52.4: the session's FOR KEY SHARE lock, the one a step's insert takes
+// for its foreign key anyway, taken first, before the repository's and
+// the turn's: a session's actor locks the session FOR UPDATE before it
+// writes the session's turns, so a step's write that locked the turn
+// first and the session second would wait on the actor in a cycle. It
+// conflicts only with that lock and the session's deletion.
+func (q *Queries) LockRequestStoreSession(ctx context.Context, sessionID pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockRequestStoreSession, sessionID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockTurnRequestStoreBytes = `-- name: LockTurnRequestStoreBytes :one
 SELECT t.request_store_bytes FROM turns AS t WHERE t.id = $1 FOR UPDATE
 `

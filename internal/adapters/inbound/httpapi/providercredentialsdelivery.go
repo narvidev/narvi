@@ -48,11 +48,12 @@
 //     -- never a null/empty-string entry, and never itself an error: the
 //     overwhelming common case is zero rows configured for any given
 //     session, and this endpoint degrades to an empty {} exactly as
-//     gracefully as a fully-configured one. Each credential picked is
-//     recorded first, by gen and provider with its row and scope, in
-//     sandbox_gen_credentials (technical plan §52.4, the served
-//     credential); a record that fails is a 500, never a credential served
-//     unrecorded.
+//     gracefully as a fully-configured one. Each credential served is
+//     recorded once it decrypts, before the answer goes out, by gen and
+//     provider with its row and scope, in sandbox_gen_credentials
+//     (technical plan §52.4, the served credential); a record that fails
+//     is a 500, never a credential served unrecorded, and the agent asks
+//     again.
 //
 // sandbox-agent (internal/sandboxagent/credentials' own CPClient.
 // FetchProviderCredentials, and ultimately cmd/sandbox-agent/main.go's own
@@ -279,16 +280,6 @@ func ProviderCredentialsDelivery(
 		winners := scope.Winners(rows)
 		credentials := make(map[string]credentialAuthValue, len(winners))
 		for provider, winner := range winners {
-			// §52.4, the served credential: the row and scope served this
-			// gen for provider, recorded before the answer goes out, so a
-			// step a personal credential served is never replayed on the
-			// deployment's (§52.5). A failed record is a 500: never a
-			// credential served unrecorded.
-			if err := served.RecordGenCredential(ctx, sessionID, sandboxRow.Gen, string(provider), winner.ID, winner.Scope); err != nil {
-				logger.Error("httpapi: provider-credentials: record the served credential failed", "error", err, "provider", string(provider))
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
 			plaintext, err := platform.DecryptToken(tokenEncryptionKey, winner.ValueEncrypted)
 			if err != nil {
 				// Never logs the ciphertext/plaintext -- see
@@ -306,6 +297,7 @@ func ProviderCredentialsDelivery(
 			// account_id} blob and builds the "oauth" member WITHOUT ever
 			// reading Refresh past oauthCredentialBlob itself (see
 			// credentialAuthValue's own doc comment).
+			var value credentialAuthValue
 			switch winner.Kind {
 			case sqlcgen.ProviderCredentialKindOauth:
 				var blob oauthCredentialBlob
@@ -318,16 +310,30 @@ func ProviderCredentialsDelivery(
 					continue
 				}
 				expires := blob.ExpiresMs
-				credentials[string(provider)] = credentialAuthValue{
+				value = credentialAuthValue{
 					Type:      "oauth",
 					Access:    &blob.Access,
 					Expires:   &expires,
 					AccountID: &blob.AccountID,
 				}
 			default:
-				value := string(plaintext)
-				credentials[string(provider)] = credentialAuthValue{Type: "api", Key: &value}
+				key := string(plaintext)
+				value = credentialAuthValue{Type: "api", Key: &key}
 			}
+
+			// §52.4, the served credential: the row and scope served this
+			// gen for provider, recorded once it is to be served (a row
+			// that does not decrypt or parse is not) and before the answer
+			// goes out, so a step a personal credential served is never
+			// replayed on the deployment's (§52.5). A failed record is a
+			// 500: never a credential served unrecorded; the agent asks
+			// again (cmd/sandbox-agent, platform.Retry).
+			if err := served.RecordGenCredential(ctx, sessionID, sandboxRow.Gen, string(provider), winner.ID, winner.Scope); err != nil {
+				logger.Error("httpapi: provider-credentials: record the served credential failed", "error", err, "provider", string(provider))
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			credentials[string(provider)] = value
 		}
 
 		writeJSON(w, http.StatusOK, providerCredentialsResponse{Credentials: credentials})

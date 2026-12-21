@@ -46,6 +46,15 @@ WHERE id = sqlc.arg('turn_id') AND request_store_repos IS NULL;
 SELECT t.session_id, t.request_store, t.request_store_repos, t.request_store_bytes, t.created_at, t.completed_at
 FROM turns AS t WHERE t.id = sqlc.arg('turn_id');
 
+-- name: LockRequestStoreSession :one
+-- §52.4: the session's FOR KEY SHARE lock, the one a step's insert takes
+-- for its foreign key anyway, taken first, before the repository's and
+-- the turn's: a session's actor locks the session FOR UPDATE before it
+-- writes the session's turns, so a step's write that locked the turn
+-- first and the session second would wait on the actor in a cycle. It
+-- conflicts only with that lock and the session's deletion.
+SELECT s.id FROM sessions AS s WHERE s.id = sqlc.arg('session_id') FOR KEY SHARE;
+
 -- name: LockTurnRequestStoreBytes :one
 -- §52.4: the turn's stored bytes under its row lock, so two writes never
 -- both pass the turn's bound.
