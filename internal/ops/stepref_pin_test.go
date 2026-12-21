@@ -121,7 +121,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "147", "self-correction before escalation, and the three failure modes"},
 	{"docs/DECISIONS.md", "183", "plan, revision and stop over MCP (4 PRs — the mcp source, delegation, plan decisions and stop, all shipped)"},
 	{"docs/DECISIONS.md", "188", "human acceptance of a verdict the engine refuses"},
-	{"docs/DECISIONS.md", "189", "root's git follows symlinks the runtime plants under its own `.git` (PRs 1-3 of 5 shipped: the private repository and the socket bridge; local git as the runtime on its own `.git`; the boot and checkout fetches through the private repository)"},
+	{"docs/DECISIONS.md", "189", "root's git follows symlinks the runtime plants under its own `.git` (PRs 1-4 of 5 shipped: the private repository and the socket bridge; local git as the runtime on its own `.git`; the boot and checkout fetches through the private repository; the cold boot built from it)"},
 	{"docs/DECISIONS.md", "190", "a verdict's formal review is posted twice, on the wrong commit, or blocking after it was replaced"},
 	{"docs/DECISIONS.md", "195", "a turn's work App, bound durably"},
 	{"docs/DECISIONS.md", "197", "the operator surface and runbook"},
