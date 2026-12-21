@@ -5710,15 +5710,16 @@ layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
 the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-a boot or checkout fetch, the generated manifest and config) is written as sandbox-agent, so the
-runtime keeps working access only because sandbox-agent, as root, re-owns the tree to the runtime's
-uid (`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository right after a fetch of sandbox-agent's wrote into it and before
-the runtime's own git runs there (a warm boot's sync, a pull request checkout), per repository just
-before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and over
-the whole workspace after boot, before the first prompt. Every local git command sandbox-agent runs
-in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it writes
-nothing the runtime could not. The later passes run while `services.yml` processes
+the generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
+only because sandbox-agent, as root, re-owns the tree to the runtime's uid
+(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
+cloned repository, per repository just before its hooks run or its `services.yml` commands start
+(both run as the runtime, §6.4), and over the whole workspace after boot, before the first prompt.
+Every local git command sandbox-agent runs in a repository runs as the runtime, on the runtime's own
+`.git` (`gitdir.Runtime`), so it writes nothing the runtime could not; a boot or checkout fetch runs
+on sandbox-agent's private repository (`gitdir.EnsureStore`) and reaches the runtime's tree through
+a publish whose receiving end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either.
+The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
 `filepath.WalkDir` with `Lchown` resolves every parent component again at each call (`Lchown`

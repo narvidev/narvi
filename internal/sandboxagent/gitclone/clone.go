@@ -84,10 +84,11 @@ type CloneResult struct {
 // re-owns one freshly-cloned-and-seeded repo's own worktree for the
 // isolated agent runtime (boot.ChownWorkspaceForRuntime, threaded in as a
 // plain func to avoid this package importing boot at all) -- called HERE,
-// per repo, immediately after Seed and before any runtime step: the clone
-// wrote the tree as sandbox-agent, and the runtime's git must own what it
-// writes into. nil is accepted (skips the chown) for a caller whose
-// runtime is this process's own uid.
+// per repo, immediately after Seed and before any runtime step, the seed
+// of a review's private store included: the clone wrote the tree as
+// sandbox-agent, and the runtime's git must own what it writes into. nil
+// is accepted (skips the chown) for a caller whose runtime is this
+// process's own uid.
 func CloneAll(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
@@ -138,9 +139,8 @@ func CloneAll(
 		}
 
 		// §30.5: seed this repo's own agent-owned git-dir, which the
-		// network steps still use (the pull request ref's fetch below),
-		// then hand the clone to the runtime before any of its own git
-		// steps runs.
+		// pushes still use, then hand the clone to the runtime before any
+		// of its own git steps runs.
 		if cloneErr == nil {
 			cloneErr = gitdir.Seed(ctx, sup, layout.Repo(repo.Name), repo.Url, cloneTimeout, stopGrace)
 		}
@@ -154,12 +154,17 @@ func CloneAll(
 			// ref that cannot be fetched falls back to the spec's head
 			// branch, as the clone would have checked it out before refs
 			// existed, and with no head branch to fall back to the repo
-			// fails. CheckoutPullRef re-owns the tree after its fetch, so
-			// the fallback runs on a tree that is the runtime's.
-			checkout := CheckoutPullRef(ctx, sup, layout, rt, chownRepo, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
-			switch checkout.Outcome {
-			case PullCheckoutCheckedOut:
-			case PullCheckoutFetchFailed:
+			// fails. The ref's fetch runs on the private store, opened
+			// here, after the re-own, since its seed reads the tree as the
+			// runtime.
+			var checkout PullCheckoutResult
+			if _, cloneErr = OpenStore(ctx, sup, layout, rt, repo, cloneTimeout, cloneTimeout, stopGrace); cloneErr == nil {
+				checkout = CheckoutPullRef(ctx, sup, layout, rt, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
+			}
+			switch {
+			case cloneErr != nil:
+			case checkout.Outcome == PullCheckoutCheckedOut:
+			case checkout.Outcome == PullCheckoutFetchFailed:
 				cloneErr = checkOutClonedHeadBranch(ctx, sup, rt, repo, checkout.Err, cloneTimeout, stopGrace)
 				if cloneErr == nil && scoped {
 					cloneErr = applySparseCheckout(ctx, sup, rt, dir, pathScope, cloneTimeout, stopGrace)

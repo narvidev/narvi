@@ -7,7 +7,6 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
-	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitclone"
 	"github.com/narvidev/narvi/internal/sandboxagent/wsbridge"
 )
@@ -86,9 +85,6 @@ func (h *commandHandler) checkout(cmd sandboxws.Checkout) sandboxws.CheckoutResu
 	if h.cfg.SessionConfig.PathScope != nil {
 		pathScope = []string(*h.cfg.SessionConfig.PathScope)
 	}
-	chownRepo := func(dir string) error {
-		return boot.ChownWorkspaceForRuntime(dir, h.cfg.RuntimeUID, h.cfg.RuntimeGID)
-	}
 	for _, want := range cmd.Repos {
 		repo, ok := sessionRepo(h.cfg.SessionConfig.Repos, want.Name)
 		if !ok {
@@ -96,7 +92,7 @@ func (h *commandHandler) checkout(cmd sandboxws.Checkout) sandboxws.CheckoutResu
 				fmt.Sprintf("this session has no repo named %q", want.Name)))
 			continue
 		}
-		out := gitclone.CheckoutPullRef(h.runCtx, h.sup, h.layout, gitRuntimeFor(h.cfg, h.cred), chownRepo, repo, want.Ref, want.Sha, pathScope,
+		out := gitclone.CheckoutPullRef(h.runCtx, h.sup, h.layout, gitRuntimeFor(h.cfg, h.cred), repo, want.Ref, want.Sha, pathScope,
 			h.timeouts.GitFetchStepTimeout, h.timeouts.GitSyncStepTimeout, h.timeouts.ProcessStopGracePeriod)
 		errText := ""
 		if out.Err != nil {

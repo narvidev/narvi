@@ -25,9 +25,9 @@ var unsupportedGitDirEntries = []string{"reftable", "shallow"}
 
 // sharedEntries is every path Seed shares between the agent-owned git-dir
 // and the runtime worktree's own .git via a symlink, so that the network
-// commands still run on the agent git-dir (RunNetwork: the boot and
-// checkout fetches, ls-remote, the pushes) read and write the runtime's
-// objects and refs, and nothing else: none of them reads an index or
+// commands still run on the agent git-dir (RunNetwork: the pushes) read
+// and write the runtime's objects and refs, and nothing else: none of
+// them reads an index or
 // info/ (exclude, attributes, sparse-checkout), which the runtime's own
 // git alone uses now. isDir distinguishes a directory symlink
 // (objects/refs/logs) from a file symlink (packed-refs); every symlink

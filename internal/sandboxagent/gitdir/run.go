@@ -59,12 +59,12 @@ func runAgentGit(ctx context.Context, sup *supervisor.Supervisor, timeout, stopG
 
 // RunNetwork spawns spec, a network git command sandbox-agent runs
 // against repo's shared agent git-dir (githarden.Args(repo, ...): the
-// boot and checkout fetches, the default-branch ls-remote and the
-// pushes), and waits for it, bounded by
-// timeout and stopped with stopGrace when it overruns. Every local git
-// command runs as the runtime on its own .git instead (Runtime.Run); these
-// are the commands still on the agent git-dir until the private store
-// takes them (technical plan §30.5).
+// pushes), and waits for it, bounded by timeout and stopped with
+// stopGrace when it overruns. Every local git command runs as the runtime
+// on its own .git instead (Runtime.Run), and the boot and checkout fetches
+// on the private store (EnsureStore); the pushes are the commands still on
+// the agent git-dir until the private store takes them (technical plan
+// §30.5).
 //
 // None of them reads or moves HEAD, so nothing is synced to or from the
 // runtime's: the agent git-dir's HEAD is the one git init gave it.
