@@ -108,6 +108,14 @@ func parseWorkflowStepRunID(w http.ResponseWriter, r *http.Request) (pgtype.UUID
 	return id, true
 }
 
+// The audit_log names of a person's decision on a workflow step awaiting
+// one (technical plan §51.2): resource workflow_step_run/<id>, the detail
+// naming the run, its session and the verdict, never the revision text.
+const (
+	auditResourceTypeWorkflowStepRun = "workflow_step_run"
+	auditActionWorkflowStepDecided   = "workflow_step.decided"
+)
+
 // DecideWorkflowStep backs POST /api/workflow-runs/:runId/steps/:stepRunId/decide
 // (§25.9/§25.10/§25.11). See this file's own top doc comment for the full
 // per-verdict design.
@@ -121,6 +129,7 @@ func DecideWorkflowStep(
 	linearAgentSessions *postgres.LinearAgentSessionStore,
 	githubPRSessions *postgres.GitHubPRSessionStore,
 	outbox *postgres.OutboxStore,
+	auditLog *postgres.AuditLogStore,
 	registry *sessionactor.Registry,
 	guard *turnguard.Guard,
 	epistemicCheckDefault bool,
@@ -395,9 +404,11 @@ func DecideWorkflowStep(
 			return
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("httpapi: commit decide-workflow-step tx failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		if !commitAuditedWrite(w, r, tx, auditLog, actorUserID, auditActionWorkflowStepDecided, auditResourceTypeWorkflowStepRun, stepRunID.String(), map[string]any{
+			"workflow_run_id": runRow.ID.String(),
+			"session_id":      runRow.SessionID.String(),
+			"verdict":         string(req.Verdict),
+		}) {
 			return
 		}
 

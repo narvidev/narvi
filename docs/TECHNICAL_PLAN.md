@@ -972,7 +972,7 @@ Enforcement — **server-side only, channel-agnostic**:
 - `domain/authz`: a table-driven `Authorize(actor, action, resource) error` — the matrix above lives in the domain as data with exhaustive tests. Every state-changing actor command (session actor mailbox, plan approval, verdict edit, automation toggle) calls it, so a Slack approval passes exactly the same check as a web one.
 - HTTP middleware handles the coarse route-level gate; WS `subscribe` applies the session read check, and an open socket repeats it every `ClientWSAccessRecheckInterval` (§6.2). The UI hides what the role can't do, but the server is the authority.
 - **Viewer guard**: viewers never gain PR-reviewer attribution or git identity on session artifacts.
-- **Audit log**: `audit_log(actor_user_id, action, resource_type, resource_id, detail_json, correlation_id, created_at)` written in the same transaction as the change; surfaced in Settings → Members ("Audit log").
+- **Audit log**: `audit_log(actor_user_id, action, resource_type, resource_id, detail_json, correlation_id, created_at)` written in the same transaction as the change; surfaced in Settings → Members ("Audit log"). Every writing route the control plane registers is bound to the action it records, or exempt with a kind and a reason, and a route that is neither fails the build (§51.2); the writes of sandbox secrets, provider credentials, the OpenCode config, repository settings, workflow definitions and bindings, cluster bindings, workflow step decisions and applied suggestions joined the audited actions there.
 
 ### 13.4 Phasing
 - **Phase 1**: GitHub OAuth + cookie sessions + `users` table + role skeleton (admin/member) + route middleware — needed before the first end-to-end session.
@@ -14582,7 +14582,27 @@ management writes, and Step 209 audits a default account's choice.
 - **The check.** Every route the control plane registers with a writing method (`ScanRegisteredRoutes`,
   `internal/ops/routes.go`) is bound to its audit action, or listed as exempt with a reason: a write
   that changes no state, or a route a later Step owns, Step 264's automation routes until it ships. A
-  route bound to neither fails the build. How a route is bound to its action is decided at the Step.
+  route bound to neither fails the build. As built (Step 320, PR 2): one register, `RouteAudits`
+  (`internal/ops/routeaudit_register.go`), names every writing route once, with the actions its
+  handler records or an exemption of a closed list of kinds and a reason; `TestEveryWritingRouteIsAudited`
+  fails on a writing route the register does not name, on an entry that names no writing route, on
+  an entry with both or neither, on a kind outside the list, on a short or stock reason, on an action
+  no production string literal carries (the literal prefix of an action computed at run time counts),
+  and on a `later_step` exemption whose plan row, named by its title, is missing or has shipped. The
+  kinds, beyond the two above (`no_state`, `later_step`), name what is not a person's authorized change
+  of shared state: `sandbox` (the session's sandbox, with its session token), `provider` (a signed
+  webhook), `oauth_client` (an MCP client's protocol step, the person's consent and revocation audited
+  on their own routes), `mcp_transport` (`POST /mcp`, each tool's twin bound on its own route),
+  `own_credential` (the caller's own sign-in material) and `session_content` (a participant's upload,
+  its row naming its author).
+- **The writes the check found.** Five more writes of a person's, authorized, changing shared state
+  with no later Step, are audited with the five above rather than exempted: the preview configuration
+  (`repo_settings.updated`, its dispatch key recorded only as `replaced`, `cleared` or `unchanged`), a
+  workflow binding (`workflow_binding.set`), an environment's cluster binding (`cluster_binding.set` and
+  `.deleted`), a decision on a workflow step (`workflow_step.decided`) and applying a finding's
+  suggested fix (`review_finding.apply_suggestion`). An OpenCode config's row names its scope and its
+  environment and nothing of the document, which is any JSON object; a repository setting's names each
+  column the route writes with its previous and new value, read under the row's lock.
 - **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's
   value and finds it in no audit row.
 

@@ -40,6 +40,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -449,11 +450,8 @@ func reviewTagsFromJSON(raw []byte) []review.Tag {
 // first; 400 for a malformed request body; 200 with the resulting
 // restdtos.RepoSettings otherwise. Idempotent create-or-update
 // (postgres.RepoSettingsStore.Upsert).
-func PutRepoSettings(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutRepoSettings(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := platform.Logger(ctx)
-
 		if !authorize(w, r, authz.ActionConfigureBlockOnHighRisk, authz.Resource{}) {
 			return
 		}
@@ -466,6 +464,11 @@ func PutRepoSettings(repoSettings *postgres.RepoSettingsStore, prSessions *postg
 			return
 		}
 
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
+			return
+		}
+
 		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateRepoSettingsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -473,10 +476,13 @@ func PutRepoSettings(repoSettings *postgres.RepoSettingsStore, prSessions *postg
 			return
 		}
 
-		settings, err := repoSettings.Upsert(ctx, repoFullName, req.BlockOnHighRisk, req.SentinelAutofixEnabled)
-		if err != nil {
-			logger.Error("httpapi: upsert repo settings failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingBlockOnHighRisk, repoSettingSentinelAutofixEnabled}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.Upsert(ctx, repoFullName, req.BlockOnHighRisk, req.SentinelAutofixEnabled)
+				return err
+			})
+		if !ok {
 			return
 		}
 
@@ -508,16 +514,19 @@ func PutRepoSettings(repoSettings *postgres.RepoSettingsStore, prSessions *postg
 // reverting a toggle an admin just armed/disarmed. No read-before-write
 // is needed anymore at all -- the column-scoped UPDATE simply never
 // touches the column it doesn't own, so there is nothing to preserve.
-func PutAutoApprovalSettings(repoSettings *postgres.RepoSettingsStore, reviewVerdictDeps appreviewverdict.Deps, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutAutoApprovalSettings(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, reviewVerdictDeps appreviewverdict.Deps, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		logger := platform.Logger(ctx)
 
 		if !authorize(w, r, authz.ActionConfigureAutoApprove, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -537,10 +546,16 @@ func PutAutoApprovalSettings(repoSettings *postgres.RepoSettingsStore, reviewVer
 			}
 		}
 
-		updated, err := appreviewverdict.UpsertAutoApprovalEligibility(ctx, reviewVerdictDeps, repoFullName, (*int)(req.MaxAutoApproveFilesChanged), tags)
-		if err != nil {
-			logger.Error("httpapi: upsert auto-approval eligibility failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		var updated appreviewverdict.AutoApprovalSettings
+		if _, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingMaxAutoApproveFilesChanged, repoSettingSensitiveBlastRadiusTags}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				txDeps := reviewVerdictDeps
+				txDeps.RepoSettings = store
+				var err error
+				updated, err = appreviewverdict.UpsertAutoApprovalEligibility(ctx, txDeps, repoFullName, (*int)(req.MaxAutoApproveFilesChanged), tags)
+				return err
+			}); !ok {
 			return
 		}
 
@@ -559,16 +574,19 @@ func PutAutoApprovalSettings(repoSettings *postgres.RepoSettingsStore, reviewVer
 // touches ONLY auto_merge_enabled, never the eligibility-config columns
 // PutAutoApprovalSettings above owns. See that handler's own doc comment
 // for the full "why" this replaces the previous read-modify-write.
-func PutAutoMergeToggle(repoSettings *postgres.RepoSettingsStore, reviewVerdictDeps appreviewverdict.Deps, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutAutoMergeToggle(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, reviewVerdictDeps appreviewverdict.Deps, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		logger := platform.Logger(ctx)
 
 		if !authorize(w, r, authz.ActionToggleAutoMerge, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -580,10 +598,16 @@ func PutAutoMergeToggle(repoSettings *postgres.RepoSettingsStore, reviewVerdictD
 			return
 		}
 
-		updated, err := appreviewverdict.UpsertAutoMergeToggle(ctx, reviewVerdictDeps, repoFullName, req.Enabled)
-		if err != nil {
-			logger.Error("httpapi: upsert auto-merge toggle failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		var updated appreviewverdict.AutoApprovalSettings
+		if _, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingAutoMergeEnabled}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				txDeps := reviewVerdictDeps
+				txDeps.RepoSettings = store
+				var err error
+				updated, err = appreviewverdict.UpsertAutoMergeToggle(ctx, txDeps, repoFullName, req.Enabled)
+				return err
+			}); !ok {
 			return
 		}
 
@@ -607,16 +631,17 @@ func PutAutoMergeToggle(repoSettings *postgres.RepoSettingsStore, reviewVerdictD
 // PutAutoMergeToggle, this store method already returns the FULL,
 // just-written repo_settings row, so no follow-up Get call is needed to
 // render every OTHER field on the response.
-func PutAutoRetriggerReviewToggle(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutAutoRetriggerReviewToggle(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := platform.Logger(ctx)
-
 		if !authorize(w, r, authz.ActionToggleAutoRetriggerReview, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -628,10 +653,13 @@ func PutAutoRetriggerReviewToggle(repoSettings *postgres.RepoSettingsStore, prSe
 			return
 		}
 
-		settings, err := repoSettings.UpsertAutoRetriggerReviewToggle(ctx, repoFullName, req.Enabled)
-		if err != nil {
-			logger.Error("httpapi: upsert auto-retrigger-review toggle failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingAutoRetriggerReview}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.UpsertAutoRetriggerReviewToggle(ctx, repoFullName, req.Enabled)
+				return err
+			})
+		if !ok {
 			return
 		}
 
@@ -656,16 +684,17 @@ func PutAutoRetriggerReviewToggle(repoSettings *postgres.RepoSettingsStore, prSe
 // repo_settings row, so no follow-up Get call is needed to render every
 // OTHER field on the response, exactly like PutAutoRetriggerReviewToggle
 // above.
-func PutDescriptionAutofixToggle(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutDescriptionAutofixToggle(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := platform.Logger(ctx)
-
 		if !authorize(w, r, authz.ActionToggleDescriptionAutofix, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -677,10 +706,13 @@ func PutDescriptionAutofixToggle(repoSettings *postgres.RepoSettingsStore, prSes
 			return
 		}
 
-		settings, err := repoSettings.UpsertDescriptionAutofixToggle(ctx, repoFullName, req.Enabled)
-		if err != nil {
-			logger.Error("httpapi: upsert description-autofix toggle failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingDescriptionAutofix}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.UpsertDescriptionAutofixToggle(ctx, repoFullName, req.Enabled)
+				return err
+			})
+		if !ok {
 			return
 		}
 
@@ -762,7 +794,7 @@ func reviewDepthModeString(mode restdtos.UpdateReviewDepthConfigRequestMode) (*s
 // just-written repo_settings row, so no follow-up Get call is needed to
 // render every OTHER field on the response, exactly like
 // PutAutoRetriggerReviewToggle/PutDescriptionAutofixToggle above.
-func PutReviewDepthConfig(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutReviewDepthConfig(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -772,6 +804,10 @@ func PutReviewDepthConfig(repoSettings *postgres.RepoSettingsStore, prSessions *
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -802,10 +838,13 @@ func PutReviewDepthConfig(repoSettings *postgres.RepoSettingsStore, prSessions *
 		}
 		deepPathsJSON = marshaled
 
-		settings, err := repoSettings.UpsertReviewDepthConfig(ctx, repoFullName, mode, deepPathsJSON)
-		if err != nil {
-			logger.Error("httpapi: upsert review-depth config failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingReviewDepthMode, repoSettingReviewDepthDeepPaths}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.UpsertReviewDepthConfig(ctx, repoFullName, mode, deepPathsJSON)
+				return err
+			})
+		if !ok {
 			return
 		}
 
@@ -829,16 +868,17 @@ func PutReviewDepthConfig(repoSettings *postgres.RepoSettingsStore, prSessions *
 // method already returns the FULL, just-written repo_settings row, so no
 // follow-up Get call is needed to render every OTHER field on the
 // response.
-func PutReviewCostBudget(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutReviewCostBudget(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := platform.Logger(ctx)
-
 		if !authorize(w, r, authz.ActionConfigureReviewCostBudget, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -868,10 +908,13 @@ func PutReviewCostBudget(repoSettings *postgres.RepoSettingsStore, prSessions *p
 			return
 		}
 
-		settings, err := repoSettings.UpsertReviewCostBudget(ctx, repoFullName, lightUSD, deepUSD)
-		if err != nil {
-			logger.Error("httpapi: upsert review cost budget failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingReviewCostBudgetLight, repoSettingReviewCostBudgetDeep}, nil,
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.UpsertReviewCostBudget(ctx, repoFullName, lightUSD, deepUSD)
+				return err
+			})
+		if !ok {
 			return
 		}
 
