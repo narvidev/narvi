@@ -49,13 +49,16 @@ const (
 //	              auth.json, a symlink to AuthPath, and, when the spawn
 //	              declares models added in Settings, models.json (root,
 //	              0444, ModelsFile's bytes)
-//	  auth/       the runtime's user, 0700, holding auth.json ({}) only
+//	  auth/       the runtime's user, 0700, holding auth.json only: {},
+//	              or the ChatGPT link's access token (AuthFile)
 //	  home/       root, 0555, empty: pi's own HOME
 //	  tmp/        the runtime's user, 0700: pi's own TMPDIR
 //
 // pi locks auth.json by creating auth.json.lock beside the resolved file,
-// which is why auth/ is the runtime user's; nothing in it is ever a
-// credential, since keys reach pi by environment. HOME is empty and
+// which is why auth/ is the runtime user's. API keys reach pi by
+// environment and are never written there; the ChatGPT link's access
+// token is, with an empty refresh token, readable by the commands pi runs
+// as OpenCode's auth store was (docs/DECISIONS.md). HOME is empty and
 // read-only, so nothing the runtime's user writes under its own home (a
 // module Node would load from ~/.node_modules, an .npmrc) reaches pi; the
 // commands pi runs get the runtime's home back from the command

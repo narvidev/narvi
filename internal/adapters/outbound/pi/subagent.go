@@ -352,7 +352,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 	}
 	servers, mcpFile := a.mcpFor(sa.primary.mode, &sa.typ)
 	l := &live{
-		mode: sa.primary.mode, session: sa.id, keys: sa.primary.keys, sub: sa,
+		mode: sa.primary.mode, session: sa.id, creds: sa.primary.creds, sub: sa,
 		models: sa.primary.models, entries: sa.primary.entries,
 		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
 	}
@@ -367,12 +367,13 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 			Tools:            tools,
 			MCPServers:       servers,
 		},
-		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.apiKeys},
+		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.credentials.APIKeys},
 		Pin:         a.cfg.Pin,
 		Slots:       a.cfg.Slots,
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
 		Models:      sa.primary.entries,
+		ChatGPT:     sa.primary.credentials.ChatGPT,
 		MCPFile:     mcpFile,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,

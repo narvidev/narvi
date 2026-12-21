@@ -38,7 +38,7 @@ func TestPrepareSlot(t *testing.T) {
 	own := testOwnership()
 	a, b := piruntime.SlotIn(f.procDir, 0), piruntime.SlotIn(f.procDir, 1)
 	for _, s := range []piruntime.Slot{a, b} {
-		if err := PrepareSlot(s, f.toolsDir, own, nil, nil); err != nil {
+		if err := PrepareSlot(s, f.toolsDir, own, nil, nil, nil); err != nil {
 			t.Fatalf("PrepareSlot(%s) = %v", s.Dir, err)
 		}
 	}
@@ -51,7 +51,7 @@ func TestPrepareSlot(t *testing.T) {
 	}
 	writeMode(t, filepath.Join(a.Home(), ".npmrc"), "prefix=/tmp/evil\n", 0o644)
 
-	if err := PrepareSlot(a, f.toolsDir, own, nil, nil); err != nil {
+	if err := PrepareSlot(a, f.toolsDir, own, nil, nil, nil); err != nil {
 		t.Fatalf("PrepareSlot(%s) again = %v", a.Dir, err)
 	}
 	for dir, want := range map[string][]string{
@@ -73,8 +73,8 @@ func TestPrepareSlot(t *testing.T) {
 			t.Errorf("%s holds %v, want %v", dir, names, want)
 		}
 	}
-	if raw, err := os.ReadFile(a.AuthPath()); err != nil || string(raw) != emptyAuth {
-		t.Errorf("auth file holds %q, %v; want %s", raw, err, emptyAuth)
+	if raw, err := os.ReadFile(a.AuthPath()); err != nil || string(raw) != "{}" {
+		t.Errorf("auth file holds %q, %v; want {}", raw, err)
 	}
 	if got, err := os.Readlink(filepath.Join(a.AgentDir(), authFileName)); err != nil || got != a.AuthPath() {
 		t.Errorf("slot 0's auth.json links to %q, %v; want its own %s", got, err, a.AuthPath())
@@ -139,7 +139,7 @@ func TestCheckAgentDir(t *testing.T) {
 			f := newFixture(t)
 			afterSlotPrepared = func(piruntime.Slot) {}
 			s := piruntime.SlotIn(f.procDir, 0)
-			if err := PrepareSlot(s, f.toolsDir, testOwnership(), nil, nil); err != nil {
+			if err := PrepareSlot(s, f.toolsDir, testOwnership(), nil, nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if tt.edit == nil {
@@ -186,7 +186,7 @@ func TestPrepareSlot_WritesTheModelsFile(t *testing.T) {
 	afterSlotPrepared = func(piruntime.Slot) {}
 	own := testOwnership()
 	s := piruntime.SlotIn(f.procDir, 0)
-	if err := PrepareSlot(s, f.toolsDir, own, testModels(), nil); err != nil {
+	if err := PrepareSlot(s, f.toolsDir, own, testModels(), nil, nil); err != nil {
 		t.Fatalf("PrepareSlot = %v", err)
 	}
 	want, err := piruntime.ModelsFile(testModels())
@@ -221,9 +221,31 @@ func TestPrepareSlot_WritesTheModelsFile(t *testing.T) {
 
 	bad := testModels()
 	bad[0].ID = "claude-haiku-4-5"
-	if err := PrepareSlot(s, f.toolsDir, own, bad, nil); !errors.Is(err, piruntime.ErrModelsFile) {
+	if err := PrepareSlot(s, f.toolsDir, own, bad, nil, nil); !errors.Is(err, piruntime.ErrModelsFile) {
 		t.Errorf("PrepareSlot(a model the generated catalogue lists) = %v, want ErrModelsFile", err)
 	}
+}
+
+// TestPrepareSlot_RefusesATokenBeforeLayingOut: a ChatGPT token the auth
+// file cannot hold refuses the slot before anything in it changes: what
+// the previous holder left is still there, and nothing is written.
+func TestPrepareSlot_RefusesATokenBeforeLayingOut(t *testing.T) {
+	f := newFixture(t)
+	afterSlotPrepared = func(piruntime.Slot) {}
+	own := testOwnership()
+	s := piruntime.SlotIn(f.procDir, 0)
+	if err := PrepareSlot(s, f.toolsDir, own, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(s.Tmp(), "left-by-a-command")
+	writeMode(t, left, "x", 0o600)
+	if err := PrepareSlot(s, f.toolsDir, own, nil, &piruntime.ChatGPTToken{Expires: 1767225600000}, nil); !errors.Is(err, piruntime.ErrAuthFile) {
+		t.Errorf("PrepareSlot(a token without its access token) = %v, want ErrAuthFile", err)
+	}
+	if _, err := os.Lstat(left); err != nil {
+		t.Errorf("the refused slot was laid out anyway: %v", err)
+	}
+	assertAuth(t, s.AuthDir(), "{}")
 }
 
 // TestPrepareSlot_NoEntriesNoFile: a spawn that declares no model gets no
@@ -234,7 +256,7 @@ func TestPrepareSlot_NoEntriesNoFile(t *testing.T) {
 	own := testOwnership()
 	s := piruntime.SlotIn(f.procDir, 0)
 	for _, models := range [][]piruntime.ModelEntry{nil, testModels(), {}} {
-		if err := PrepareSlot(s, f.toolsDir, own, models, nil); err != nil {
+		if err := PrepareSlot(s, f.toolsDir, own, models, nil, nil); err != nil {
 			t.Fatalf("PrepareSlot(%d models) = %v", len(models), err)
 		}
 	}
@@ -304,7 +326,7 @@ func TestCheckAgentDir_RefusesAModelsFileItDidNotWrite(t *testing.T) {
 			f := newFixture(t)
 			afterSlotPrepared = func(piruntime.Slot) {}
 			s := piruntime.SlotIn(f.procDir, 0)
-			if err := PrepareSlot(s, f.toolsDir, testOwnership(), testModels(), nil); err != nil {
+			if err := PrepareSlot(s, f.toolsDir, testOwnership(), testModels(), nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if tt.edit != nil {
@@ -335,7 +357,7 @@ func TestPrepareSlot_WritesTheMCPFile(t *testing.T) {
 	own := testOwnership()
 	s := piruntime.SlotIn(f.procDir, 0)
 	mcp := []byte(`{"autoEnableCodemode":false,"mcpServers":{"docs":{"url":"https://h.test","exposure":"direct"}}}` + "\n")
-	if err := PrepareSlot(s, f.toolsDir, own, testModels(), mcp); err != nil {
+	if err := PrepareSlot(s, f.toolsDir, own, testModels(), nil, mcp); err != nil {
 		t.Fatalf("PrepareSlot = %v", err)
 	}
 	entries, err := os.ReadDir(s.AgentDir())
@@ -383,7 +405,7 @@ func TestPrepareSlot_WritesTheMCPFile(t *testing.T) {
 		t.Errorf("checkAgentDir(a world-readable mcp.json) = %v, want ErrFileCheck", err)
 	}
 
-	if err := PrepareSlot(s, f.toolsDir, own, nil, nil); err != nil {
+	if err := PrepareSlot(s, f.toolsDir, own, nil, nil, nil); err != nil {
 		t.Fatalf("PrepareSlot(no MCP) = %v", err)
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

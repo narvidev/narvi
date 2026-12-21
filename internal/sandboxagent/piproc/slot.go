@@ -119,19 +119,24 @@ var afterSlotPrepared = func(piruntime.Slot) {}
 // PrepareSlot lays slot out afresh for a spawn (piruntime.Slot's doc): the
 // slot directory recreated root's, its agent directory holding exactly
 // bin/rg and bin/fd, symlinks to toolsDir's, auth.json, a symlink to the
-// slot's auth file, reset to {} in a directory the runtime's user owns,
-// when models is not empty, models.json, piruntime.ModelsFile's bytes for
-// them, root's and read-only (technical plan §45.3), and, when mcpFile is
-// not nil, mcp.json holding it, root's, readable by the runtime's group
-// alone and read-only (piruntime.BuildMCP); pi's own HOME empty, root's
-// and read-only; its TMPDIR empty and the runtime user's. Nothing a
-// previous process in the slot, or a command it ran, left there survives.
-// The slot's parent is created root's if missing, and must then be a
-// directory only root can write, whose own parent is too. A set of models
-// ModelsFile refuses refuses the slot before anything is laid out.
-func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership, models []piruntime.ModelEntry, mcpFile []byte) error {
+// slot's auth file, reset in a directory the runtime's user owns to
+// piruntime.AuthFile's bytes for chatgpt ({} when nil), when models is not
+// empty, models.json, piruntime.ModelsFile's bytes for them, root's and
+// read-only (technical plan §45.3), and, when mcpFile is not nil, mcp.json
+// holding it, root's, readable by the runtime's group alone and read-only
+// (piruntime.BuildMCP); pi's own HOME empty, root's and read-only; its
+// TMPDIR empty and the runtime user's. Nothing a previous process in the
+// slot, or a command it ran, left there survives. The slot's parent is
+// created root's if missing, and must then be a directory only root can
+// write, whose own parent is too. A set of models ModelsFile refuses, or a
+// token AuthFile refuses, refuses the slot before anything is laid out.
+func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership, models []piruntime.ModelEntry, chatgpt *piruntime.ChatGPTToken, mcpFile []byte) error {
 	if !filepath.IsAbs(toolsDir) || filepath.Clean(toolsDir) != toolsDir {
 		return fmt.Errorf("%w: the tools directory %q is not a clean absolute path", ErrFileCheck, toolsDir)
+	}
+	auth, err := piruntime.AuthFile(chatgpt)
+	if err != nil {
+		return fmt.Errorf("piproc: prepare slot %s: %w", slot.Dir, err)
 	}
 	var modelsFile []byte
 	if len(models) > 0 {
@@ -163,7 +168,7 @@ func PrepareSlot(slot piruntime.Slot, toolsDir string, own Ownership, models []p
 	if err := layAgentDir(slot, toolsDir, own, files); err != nil {
 		return err
 	}
-	if err := resetAuth(slot.AuthDir(), own); err != nil {
+	if err := resetAuth(slot.AuthDir(), own, auth); err != nil {
 		return err
 	}
 	if err := resetPiHome(slot.Home(), own); err != nil {
