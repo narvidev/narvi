@@ -892,9 +892,10 @@ func plainGit(t *testing.T, env []string, dir string, args ...string) string {
 }
 
 // repositoryFacts describes the repository at dir by what a clone sets:
-// every ref with its object and symbolic target, HEAD, the local
-// configuration, the status against the tracked branch, the index, the files in
-// the work tree and, when withReflog, the length of HEAD's reflog.
+// every ref with its object and symbolic target, the refs kept one file
+// each rather than in packed-refs, HEAD, the local configuration, the
+// status against the tracked branch, the index, the files in the work
+// tree and, when withReflog, the length of HEAD's reflog.
 func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []string {
 	t.Helper()
 	var facts []string
@@ -906,6 +907,9 @@ func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []
 		}
 	}
 	add("ref", plainGit(t, env, dir, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"))
+	for _, ref := range looseRefs(t, filepath.Join(dir, ".git")) {
+		facts = append(facts, "loose ref: "+ref)
+	}
 	if head, err := exec.Command("git", "-C", dir, "symbolic-ref", "--quiet", "HEAD").Output(); err == nil {
 		add("HEAD", string(head))
 	} else {
@@ -947,16 +951,41 @@ func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []
 	return facts
 }
 
+// looseRefs lists the refs gitDir keeps one file each under refs/, rather
+// than in packed-refs, by name.
+func looseRefs(t *testing.T, gitDir string) []string {
+	t.Helper()
+	var refs []string
+	err := filepath.WalkDir(filepath.Join(gitDir, "refs"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			rel, _ := filepath.Rel(gitDir, path)
+			refs = append(refs, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s/refs: %v", gitDir, err)
+	}
+	sort.Strings(refs)
+	return refs
+}
+
 // TestCloneAll_RuntimeRepositoryMatchesAPlainClone: a cold boot builds the
 // repository `git clone` makes of the same origin -- with --branch when
 // the spec names a branch and no ref -- by fetching into the private store
 // and publishing into a repository the runtime initializes: the same
 // branches, tags, origin/HEAD, HEAD, local configuration (tracking
-// included), status, index, files and reflog length. The pull request and
-// scoped rows apply the same last step to the plain clone with plain git.
-// Each fact the publish or the checkout could drop is pinned: the tags
-// (the store's fetch needs --tags), origin/HEAD, and the branch's
-// tracking configuration (`checkout -b` needs --track).
+// included), status, index, files and reflog length, and the same refs
+// packed: origin's branches and tags in packed-refs, the checked-out
+// branch and origin/HEAD one file each. The private store keeps none of
+// origin's refs one file each either. The pull request and scoped rows
+// apply the same last step to the plain clone with plain git. Each fact
+// the publish or the checkout could drop is pinned: the tags (the store's
+// fetch needs --tags), origin/HEAD, the branch's tracking configuration
+// (`checkout -b` needs --track), and the packing of the refs.
 func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 	t.Parallel()
 	o := newPullRefOrigin(t)
@@ -1015,6 +1044,16 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Errorf("the cold boot's repository differs from a plain clone's:\ngot:\n  %s\nwant:\n  %s",
 					strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+			var storeLoose []string
+			for _, ref := range looseRefs(t, layout.Store(tc.repo.Name).GitDir) {
+				// The pull request's fetch, after the clone, writes one ref.
+				if !strings.HasPrefix(ref, "refs/narvi/") {
+					storeLoose = append(storeLoose, ref)
+				}
+			}
+			if len(storeLoose) != 0 {
+				t.Errorf("the private store keeps %v one file each, want origin's refs packed", storeLoose)
 			}
 		})
 	}

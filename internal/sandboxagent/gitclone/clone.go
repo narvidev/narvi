@@ -427,30 +427,37 @@ var cloneRefspecs = []string{
 	"+refs/tags/*:refs/tags/*",
 }
 
+// packRefs moves every ref a cold boot's fetch or publish wrote, one file
+// each, into packed-refs, where `git clone` writes them: a repository with
+// thousands of tags otherwise keeps thousands of files under refs/, which
+// every later command that lists refs reads one by one.
+var packRefs = []string{"pack-refs", "--all"}
+
 // cloneOne builds repo's work tree at <rt.WorkspaceDir>/<repo.Name> from
 // its private store, each step bounded by timeout:
 //
 //  1. Sandbox-agent builds the store (gitdir.EnsureStore), fetches every
 //     branch and tag of origin into it (`fetch --tags origin`, with the
-//     per-invocation credential helper), and reads what to check out
+//     per-invocation credential helper), packs their refs, and reads what
+//     to check out
 //     (cloneTargetOf), refusing a branch origin lacks: the network steps a
 //     `git clone` made, and its check of --branch. A failure here leaves
 //     nothing in the workspace.
 //  2. It creates the directory for the runtime (makeRuntimeRepoDir),
 //     refusing a name that already exists.
 //  3. The runtime, in that directory, runs `init`, `remote add origin`,
-//     receives cloneRefspecs from the store (publish), points
+//     receives cloneRefspecs from the store (publish), packs them, points
 //     refs/remotes/origin/HEAD at origin's default branch, and checks out
 //     as `git clone` would (checkOutAsAClone).
 //
 // The repository that results is the one `git clone` (with --branch when
 // the spec names a branch and no ref) makes: the same branches, tags,
-// origin/HEAD, HEAD, tracking configuration and clean status. Its refs
-// are loose rather than packed, which no git command tells apart. The
-// runtime's own git writes every byte of it, so whatever the runtime does
-// to the directory while it is built, a symlink included, redirects only
-// the runtime's own writes. A failure after step 2 leaves the partial
-// repository in place.
+// origin/HEAD, HEAD, tracking configuration and clean status, origin's
+// branches and tags packed and the checked-out branch and origin/HEAD
+// loose, as a clone leaves them. The runtime's own git writes every byte
+// of it, so whatever the runtime does to the directory while it is
+// built, a symlink included, redirects only the runtime's own writes. A
+// failure after step 2 leaves the partial repository in place.
 //
 // Every argument naming the repo comes from validateRepoSpec's checked
 // spec; the store's remote.origin.url is the session's url, rewritten at
@@ -473,6 +480,9 @@ func cloneOne(
 	if _, err := storeGitStep(ctx, sup, store, fetch, timeout, stopGrace); err != nil {
 		return fmt.Errorf("fetch %s into its private repository: %w", repo.Name, err)
 	}
+	if _, err := storeGitStep(ctx, sup, store, packRefs, timeout, stopGrace); err != nil {
+		return fmt.Errorf("pack the refs of %s's private repository: %w", repo.Name, err)
+	}
 	target, err := cloneTargetOf(ctx, sup, layout.Root, credHelperArg, store, repo, timeout, stopGrace)
 	if err != nil {
 		return err
@@ -489,6 +499,9 @@ func cloneOne(
 	}
 	if err := publish(ctx, sup, store, rt, workTree, cloneRefspecs, timeout, stopGrace); err != nil {
 		return fmt.Errorf("%s: %w", repo.Name, err)
+	}
+	if _, err := localGitStep(ctx, sup, rt, workTree, packRefs, timeout, stopGrace); err != nil {
+		return fmt.Errorf("pack the refs of %s: %w", repo.Name, err)
 	}
 	if target.defaultBranch != "" {
 		args := []string{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + target.defaultBranch}

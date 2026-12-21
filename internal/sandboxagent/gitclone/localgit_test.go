@@ -97,11 +97,11 @@ func runtimeEnvOf(rt gitdir.Runtime) []string {
 
 // assertLocalAsTheRuntime checks every spec in specs. sandbox-agent's own
 // git -- spawned with no credential -- runs on a directory of its own
-// outside the workspace, never in a work tree:
-// Seed's plumbing on the agent git-dir (init, config), the private store's
-// upkeep (init, config, rev-parse, for-each-ref), the network commands on
-// the store (ls-remote, fetch) and the store's ends of a transfer
-// (upload-pack, fetch); a network command never runs on the agent git-dir
+// outside the workspace, never in a work tree: Seed's plumbing on the
+// agent git-dir (init, config), the private store's upkeep (init, config,
+// rev-parse, for-each-ref, pack-refs), the network commands on the store
+// (ls-remote, fetch) and the store's ends of a transfer (upload-pack,
+// fetch); a network command never runs on the agent git-dir
 // or the work tree. Every other git command runs as the runtime -- rt's
 // credential, `git -C <a work tree of the workspace>`, no git-dir or work
 // tree of sandbox-agent's, the runtime's allowlisted environment, plus
@@ -116,7 +116,7 @@ func assertLocalAsTheRuntime(t *testing.T, rt gitdir.Runtime, specs []supervisor
 	receiverEnv := append(slices.Clone(wantEnv), "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=fd")
 	sort.Strings(receiverEnv)
 	agentCommands := map[string]bool{"clone": true, "ls-remote": true, "fetch": true, "init": true, "config": true,
-		"rev-parse": true, "for-each-ref": true, "upload-pack": true}
+		"rev-parse": true, "for-each-ref": true, "pack-refs": true, "upload-pack": true}
 	inWorkspace := func(path string) bool {
 		rel, err := filepath.Rel(rt.WorkspaceDir, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
@@ -287,7 +287,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 
 	// Every local git command the paths above run was seen, so none of
 	// them can have stayed on the agent git-dir unnoticed.
-	for _, sub := range []string{"status", "stash", "checkout", "rev-parse", "sparse-checkout", "config", "clean", "diff-index", "read-tree", "update-index", "ls-files", "diff", "fetch", "upload-pack", "init", "remote", "symbolic-ref", "update-ref"} {
+	for _, sub := range []string{"status", "stash", "checkout", "rev-parse", "sparse-checkout", "config", "clean", "diff-index", "read-tree", "update-index", "ls-files", "diff", "fetch", "upload-pack", "init", "remote", "pack-refs", "symbolic-ref", "update-ref"} {
 		if !seen[sub] {
 			t.Errorf("no local `git %s` was seen, want every local step covered (seen: %v)", sub, seen)
 		}
