@@ -88,6 +88,11 @@ type Config struct {
 	// writes when there is one at least; SetModel reads a declared model's
 	// default level from its entry.
 	Models []piruntime.ModelEntry
+	// ChatGPT, when the session's openai credential is the ChatGPT link,
+	// is written into the slot's auth file (piruntime.AuthFile) before pi
+	// starts; nil leaves it {}. API keys reach pi through
+	// Environment.APIKeys, never the auth file.
+	ChatGPT *piruntime.ChatGPTToken
 	// Credential is the runtime's uid and gid (§30.5); nil runs pi as the
 	// sandbox agent's own user, as only a test does. pi's reaper runs as
 	// the sandbox agent's user and drops to it for pi alone.
@@ -160,7 +165,8 @@ type Process struct {
 // session it was given. It refuses before starting anything when a file
 // pi depends on fails its check, Node or pi is not the pinned version, or
 // this binary cannot run the reaper. The slot is laid out afresh first,
-// every time: agent directory, auth file {}, pi's own HOME and TMPDIR.
+// every time: agent directory, auth file (cfg.ChatGPT's entry, or {}),
+// pi's own HOME and TMPDIR.
 func Spawn(ctx context.Context, sup *supervisor.Supervisor, cfg Config) (*Process, error) {
 	if cfg.Slots == nil {
 		return nil, fmt.Errorf("%w: no slots to run pi in", ErrFileCheck)
@@ -204,7 +210,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 	if err := prepareSessionDir(cfg.Profile.SessionDir, own); err != nil {
 		return nil, err
 	}
-	if err := PrepareSlot(slot, cfg.ToolsDir, own, cfg.Models); err != nil {
+	if err := PrepareSlot(slot, cfg.ToolsDir, own, cfg.Models, cfg.ChatGPT); err != nil {
 		return nil, err
 	}
 	afterSpawnReset(cfg)

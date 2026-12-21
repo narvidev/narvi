@@ -74,9 +74,15 @@ func TestSessionRoutingStore_WritesOnce(t *testing.T) {
 	if err := routing.RecordReady(ctx, lateSession.ID); err != nil {
 		t.Fatal(err)
 	}
-	got, err := routing.Get(ctx, lateSession.ID, 3600)
+	got, err := routing.Get(ctx, lateSession.ID, 3600, 1)
 	if err != nil || got.SessionRouting.ReadyAt.Time.IsZero() {
 		t.Fatal(err)
+	}
+	if !got.PastGrace || got.UntilGraceUs != 0 {
+		t.Fatalf("ready 2 s ago, 1 s grace = past %v in %d us, want past, nothing left", got.PastGrace, got.UntilGraceUs)
+	}
+	if got, err := routing.Get(ctx, lateSession.ID, 3600, 60); err != nil || got.PastGrace || got.UntilGraceUs <= 50_000_000 || got.UntilGraceUs > 58_000_000 {
+		t.Fatalf("ready 2 s ago, 60 s grace = past %v in %d us (err %v), want not past, about 58 s left", got.PastGrace, got.UntilGraceUs, err)
 	}
 	late, err := routing.RecordAnswer(ctx, sqlcgen.RecordSessionRoutingAnswerParams{SessionID: lateSession.ID, Answer: strRouting("answered"), LatencyMs: &latency, GraceSeconds: 1})
 	if err != nil || !late.Late || !late.ReadyAt.Time.Equal(got.SessionRouting.ReadyAt.Time) {
@@ -99,13 +105,13 @@ func TestSessionRoutingStore_WritesOnce(t *testing.T) {
 	if _, err := routing.Insert(ctx, sqlcgen.InsertSessionRoutingParams{SessionID: lost.ID, Mode: "shadow", RaterModel: strRouting("anthropic/rater")}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || got.Overdue || got.UntilOverdueUs <= 50_000_000 || got.UntilOverdueUs > 60_000_000 {
-		t.Fatalf("a rating started now = overdue %v in %d us (err %v), want not overdue, nearly the whole 60 s bound left", got.Overdue, got.UntilOverdueUs, err)
+	if got, err := routing.Get(ctx, lost.ID, 60, 1); err != nil || got.Overdue || got.UntilOverdueUs <= 50_000_000 || got.UntilOverdueUs > 60_000_000 || got.PastGrace || got.UntilGraceUs != 0 {
+		t.Fatalf("a rating started now = overdue %v in %d us, past grace %v in %d us (err %v); want not overdue, nearly the whole 60 s bound left, and no grace running before ready", got.Overdue, got.UntilOverdueUs, got.PastGrace, got.UntilGraceUs, err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE session_routing SET rating_started_at = now() - interval '2 minutes' WHERE session_id = $1`, lost.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := routing.Get(ctx, lost.ID, 60); err != nil || !got.Overdue || got.UntilOverdueUs != 0 {
+	if got, err := routing.Get(ctx, lost.ID, 60, 1); err != nil || !got.Overdue || got.UntilOverdueUs != 0 {
 		t.Fatalf("a rating started 2 minutes ago, 60 s bound = overdue %v in %d us (err %v), want overdue, nothing left", got.Overdue, got.UntilOverdueUs, err)
 	}
 
@@ -126,9 +132,14 @@ func TestSessionRoutingStore_WritesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	shadowed, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: routed.ID, Status: sqlcgen.TurnStatusPending, Prompt: strRouting("c")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	record(first.ID, "session_pick", "anthropic/claude-haiku-4-5")
 	record(first.ID, "explicit_choice", "anthropic/other")
 	record(explicit.ID, "explicit_choice", "anthropic/claude-opus-5")
+	record(shadowed.ID, "decided_in_shadow", "anthropic/claude-haiku-4-5")
 	if err := turns.FillRouterPicks(ctx, routed.ID, strRouting("anthropic/claude-fable-5"), strRouting("low")); err != nil {
 		t.Fatal(err)
 	}
@@ -139,5 +150,75 @@ func TestSessionRoutingStore_WritesOnce(t *testing.T) {
 	}
 	if b.RouterPickModel != nil {
 		t.Fatalf("an explicit choice's pick = %v, want none", *b.RouterPickModel)
+	}
+	if c, _ := turns.Get(ctx, shadowed.ID); c.RouterPickModel == nil || *c.RouterPickModel != "anthropic/claude-fable-5" {
+		t.Fatalf("a turn decided in shadow's pick = %v, want the pick it would have run", c.RouterPickModel)
+	}
+}
+
+// TestTurnStore_ApplyRouterPick (technical plan §50.5): enforcing writes
+// the pick onto a pending turn naming neither model nor effort, and takes
+// it back; it never writes a turn naming a person's choice, one no longer
+// pending, or one dispatched already (its record written: S11).
+func TestTurnStore_ApplyRouterPick(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	session, err := narvipg.NewSessionStore(pool).Create(ctx, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceWeb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turns := narvipg.NewTurnStore(pool)
+	create := func(p sqlcgen.CreateTurnParams) sqlcgen.Turn {
+		t.Helper()
+		p.SessionID, p.Prompt = session.ID, strRouting("p")
+		if p.Status == "" {
+			p.Status = sqlcgen.TurnStatusPending
+		}
+		got, err := turns.Create(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	applied := true
+	pick := func(id pgtype.UUID) sqlcgen.ApplyTurnRouterPickParams {
+		return sqlcgen.ApplyTurnRouterPickParams{ID: id, ModelID: strRouting("anthropic/claude-fable-5"), Effort: strRouting("low"), RouterApplied: &applied}
+	}
+
+	open := create(sqlcgen.CreateTurnParams{})
+	if ok, err := turns.ApplyRouterPick(ctx, pick(open.ID)); err != nil || !ok {
+		t.Fatalf("apply onto a pending turn naming none = %v (err %v), want written", ok, err)
+	}
+	got, _ := turns.Get(ctx, open.ID)
+	if got.ModelID == nil || *got.ModelID != "anthropic/claude-fable-5" || got.Effort == nil || *got.Effort != "low" || got.RouterApplied == nil || !*got.RouterApplied {
+		t.Fatalf("applied turn = model %v, effort %v, applied %v; want the pick, applied", got.ModelID, got.Effort, got.RouterApplied)
+	}
+	if ok, err := turns.ApplyRouterPick(ctx, sqlcgen.ApplyTurnRouterPickParams{ID: open.ID}); err != nil || !ok {
+		t.Fatalf("take back the pick = %v (err %v), want written", ok, err)
+	}
+	if got, _ := turns.Get(ctx, open.ID); got.ModelID != nil || got.Effort != nil || got.RouterApplied != nil {
+		t.Fatalf("taken back = model %v, effort %v, applied %v; want the turn naming none again", got.ModelID, got.Effort, got.RouterApplied)
+	}
+
+	for name, turn := range map[string]sqlcgen.Turn{
+		"a turn naming a model":    create(sqlcgen.CreateTurnParams{ModelID: strRouting("anthropic/claude-opus-5")}),
+		"a turn naming an effort":  create(sqlcgen.CreateTurnParams{Effort: strRouting("high")}),
+		"a turn no longer pending": create(sqlcgen.CreateTurnParams{Status: sqlcgen.TurnStatusCompleted}),
+	} {
+		if ok, err := turns.ApplyRouterPick(ctx, pick(turn.ID)); err != nil || ok {
+			t.Fatalf("%s: apply = %v (err %v), want nothing written", name, ok, err)
+		}
+		if ok, err := turns.ApplyRouterPick(ctx, sqlcgen.ApplyTurnRouterPickParams{ID: turn.ID}); err != nil || ok {
+			t.Fatalf("%s: take back = %v (err %v), want nothing written", name, ok, err)
+		}
+	}
+
+	dispatched := create(sqlcgen.CreateTurnParams{})
+	notApplied := false
+	if err := turns.RecordRouter(ctx, sqlcgen.RecordTurnRouterParams{ID: dispatched.ID, RouterMode: strRouting("shadow"), RouterApplied: &notApplied, RouterReason: strRouting("session_pick")}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := turns.ApplyRouterPick(ctx, pick(dispatched.ID)); err != nil || ok {
+		t.Fatalf("apply onto a turn whose first dispatch recorded = %v (err %v), want nothing written", ok, err)
 	}
 }

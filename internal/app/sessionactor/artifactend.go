@@ -437,12 +437,22 @@ func (a *Actor) insertArtifactReminder(ctx context.Context, tx pgx.Tx, reminded 
 
 	deep := reminded.ReviewDepth != nil && *reminded.ReviewDepth == string(reviewtriage.DepthDeep)
 	prompt := artifactReminderPrompt(missing, deep, a.sessionID.String())
+	// The reminder runs what the reminded turn chose. A model and an effort
+	// the model router wrote onto it (router_applied, technical plan §50.5)
+	// are its pick, no one's choice: the reminder names neither, and the
+	// round that gates it writes the pick again only while it still applies
+	// (applyRouterPick), so a flip out of enforcing reaches it too and its
+	// record never reads the pick as a person's choice.
+	modelID, effort := reminded.ModelID, reminded.Effort
+	if routerApplied(reminded) {
+		modelID, effort = nil, nil
+	}
 	followUp, err = a.stores.turn.WithTx(sp).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:     a.sessionID,
 		Status:        sqlcgen.TurnStatusPending,
 		Prompt:        &prompt,
-		ModelID:       reminded.ModelID,
-		Effort:        reminded.Effort,
+		ModelID:       modelID,
+		Effort:        effort,
 		CorrelationID: reminded.CorrelationID,
 		ReminderOf:    reminded.ID,
 	}, admission)
