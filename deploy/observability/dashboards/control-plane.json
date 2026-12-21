@@ -1,0 +1,78 @@
+{
+  "title": "Narvi: Control Plane",
+  "description": "What one control-plane replica is holding and waiting on (technical plan §2, §5.3, §51.1): the session actors it hosts, how their hydrations end, the one Postgres connection that holds every actor's advisory lock, timers of a kind this binary does not know, the query pool that every handler, worker and actor transaction shares, the bounded session waits the MCP surface holds open, and the upload sweep. Read per replica: every instrument here is the replica's own. The alerts ActorLockConnLostAny and DBPoolSaturated read it, and docs/runbooks/control-plane.md says what to do. Every metric name below is checked against the real registered OTel instruments by internal/ops's drift and reverse checks.",
+  "panels": [
+    {
+      "id": "session-actors-live",
+      "title": "Session actors live",
+      "description": "session_actors_live: the session actors this replica hosts right now, each holding one advisory lock on the replica's one lock connection and no query-pool connection. A replica whose count drops to 0 while its peers' rise lost its lock connection or is draining for a deploy; a count that only climbs is actors that never reach ActorIdleTTL.",
+      "type": "gauge",
+      "metrics": ["session_actors_live"],
+      "unit": "{actor}"
+    },
+    {
+      "id": "session-actor-hydrations-rate",
+      "title": "Actor hydrations by outcome (rate)",
+      "description": "Rate of session_actor_hydrations by outcome: ok; elsewhere (another replica holds the session's lock, the normal answer during a rolling deploy, §9.3 scenario 12); unavailable (retryable: the query pool stayed saturated through ActorHydrateTimeout, or no working lock connection could be had); error. A sustained unavailable rate is the pool or the lock connection, read with the panels below; a burst of elsewhere outside a deploy is two replicas contending for the same sessions.",
+      "type": "counter_rate",
+      "metrics": ["session_actor_hydrations"],
+      "unit": "{hydration}/min"
+    },
+    {
+      "id": "session-actor-lock-conn-lost-rate",
+      "title": "Lock connection losses (rate)",
+      "description": "Rate of session_actor_lock_conn_lost: times this replica lost the one connection holding every one of its actors' advisory locks (§2, §5.1). Each loss stops every actor the replica hosts; each rehydrates on its session's next command once the lost backend lets its lock go, within ActorLockServerReapTime. Any loss alerts (ActorLockConnLostAny).",
+      "type": "counter_rate",
+      "metrics": ["session_actor_lock_conn_lost"],
+      "unit": "{connection}/hour"
+    },
+    {
+      "id": "session-timer-unknown-kind-rate",
+      "title": "Timers of an unknown kind (rate)",
+      "description": "Rate of session_timer_unknown_kind_total by action (backed_off, deleted): timers of a kind this binary does not know whose row outlived UnknownTimerGrace, longer than any rolling deploy. A replica older than the rows it claims (a rollback past a Step that added a timer kind), never ordinary traffic; the WARN line names the kind.",
+      "type": "counter_rate",
+      "metrics": ["session_timer_unknown_kind_total"],
+      "unit": "{timer}/hour"
+    },
+    {
+      "id": "db-pool-acquired",
+      "title": "Query pool: connections checked out",
+      "description": "db_pool_acquired_conns: the query-pool connections checked out right now. Actors hold none (their locks live on the separate lock connection, Step 216), so this is query load alone. Read against the pool's size below: at db_pool_max_conns every further acquire waits.",
+      "type": "gauge",
+      "metrics": ["db_pool_acquired_conns"],
+      "unit": "{connection}"
+    },
+    {
+      "id": "db-pool-max",
+      "title": "Query pool: size",
+      "description": "db_pool_max_conns: the query pool's size (NARVI_DB_POOL_MAX_CONNS). The replica opens one more connection beside it for the actors' advisory locks; the fleet needs replicas times (this plus one), with headroom, from Postgres.",
+      "type": "gauge",
+      "metrics": ["db_pool_max_conns"],
+      "unit": "{connection}"
+    },
+    {
+      "id": "db-pool-empty-acquires-rate",
+      "title": "Query pool: acquires that waited (rate)",
+      "description": "Rate of db_pool_empty_acquires: acquires that found no idle connection and waited for one to be released or opened. A rate while the pool is below its size is the pool growing; a rate while every connection is checked out is callers queueing on the pool, which DBPoolSaturated alerts on once it holds.",
+      "type": "counter_rate",
+      "metrics": ["db_pool_empty_acquires"],
+      "unit": "{acquire}/min"
+    },
+    {
+      "id": "mcp-session-waits-active",
+      "title": "MCP session waits open",
+      "description": "mcp_session_waits_active: the bounded session waits (GET /api/sessions/{sessionID}/status?waitSeconds=, narvi_wait_for_session; technical plan §43.20) blocked on this replica right now. Each is capped per caller and per replica and holds no database connection while it sleeps; at the per-replica cap a further wait answers at once with reason capacity, so a count pinned there is callers that cannot wait and fall back to polling.",
+      "type": "gauge",
+      "metrics": ["mcp_session_waits_active"],
+      "unit": "{wait}"
+    },
+    {
+      "id": "uploads-abandoned-rate",
+      "title": "Uploads abandoned (rate)",
+      "description": "Rate of uploads_abandoned: pending upload rows the abandonment sweep marked failed(abandoned), still unconfirmed past UploadPendingSweepAfter (technical plan §28). An occasional one is a closed browser tab; a sustained rate is uploads failing between the presigned URL and the object store, worth reading the object store's own errors for.",
+      "type": "counter_rate",
+      "metrics": ["uploads_abandoned"],
+      "unit": "{upload}/hour"
+    }
+  ]
+}

@@ -66,6 +66,18 @@
 //     every guide's own claims against the two scanners' real output,
 //     report one GuideDriftError per unregistered reference.
 //
+// # The reverse direction (§51.1)
+//
+// CheckDrift fails a reader naming an instrument the code does not
+// register; it never failed an instrument no reader names, which is the
+// direction the drift went. CheckInstrumentReaders (readers.go) checks
+// both over every reader at once (dashboard panels, alerts, and the
+// runbooks' and docs/SLOS.md's narvi-metrics blocks): an instrument is read
+// or excused with a reason in deploy/observability/unread.json, and an
+// excuse is dropped once the instrument is read or gone.
+// CheckAlertConditions keeps an alert's metrics list the instruments its
+// condition reads, so the list every check reads is the expression's own.
+//
 // guidedrift_test.go wires TestNoGuideDrift into the exact same `go test
 // ./...` path TestNoMetricDrift already uses — one CI-enforced guard, not
 // two, over two structurally identical hazards.

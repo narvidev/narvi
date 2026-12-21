@@ -1,6 +1,6 @@
 {
   "title": "Narvi: Guards",
-  "description": "Every registered guard (technical plan §33.6, internal/domain/guard's registry): the verdict floors, the merge criteria and the session guard's bounds, counted once per case (a pull request at one head, or a session) under the host that evaluated them -- a verdict posted, the Merge click, the auto-merge worker's tick, a turn admitted -- and the two operator switches, counted by their own event counters. Read each case-counted guard over the owner's 7-day window: never evaluated while its host ran at least 20 cases (the GuardNeverEvaluated alert), never refusing, or always refusing; below 20 it is not measured. The exact per-case reading, with the cases each guard refused, is deploy/observability/queries/guard-cases.sql; docs/runbooks/guard-readout.md says how to read each state. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift test.",
+  "description": "Every registered guard (technical plan §33.6, internal/domain/guard's registry): the verdict floors, the merge criteria and the session guard's bounds, counted once per case (a pull request at one head, or a session) under the host that evaluated them -- a verdict posted, the Merge click, the auto-merge worker's tick, a turn admitted -- and the operator switches (the autonomy freeze, the rollout cohort and the seven platform switches), counted by their own event counters, beside the session bounds' own. Read each case-counted guard over the owner's 7-day window: never evaluated while its host ran at least 20 cases (the GuardNeverEvaluated alert), never refusing, or always refusing; below 20 it is not measured. The exact per-case reading, with the cases each guard refused, is deploy/observability/queries/guard-cases.sql; docs/runbooks/guard-readout.md says how to read each state. Every metric name below is checked against the real registered OTel instruments by internal/ops's drift and reverse checks.",
   "panels": [
     {
       "id": "guard-host-cases-rate",
@@ -48,6 +48,22 @@
       "description": "Rate of session_rollout_refused_total by spawn_source: every session creation, spawn or dispatch the rollout cohort gate refused for a repository not enrolled (technical plan §32.7), one per event. A registered switch: it refuses only in cohort mode for a repository an operator did not enroll, so it is never counted by case.",
       "type": "counter_rate",
       "metrics": ["session_rollout_refused_total"],
+      "unit": "{refusal}/day"
+    },
+    {
+      "id": "session-guard-refused-rate",
+      "title": "Session guard: turns refused (rate)",
+      "description": "Rate of session_guard_refused_total by reason (spend_cap, no_progress) and stage: every turn the session guard refused, a new turn not created or a queued one ended before dispatch (technical plan §40.1, §40.3). The event counter of the two session bounds, whose cases the case panels above count. A no_progress rate that jumps is automatic turns looping; spend_cap moves only where an operator set a cap.",
+      "type": "counter_rate",
+      "metrics": ["session_guard_refused_total"],
+      "unit": "{refusal}/day"
+    },
+    {
+      "id": "switch-platform-switches-rate",
+      "title": "Platform switches: refusals (rate)",
+      "description": "Rate of platform_switch_refused_total by switch, site and reason (technical plan §40.2's amendment): every request, delivery and client-registration mechanism a gate refused because a platform switch is off at runtime (reason off) or the runtime switches could not be read (reason unreadable). The registered switches' event counter: off refuses exactly while an operator holds the switch off, so it is never counted by case; unreadable closes every surface at once and alerts (PlatformSwitchUnreadableAny, docs/runbooks/platform-switches.md).",
+      "type": "counter_rate",
+      "metrics": ["platform_switch_refused_total"],
       "unit": "{refusal}/day"
     }
   ]

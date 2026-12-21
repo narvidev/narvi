@@ -296,6 +296,13 @@ type AgentRuntime interface {
   SLO or runbook reads is excused in writing or fails the build, and the traces this section names
   are the request spans of §51.4 and Step 292's turn spans; §51 specifies both.
 
+  As shipped (Step 320, pull request 1): `internal/ops`' `TestEveryInstrumentIsRead` fails the build
+  on an instrument no alert, dashboard panel, SLO or runbook `narvi-metrics` block names and
+  `deploy/observability/unread.json` does not excuse, on a reader naming an instrument the code does
+  not register, on a stale excuse, and on an alert whose condition and metrics list disagree. The
+  three instruments this section names are read by the `control-plane` dashboard, and lock-connection
+  losses alert (`ActorLockConnLostAny`).
+
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
 `provider hard cap (2h) > supervisor turn cap > CP turn_deadline > OpenCode SSE inactivity timeout`, each with explicit margin. Also: `providerHTTPClientTimeout > provider worst cold start`; `first_connect_budget > image pull + boot p99`. No timeout literal anywhere else in the codebase.
@@ -7573,6 +7580,19 @@ and aggregated by nobody, which is precisely why §10-P6's exit criterion is unm
 under `deploy/observability/alerts/` are correctly derived and CI-checked against real instrument
 names, and they page no one.
 
+**As shipped (Steps 111 and 112, #211 and #212; recorded by Step 320, §51.1).** The paragraph above
+is the state before them. `platform.SetupOTel` takes an endpoint, `NARVI_OTLP_ENDPOINT`
+(`platform.Config.OTLPEndpoint`, validated at load): unset, it builds the stdout exporters exactly
+as before; set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
+`otlpmetrichttp`, both in `go.mod`) to the operator's collector, its shutdown flush bounded by
+`OTelShutdownTimeout`. sandbox-agent's own call passes no endpoint and never reaches a collector.
+The four histograms the sandbox measured are no longer recorded there: the agent sends each
+already-measured duration in a best-effort `boot_timing` event, and the control plane records it
+(`recordBootTiming`), gated on the event's insert so a reconnect replay counts once. What stays the
+operator's is pointing the endpoint at a collector and wiring its alerting backend to every rule in
+`deploy/observability/alerts/` (`docs/PRODUCTION_CHECKLIST.md` item 5). No span is started yet: the
+request spans are §51.4's.
+
 ### 33.1 The instruments are split across two processes, and only one of them is easy
 
 The control plane registers eleven files' worth of instruments and is a long-lived single process:
@@ -7678,9 +7698,10 @@ for §33.3's cardinality reason, and nothing about a skill leaves the sandbox th
 ### 33.6 Every guard is registered and counted
 
 A guard is anything that refuses or holds an action: a verdict floor (§26.1), a merge criterion
-(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32). Some already count their
-refusals (`autonomy_freeze_skip_total`, `session_guard_refused_total`,
-`session_rollout_refused_total`); the floors and the criteria left a log line at most. A guard that
+(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32, and the platform switches
+of §40.2's amendment). Some already count their refusals (`autonomy_freeze_skip_total`,
+`session_guard_refused_total`, `session_rollout_refused_total`, `platform_switch_refused_total`); the
+floors and the criteria left a log line at most. A guard that
 never fires protects nothing anyone can see, and one whose path the code stopped taking is never
 evaluated while its tests stay green. Three rules close that.
 
@@ -7743,6 +7764,14 @@ being one case; then the session bounds, once per session: an admission's in the
 transaction and a refusal's where every refusal path records it, which outlives a refusing
 transaction rolled back, each in a savepoint, so a recording that fails rolls back alone and the
 guard answers and writes as it would without it; then the readout files.
+
+The platform switches joined the registry with Step 320 (§51.1): seven switch-family guards,
+`switch.ingress_slack` to `switch.mcp_dcr`, each naming its `platformswitch.Switch`, the sites that
+read it as its hosts, `platform_switch_refused_total` as its event counter and `appear` as its
+readout. Every production call of the switch reader's `On` and `RefuseClient`, which count a
+refusal, is a registered counting site, and `ScanGuardRegistry` fails a switch the domain declares
+with no entry. A refusal for a failed read (`reason="unreadable"`) alerts on its own,
+`PlatformSwitchUnreadableAny`; an operator's off never does.
 
 ## 34. Extension & licensing boundaries
 
@@ -14473,6 +14502,24 @@ code does not register, never an instrument nothing reads: that direction is whe
   runbooks, dashboards and alert rules that drifted (eight, two and seven, against ten, three and
   ten); they name the directories instead. §33's opening and Phase 10's say in the present tense
   that nothing exports; they gain the as-shipped record of Steps 111 and 112.
+
+As shipped (pull request 1, #573): `internal/ops/readers.go` collects every reader (dashboard panels,
+alerts, the runbooks' and `docs/SLOS.md`'s `narvi-metrics` blocks) and `TestEveryInstrumentIsRead`
+fails on an instrument none names and no excuse covers, on a reader naming an unregistered
+instrument, on an excuse for an instrument read or gone, and on an alert whose condition reads an
+instrument its metrics list omits or lists one its condition never reads. An excuse is
+`{"metric", "reason"}` in `deploy/observability/unread.json`, its reason held to the rules the
+route exemptions' reasons follow. Of the three left to the Step, `mcp_session_waits_active` and
+`uploads_abandoned` got a panel on the `control-plane` dashboard and `contract_drift_detected` the
+one excuse: a fact about a user's repository with no attribute, acted on from the WARN line that
+names it. The alerts are all `warning`: `ImageBuildFailureStreakAny` on any increase over
+`ImageBuildBackoffMax` (30 minutes), `ActorLockConnLostAny` on any loss over 10 minutes,
+`DBPoolSaturated` on acquires waiting while the pool is full for 10 minutes, and
+`PlatformSwitchUnreadableAny` on any `unreadable` refusal over 5 minutes, each with a runbook
+(`image-builds.md`, `control-plane.md`, `platform-switches.md`), as `AutoMergeAuthDeadLetterAny`
+and `AutomationDispatchDroppedAny` now have (`automerge-auth-dead-letter.md`,
+`automation-dispatch-dropped.md`). No collector was run: every expression was checked offline by
+the repository's own tests.
 
 ### 51.2 Every sensitive write is audited
 

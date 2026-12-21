@@ -38,6 +38,8 @@ const (
 	reviewpostDomainDir   = "internal/domain/reviewpost"
 	autoapprovalDomainDir = "internal/domain/autoapproval"
 	sessionguardDomainDir = "internal/domain/sessionguard"
+
+	platformswitchDomainDir = "internal/domain/platformswitch"
 )
 
 // The types whose literals produce a floor or a criterion, as
@@ -169,7 +171,10 @@ var GuardCallSites = []GuardCallSite{
 // GuardSwitchSite is one call site that counts a switch's refusal on its
 // existing event counter.
 type GuardSwitchSite struct {
-	Guard    guard.Key
+	// Guards are the switches the site counts: one for the rollout
+	// cohort's sites, every platform switch a gate parameterized by its
+	// switch reads (the webhook gate reads three).
+	Guards   []guard.Key
 	File     string
 	Function string
 	// Call is the name of the counting function or method Function calls,
@@ -183,16 +188,60 @@ type GuardSwitchSite struct {
 // ScanAutonomyFreezeSites checks every site's read (guardSwitchesScannedElsewhere).
 var GuardSwitchSites = []GuardSwitchSite{
 	{
-		Guard: guard.SwitchRolloutCohort, File: "internal/adapters/inbound/httpapi/rolloutgate.go", Function: "checkRolloutGate", Call: "recordRolloutRefusal", Calls: 1,
+		Guards: []guard.Key{guard.SwitchRolloutCohort}, File: "internal/adapters/inbound/httpapi/rolloutgate.go", Function: "checkRolloutGate", Call: "recordRolloutRefusal", Calls: 1,
 		Reason: "a session creation the cohort gate refuses is counted where it is refused",
 	},
 	{
-		Guard: guard.SwitchRolloutCohort, File: "internal/app/sessionactor/dispatch.go", Function: "refuseIfRolloutUnenrolled", Call: "recordRolloutRefusal", Calls: 2,
+		Guards: []guard.Key{guard.SwitchRolloutCohort}, File: "internal/app/sessionactor/dispatch.go", Function: "refuseIfRolloutUnenrolled", Call: "recordRolloutRefusal", Calls: 2,
 		Reason: "a spawn, restore or resume the cohort gate refuses is counted on both of its refusing paths",
 	},
 	{
-		Guard: guard.SwitchRolloutCohort, File: "internal/app/sessionactor/dispatch.go", Function: "executeDispatch", Call: "recordRolloutRefusal", Calls: 1,
+		Guards: []guard.Key{guard.SwitchRolloutCohort}, File: "internal/app/sessionactor/dispatch.go", Function: "executeDispatch", Call: "recordRolloutRefusal", Calls: 1,
 		Reason: "a turn dispatch rolloutRefusalForDispatch refuses is counted where the dispatch is ended",
+	},
+
+	// The platform switches: internal/app/platformswitch.Reader counts a
+	// refusal inside On, for the switch it is asked, and inside
+	// RefuseClient, for a client-registration mechanism's switch, so every
+	// production call of either is a counting site. The request-time GitHub
+	// outbound sites call the package's GitHubOutbound, which reaches On
+	// through the Reader's own GitHubOutbound (registered below);
+	// GitHubOutboundSites checks each of them reads it.
+	{
+		Guards: []guard.Key{guard.SwitchIngressSlack, guard.SwitchIngressLinear, guard.SwitchIngressGitHub}, File: "internal/adapters/inbound/httpapi/switchgate.go", Function: "RequireSwitchOn", Call: "On", Calls: 1,
+		Reason: "every ingress route's gate reads its own switch through On once per request, the composition root naming the switch",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchIngressSlack, guard.SwitchIngressLinear, guard.SwitchOutboundGitHub}, File: "internal/app/outboxworker/builder.go", Function: "attempt", Call: "On", Calls: 1,
+		Reason: "each outbox delivery attempt reads the switch its kind rides on, Slack's or Linear's ingress or GitHub outbound, and holds the row while it is off",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchOutboundGitHub}, File: "internal/app/automerge/worker.go", Function: "PumpOnce", Call: "On", Calls: 1,
+		Reason: "the auto-merge worker's tick reads GitHub outbound before listing any candidate",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchOutboundGitHub}, File: "internal/app/automerge/worker.go", Function: "mergeCandidate", Call: "On", Calls: 2,
+		Reason: "a candidate's re-validation and its merge each read GitHub outbound again, so a switch turned off mid-tick stops the next call",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchOutboundGitHub}, File: "internal/app/releasereview/worker.go", Function: "PumpOnce", Call: "On", Calls: 2,
+		Reason: "the release-manifest worker's tick reads GitHub outbound before its batch and again before each later repository",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchOutboundGitHub}, File: "internal/app/platformswitch/reader.go", Function: "GitHubOutbound", Call: "On", Calls: 1,
+		Reason: "every request-time GitHub bot call reads GitHub outbound through this one method, which counts through On",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchMCP, guard.SwitchMCPDCR}, File: "controlplane/serve.go", Function: "Build", Call: "On", Calls: 1,
+		Reason: "the MCP surface's route gates, the dynamic registration route's among them, read their switch through one closure the composition root builds",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchMCPCIMD, guard.SwitchMCPDCR}, File: "internal/adapters/inbound/auth/mcpbearer.go", Function: "RequireMCPBearer", Call: "RefuseClient", Calls: 1,
+		Reason: "an /mcp request whose client's registration mechanism is off at runtime is refused and counted once",
+	},
+	{
+		Guards: []guard.Key{guard.SwitchMCPCIMD, guard.SwitchMCPDCR}, File: "internal/adapters/inbound/mcpauth/server.go", Function: "clientUsable", Call: "RefuseClient", Calls: 1,
+		Reason: "the authorization server refuses and counts a client whose registration mechanism is off at runtime",
 	},
 }
 
@@ -231,9 +280,17 @@ var GuardRefusalTests = func() []GuardRefusalTest {
 			out = append(out, GuardRefusalTest{Guard: g.Key, File: admission, Function: bounds})
 		}
 	}
+	const productionRouter = "controlplane/platformswitch_integration_test.go"
 	return append(out,
 		GuardRefusalTest{Guard: guard.SwitchAutonomyFreeze, File: "internal/app/automerge/freeze_integration_test.go", Function: "TestAutoMerge_Frozen_NoReadNoMerge"},
 		GuardRefusalTest{Guard: guard.SwitchRolloutCohort, File: "internal/app/sessionactor/dispatch_rollout_integration_test.go", Function: "TestRefuseIfRolloutUnenrolled_RecordsRolloutRefusedTotal_OnGenuineRefusal"},
+		GuardRefusalTest{Guard: guard.SwitchIngressSlack, File: productionRouter, Function: "TestPlatformSwitches_ProductionRouter"},
+		GuardRefusalTest{Guard: guard.SwitchIngressLinear, File: productionRouter, Function: "TestPlatformSwitches_ProductionRouter"},
+		GuardRefusalTest{Guard: guard.SwitchIngressGitHub, File: productionRouter, Function: "TestPlatformSwitches_ProductionRouter"},
+		GuardRefusalTest{Guard: guard.SwitchOutboundGitHub, File: "internal/app/automerge/switch_integration_test.go", Function: "TestAutoMerge_GitHubOutboundOffAtRuntime_SkipsTheTickAndKeepsTheCandidate"},
+		GuardRefusalTest{Guard: guard.SwitchMCP, File: productionRouter, Function: "TestPlatformSwitches_ProductionRouter"},
+		GuardRefusalTest{Guard: guard.SwitchMCPCIMD, File: "internal/adapters/inbound/mcpauth/switch_integration_test.go", Function: "TestClientMechanismOffAtRuntime_RefusedThenRestored"},
+		GuardRefusalTest{Guard: guard.SwitchMCPDCR, File: productionRouter, Function: "TestPlatformSwitches_ProductionRouter"},
 	)
 }()
 
@@ -396,12 +453,15 @@ func (s *guardScan) ruleA(t guardScanTables) error {
 	const registryFile = guardDomainDir + "/registry.go"
 	sources := map[guard.Family]map[string]guard.Key{}
 	var freezeReasons map[string]guard.Key
+	platformSwitches := map[string]guard.Key{}
 	for _, g := range t.registry {
 		if sources[g.Family] == nil {
 			sources[g.Family] = map[string]guard.Key{}
 		}
 		if g.Family != guard.FamilySwitch {
 			sources[g.Family][g.Source] = g.Key
+		} else if g.Source != "" {
+			platformSwitches[g.Source] = g.Key
 		}
 		if g.Key == guard.SwitchAutonomyFreeze {
 			freezeReasons = map[string]guard.Key{}
@@ -419,6 +479,7 @@ func (s *guardScan) ruleA(t guardScanTables) error {
 		{autoapprovalDomainDir, "Criterion", "", "a merge criterion", sources[guard.FamilyCriterion]},
 		{sessionguardDomainDir, "Reason", "", "a session guard bound", sources[guard.FamilySessionBound]},
 		{autonomyDomainDir, "SkipReason", "", "a reason of the autonomy freeze", freezeReasons},
+		{platformswitchDomainDir, "Switch", "", "a platform switch", platformSwitches},
 	} {
 		declared, err := declaredStringConsts(s.root, c.dir, c.typeName)
 		if err != nil {
@@ -636,9 +697,9 @@ func (s *guardScan) ruleD(t guardScanTables, files []string) {
 			switches[g.Key] = false
 		}
 	}
-	countingCalls, registered := map[string]guard.Key{}, map[string]bool{}
+	countingCalls, registered := map[string][]guard.Key{}, map[string]bool{}
 	for _, site := range t.switches {
-		countingCalls[site.Call] = site.Guard
+		countingCalls[site.Call] = append(countingCalls[site.Call], site.Guards...)
 		registered[site.File+"|"+site.Function+"|"+site.Call] = true
 	}
 	for _, rel := range files {
@@ -650,26 +711,32 @@ func (s *guardScan) ruleD(t guardScanTables, files []string) {
 				}
 				name := terminalName(call.Fun)
 				if g, counts := countingCalls[name]; counts && !registered[rel+"|"+fn+"|"+name] {
-					s.add(rel, call.Pos(), "d", fmt.Sprintf("%s counts %s's refusal through %s and is not registered in internal/ops.GuardSwitchSites", fnOrPackage(fn), g, name))
+					s.add(rel, call.Pos(), "d", fmt.Sprintf("%s counts a refusal of %s through %s and is not registered in internal/ops.GuardSwitchSites", fnOrPackage(fn), switchKeys(g), name))
 				}
 				return true
 			})
 		})
 	}
 	for _, site := range t.switches {
-		if _, ok := switches[site.Guard]; !ok {
-			s.add(site.File, token.NoPos, "d", fmt.Sprintf("a switch site registers %s, which is not a registered switch", site.Guard))
+		if len(site.Guards) == 0 {
+			s.add(site.File, token.NoPos, "d", fmt.Sprintf("the switch site %s names no switch", site.Function))
 			continue
 		}
-		switches[site.Guard] = true
+		for _, g := range site.Guards {
+			if _, ok := switches[g]; !ok {
+				s.add(site.File, token.NoPos, "d", fmt.Sprintf("a switch site registers %s, which is not a registered switch", g))
+				continue
+			}
+			switches[g] = true
+		}
 		file, err := s.parse(site.File)
 		if err != nil {
-			s.add(site.File, token.NoPos, "d", fmt.Sprintf("%s's site %s: cannot parse the file: %v", site.Guard, site.Function, err))
+			s.add(site.File, token.NoPos, "d", fmt.Sprintf("%s's site %s: cannot parse the file: %v", switchKeys(site.Guards), site.Function, err))
 			continue
 		}
 		fn := findFunc(file, site.Function)
 		if fn == nil {
-			s.add(site.File, token.NoPos, "d", fmt.Sprintf("%s's site %s is gone from the file", site.Guard, site.Function))
+			s.add(site.File, token.NoPos, "d", fmt.Sprintf("%s's site %s is gone from the file", switchKeys(site.Guards), site.Function))
 			continue
 		}
 		n := 0
@@ -694,6 +761,20 @@ func (s *guardScan) ruleD(t guardScanTables, files []string) {
 			s.add(guardDomainDir+"/registry.go", token.NoPos, "d", fmt.Sprintf("switch %s has no registered call site in internal/ops.GuardSwitchSites and no other scan", key))
 		}
 	}
+}
+
+// switchKeys names the switches a site counts, each once, for a
+// violation's detail.
+func switchKeys(keys []guard.Key) string {
+	seen := map[guard.Key]bool{}
+	var names []string
+	for _, k := range keys {
+		if !seen[k] {
+			seen[k] = true
+			names = append(names, string(k))
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 // ruleE: every guard has one refusal test, the test exists, and a
