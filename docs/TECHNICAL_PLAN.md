@@ -15055,7 +15055,8 @@ from the turn's end plus `RequestStoreRetention` even before the sweep ran; `unr
 `key_rotated`, `corrupt`). A turn's end is its `completed_at`, or its `created_at` while it has none.
 The sweep (`requeststore.Sweeper`, every `RequestStoreSweepInterval`) deletes the segments and steps
 of turns whose end is at or before the cutoff, 100 turns per transaction, and counts them
-(`request_store_turns_swept`); manifests stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
+(`request_store_turns_swept`, read by a panel on the `control-plane` dashboard, §51.1); manifests
+stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
 the setting under `ActionConfigureRequestStore` (maintainer, admin), and `GET` of a repository's
 settings reads `requestStoreEnabled` (contracts 1.68.0, MINOR). The provider-credential delivery
 records the credential row and scope it serves each gen per provider, once the credential decrypts
