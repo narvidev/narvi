@@ -16,8 +16,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/ops"
@@ -641,6 +643,93 @@ func TestAuditedWrites_RowRollsBackWithTheWrite(t *testing.T) {
 				t.Errorf("the write changed its tables without committing:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
 			assertCodeHostCommits(t, w)
+		})
+	}
+}
+
+// TestAuditedWrites_RepoSettingsPreviousIsReadUnderTheLock: a repository
+// settings write locks the row before it reads the values it replaces, so a
+// write that begins while another transaction is changing the row waits for
+// it and records, as its previous values, what that transaction committed:
+// on a row that exists, and on a row that transaction is creating. Read
+// without the lock, the write would record the values from before.
+func TestAuditedWrites_RepoSettingsPreviousIsReadUnderTheLock(t *testing.T) {
+	const repo = "acme/audited-concurrent"
+	for _, tc := range []struct {
+		name   string
+		seed   string
+		holder string
+	}{
+		{"a row that exists", `INSERT INTO repo_settings (repo_full_name, auto_merge_enabled) VALUES ($1, false)`,
+			`UPDATE repo_settings SET auto_merge_enabled = true WHERE repo_full_name = $1`},
+		{"a row being created", "",
+			`INSERT INTO repo_settings (repo_full_name, auto_merge_enabled) VALUES ($1, true)`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rig := newTestRig(t)
+			user, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+			rig.markRepoKnown(ctx, t, repo)
+			if tc.seed != "" {
+				if _, err := rig.pool.Exec(ctx, tc.seed, repo); err != nil {
+					t.Fatalf("seed the row: %v", err)
+				}
+			}
+
+			holder, err := rig.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = holder.Rollback(ctx) }()
+			if _, err := holder.Exec(ctx, tc.holder, repo); err != nil {
+				t.Fatal(err)
+			}
+
+			var status int
+			var g errgroup.Group
+			g.Go(func() error {
+				var err error
+				status, err = putCapRaw(ctx, rig, "/api/repos/"+repo+"/auto-merge", token, []byte(`{"enabled":false}`))
+				return err
+			})
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				var waiting int
+				if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%repo_settings%'`).Scan(&waiting); err != nil {
+					_ = holder.Rollback(ctx)
+					_ = g.Wait()
+					t.Fatal(err)
+				}
+				if waiting > 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					_ = holder.Rollback(ctx)
+					_ = g.Wait()
+					t.Fatal("the write never waited for the row's lock")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err := holder.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Wait(); err != nil {
+				t.Fatal(err)
+			}
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, want 200", status)
+			}
+
+			var got []auditedRow
+			for _, row := range auditedRows(ctx, t, rig) {
+				if row.action == "repo_settings.updated" && row.resourceID == repo {
+					got = append(got, row)
+				}
+			}
+			want := map[string]any{"auto_merge_enabled": map[string]any{"previous": true, "value": false}}
+			if len(got) != 1 || got[0].actor != user.ID.String() || !reflect.DeepEqual(got[0].detail, want) {
+				t.Fatalf("repo_settings.updated rows = %+v, want one by the acting user with detail %v: the value the other transaction committed is the previous one", got, want)
+			}
 		})
 	}
 }
