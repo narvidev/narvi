@@ -17,3 +17,22 @@ INSERT INTO review_verdict_findings (
 )
 VALUES ($1, $2, $3, $4, sqlc.narg('status'), sqlc.narg('standing'),
     sqlc.narg('source'), sqlc.narg('addition_check'), $5, sqlc.narg('outcome'));
+
+-- name: ListFindingStatementHistory :many
+-- Technical plan §22.1.2: for each of identity_hashes, the
+-- heads of every verdict of the pull request that reported it (presence
+-- 'reported', the whole history, no window) and whether its history is
+-- complete (one of its rows recorded its first publication, §21.5). The
+-- verdict endpoint reads it in the verdict's transaction, before its own
+-- history is written, so the heads are earlier verdicts'. An identity with
+-- no history row is absent from the result: no stated head, history
+-- incomplete.
+SELECT f.identity_hash,
+       COALESCE(array_agg(DISTINCT v.head_sha) FILTER (WHERE f.presence = 'reported'), '{}')::text[] AS stated_heads,
+       bool_or(f.first_publication)::bool AS history_complete
+FROM review_verdict_findings f
+JOIN review_verdicts v ON v.id = f.verdict_id
+WHERE v.repo_full_name = $1 AND v.pr_number = $2
+  AND f.identity_hash = ANY(sqlc.arg('identity_hashes')::text[])
+GROUP BY f.identity_hash
+ORDER BY f.identity_hash;

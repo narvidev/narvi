@@ -38,6 +38,7 @@ func TestTallyOpenFindings(t *testing.T) {
 		{reviewpost.FindingStatusFixOpen, false},
 		{reviewpost.FindingStatusFixMerged, false},
 		{reviewpost.FindingStatusFixApplied, false},
+		{reviewpost.FindingStatusFixed, false},
 	}
 	severities := []struct {
 		severity review.RiskLevel

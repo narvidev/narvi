@@ -189,3 +189,27 @@ func (s *ReviewFindingStore) ListStatusesInWindow(ctx context.Context, repoFullN
 func (s *ReviewFindingStore) MarkFixMergedByFixSession(ctx context.Context, fixChildSessionID pgtype.UUID) ([]sqlcgen.ReviewFinding, error) {
 	return s.q.MarkReviewFindingsFixMergedByFixSession(ctx, fixChildSessionID)
 }
+
+// MarkFixed moves a finding to 'fixed' (technical plan §22.1.2): a later whole review confirmed it fixed at fixedHeadSHA. The
+// write is guarded on the status it moves from and on the baselines the
+// code change was judged against (arg.LastSeenHeadSha, arg.RebuttedHeadSha,
+// nil for NULL), so it reports false and changes nothing when any of them
+// moved since the decision read them.
+func (s *ReviewFindingStore) MarkFixed(ctx context.Context, arg sqlcgen.MarkReviewFindingFixedParams) (bool, error) {
+	n, err := s.q.MarkReviewFindingFixed(ctx, arg)
+	return n == 1, err
+}
+
+// Reopen returns a finding whose fix was confirmed, applied or merged to
+// 'open' (the lapse, technical plan §22.1.2), guarded on from, the
+// status it moves from: it reports false and changes nothing when the
+// status moved since the decision read it.
+func (s *ReviewFindingStore) Reopen(ctx context.Context, repoFullName string, prNumber int32, identityHash, from string) (bool, error) {
+	n, err := s.q.ReopenReviewFinding(ctx, sqlcgen.ReopenReviewFindingParams{
+		RepoFullName: repoFullName,
+		PrNumber:     prNumber,
+		IdentityHash: identityHash,
+		FromStatus:   from,
+	})
+	return n == 1, err
+}

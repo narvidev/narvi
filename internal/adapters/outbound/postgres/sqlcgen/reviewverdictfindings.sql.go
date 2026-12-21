@@ -60,3 +60,55 @@ func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertRevi
 	)
 	return err
 }
+
+const listFindingStatementHistory = `-- name: ListFindingStatementHistory :many
+SELECT f.identity_hash,
+       COALESCE(array_agg(DISTINCT v.head_sha) FILTER (WHERE f.presence = 'reported'), '{}')::text[] AS stated_heads,
+       bool_or(f.first_publication)::bool AS history_complete
+FROM review_verdict_findings f
+JOIN review_verdicts v ON v.id = f.verdict_id
+WHERE v.repo_full_name = $1 AND v.pr_number = $2
+  AND f.identity_hash = ANY($3::text[])
+GROUP BY f.identity_hash
+ORDER BY f.identity_hash
+`
+
+type ListFindingStatementHistoryParams struct {
+	RepoFullName   string   `json:"repo_full_name"`
+	PrNumber       int32    `json:"pr_number"`
+	IdentityHashes []string `json:"identity_hashes"`
+}
+
+type ListFindingStatementHistoryRow struct {
+	IdentityHash    string   `json:"identity_hash"`
+	StatedHeads     []string `json:"stated_heads"`
+	HistoryComplete bool     `json:"history_complete"`
+}
+
+// Technical plan §22.1.2: for each of identity_hashes, the
+// heads of every verdict of the pull request that reported it (presence
+// 'reported', the whole history, no window) and whether its history is
+// complete (one of its rows recorded its first publication, §21.5). The
+// verdict endpoint reads it in the verdict's transaction, before its own
+// history is written, so the heads are earlier verdicts'. An identity with
+// no history row is absent from the result: no stated head, history
+// incomplete.
+func (q *Queries) ListFindingStatementHistory(ctx context.Context, arg ListFindingStatementHistoryParams) ([]ListFindingStatementHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listFindingStatementHistory, arg.RepoFullName, arg.PrNumber, arg.IdentityHashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFindingStatementHistoryRow
+	for rows.Next() {
+		var i ListFindingStatementHistoryRow
+		if err := rows.Scan(&i.IdentityHash, &i.StatedHeads, &i.HistoryComplete); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

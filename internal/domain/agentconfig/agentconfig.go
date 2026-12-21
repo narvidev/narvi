@@ -1,0 +1,416 @@
+// Package agentconfig is the configuration an organization keeps for the
+// agents its sessions run, whatever runtime runs them (technical plan
+// §27.2, docs/DECISIONS.md "The configuration documents on pi"): the MCP
+// servers an agent may call and extra instructions appended to its own,
+// one document at the global scope and one per environment.
+//
+// The document's shape is closed: a top-level object holding mcpServers,
+// instructions, or both, and nothing else, each server a command (a local
+// program speaking MCP over stdin and stdout: command, args, env) or a url
+// (an MCP server over HTTP: url, headers). Parse refuses any other key, at
+// every level, naming where it is, so a setting no runtime of Narvi's
+// delivers is never stored as if it were. Every value is literal: no
+// runtime's substitution syntax applies to it (`{env:NAME}`, `${NAME}` and
+// `!cmd` mean those characters), and the delivery to a runtime escapes
+// what that runtime would read otherwise.
+//
+// No I/O, no clock, no randomness (§11): Parse reads bytes it is given.
+package agentconfig
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+)
+
+// The document's bounds. A document is a handful of servers and a few
+// paragraphs of instructions in every case this is for; the bounds keep
+// one that is not from reaching every agent's start.
+const (
+	// MaxDocumentBytes bounds the document as sent.
+	MaxDocumentBytes = 256 << 10
+	// MaxServers bounds mcpServers' entries.
+	MaxServers = 32
+	// MaxServerNameLength bounds a server's name.
+	MaxServerNameLength = 64
+	// MaxArgs bounds a command server's args.
+	MaxArgs = 64
+	// MaxPairs bounds a server's env or headers.
+	MaxPairs = 64
+	// MaxValueBytes bounds a command, an argument, an env or header value
+	// and a url.
+	MaxValueBytes = 4 << 10
+	// MaxInstructions bounds instructions' entries.
+	MaxInstructions = 32
+	// MaxInstructionBytes bounds one entry of instructions.
+	MaxInstructionBytes = 64 << 10
+)
+
+// The document's top-level keys and a server's, as the wire names them.
+const (
+	keyMCPServers   = "mcpServers"
+	keyInstructions = "instructions"
+	keyCommand      = "command"
+	keyArgs         = "args"
+	keyEnv          = "env"
+	keyURL          = "url"
+	keyHeaders      = "headers"
+)
+
+// Document is one scope's configuration. An empty Document configures
+// nothing.
+type Document struct {
+	// MCPServers maps a server's name to the server.
+	MCPServers map[string]MCPServer `json:"mcpServers,omitempty"`
+	// Instructions are texts appended to the agent's instructions, in
+	// order.
+	Instructions []string `json:"instructions,omitempty"`
+}
+
+// MCPServer is one MCP server: a command (Command set, with Args and Env)
+// or a url (URL set, with Headers), never both.
+type MCPServer struct {
+	// Command is the one executable a command server runs, never a shell
+	// command line: its arguments are Args.
+	Command string `json:"command,omitempty"`
+	// Args are the command's arguments.
+	Args []string `json:"args,omitempty"`
+	// Env is added to the command's environment.
+	Env map[string]string `json:"env,omitempty"`
+	// URL is a url server's endpoint, http or https.
+	URL string `json:"url,omitempty"`
+	// Headers are sent with every request to a url server.
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// Kind is a server's transport.
+type Kind string
+
+// The two kinds of server.
+const (
+	KindCommand Kind = "command"
+	KindURL     Kind = "url"
+)
+
+// Kind is s's transport.
+func (s MCPServer) Kind() Kind {
+	if s.URL != "" {
+		return KindURL
+	}
+	return KindCommand
+}
+
+// ServerNames are d's server names, sorted.
+func (d Document) ServerNames() []string {
+	names := make([]string, 0, len(d.MCPServers))
+	for name := range d.MCPServers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Encode is d's stored form: compact JSON, map keys sorted, empty members
+// left out.
+func (d Document) Encode() ([]byte, error) {
+	return json.Marshal(d)
+}
+
+// Error is a document Parse refuses: Where names the place (`mcpServers.
+// github.url`, or empty for the document itself), Why what is wrong there.
+type Error struct {
+	Where string
+	Why   string
+}
+
+func (e *Error) Error() string {
+	if e.Where == "" {
+		return e.Why
+	}
+	return e.Where + ": " + e.Why
+}
+
+func refuse(where, format string, args ...any) error {
+	return &Error{Where: where, Why: fmt.Sprintf(format, args...)}
+}
+
+// serverName is the names a server may have: lowercase letters and digits,
+// runs of them joined by single `-` or `_`.
+var serverName = regexp.MustCompile(`^[a-z0-9]+([-_][a-z0-9]+)*$`)
+
+// envName is the names an env entry may have.
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// headerName is the names a header may have: an HTTP token.
+var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// Parse reads raw as a document of the closed shape and returns it, or an
+// *Error naming the first place it is not one.
+func Parse(raw []byte) (Document, error) {
+	if len(raw) > MaxDocumentBytes {
+		return Document{}, refuse("", "the document is %d bytes, over the %d a document may hold", len(raw), MaxDocumentBytes)
+	}
+	top, err := object(raw, "")
+	if err != nil {
+		return Document{}, err
+	}
+	var doc Document
+	for _, key := range sortedKeys(top) {
+		switch key {
+		case keyMCPServers:
+			servers, err := parseServers(top[key])
+			if err != nil {
+				return Document{}, err
+			}
+			doc.MCPServers = servers
+		case keyInstructions:
+			instructions, err := parseInstructions(top[key])
+			if err != nil {
+				return Document{}, err
+			}
+			doc.Instructions = instructions
+		default:
+			return Document{}, refuse("", "unknown key %q: a document holds %s and %s only", key, keyMCPServers, keyInstructions)
+		}
+	}
+	return doc, nil
+}
+
+func parseServers(raw json.RawMessage) (map[string]MCPServer, error) {
+	entries, err := object(raw, keyMCPServers)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > MaxServers {
+		return nil, refuse(keyMCPServers, "%d servers, over the %d a document may name", len(entries), MaxServers)
+	}
+	servers := make(map[string]MCPServer, len(entries))
+	seen := make(map[string]string, len(entries))
+	for _, name := range sortedKeys(entries) {
+		where := keyMCPServers + "." + name
+		if len(name) > MaxServerNameLength || !serverName.MatchString(name) {
+			return nil, refuse(where, "a server's name is lowercase letters and digits, joined by single - or _, at most %d characters", MaxServerNameLength)
+		}
+		// A runtime may read - and _ alike in a server's name (pi does),
+		// so two names differing only there would name one server.
+		folded := strings.ReplaceAll(name, "-", "_")
+		if other, ok := seen[folded]; ok {
+			return nil, refuse(where, "names the same server as %q (- and _ are read alike in a server's name)", other)
+		}
+		seen[folded] = name
+		server, err := parseServer(entries[name], where)
+		if err != nil {
+			return nil, err
+		}
+		servers[name] = server
+	}
+	return servers, nil
+}
+
+func parseServer(raw json.RawMessage, where string) (MCPServer, error) {
+	fields, err := object(raw, where)
+	if err != nil {
+		return MCPServer{}, err
+	}
+	_, hasCommand := fields[keyCommand]
+	_, hasURL := fields[keyURL]
+	switch {
+	case hasCommand && hasURL:
+		return MCPServer{}, refuse(where, "a server is a command or a url, not both")
+	case !hasCommand && !hasURL:
+		return MCPServer{}, refuse(where, "a server names its command or its url")
+	}
+	var server MCPServer
+	for _, key := range sortedKeys(fields) {
+		at := where + "." + key
+		value := fields[key]
+		switch {
+		case key == keyCommand:
+			server.Command, err = parseCommand(value, at)
+		case key == keyArgs && hasCommand:
+			server.Args, err = parseArgs(value, at)
+		case key == keyEnv && hasCommand:
+			server.Env, err = parsePairs(value, at, "an env name is letters, digits and _, not starting with a digit", envName)
+		case key == keyURL:
+			server.URL, err = parseURL(value, at)
+		case key == keyHeaders && hasURL:
+			server.Headers, err = parsePairs(value, at, "a header name is an HTTP token", headerName)
+		case key == keyArgs || key == keyEnv:
+			err = refuse(at, "a url server takes %s only", keyHeaders)
+		case key == keyHeaders:
+			err = refuse(at, "a command server takes %s and %s only", keyArgs, keyEnv)
+		default:
+			err = refuse(where, "unknown key %q: a command server holds %s, %s and %s, a url server %s and %s", key, keyCommand, keyArgs, keyEnv, keyURL, keyHeaders)
+		}
+		if err != nil {
+			return MCPServer{}, err
+		}
+	}
+	return server, nil
+}
+
+func parseCommand(raw json.RawMessage, where string) (string, error) {
+	command, err := line(raw, where)
+	if err != nil {
+		return "", err
+	}
+	if command == "" {
+		return "", refuse(where, "is empty")
+	}
+	if strings.IndexFunc(command, unicode.IsSpace) >= 0 {
+		return "", refuse(where, "names one executable, never a command line: its arguments go in %s", keyArgs)
+	}
+	return command, nil
+}
+
+func parseArgs(raw json.RawMessage, where string) ([]string, error) {
+	items, err := array(raw, where)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > MaxArgs {
+		return nil, refuse(where, "%d arguments, over the %d a server may take", len(items), MaxArgs)
+	}
+	args := make([]string, 0, len(items))
+	for i, item := range items {
+		arg, err := line(item, fmt.Sprintf("%s[%d]", where, i))
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+	}
+	return args, nil
+}
+
+func parsePairs(raw json.RawMessage, where, nameRule string, valid *regexp.Regexp) (map[string]string, error) {
+	entries, err := object(raw, where)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > MaxPairs {
+		return nil, refuse(where, "%d entries, over the %d a server may take", len(entries), MaxPairs)
+	}
+	pairs := make(map[string]string, len(entries))
+	for _, name := range sortedKeys(entries) {
+		at := where + "." + name
+		if !valid.MatchString(name) {
+			return nil, refuse(at, "%s", nameRule)
+		}
+		value, err := line(entries[name], at)
+		if err != nil {
+			return nil, err
+		}
+		pairs[name] = value
+	}
+	return pairs, nil
+}
+
+func parseURL(raw json.RawMessage, where string) (string, error) {
+	value, err := line(raw, where)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(value)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Opaque != "" {
+		return "", refuse(where, "is an absolute http or https URL")
+	}
+	if u.User != nil {
+		return "", refuse(where, "carries no credentials: a server's credential goes in %s", keyHeaders)
+	}
+	return value, nil
+}
+
+func parseInstructions(raw json.RawMessage) ([]string, error) {
+	items, err := array(raw, keyInstructions)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > MaxInstructions {
+		return nil, refuse(keyInstructions, "%d entries, over the %d a document may hold", len(items), MaxInstructions)
+	}
+	instructions := make([]string, 0, len(items))
+	for i, item := range items {
+		where := fmt.Sprintf("%s[%d]", keyInstructions, i)
+		instruction, err := text(item, where, MaxInstructionBytes, true)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(instruction) == "" {
+			return nil, refuse(where, "is empty")
+		}
+		instructions = append(instructions, instruction)
+	}
+	return instructions, nil
+}
+
+// object reads raw as a JSON object, refusing any other value (null
+// included), and returns its members.
+func object(raw json.RawMessage, where string) (map[string]json.RawMessage, error) {
+	var members map[string]json.RawMessage
+	if first(raw) != '{' || json.Unmarshal(raw, &members) != nil {
+		if where == "" {
+			return nil, refuse("", "the document is a JSON object")
+		}
+		return nil, refuse(where, "is a JSON object")
+	}
+	return members, nil
+}
+
+// array reads raw as a JSON array, refusing any other value (null
+// included), and returns its items.
+func array(raw json.RawMessage, where string) ([]json.RawMessage, error) {
+	var items []json.RawMessage
+	if first(raw) != '[' || json.Unmarshal(raw, &items) != nil {
+		return nil, refuse(where, "is a JSON array")
+	}
+	return items, nil
+}
+
+// line reads raw as a one-line string: a command, an argument, an env or
+// header value, a url. A line break there would split a header in two.
+func line(raw json.RawMessage, where string) (string, error) {
+	return text(raw, where, MaxValueBytes, false)
+}
+
+// text reads raw as a JSON string of at most limit bytes holding no control
+// character, but line breaks and tabs where multiline allows them.
+func text(raw json.RawMessage, where string, limit int, multiline bool) (string, error) {
+	var s string
+	if first(raw) != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", refuse(where, "is a string")
+	}
+	if len(s) > limit {
+		return "", refuse(where, "is %d bytes, over the %d it may hold", len(s), limit)
+	}
+	allowed := func(r rune) bool { return multiline && (r == '\n' || r == '\r' || r == '\t') }
+	if strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && !allowed(r) }) {
+		if multiline {
+			return "", refuse(where, "holds a control character other than a line break or a tab")
+		}
+		return "", refuse(where, "holds a control character, a line break included")
+	}
+	return s, nil
+}
+
+// first is raw's first byte past its leading whitespace, 0 when none.
+func first(raw []byte) byte {
+	trimmed := bytes.TrimLeft(raw, " \t\r\n")
+	if len(trimmed) == 0 {
+		return 0
+	}
+	return trimmed[0]
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
