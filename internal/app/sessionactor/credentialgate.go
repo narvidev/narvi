@@ -14,6 +14,12 @@
 // (workflowengine.OnTurnRefused). It never runs on the link, and never on
 // another model in its place.
 //
+// A model runs on its provider's credential, or on the one its session's
+// runtime maps it to (agentruntime.CredentialProvider: pi's openai-codex
+// runs on openai's, the ChatGPT link), so a ChatGPT account's model is
+// refused like its openai twin, its reason offering no deployment
+// credential, which could not run it (agentruntime.LinkOnly).
+//
 // Only the session creator's own link is known here, so only a model that
 // link carries is refused by name. A model no credential this session
 // resolves serves -- whoever else holds a link for it -- is dispatched as
@@ -43,6 +49,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/credentialscope"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 )
@@ -127,11 +134,15 @@ func (a *Actor) personalLinkRefusal(ctx context.Context, tx pgx.Tx, sessionRow s
 	for p := range resolved {
 		resolvable[p] = true
 	}
-	provider, refused := providercredential.PersonalLinkOnly(*target.ModelID, resolvable, personal)
-	if !refused {
+	// The provider whose credential the model runs on: openai for pi's
+	// openai-codex, which runs on the ChatGPT link alone.
+	have := a.runtimeCapabilities(sessionAgentRuntime(sessionRow))
+	provider, ok := agentruntime.CredentialProvider(have, *target.ModelID)
+	if !ok || !providercredential.PersonalLinkOnly(provider, resolvable, personal) {
 		return dispatchRefusal{}, false, nil
 	}
-	reason := providercredential.PersonalLinkOnlyMessage(*target.ModelID, provider)
+	_, linkOnly := agentruntime.LinkOnly(have, *target.ModelID)
+	reason := providercredential.PersonalLinkOnlyMessage(*target.ModelID, provider, linkOnly)
 	return dispatchRefusal{
 		reason:      reason,
 		warning:     reason,

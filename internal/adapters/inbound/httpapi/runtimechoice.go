@@ -183,9 +183,8 @@ type modelEntry struct {
 // credential read: the arms a request can be refused on before anything
 // is written (no model known passes; a closed catalogue not listing it,
 // or listing it only as a model added in Settings that is not active; a
-// provider the runtime does not run; one whose credential does not reach
-// the runtime yet; on a closed catalogue, an effort the model does not
-// serve). The model checked is model, or the runtime's
+// provider the runtime does not run; on a closed catalogue, an effort the
+// model does not serve). The model checked is model, or the runtime's
 // default model the control plane knows when model is "" (Offer.
 // EffectiveModel), as the dispatch gate checks it, read through facts,
 // with the levels the resolver reads for it. The message names the

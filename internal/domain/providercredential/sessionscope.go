@@ -82,29 +82,31 @@ func ModelProvider(model string) (Provider, bool) {
 	return p, true
 }
 
-// PersonalLinkOnly reports whether a turn naming model must be refused with
-// RefusalPersonalLinkOnly, and the provider that model needs: resolvable
+// PersonalLinkOnly reports whether a turn whose model runs on provider's
+// credential must be refused with RefusalPersonalLinkOnly: resolvable
 // holds the providers the session's own resolution reaches (what its
 // sandbox is delivered), personal the providers its creator's own link
-// carries and that resolution withholds. A model whose provider resolves,
-// or that no link carries either, is not refused here: the first runs, and
-// the second fails as a turn with no credential always has.
-func PersonalLinkOnly(model string, resolvable, personal map[Provider]bool) (Provider, bool) {
-	p, ok := ModelProvider(model)
-	if !ok {
-		return "", false
-	}
-	if resolvable[p] || !personal[p] {
-		return "", false
-	}
-	return p, true
+// carries and that resolution withholds. provider is the credential's,
+// which is not always the one the model names: a runtime may run a model
+// provider outside this table on a table provider's credential (pi runs
+// openai-codex on openai's), so the caller maps the model first
+// (agentruntime.CredentialProvider). A provider that resolves, or that no
+// link carries either, is not refused here: the first runs, and the second
+// fails as a turn with no credential always has.
+func PersonalLinkOnly(provider Provider, resolvable, personal map[Provider]bool) bool {
+	return !resolvable[provider] && personal[provider]
 }
 
 // PersonalLinkOnlyMessage is the refused turn's terminal reason: the
 // Refusal's name first, so it reads the same wherever it is shown, then
-// the model, the provider and what would let it run.
-func PersonalLinkOnlyMessage(model string, p Provider) string {
-	return string(RefusalPersonalLinkOnly) + ": the model " + model + " is available here only through a person's own " +
-		string(p) + " link, which this session never runs on. Add a deployment credential for " +
-		string(p) + " to use this model, or choose another."
+// the model, the provider and what would let it run. linkOnly is true when
+// the runtime runs model on a person's link alone (agentruntime.LinkOnly):
+// no deployment credential would let it run, so none is offered.
+func PersonalLinkOnlyMessage(model string, p Provider, linkOnly bool) string {
+	msg := string(RefusalPersonalLinkOnly) + ": the model " + model + " is available here only through a person's own " +
+		string(p) + " link, which this session never runs on."
+	if linkOnly {
+		return msg + " It runs on such a link alone: choose another model."
+	}
+	return msg + " Add a deployment credential for " + string(p) + " to use this model, or choose another."
 }

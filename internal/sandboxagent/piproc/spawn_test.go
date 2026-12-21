@@ -321,6 +321,51 @@ func TestSpawn_ClosedStart(t *testing.T) {
 	}
 }
 
+// TestPiAuthFile_AccessTokenNoRefresh: a session whose openai credential is
+// the ChatGPT link starts pi with an auth file holding pi-ai's OAuth entry
+// for openai-codex alone: the access token, an empty refresh token and the
+// delivered expiry. An API key, openai's included, stays in pi's
+// environment and never lands in the file, which is the runtime user's,
+// 0600, alone in its 0700 directory, as the {} it replaces.
+func TestPiAuthFile_AccessTokenNoRefresh(t *testing.T) {
+	f := newFixture(t)
+	token := &piruntime.ChatGPTToken{Access: "header.payload.signature", Expires: 1767225600000}
+	_, dump, _, err := spawnFake(t, f, "", func(c *Config) {
+		c.ChatGPT = token
+		c.Environment.APIKeys = append(c.Environment.APIKeys, piruntime.APIKey{Provider: piruntime.ProviderOpenAI, Key: "sk-openai-key"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := readStart(t, dump)
+	var entries map[string]map[string]any
+	if err := json.Unmarshal([]byte(start.Auth), &entries); err != nil {
+		t.Fatalf("pi found auth.json holding %q: %v", start.Auth, err)
+	}
+	entry, ok := entries[piruntime.ProviderOpenAICodex]
+	if len(entries) != 1 || !ok {
+		t.Fatalf("pi found auth.json holding %q, want openai-codex's entry alone", start.Auth)
+	}
+	want := map[string]any{"type": "oauth", "access": token.Access, "refresh": "", "expires": float64(token.Expires)}
+	if len(entry) != len(want) {
+		t.Errorf("openai-codex's entry = %v, want exactly %v", entry, want)
+	}
+	for k, v := range want {
+		if entry[k] != v {
+			t.Errorf("openai-codex's entry %s = %#v, want %#v", k, entry[k], v)
+		}
+	}
+	for _, key := range []string{"sk-openai-key", "sk-ant-A"} {
+		if strings.Contains(start.Auth, key) {
+			t.Errorf("an API key landed in auth.json: %q", start.Auth)
+		}
+	}
+	if !slices.Contains(start.Env, "OPENAI_API_KEY=sk-openai-key") {
+		t.Errorf("openai's API key left pi's environment: %q", start.Env)
+	}
+	assertAuth(t, f.authDir, start.Auth)
+}
+
 // TestSpawn_RefusesBeforeStarting: a file check or a version mismatch
 // refuses the spawn before pi itself starts.
 func TestSpawn_RefusesBeforeStarting(t *testing.T) {
