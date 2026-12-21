@@ -250,6 +250,10 @@ export const openCodeConfigQueryKeys = {
   detail: (scope: Parameters<typeof scopeKeyParts>[0]) => ['opencode-config', ...scopeKeyParts(scope)] as const,
 }
 
+export const agentConfigQueryKeys = {
+  detail: (scope: Parameters<typeof scopeKeyParts>[0]) => ['agent-config', ...scopeKeyParts(scope)] as const,
+}
+
 // workflowDefinitionQueryKeys/workflowBindingQueryKeys (§25.10/§25.12) --
 // the workflow canvas editor's own two data sources. Each is one key, no
 // params: GET /api/workflow-definitions and GET /api/workflow-bindings each

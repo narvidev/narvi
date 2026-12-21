@@ -105,9 +105,20 @@ func EnsureStore(ctx context.Context, sup *supervisor.Supervisor, store githarde
 	return strings.TrimSpace(out) != "", nil
 }
 
-// isStore reports whether store.GitDir already is a store EnsureStore
-// keeps. A path that does not exist is not one, and is not an error.
-func isStore(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, timeout, stopGrace time.Duration) (bool, error) {
+// StoreBuilt reports whether store.GitDir has a store's shape, checked
+// without running git: a real directory, no entry of which is a symlink,
+// whose objects and refs are directories. EnsureStore builds one where
+// this is false; a caller that only needs a store to exist, and finds
+// one built, can skip EnsureStore's own git commands. A path that does
+// not exist, or that cannot be read, is not one.
+func StoreBuilt(store githarden.Store) bool {
+	built, err := storeShape(store)
+	return err == nil && built
+}
+
+// storeShape is StoreBuilt with the error of a path that exists and cannot
+// be read.
+func storeShape(store githarden.Store) (bool, error) {
 	info, err := os.Lstat(store.GitDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -129,8 +140,16 @@ func isStore(ctx context.Context, sup *supervisor.Supervisor, store githarden.St
 		}
 		dirs[entry.Name()] = entry.IsDir()
 	}
-	if !dirs["objects"] || !dirs["refs"] {
-		return false, nil
+	return dirs["objects"] && dirs["refs"], nil
+}
+
+// isStore reports whether store.GitDir already is a store EnsureStore
+// keeps: StoreBuilt's shape, which git reads as a bare repository. A path
+// that does not exist is not one, and is not an error.
+func isStore(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, timeout, stopGrace time.Duration) (bool, error) {
+	built, err := storeShape(store)
+	if err != nil || !built {
+		return false, err
 	}
 	out, err := storeGit(ctx, sup, store.GitDir, timeout, stopGrace,
 		store.Args("rev-parse", "--is-bare-repository")...)

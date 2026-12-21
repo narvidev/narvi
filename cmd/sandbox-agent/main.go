@@ -2808,18 +2808,19 @@ func runBootSequence(
 
 		// chownRepo re-owns one repo's own worktree for the isolated agent
 		// runtime (§30.5) after sandbox-agent's own git wrote into it (the
-		// clone, a boot fetch) and before the runtime's git runs there --
-		// see gitclone.CloneAll's and SyncAll's own doc comments for why
-		// this is threaded in as a plain func rather than that package
-		// importing boot directly.
+		// clone) and before the runtime's git runs there -- see
+		// gitclone.CloneAll's own doc comment for why this is threaded in
+		// as a plain func rather than that package importing boot
+		// directly. A warm boot's fetches run on the private store and
+		// write nothing there.
 		chownRepo := func(dir string) error {
 			return boot.ChownWorkspaceForRuntime(dir, cfg.RuntimeUID, cfg.RuntimeGID)
 		}
 
 		switch cfg.BootMode {
 		case sandboxboot.BootModeRepoImage, sandboxboot.BootModeSnapshotRestore:
-			results, syncErr := gitclone.SyncAll(ctx, sup, layout, rt, chownRepo, cfg.SessionConfig.Repos, pathScope,
-				cfg.SessionConfig.SessionId, timeouts.GitFetchStepTimeout, timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod, onGitSync,
+			results, syncErr := gitclone.SyncAll(ctx, sup, layout, rt, cfg.SessionConfig.Repos, pathScope,
+				cfg.SessionConfig.SessionId, timeouts.RepoCloneTimeout, timeouts.GitFetchStepTimeout, timeouts.GitSyncStepTimeout, timeouts.ProcessStopGracePeriod, onGitSync,
 				onGitFetchTiming, onGitCheckoutTiming)
 			if syncErr != nil {
 				return fmt.Errorf("sync repos: %w", syncErr)

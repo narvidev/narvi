@@ -8,6 +8,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
 	"github.com/narvidev/narvi/internal/domain/guard"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 )
@@ -91,7 +92,8 @@ func TestRegistry_WellFormed(t *testing.T) {
 // TestRegistry_CoversTheDomain checks, from the domain's own results, what
 // internal/ops.ScanGuardRegistry checks from its source: every floor
 // ComputeShippable names but the risk level, every criterion of Criteria in
-// its order, both session bounds and both freeze reasons are registered.
+// its order, both session bounds, both freeze reasons and every platform
+// switch, in display order, are registered.
 func TestRegistry_CoversTheDomain(t *testing.T) {
 	t.Parallel()
 	bySource := map[guard.Family][]string{}
@@ -129,6 +131,19 @@ func TestRegistry_CoversTheDomain(t *testing.T) {
 	}
 	if len(freeze.Hosts) != len(domainautonomy.AllSites) {
 		t.Errorf("the freeze has %d hosts, %d sites read it", len(freeze.Hosts), len(domainautonomy.AllSites))
+	}
+
+	var platform, wantPlatform []string
+	for _, s := range bySource[guard.FamilySwitch] {
+		if s != "" {
+			platform = append(platform, s)
+		}
+	}
+	for _, s := range platformswitch.All() {
+		wantPlatform = append(wantPlatform, string(s))
+	}
+	if !reflect.DeepEqual(platform, wantPlatform) {
+		t.Errorf("platform switches registered %v, platformswitch.All() %v", platform, wantPlatform)
 	}
 }
 
