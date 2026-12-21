@@ -287,8 +287,8 @@ func hardeningFlags() []string {
 		// executable proof that remote.origin.proxy= alone is what actually
 		// holds here.
 		//
-		// gitclone.cloneOne is the one call site where RepoURLProxyArg is
-		// still real, load-bearing defense-in-depth: `git clone`'s own
+		// gitclone.probeRemoteHead is the one call site where RepoURLProxyArg
+		// is still real, load-bearing defense-in-depth: `git clone`'s own
 		// initial fetch contacts the url given on ITS OWN command line
 		// (repo.Url, from validated session config) to create the "origin"
 		// remote in the first place, so the url RepoURLProxyArg keys off of
@@ -415,16 +415,13 @@ func Spec(repo Repo, rest ...string) supervisor.Spec {
 // top-level overrides, before "clone": as clone's own "-c" it is written
 // into the new repository's config, which git reads before the command
 // line, so hardeningFlags' empty "credential.helper=" reset discards it and
-// a clone that needs a credential is never given one (gitclone.cloneOne).
-// Nothing else is added: a fresh `git clone` creates its own pristine .git, so there is
-// no agent-owned git-dir to point at yet (internal/sandboxagent/gitdir.Seed
-// runs AFTER a successful clone, per gitclone.CloneAll's own ordering),
-// and no "-C <dir>"/--git-dir/--work-tree to add at all (-C requires its
-// target to already exist; dir does not, yet). No safe.directory entry is
-// added here either, for the same reason Args no longer adds one: a
-// clone's freshly-created .git is owned by this process itself, not by
-// the runtime, so there is nothing dubious about its ownership in the
-// first place.
+// a clone that needs a credential is never given one. Its one caller is
+// gitclone.probeRemoteHead's bare clone, into a directory of
+// sandbox-agent's own. Nothing else is added: a fresh `git clone` creates
+// its own pristine repository, so there is no git-dir to point at and no
+// "-C <dir>"/--git-dir/--work-tree to add at all. No safe.directory entry
+// is added either: the clone's repository is owned by this process
+// itself, so there is nothing dubious about its ownership.
 func ArgsForClone(rest ...string) []string {
 	return append(hardeningFlags(), rest...)
 }
@@ -580,8 +577,8 @@ func RemoteProxyArg(remoteName string) []string {
 // repoURL must be the literal string this invocation's own command line
 // will contact directly -- never read back from the repository's own
 // (potentially runtime-rewritten) remote.<name>.url, which would be racy
-// and circular. That is why gitclone.cloneOne is this function's one
-// caller: `git clone`'s own target url IS its own command-line argument,
+// and circular. That is why gitclone.probeRemoteHead is this function's
+// one caller: `git clone`'s own target url IS its own command-line argument,
 // so the two can never diverge. gitclone's fetch/ls-remote helpers
 // (resolveDefaultBranch, gitFetchRef, sync.go) do NOT call this -- they
 // contact remote.origin.url, resolved from the repository's own

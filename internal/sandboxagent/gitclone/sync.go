@@ -2,6 +2,7 @@ package gitclone
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -200,7 +201,7 @@ func SyncAll(
 
 	// Computed ONCE, here, exactly like CloneAll's own identical call
 	// before ITS loop (clone.go) -- the same per-invocation credential
-	// helper CloneAll already wires for `git clone` now needs wiring for
+	// helper CloneAll already wires for its own fetch now needs wiring for
 	// this Step's new `git fetch`/`git ls-remote` calls too (§19.3: "with
 	// the credential helper wired exactly as the clone path already does
 	// for its own remote operations").
@@ -829,8 +830,13 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 		}
 		return branch, nil
 	}
-	return "", fmt.Errorf("resolve default branch: no refs/heads/ symref found in ls-remote --symref output: %q", out)
+	return "", fmt.Errorf("resolve default branch: %w in ls-remote --symref output: %q", errNoRemoteHead, out)
 }
+
+// errNoRemoteHead is resolveDefaultBranch's answer when ls-remote reached
+// origin and reported no branch for its HEAD: an empty repository, a
+// detached HEAD, or a HEAD naming a branch origin lacks.
+var errNoRemoteHead = errors.New("no refs/heads/ symref found")
 
 // fetchRef runs `git -c credential.helper=<credHelperArg> fetch origin --
 // <ref>` on the private store, as sandbox-agent, for exactly one branch,
@@ -838,8 +844,8 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 // refs/remotes/origin/<ref> (a refspec with no destination follows no
 // tags, so neither does the publish); then publishes that ref into the
 // runtime's tree at workTree, each bounded by stepTimeout. The
-// credential helper is wired exactly like cloneOne (clone.go) wires it for
-// `git clone`'s own remote operation. The "--" before ref is the same
+// credential helper is wired exactly like the cold boot's own fetch
+// (cloneOne, clone.go). The "--" before ref is the same
 // defence-in-depth convention checkoutBranch and cloneOne use before every
 // positional ref or path argument -- verified against real git
 // (sync_test.go) not to change fetch's behaviour for a bare ref name.

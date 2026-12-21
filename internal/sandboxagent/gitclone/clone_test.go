@@ -2,13 +2,18 @@ package gitclone_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +21,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitclone"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
@@ -147,7 +153,7 @@ func TestCloneAll_SinglePrimarySucceeds(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -172,196 +178,170 @@ func TestCloneAll_SinglePrimarySucceeds(t *testing.T) {
 	}
 }
 
-// TestCloneAll_HardensTheActualCloneInvocation is F2's own regression
-// test. gitclone.cloneOne used to build `git clone`'s own argument list
-// and hand it to githarden.Harden, which requires a "-C <dir>" to rewrite
-// around -- but `git clone`'s own target directory is a trailing
-// POSITIONAL argument (it does not exist yet, and -C requires its target
-// to already exist), never a "-C <dir>", so Harden's own "-C" scan found
-// nothing and returned the args COMPLETELY UNCHANGED: every hardening
-// flag, and GIT_ALLOW_PROTOCOL, silently absent from the one git
-// invocation that creates a repo's own .git/config in the first place --
-// while the call site itself looked identical to every properly-hardened
-// one.
-//
-// This intercepts the REAL "git" binary CloneAll spawns, via a fake
-// executable placed first on PATH (matching exactly how
-// supervisor.Spawn's own exec.Command resolves a bare "git"), and
-// inspects the actual argv/env the real git binary would have received --
-// rather than merely asserting CloneAll "succeeds", which a successful
-// clone would have done even before this fix (the missing flags do not
-// break a normal clone; they just leave it unhardened).
-func TestCloneAll_HardensTheActualCloneInvocation(t *testing.T) {
-	realGit, lookErr := exec.LookPath("git")
-	if lookErr != nil {
-		t.Fatalf("exec.LookPath(git): %v", lookErr)
-	}
-
-	fakeGitDir := t.TempDir()
-	captureFile := filepath.Join(t.TempDir(), "capture.txt")
-
-	// The fake git records its own argv (one token per line, delimited so
-	// a token containing no delimiter character is unambiguous -- every
-	// token this test checks for is a single "-c"/"key=value" pair with
-	// no embedded angle brackets) and GIT_ALLOW_PROTOCOL, THEN either (for
-	// the "clone" invocation specifically) creates a real, local, empty
-	// git repo at its own target directory -- entirely offline, never
-	// actually contacting repoURL (an unreachable "https://example.invalid"
-	// address, deliberately, so this test never depends on network access)
-	// -- or (every OTHER invocation) execs the REAL git binary with the
-	// same argv/env. §30.5 made this test's own original
-	// concern (does CloneAll's OWN clone invocation carry the right
-	// hardening flags) inseparable from a second one this same PATH
-	// override now also intercepts: gitdir.Seed runs immediately after a
-	// successful clone, needs a REAL .git directory left behind by the
-	// clone to seed FROM, and its own `git init --bare`/`git config` calls
-	// need a REAL git binary underneath them -- a bare `exit 0` (this
-	// test's the old shape) satisfies neither.
-	fakeGit := "#!/bin/sh\n" +
-		"{\n" +
-		"  printf 'ARGV:'\n" +
-		"  for a in \"$@\"; do printf ' <%s>' \"$a\"; done\n" +
-		"  printf '\\n'\n" +
-		"  printf 'GIT_ALLOW_PROTOCOL=%s\\n' \"$GIT_ALLOW_PROTOCOL\"\n" +
-		"} >> \"" + captureFile + "\"\n" +
-		"is_clone=0\n" +
-		"for a in \"$@\"; do [ \"$a\" = clone ] && is_clone=1; done\n" +
-		"if [ \"$is_clone\" = 1 ]; then\n" +
-		"  prev=\"\"; cur=\"\"\n" +
-		"  for a in \"$@\"; do prev=\"$cur\"; cur=\"$a\"; done\n" +
-		"  mkdir -p \"$cur\"\n" +
-		"  \"" + realGit + "\" init -q \"$cur\"\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"exec \"" + realGit + "\" \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(fakeGitDir, "git"), []byte(fakeGit), 0o755); err != nil {
-		t.Fatalf("write fake git: %v", err)
-	}
-
-	// t.Setenv, not t.Parallel -- this test mutates process-wide PATH, and
-	// t.Setenv itself forbids combining the two.
-	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	workspaceDir := t.TempDir()
-	repoURL := "https://example.invalid/owner/repo.git"
-	repos := []sessionconfig.SessionConfigReposElem{
-		{Name: "repo1", Url: repoURL},
-	}
-
-	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
-	if err != nil {
-		t.Fatalf("CloneAll() error = %v, want nil (the fake git always exits 0)", err)
-	}
-	if len(results) != 1 || results[0].Err != nil {
-		t.Fatalf("CloneAll() results = %+v, want one successful result", results)
-	}
-
-	captured, readErr := os.ReadFile(captureFile)
-	if readErr != nil {
-		t.Fatalf("the fake git was never invoked (no capture file): %v", readErr)
-	}
-	out := string(captured)
-
-	for _, want := range []string{
-		// §30.5: ArgsForClone no longer carries safe.directory
-		// at all -- a fresh `git clone`'s own target .git is owned by this
-		// process itself, never by the runtime, so there is nothing
-		// dubious about its ownership in the first place (see
-		// githarden.ArgsForClone's own doc comment). core.hooksPath is
-		// still kept, as defense in depth.
-		"<-c> <core.hooksPath=/dev/null>",
-		"<-c> <credential.helper=>",
-		// The helper is handed the URL's path, so scm-credentials mints
-		// for this one repository (technical plan §30.4).
-		"<-c> <credential.useHttpPath=true>",
-		"<-c> <protocol.allow=never>",
-		"<-c> <protocol.https.allow=always>",
-		"<-c> <protocol.ext.allow=never>",
-		"<-c> <protocol.ftp.allow=never>",
-		// remote.origin.proxy/http.<url>.proxy: F3's own two proxy
-		// overrides, both present here -- unlike gitFetchRef/
-		// resolveDefaultBranch (sync.go), which target "origin" by NAME
-		// and rely on remote.origin.proxy= alone, clone's own url-keyed
-		// http.<url>.proxy override is real: `git clone`'s initial fetch
-		// contacts the exact url on its own command line (repoURL,
-		// below), so RepoURLProxyArg's key is guaranteed to match it.
-		"<-c> <remote.origin.proxy=>",
-		"<-c> <http." + repoURL + ".proxy=>",
-		"<clone>",
-	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("captured clone invocation missing %q\nfull capture:\n%s", want, out)
-		}
-	}
-	if !strings.Contains(out, "GIT_ALLOW_PROTOCOL=https") {
-		t.Errorf("captured clone invocation's env did not carry GIT_ALLOW_PROTOCOL=https\nfull capture:\n%s", out)
-	}
+// networkInvocation is one network git command a cold boot spawned, as
+// fakeNetworkGit recorded it: its argv and its GIT_ALLOW_PROTOCOL.
+type networkInvocation struct {
+	kind          string
+	argv          []string
+	allowProtocol string
 }
 
-// TestCloneAll_CredentialHelperSurvivesTheHardeningReset pins where the
-// clone's credential helper sits in its own argv: a top-level -c, after
-// the hardening flags' empty "credential.helper=" reset and before
-// "clone", the one place git keeps it. Given after "clone" (clone's own
-// -c), git writes it into the new repository's config, which it reads
-// before the command line, so the reset discarded it and a clone that
-// needed a credential failed for want of one -- verified against real git.
-// The real-binary half, a clone the server serves only to a token, is
-// TestHandleCheckout_PrivateForkWithoutTheApp_ReadFromTheBasePullRef.
-func TestCloneAll_CredentialHelperSurvivesTheHardeningReset(t *testing.T) {
+// fakeNetworkGit puts first on PATH a git that records, then fakes
+// offline, every network command a cold boot spawns: the store's fetch
+// (exits 0, fetching nothing), ls-remote (exits 0, reporting no HEAD, so
+// the boot asks the way a clone does) and that bare clone (a bare
+// repository whose HEAD names main, at its target). Every other command
+// runs the real git, so the store, the runtime's repository and the agent
+// git-dir are built for real. It returns a func that reads what was
+// recorded. The test must not be parallel: PATH is process-wide.
+func fakeNetworkGit(t *testing.T) func() []networkInvocation {
+	t.Helper()
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatalf("exec.LookPath(git): %v", err)
 	}
 	fakeGitDir := t.TempDir()
-	captureFile := filepath.Join(t.TempDir(), "argv.txt")
-	// The clone invocation's argv, one argument per line, then a real,
-	// local, empty repository at its target, as the hardening test's fake
-	// git does; every other invocation runs the real git.
+	captureFile := filepath.Join(t.TempDir(), "capture.txt")
 	fakeGit := "#!/bin/sh\n" +
-		"is_clone=0\n" +
-		"for a in \"$@\"; do [ \"$a\" = clone ] && is_clone=1; done\n" +
-		"if [ \"$is_clone\" = 1 ]; then\n" +
-		"  for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"" + captureFile + "\"\n" +
-		"  cur=\"\"; for a in \"$@\"; do cur=\"$a\"; done\n" +
-		"  mkdir -p \"$cur\" && \"" + realGit + "\" init -q \"$cur\"\n" +
+		"kind=''; fetch=0; origin=0\n" +
+		"for a in \"$@\"; do\n" +
+		"  case \"$a\" in clone) kind=clone;; ls-remote) kind=ls-remote;; fetch) fetch=1;; origin) origin=1;; esac\n" +
+		"done\n" +
+		"if [ -z \"$kind\" ] && [ $fetch = 1 ] && [ $origin = 1 ]; then kind=fetch; fi\n" +
+		"if [ -n \"$kind\" ]; then\n" +
+		"  { printf '%s%s\\n' ---- \"$kind\"; for a in \"$@\"; do printf '%s\\n' \"$a\"; done; printf 'env:%s\\n' \"$GIT_ALLOW_PROTOCOL\"; } >> '" + captureFile + "'\n" +
+		"  if [ \"$kind\" = clone ]; then\n" +
+		"    last=''; for a in \"$@\"; do last=\"$a\"; done\n" +
+		"    '" + realGit + "' init -q --bare -b main \"$last\" >/dev/null || exit 1\n" +
+		"  fi\n" +
 		"  exit 0\n" +
 		"fi\n" +
-		"exec \"" + realGit + "\" \"$@\"\n"
+		"exec '" + realGit + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(fakeGitDir, "git"), []byte(fakeGit), 0o755); err != nil {
 		t.Fatalf("write fake git: %v", err)
 	}
 	t.Setenv("PATH", fakeGitDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() []networkInvocation {
+		t.Helper()
+		raw, err := os.ReadFile(captureFile)
+		if err != nil {
+			t.Fatalf("no network git command was spawned (no capture file): %v", err)
+		}
+		var got []networkInvocation
+		for _, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+			switch {
+			case strings.HasPrefix(line, "----"):
+				got = append(got, networkInvocation{kind: strings.TrimPrefix(line, "----")})
+			case len(got) == 0:
+				t.Fatalf("capture starts with %q, want a record header", line)
+			case strings.HasPrefix(line, "env:"):
+				got[len(got)-1].allowProtocol = strings.TrimPrefix(line, "env:")
+			default:
+				got[len(got)-1].argv = append(got[len(got)-1].argv, line)
+			}
+		}
+		return got
+	}
+}
 
-	repos := []sessionconfig.SessionConfigReposElem{{Name: "repo1", Url: "https://example.invalid/owner/repo.git"}}
+// coldBootUnderFakeNetwork runs CloneAll for one repo whose url nothing
+// serves, under fakeNetworkGit, and returns the network commands it
+// spawned, one of each kind.
+func coldBootUnderFakeNetwork(t *testing.T, repoURL string) map[string]networkInvocation {
+	t.Helper()
+	recorded := fakeNetworkGit(t)
+	repos := []sessionconfig.SessionConfigReposElem{{Name: "repo1", Url: repoURL}}
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
-		t.Fatalf("CloneAll() = %+v, %v, want one successful result", results, err)
+		t.Fatalf("CloneAll() = %+v, %v, want one successful result (every network command is faked)", results, err)
 	}
-	raw, err := os.ReadFile(captureFile)
-	if err != nil {
-		t.Fatalf("the clone was never invoked: %v", err)
+	byKind := map[string]networkInvocation{}
+	for _, inv := range recorded() {
+		if _, dup := byKind[inv.kind]; dup {
+			t.Fatalf("a second %s was spawned: %v", inv.kind, inv.argv)
+		}
+		byKind[inv.kind] = inv
 	}
-	argv := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-
-	cloneAt, resetAt, helperAt := -1, -1, -1
-	for i, arg := range argv {
-		switch {
-		case arg == "clone" && cloneAt < 0:
-			cloneAt = i
-		case arg == "credential.helper=" && i > 0 && argv[i-1] == "-c":
-			resetAt = i
-		case strings.HasPrefix(arg, "credential.helper=") && strings.HasSuffix(arg, " credential-helper"):
-			helperAt = i
+	for _, kind := range []string{"fetch", "ls-remote", "clone"} {
+		if _, ok := byKind[kind]; !ok {
+			t.Fatalf("no %s was spawned (spawned: %v)", kind, byKind)
 		}
 	}
-	if cloneAt < 0 || resetAt < 0 || helperAt < 0 {
-		t.Fatalf("clone argv = %q: want the reset, the helper and \"clone\" all present", argv)
+	return byKind
+}
+
+// TestCloneAll_HardensEveryNetworkInvocation: every network command a
+// cold boot spawns -- the store's fetch, ls-remote, and the bare clone
+// that reads an empty repository's HEAD -- carries the hardening flags
+// and GIT_ALLOW_PROTOCOL=https, read off the argv and environment the
+// real git binary would have received. The clone also carries the
+// URL-keyed proxy reset: it contacts the url on its own command line,
+// where the store's commands contact the remote named origin, whose
+// proxy remote.origin.proxy= resets.
+func TestCloneAll_HardensEveryNetworkInvocation(t *testing.T) {
+	repoURL := "https://example.invalid/owner/repo.git"
+	byKind := coldBootUnderFakeNetwork(t, repoURL)
+
+	hardening := []string{
+		"core.hooksPath=/dev/null",
+		"credential.helper=",
+		// The helper is handed the URL's path, so scm-credentials mints
+		// for this one repository (technical plan §30.4).
+		"credential.useHttpPath=true",
+		"protocol.allow=never",
+		"protocol.https.allow=always",
+		"protocol.ext.allow=never",
+		"protocol.ftp.allow=never",
+		"remote.origin.proxy=",
 	}
-	if resetAt > helperAt || helperAt > cloneAt || argv[helperAt-1] != "-c" {
-		t.Errorf("clone argv = %q: the helper (at %d) must be a top-level -c after the reset (at %d) and before \"clone\" (at %d)",
-			argv, helperAt, resetAt, cloneAt)
+	for kind, inv := range byKind {
+		want := hardening
+		if kind == "clone" {
+			want = append(slices.Clone(hardening), "http."+repoURL+".proxy=")
+		}
+		for _, value := range want {
+			at := slices.Index(inv.argv, value)
+			if at < 1 || inv.argv[at-1] != "-c" {
+				t.Errorf("%s argv %q: missing -c %s", kind, inv.argv, value)
+			}
+		}
+		if inv.allowProtocol != "https" {
+			t.Errorf("%s ran with GIT_ALLOW_PROTOCOL=%q, want https", kind, inv.allowProtocol)
+		}
+	}
+}
+
+// TestCloneAll_CredentialHelperSurvivesTheHardeningReset pins where every
+// network command's credential helper sits in its argv: a top-level -c,
+// after the hardening flags' empty "credential.helper=" reset and before
+// the subcommand, the one place git keeps it. Given after "clone" (clone's
+// own -c), git writes it into the new repository's config, which it reads
+// before the command line, so the reset discarded it and a clone that
+// needed a credential failed for want of one -- verified against real git.
+// The real-binary half, a fetch the server serves only to a token, is
+// TestHandleCheckout_PrivateForkWithoutTheApp_ReadFromTheBasePullRef.
+func TestCloneAll_CredentialHelperSurvivesTheHardeningReset(t *testing.T) {
+	byKind := coldBootUnderFakeNetwork(t, "https://example.invalid/owner/repo.git")
+	for kind, inv := range byKind {
+		argv := inv.argv
+		subAt, resetAt, helperAt := slices.Index(argv, kind), -1, -1
+		for i, arg := range argv {
+			switch {
+			case arg == "credential.helper=" && i > 0 && argv[i-1] == "-c":
+				resetAt = i
+			case strings.HasPrefix(arg, "credential.helper=") && strings.HasSuffix(arg, " credential-helper"):
+				helperAt = i
+			}
+		}
+		if subAt < 0 || resetAt < 0 || helperAt < 0 {
+			t.Errorf("%s argv = %q: want the reset, the helper and %q all present", kind, argv, kind)
+			continue
+		}
+		if resetAt > helperAt || helperAt > subAt || argv[helperAt-1] != "-c" {
+			t.Errorf("%s argv = %q: the helper (at %d) must be a top-level -c after the reset (at %d) and before %q (at %d)",
+				kind, argv, helperAt, resetAt, kind, subAt)
+		}
 	}
 }
 
@@ -389,7 +369,7 @@ func TestCloneAll_ExplicitBranchChecksOutThatBranch(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -416,7 +396,7 @@ func TestCloneAll_NilBranchClonesDefaultBranch(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -443,7 +423,7 @@ func TestCloneAll_PrimaryFailureStopsImmediately(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal error for the failed primary repo")
 	}
@@ -482,7 +462,7 @@ func TestCloneAll_SecondaryFailureContinues(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil (a secondary failure is a warning, not fatal)", err)
 	}
@@ -521,7 +501,7 @@ func TestCloneAll_MaliciousRepoNameRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the malicious repo name")
 	}
@@ -566,7 +546,7 @@ func TestCloneAll_MaliciousRepoURLRejectedBeforeAnySpawn(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the ext:: repo url")
 	}
@@ -781,7 +761,7 @@ func TestCloneAll_ScopedEnvironment_AppliesSparseCheckout(t *testing.T) {
 	pathScope := []string{"/apps/web/*", "/contracts/api/*"}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, pathScope, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -818,7 +798,7 @@ func TestCloneAll_UnscopedEnvironment_NoSparseCheckoutInvoked(t *testing.T) {
 	}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil {
 		t.Fatalf("CloneAll() error = %v, want nil", err)
 	}
@@ -842,7 +822,7 @@ func TestCloneAll_InvalidPathScopeRejectedBeforeAnyClone(t *testing.T) {
 	pathScope := []string{"../escape"}
 
 	sup := supervisor.New()
-	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), nil, repos, pathScope, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), sup, gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, pathScope, testCloneTimeout, testStopGrace)
 	if err == nil {
 		t.Fatal("CloneAll() error = nil, want a fatal validation error for the invalid path scope")
 	}
@@ -851,5 +831,267 @@ func TestCloneAll_InvalidPathScopeRejectedBeforeAnyClone(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(workspaceDir, "repo1")); !os.IsNotExist(statErr) {
 		t.Errorf("repo1 dir stat = %v, want IsNotExist (no repo should have been cloned before validation)", statErr)
+	}
+}
+
+// newEmptyOrigin serves, over https, a bare repository with no commit,
+// whose HEAD names head: the unborn branch a clone of it is left on.
+func newEmptyOrigin(t *testing.T, head string) string {
+	t.Helper()
+	parent := t.TempDir()
+	runGit(t, parent, "init", "--bare", "-q", "-b", head, filepath.Join(parent, "empty.git"))
+	return startGitHTTPSServer(t, parent).URL + "/empty.git"
+}
+
+// newDanglingHeadOrigin serves, over https, a bare repository with a
+// commit on main whose HEAD names a branch it lacks, nope: a clone of it
+// is left on nope, unborn, with nothing checked out.
+func newDanglingHeadOrigin(t *testing.T) string {
+	t.Helper()
+	parent := t.TempDir()
+	src := filepath.Join(t.TempDir(), "src")
+	initRepo(t, src)
+	bare := filepath.Join(parent, "dangling.git")
+	runGit(t, parent, "clone", "-q", "--bare", src, bare)
+	runGit(t, bare, "symbolic-ref", "HEAD", "refs/heads/nope")
+	return startGitHTTPSServer(t, parent).URL + "/dangling.git"
+}
+
+// plainGitEnv is the environment a test's own plain git runs with when its
+// result is compared with the runtime's: this process's own, less every
+// variable that would point git at another configuration, with home as
+// HOME -- the runtime's, so both read the same configuration files.
+func plainGitEnv(home string) []string {
+	env := []string{"HOME=" + home, "LC_ALL=C"}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		switch {
+		case name == "HOME", name == "LC_ALL", name == "XDG_CONFIG_HOME":
+		case strings.HasPrefix(name, "GIT_") && name != "GIT_SSL_NO_VERIFY":
+		default:
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// plainGit runs git with env in dir and returns its stdout, failing the
+// test on any error.
+func plainGit(t *testing.T, env []string, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = env
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %s (dir %s): %v: %s", strings.Join(args, " "), dir, err, stderr.String())
+	}
+	return string(out)
+}
+
+// repositoryFacts describes the repository at dir by what a clone sets:
+// every ref with its object and symbolic target, HEAD, the local
+// configuration, the status against the upstream, the index, the files in
+// the work tree and, when withReflog, the length of HEAD's reflog.
+func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []string {
+	t.Helper()
+	var facts []string
+	add := func(label, out string) {
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			if line != "" {
+				facts = append(facts, label+": "+line)
+			}
+		}
+	}
+	add("ref", plainGit(t, env, dir, "for-each-ref", "--format=%(refname) %(objectname) %(symref)"))
+	if head, err := exec.Command("git", "-C", dir, "symbolic-ref", "--quiet", "HEAD").Output(); err == nil {
+		add("HEAD", string(head))
+	} else {
+		add("HEAD", "detached at "+plainGit(t, env, dir, "rev-parse", "HEAD"))
+	}
+	config := strings.Split(strings.TrimSpace(plainGit(t, env, dir, "config", "--local", "--list")), "\n")
+	sort.Strings(config)
+	add("config", strings.Join(config, "\n"))
+	add("status", plainGit(t, env, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=all"))
+	add("index", plainGit(t, env, dir, "ls-files", "--stage"))
+	add("index tag", plainGit(t, env, dir, "ls-files", "-t"))
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		if rel == ".git" {
+			return filepath.SkipDir
+		}
+		if !entry.IsDir() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			facts = append(facts, fmt.Sprintf("file: %s %x", rel, sha256.Sum256(data)))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", dir, err)
+	}
+	if withReflog {
+		data, err := os.ReadFile(filepath.Join(dir, ".git", "logs", "HEAD"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatalf("read HEAD's reflog: %v", err)
+		}
+		facts = append(facts, fmt.Sprintf("reflog: %d entries", strings.Count(string(data), "\n")))
+	}
+	return facts
+}
+
+// TestCloneAll_RuntimeRepositoryMatchesAPlainClone: a cold boot builds the
+// repository `git clone` makes of the same origin -- with --branch when
+// the spec names a branch and no ref -- by fetching into the private store
+// and publishing into a repository the runtime initializes: the same
+// branches, tags, origin/HEAD, HEAD, local configuration (tracking
+// included), status, index, files and reflog length. The pull request and
+// scoped rows apply the same last step to the plain clone with plain git.
+// Each fact the publish or the checkout could drop is pinned: the tags
+// (the store's fetch needs --tags), origin/HEAD, and the branch's
+// tracking configuration (`checkout -b` needs --track).
+func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
+	t.Parallel()
+	o := newPullRefOrigin(t)
+	runGit(t, o.work, "tag", "-a", "v1", "-m", "release one", o.s1)
+	runGit(t, o.work, "tag", "light", o.main)
+	// A tag on a commit no branch of origin reaches: a clone fetches it,
+	// a fetch that only follows tags does not.
+	runGit(t, o.work, "tag", "orphan", o.s2)
+	runGit(t, o.work, "push", "-q", "origin", "v1", "light", "orphan")
+	danglingURL := newDanglingHeadOrigin(t)
+	emptyURL := newEmptyOrigin(t, "trunk")
+	branch, tag, ref := testHeadBranch, "v1", testPullRef
+
+	tests := []struct {
+		name      string
+		repo      sessionconfig.SessionConfigReposElem
+		pathScope []string
+		// cloneArgs are the plain clone's options, after applies plain git
+		// to it.
+		cloneArgs []string
+		after     [][]string
+	}{
+		{name: "a named branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &branch}, cloneArgs: []string{"--branch", branch}},
+		{name: "origin's default branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}},
+		{name: "a tag named as the branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &tag}, cloneArgs: []string{"--branch", tag}},
+		{name: "a pull request ref", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Ref: &ref}, after: [][]string{
+			{"fetch", "-q", "--no-tags", "origin", "+" + testPullRef + ":" + gitclone.PullHeadLocalRef},
+			{"sparse-checkout", "disable"},
+			{"checkout", "-q", "--detach", gitclone.PullHeadLocalRef, "--"},
+		}},
+		{name: "a scoped session", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}, pathScope: []string{"/main-only.txt"}, after: [][]string{
+			{"sparse-checkout", "set", "--no-cone", "--", "/main-only.txt"},
+		}},
+		{name: "a HEAD naming a branch origin lacks", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: danglingURL}},
+		{name: "an empty repository", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: emptyURL}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
+			rt := runtimeOf(layout)
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, rt, []sessionconfig.SessionConfigReposElem{tc.repo}, tc.pathScope, testCloneTimeout, testStopGrace)
+			if err != nil || len(results) != 1 || results[0].Err != nil {
+				t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
+			}
+
+			env := plainGitEnv(rt.Home)
+			plain := filepath.Join(t.TempDir(), "widgets")
+			plainGit(t, env, "", append(append([]string{"clone", "-q"}, tc.cloneArgs...), "--", tc.repo.Url, plain)...)
+			for _, args := range tc.after {
+				plainGit(t, env, plain, args...)
+			}
+
+			withReflog := tc.repo.Ref == nil
+			got, want := repositoryFacts(t, env, results[0].Dir, withReflog), repositoryFacts(t, env, plain, withReflog)
+			if !slices.Equal(got, want) {
+				t.Errorf("the cold boot's repository differs from a plain clone's:\ngot:\n  %s\nwant:\n  %s",
+					strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+			}
+		})
+	}
+}
+
+// TestCloneAll_PrimaryBranchAbsentIsFatal: a spec naming a branch origin
+// has neither as a branch nor as a tag fails its repo, as `git clone
+// --branch` fails: fatally for the primary, before any later repo is
+// attempted.
+func TestCloneAll_PrimaryBranchAbsentIsFatal(t *testing.T) {
+	t.Parallel()
+	reposParent := t.TempDir()
+	initRepo(t, filepath.Join(reposParent, "primary-src"))
+	initRepo(t, filepath.Join(reposParent, "later-src"))
+	server := startGitHTTPSServer(t, reposParent)
+
+	workspaceDir := t.TempDir()
+	branch := "no-such-branch"
+	repos := []sessionconfig.SessionConfigReposElem{
+		{Name: "primary", Url: server.URL + "/primary-src", Branch: &branch},
+		{Name: "later", Url: server.URL + "/later-src"},
+	}
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
+	if err == nil || len(results) != 1 || results[0].Err == nil {
+		t.Fatalf("CloneAll() = %+v, %v, want the primary repo failed and nothing after it attempted", results, err)
+	}
+	if !strings.Contains(results[0].Err.Error(), "branch no-such-branch not found in origin") {
+		t.Errorf("error = %v, want it to name the branch origin lacks", results[0].Err)
+	}
+	if _, statErr := os.Stat(filepath.Join(workspaceDir, "later")); !os.IsNotExist(statErr) {
+		t.Errorf("later repo's directory stat = %v, want IsNotExist (never attempted)", statErr)
+	}
+}
+
+// TestCloneAll_ARepositoryNameThatExistsIsRefused: a cold boot builds each
+// repository in a directory it creates, and refuses a name that already
+// exists in the workspace in any form -- a symlink to a directory
+// elsewhere, an empty directory, a file -- writing nothing through it or
+// into it. TestPlantedSymlink_RepoDirectory_ColdBootRefuses is the
+// two-uid half.
+func TestCloneAll_ARepositoryNameThatExistsIsRefused(t *testing.T) {
+	t.Parallel()
+	reposParent := t.TempDir()
+	initRepo(t, filepath.Join(reposParent, "repo1-src"))
+	server := startGitHTTPSServer(t, reposParent)
+	tests := []struct {
+		name  string
+		plant func(path, elsewhere string) error
+	}{
+		{name: "a symlink to a directory elsewhere", plant: func(path, elsewhere string) error { return os.Symlink(elsewhere, path) }},
+		{name: "an empty directory", plant: func(path, _ string) error { return os.Mkdir(path, 0o755) }},
+		{name: "a file", plant: func(path, _ string) error { return os.WriteFile(path, []byte("left here\n"), 0o644) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			workspaceDir, elsewhere := t.TempDir(), t.TempDir()
+			path := filepath.Join(workspaceDir, "repo1")
+			if err := tc.plant(path, elsewhere); err != nil {
+				t.Fatalf("plant %s: %v", path, err)
+			}
+			beforePath, beforeElsewhere := gitdirtest.Snapshot(t, path), gitdirtest.Snapshot(t, elsewhere)
+
+			repos := []sessionconfig.SessionConfigReposElem{{Name: "repo1", Url: server.URL + "/repo1-src"}}
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
+			if err == nil || len(results) != 1 || results[0].Err == nil {
+				t.Fatalf("CloneAll() = %+v, %v, want the existing name refused", results, err)
+			}
+			if !strings.Contains(results[0].Err.Error(), "a cold boot builds each repository in a directory it creates") {
+				t.Errorf("error = %v, want it to say the name already exists", results[0].Err)
+			}
+			if after := gitdirtest.Snapshot(t, path); !maps.Equal(beforePath, after) {
+				t.Errorf("the name was written: %v -> %v", beforePath, after)
+			}
+			if after := gitdirtest.Snapshot(t, elsewhere); !maps.Equal(beforeElsewhere, after) {
+				t.Errorf("the directory the symlink names was written: %v -> %v", beforeElsewhere, after)
+			}
+		})
 	}
 }

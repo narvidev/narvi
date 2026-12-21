@@ -61,8 +61,8 @@ import (
 // explicitly requires be preserved.
 //
 // It can run several times per boot, and never on a tree it can assume is
-// quiet. Its callers are gitclone.CloneAll's chownRepo (per freshly cloned
-// repo), RunBoot's chownWorkspace (per repo, just before its hooks run or
+// quiet. Its callers are RunBoot's chownWorkspace (per repo, just before
+// its hooks run or
 // its services.yml commands start) and run()'s post-boot pass over the
 // whole workspace in cmd/sandbox-agent, which precedes the WS bridge ever
 // letting a "prompt" reach the runtime. By RunBoot's pass for a repo, the

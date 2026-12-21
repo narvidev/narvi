@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
@@ -21,11 +23,11 @@ import (
 // uids (gitdirtest.Require): sandbox-agent is root and the runtime another
 // uid, so a write can be told apart by who made it (technical plan
 // §30.5). CI runs them as root (make test-two-uids); elsewhere they skip.
-// Every one drives a warm boot (SyncAll), the checkout command
-// (CheckoutPullRef) or the image-build clean the way production does: the
-// runtime's tree handed to it, and an origin no fetch reaches unless the
-// case needs one, so the boot proceeds on the tree it has (§19.3's
-// degrade).
+// Every one drives a cold boot (CloneAll), a warm boot (SyncAll), the
+// checkout command (CheckoutPullRef) or the image-build clean the way
+// production does: the runtime's tree handed to it (or, for a cold boot,
+// built by it), and an origin no fetch reaches unless the case needs one,
+// so a warm boot proceeds on the tree it has (§19.3's degrade).
 
 // unreachableOrigin is an https url nothing listens on: the boot's
 // ls-remote and fetches fail at once and the boot degrades.
@@ -610,6 +612,59 @@ func runFetchPlant(t *testing.T, p fetchPlant) {
 			}
 		})
 	}
+	t.Run("a cold boot on a pull request ref", func(t *testing.T) {
+		runColdBootPlant(t, r, p)
+	})
+}
+
+// runColdBootPlant runs a cold boot of the repository on a pull request
+// ref while the runtime plants p in the .git its own `git init` has just
+// made, right before the boot's next command: what a runtime live during
+// the boot can do. Every write into the tree -- the publish of origin's
+// branches and tags, the checkout, the pull request's fetch -- is the
+// runtime's own, so the target is left byte for byte as it was and root
+// owns nothing in the tree, whether or not the boot gets through.
+func runColdBootPlant(t *testing.T, r fetchRig, p fetchPlant) {
+	t.Helper()
+	name := "cold-boot"
+	workTree := filepath.Join(r.b.l.Workspace, name)
+	outside := r.b.readableOutside(t, name)
+	var mu sync.Mutex
+	var target string
+	var before map[string]string
+	sup := supervisor.New()
+	sup.Observe(func(spec supervisor.Spec) {
+		mu.Lock()
+		defer mu.Unlock()
+		if target != "" || spec.Credential == nil || gitSubcommand(spec.Args) != "remote" {
+			return
+		}
+		twoUIDMkdir(t, filepath.Join(workTree, ".git", "refs", "remotes"))
+		target = p.plant(t, r, workTree, outside)
+		// A plant that moves an entry the runtime's init made (objects)
+		// moves a directory of the runtime's: the target is handed to root,
+		// as every other path's target is root's.
+		gitdirtest.Chown(t, target, gitdirtest.Self())
+		gitdirtest.Chown(t, workTree, r.b.id)
+		before = gitdirtest.Snapshot(t, target)
+	})
+	ref := testPullRef
+	layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: r.b.l.Workspace}
+	repos := []sessionconfig.SessionConfigReposElem{{Name: name, Url: r.url, Ref: &ref}}
+	results, err := gitclone.CloneAll(context.Background(), sup, layout, r.b.rt, repos, nil, testCloneTimeout, testStopGrace)
+	t.Logf("the cold boot: %+v, %v", results, err)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if target == "" {
+		t.Fatal("the runtime never ran `git remote` in its new repository, so nothing was planted")
+	}
+	if after := gitdirtest.Snapshot(t, target); !maps.Equal(before, after) {
+		t.Errorf("the cold boot wrote the plant's target: %v -> %v", before, after)
+	}
+	if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
+		t.Errorf("root owns %v under the runtime's tree", owned)
+	}
 }
 
 // TestPlantedSymlink_Objects_FetchWritesNothingOutside: the runtime's
@@ -730,5 +785,99 @@ func twoUIDMkdir(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", dir, err)
+	}
+}
+
+// TestPlantedSymlink_RepoDirectory_ColdBootRefuses: the runtime owns the
+// workspace and, before a cold boot builds a repository there, plants the
+// repository's name as a symlink to a directory of root's it can enter but
+// not write. The control shows the plant is live on this machine's git:
+// root's `git clone` into that name writes the repository into root's
+// directory. The cold boot refuses the name: root's directory is left
+// byte for byte as it was, still root's, and the symlink is left as it
+// is.
+func TestPlantedSymlink_RepoDirectory_ColdBootRefuses(t *testing.T) {
+	r := newFetchRig(t)
+	ws := r.b.l.Workspace
+	plant := func(t *testing.T, name string) (link, target string) {
+		t.Helper()
+		target = filepath.Join(r.b.readableOutside(t, name), "repo")
+		twoUIDMkdir(t, target)
+		link = filepath.Join(ws, name)
+		linkTo(t, link, target)
+		gitdirtest.Chown(t, link, r.b.id)
+		return link, target
+	}
+
+	controlLink, controlTarget := plant(t, "control")
+	before := gitdirtest.Snapshot(t, controlTarget)
+	if out, err := r.b.l.TryGit(r.b.l.Root, "clone", "-q", r.origin, controlLink); err != nil {
+		t.Logf("control clone: %v (%s)", err, out)
+	}
+	if maps.Equal(before, gitdirtest.Snapshot(t, controlTarget)) {
+		t.Fatalf("control: root's clone into the planted name did not write the directory it names, so this plant proves nothing")
+	}
+
+	link, target := plant(t, "widgets")
+	before = gitdirtest.Snapshot(t, target)
+	layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: ws}
+	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: r.url}}
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, r.b.rt, repos, nil, testCloneTimeout, testStopGrace)
+	if err == nil || len(results) != 1 || results[0].Err == nil {
+		t.Errorf("CloneAll() over a planted repository name = %+v, %v, want it refused", results, err)
+	}
+	if after := gitdirtest.Snapshot(t, target); !maps.Equal(before, after) {
+		t.Errorf("the cold boot wrote the directory the planted name points at: %v -> %v", before, after)
+	}
+	if info, err := os.Lstat(target); err != nil || info.Sys().(*syscall.Stat_t).Uid != 0 {
+		t.Errorf("the planted name's directory = %v, %v after the cold boot, want it still root's", info, err)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Errorf("the planted name = %q, %v after the cold boot, want the runtime's symlink to %s left as it was", got, err, target)
+	}
+}
+
+// TestTwoUID_CloneAll_LeavesNothingRootOwned: a cold boot builds each
+// repository the runtime's own from its first byte -- the directory is
+// handed to the runtime as it is made, and every write into it is the
+// runtime's own git's -- so root owns nothing in it when the boot ends,
+// with no re-own: for a named branch, origin's default branch, a pull
+// request ref with a path scope, and an empty repository.
+func TestTwoUID_CloneAll_LeavesNothingRootOwned(t *testing.T) {
+	r := newFetchRig(t)
+	emptyOrigin := filepath.Join(filepath.Dir(r.origin), "empty.git")
+	r.b.l.Git(t, r.b.l.Root, "init", "-q", "--bare", "-b", "trunk", emptyOrigin)
+	emptyURL := strings.TrimSuffix(r.url, "fetched.git") + "empty.git"
+	branch, ref := "behind", testPullRef
+	tests := []struct {
+		name      string
+		repo      sessionconfig.SessionConfigReposElem
+		pathScope []string
+		head      string
+	}{
+		{name: "named", repo: sessionconfig.SessionConfigReposElem{Url: r.url, Branch: &branch}, head: r.first},
+		{name: "default", repo: sessionconfig.SessionConfigReposElem{Url: r.url}, head: r.second},
+		{name: "pull-ref-scoped", repo: sessionconfig.SessionConfigReposElem{Url: r.url, Ref: &ref}, pathScope: []string{"/b.txt"}, head: r.second},
+		{name: "empty", repo: sessionconfig.SessionConfigReposElem{Url: emptyURL}},
+	}
+	layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: r.b.l.Workspace}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := tc.repo
+			repo.Name = tc.name
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, r.b.rt, []sessionconfig.SessionConfigReposElem{repo}, tc.pathScope, testCloneTimeout, testStopGrace)
+			if err != nil || len(results) != 1 || results[0].Err != nil {
+				t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
+			}
+			workTree := filepath.Join(r.b.l.Workspace, tc.name)
+			if tc.head != "" {
+				if got := r.b.l.Git(t, workTree, "rev-parse", "HEAD"); got != tc.head {
+					t.Errorf("HEAD = %s after the cold boot, want %s", got, tc.head)
+				}
+			}
+			if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
+				t.Errorf("root owns %v under the runtime's tree after the cold boot", owned)
+			}
+		})
 	}
 }

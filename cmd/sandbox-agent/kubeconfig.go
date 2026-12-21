@@ -58,7 +58,7 @@
 // arbitrary model-authored shell commands is the exact class of leak
 // those three call sites exist to prevent. The precedent's own
 // distinguishing fact: sandbox-agent spawns `git` ITSELF (gitclone's own
-// cloneOne/pushOneRepo Spawn calls, full env inherited on purpose -- see
+// network commands and pushOneRepo, full env inherited on purpose -- see
 // their own doc comments), so git's credential-helper re-exec inherits
 // whatever env sandbox-agent gave IT, unrelated to the stripped tree.
 // sandbox-agent never spawns `kubectl` -- only a model-authored command
