@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
@@ -35,13 +36,17 @@ const (
 )
 
 // flipRouter sets the trigger to mode as an administrator's change does:
-// when it changed moves to now.
+// its generation counts one more, and when it changed moves to now.
 func flipRouter(ctx context.Context, t *testing.T, pool *pgxpool.Pool, mode modelrouter.Mode) {
 	t.Helper()
-	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = $1, model_router_mode_changed_at = now(), model_router_mode_reason = 'a test flip' WHERE id = 1`, string(mode)); err != nil {
+	if _, err := pool.Exec(ctx, `UPDATE platform_settings SET model_router_mode = $1, model_router_mode_generation = model_router_mode_generation + 1, model_router_mode_changed_at = now(), model_router_mode_reason = 'a test flip' WHERE id = 1`, string(mode)); err != nil {
 		t.Fatalf("flip the trigger to %s: %v", mode, err)
 	}
 }
+
+// triggerGeneration is SQL for the trigger's generation now, which a
+// session seeded as considered under it records.
+const triggerGeneration = `(SELECT model_router_mode_generation FROM platform_settings WHERE id = 1)`
 
 // sentModel is what a prompt the fake commander sent named.
 type sentModel struct {
@@ -228,8 +233,8 @@ func TestModelRouter_EnforcingAppliesThePick(t *testing.T) {
 				// Set as at a deployment's start: never changed since.
 				versionID := setRouter(ctx, t, pool, tc.trigger, &p)
 				sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
-				if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, parameters_id, rater_model, rating_started_at, reason, decided_at, level, pick_model, pick_effort, pick_source)
-					VALUES ($1, $2, $3, 'anthropic/rater-small', now(), 'rated', now(), 'XS', $4, $5, 'level')`, sessionID, string(tc.session), versionID, xsPickModel, xsPickEffort); err != nil {
+				if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, rater_model, rating_started_at, reason, decided_at, level, pick_model, pick_effort, pick_source)
+					VALUES ($1, $2, `+triggerGeneration+`, $3, 'anthropic/rater-small', now(), 'rated', now(), 'XS', $4, $5, 'level')`, sessionID, string(tc.session), versionID, xsPickModel, xsPickEffort); err != nil {
 					t.Fatalf("seed the decision: %v", err)
 				}
 				rig := newRouterRig(ctx, t, pool, sessionID, &routerLLM{answer: xsAnswer}, platform.DefaultTimeouts())
@@ -248,8 +253,8 @@ func TestModelRouter_EnforcingAppliesThePick(t *testing.T) {
 		// The session was decided on a model pi's catalogue no longer
 		// lists (a pin moved since).
 		const gone = "anthropic/claude-gone-1"
-		if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, parameters_id, rater_model, rating_started_at, reason, decided_at, level, pick_model, pick_effort, pick_source)
-			VALUES ($1, 'enforcing', $2, 'anthropic/rater-small', now(), 'rated', now(), 'XS', $3, 'low', 'level')`, sessionID, versionID, gone); err != nil {
+		if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, rater_model, rating_started_at, reason, decided_at, level, pick_model, pick_effort, pick_source)
+			VALUES ($1, 'enforcing', `+triggerGeneration+`, $2, 'anthropic/rater-small', now(), 'rated', now(), 'XS', $3, 'low', 'level')`, sessionID, versionID, gone); err != nil {
 			t.Fatalf("seed the decision: %v", err)
 		}
 		llm := &routerLLM{answer: xsAnswer}
@@ -412,7 +417,7 @@ func TestModelRouter_EnforcingPastTheDeadlineDecidesBeforeSending(t *testing.T) 
 	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
 	// A rating started just now and in flight: the actor's deadline is the
 	// call's whole bound away.
-	if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, parameters_id, rater_model, rating_started_at) VALUES ($1, 'enforcing', $2, 'anthropic/rater-small', now())`, sessionID, versionID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, rater_model, rating_started_at) VALUES ($1, 'enforcing', `+triggerGeneration+`, $2, 'anthropic/rater-small', now())`, sessionID, versionID); err != nil {
 		t.Fatalf("seed a rating in flight: %v", err)
 	}
 	llm := &routerLLM{answer: xsAnswer}
@@ -437,7 +442,7 @@ func TestModelRouter_EnforcingTakeoverDecidesAtOnce(t *testing.T) {
 	p := routerParams()
 	versionID := setRouter(ctx, t, pool, modelrouter.ModeEnforcing, &p)
 	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
-	if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, parameters_id, rater_model, rating_started_at, ready_at) VALUES ($1, 'enforcing', $2, 'anthropic/rater-small', now(), now() - interval '1 hour')`, sessionID, versionID); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, rater_model, rating_started_at, ready_at) VALUES ($1, 'enforcing', `+triggerGeneration+`, $2, 'anthropic/rater-small', now(), now() - interval '1 hour')`, sessionID, versionID); err != nil {
 		t.Fatalf("seed a held first turn: %v", err)
 	}
 	llm := &routerLLM{answer: xsAnswer}
@@ -552,5 +557,305 @@ func TestModelRouter_EnforcingFailureFailsTheRound(t *testing.T) {
 			settle(ctx, t, rig.actor)
 			assertRan(ctx, t, pool, rig, first.ID, xsPickModel, xsPickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
 		})
+	}
+}
+
+// TestModelRouter_EnforcingSecondRoundKeepsTheHold (A6): while the first
+// turn waits for the decision, a second round (a sandbox frame, the
+// dispatch timer, a turn queued) neither sends it nor decides the session
+// late: only the deadline does that. The answer then sends it on the
+// rated pick.
+func TestModelRouter_EnforcingSecondRoundKeepsTheHold(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	setRouter(ctx, t, pool, modelrouter.ModeEnforcing, &p)
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	timeouts := platform.DefaultTimeouts()
+	timeouts.ModelRouterRatingGrace = 5 * time.Second
+	llm := &routerLLM{answer: xsAnswer, release: make(chan struct{})}
+	rig := newRouterRig(ctx, t, pool, sessionID, llm, timeouts)
+	settle(ctx, t, rig.actor)
+	settle(ctx, t, rig.actor)
+	settle(ctx, t, rig.actor)
+
+	held, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID)
+	if err != nil || held.Status != sqlcgen.TurnStatusPending || rig.commander.callCount() != 0 {
+		t.Fatalf("after three rounds within the grace: turn %s, model %s (err %v), %d commands sent; want the turn held, nothing sent", held.Status, orNil(held.ModelID), err, rig.commander.callCount())
+	}
+	if row, ok := readRouting(ctx, t, pool, sessionID); !ok || row.DecidedAt.Valid {
+		t.Fatalf("routing = decided %v, reason %s (present %v); want undecided while the grace runs", row.DecidedAt.Valid, orNil(row.Reason), ok)
+	}
+	close(llm.release)
+	assertRan(ctx, t, pool, rig, first.ID, xsPickModel, xsPickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
+}
+
+// TestModelRouter_FlipDuringTheHoldReleasesTheFirstTurn (A8, S4): a flip
+// out of enforcing while the first turn waits for the decision releases
+// it at the answer or at the deadline, whichever comes first, as a flip
+// applies at the next dispatched turn: the turn runs what it would have
+// run, never later than the deadline it was held for. Nothing here reads
+// the dispatch timer, which only the timer pump would: a turn left to it
+// would wait for the pump's next read.
+func TestModelRouter_FlipDuringTheHoldReleasesTheFirstTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		flip   modelrouter.Mode
+		answer bool
+	}{
+		{name: "to shadow, the answer within the grace", flip: modelrouter.ModeShadow, answer: true},
+		{name: "to shadow, no answer", flip: modelrouter.ModeShadow},
+		{name: "to off, the answer within the grace", flip: modelrouter.ModeOff, answer: true},
+		{name: "to off, no answer", flip: modelrouter.ModeOff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			p := routerParams()
+			setRouter(ctx, t, pool, modelrouter.ModeEnforcing, &p)
+			sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+			timeouts := platform.DefaultTimeouts()
+			// With an answer, a deadline far off, so the answer releases
+			// the turn; with none, one second, so the deadline does.
+			timeouts.ModelRouterRatingGrace = time.Second
+			if tc.answer {
+				timeouts.ModelRouterRatingGrace = 5 * time.Second
+			}
+			llm := &routerLLM{answer: xsAnswer, release: make(chan struct{})}
+			rig := newRouterRig(ctx, t, pool, sessionID, llm, timeouts)
+			settle(ctx, t, rig.actor)
+			if held, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID); err != nil || held.Status != sqlcgen.TurnStatusPending || rig.commander.callCount() != 0 {
+				t.Fatalf("before the flip: turn %s (err %v), %d commands sent; want the turn held", held.Status, err, rig.commander.callCount())
+			}
+
+			flipRouter(ctx, t, pool, tc.flip)
+			if tc.answer {
+				close(llm.release)
+			}
+			// Well before a timer pump's 5 s, and within the deadline (and
+			// a margin) without an answer.
+			waitUntil(t, 3*time.Second, func() bool {
+				got, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID)
+				return err == nil && got.DispatchedAt.Valid
+			})
+			if tc.flip == modelrouter.ModeShadow {
+				assertRan(ctx, t, pool, rig, first.ID, "", "", false, modelrouter.ModeShadow, modelrouter.TurnSessionPick)
+				return
+			}
+			// With the trigger off, the turn records nothing (S4).
+			got := waitDispatched(ctx, t, pool, first.ID)
+			sent := promptSentFor(ctx, t, pool, rig.commander, first.ID)
+			if sent.Model != nil || sent.Effort != nil || got.ModelID != nil || got.RouterMode != nil || got.RouterApplied != nil {
+				t.Fatalf("the turn sent model %s, effort %s, its own model %s, record mode %s; want what it would have run, nothing recorded", orNil(sent.Model), orNil(sent.Effort), orNil(got.ModelID), orNil(got.RouterMode))
+			}
+		})
+	}
+}
+
+// TestModelRouter_ConsideredAcrossAFlipIsEnforced (A8): a dispatch round
+// that began before a flip to enforcing and read the trigger once the flip
+// had committed records the session at the trigger's generation it read,
+// and routes it, though its considered_at (the round's start) precedes the
+// flip's changed_at: the pick applies by the generation, not the instants.
+func TestModelRouter_ConsideredAcrossAFlipIsEnforced(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	p := routerParams()
+	setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+	rig := newRouterRig(ctx, t, pool, sessionID, &routerLLM{answer: xsAnswer}, platform.DefaultTimeouts())
+	barrier(ctx, t, rig.actor)
+
+	// The round's transaction begins, then waits on the dispatch timer's
+	// delete, its first write, while another transaction holds the table;
+	// the flip commits meanwhile.
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(context.Background()) }()
+	if _, err := blocker.Exec(ctx, `LOCK TABLE session_timers IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatalf("hold the timers table: %v", err)
+	}
+	sendEnsureDispatched(ctx, t, rig.actor)
+	waitUntil(t, 10*time.Second, func() bool {
+		var waiting bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%DeleteSessionDispatchTimer%')`).Scan(&waiting)
+		return err == nil && waiting
+	})
+	flipRouter(ctx, t, pool, modelrouter.ModeEnforcing)
+	if err := blocker.Commit(ctx); err != nil {
+		t.Fatalf("release the timers table: %v", err)
+	}
+	barrier(ctx, t, rig.actor)
+
+	var straddled bool
+	var mode string
+	if err := pool.QueryRow(ctx, `SELECT r.considered_at < p.model_router_mode_changed_at, r.mode FROM session_routing r, platform_settings p WHERE r.session_id = $1 AND p.id = 1`, sessionID).Scan(&straddled, &mode); err != nil {
+		t.Fatalf("read the consideration: %v", err)
+	}
+	if !straddled || mode != string(modelrouter.ModeEnforcing) {
+		t.Fatalf("considered before the flip %v, in %s; want a round begun before the flip that read it", straddled, mode)
+	}
+	assertRan(ctx, t, pool, rig, first.ID, xsPickModel, xsPickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
+}
+
+// TestModelRouter_PersonalKeyAfterTheDecisionStopsThePick (S9, read at
+// every turn): once the session's creator adds their own key for the
+// pick's provider, a turn the pick would apply to names nothing and runs
+// what it would have run without the router, recording why, its pick
+// kept beside it; a pick written onto a pending turn before the key came
+// is taken back. The router never moves spend onto a person's account. A
+// pick that fell to the default moves none: it still applies.
+func TestModelRouter_PersonalKeyAfterTheDecisionStopsThePick(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// pendingFirst: the next turn's round writes the pick and sends
+		// nothing (its sandbox is gone) before the key is added.
+		pendingFirst bool
+		// toDefault: the rating's level is unmapped, so the pick is the
+		// runtime's default, which the turn runs anyway.
+		toDefault bool
+	}{
+		{name: "the next turn"},
+		{name: "a pending turn already carrying the pick", pendingFirst: true},
+		{name: "a pick that fell to the default", toDefault: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			p := routerParams()
+			setRouter(ctx, t, pool, modelrouter.ModeEnforcing, &p)
+			creator := createLinkedMember(ctx, t, pool, "router-later-key")
+			sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{CreatedBy: creator}, agentruntime.Pi)
+			answer, pickModel, pickEffort := xsAnswer, xsPickModel, xsPickEffort
+			if tc.toDefault {
+				// M, which the version leaves unmapped.
+				answer, pickModel, pickEffort = `{"XS":0,"S":0,"M":1,"L":0,"XL":0}`, "", ""
+			}
+			rig := newRouterRig(ctx, t, pool, sessionID, &routerLLM{answer: answer}, platform.DefaultTimeouts())
+			settle(ctx, t, rig.actor)
+			assertRan(ctx, t, pool, rig, first.ID, pickModel, pickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
+
+			sandboxes := narvipg.NewSandboxStore(pool)
+			if tc.pendingFirst {
+				if _, err := sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: sessionID, Status: sqlcgen.SandboxStatusStopped}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			next := nextTurn(ctx, t, pool, sessionID, first.ID, nil)
+			if tc.pendingFirst {
+				settle(ctx, t, rig.actor)
+				pending, err := narvipg.NewTurnStore(pool).Get(ctx, next.ID)
+				if err != nil || pending.DispatchedAt.Valid || orNil(pending.ModelID) != xsPickModel {
+					t.Fatalf("the pending turn = dispatched %v, model %s (err %v); want pending, carrying the pick", pending.DispatchedAt.Valid, orNil(pending.ModelID), err)
+				}
+			}
+
+			target := creator.String()
+			if _, err := narvipg.NewProviderCredentialStore(pool).Create(ctx, sqlcgen.ProviderCredentialScopeUser, &target, sqlcgen.ProviderCredentialProviderAnthropic, []byte("opaque-personal-key")); err != nil {
+				t.Fatalf("create the personal credential: %v", err)
+			}
+			if tc.pendingFirst {
+				if _, err := sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: sessionID, Status: sqlcgen.SandboxStatusReady}); err != nil {
+					t.Fatal(err)
+				}
+				markRepoHooksCapable(ctx, t, pool, sessionID)
+				stateGenRuntime(ctx, t, pool, sessionID, string(agentruntime.Pi))
+			}
+			settle(ctx, t, rig.actor)
+			if tc.toDefault {
+				assertRan(ctx, t, pool, rig, next.ID, "", "", true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
+				return
+			}
+			got := assertRan(ctx, t, pool, rig, next.ID, "", "", false, modelrouter.ModeEnforcing, modelrouter.TurnPersonalCredential)
+			if orNil(got.RouterPickModel) != xsPickModel || orNil(got.RouterRanModel) != runtimeTestPiModel {
+				t.Fatalf("the turn's record = pick %s, ran %s; want the pick kept beside the default it ran, %s", orNil(got.RouterPickModel), orNil(got.RouterRanModel), runtimeTestPiModel)
+			}
+		})
+	}
+}
+
+// TestModelRouter_ReminderFollowsThePickWhileItApplies (§50.5, §36.2): a
+// turn that ran on the pick and ended without the report its step
+// requires is reminded by a turn naming nothing, so the reminder runs the
+// pick only while it applies and its record never reads the pick as a
+// person's choice: with the trigger still enforcing it runs the pick,
+// applied; after a flip to shadow it runs what it would have run.
+func TestModelRouter_ReminderFollowsThePickWhileItApplies(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		flip          modelrouter.Mode
+		model, effort string
+		applied       bool
+		mode          modelrouter.Mode
+	}{
+		{name: "the trigger still enforcing", model: xsPickModel, effort: xsPickEffort, applied: true, mode: modelrouter.ModeEnforcing},
+		{name: "after a flip to shadow", flip: modelrouter.ModeShadow, mode: modelrouter.ModeShadow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			p := routerParams()
+			setRouter(ctx, t, pool, modelrouter.ModeEnforcing, &p)
+			sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
+			rig := newRouterRig(ctx, t, pool, sessionID, &routerLLM{answer: xsAnswer}, platform.DefaultTimeouts())
+			settle(ctx, t, rig.actor)
+			assertRan(ctx, t, pool, rig, first.ID, xsPickModel, xsPickEffort, true, modelrouter.ModeEnforcing, modelrouter.TurnSessionPick)
+			attachMandatedStep(ctx, t, pool, sessionID, first.ID)
+
+			if tc.flip != "" {
+				flipRouter(ctx, t, pool, tc.flip)
+			}
+			ending := &artifactRig{pool: pool, sessionID: sessionID, turnID: first.ID, actor: rig.actor, turns: narvipg.NewTurnStore(pool)}
+			ending.end(ctx, t, sandboxws.ExecutionCompleteOutcomeCompleted)
+			reminders := ending.followUps(ctx, t)
+			if len(reminders) != 1 {
+				t.Fatalf("%d reminders, want the step's report asked for once", len(reminders))
+			}
+			finishSnapshot(ctx, t, pool, rig.actor, sessionID)
+			settle(ctx, t, rig.actor)
+			assertRan(ctx, t, pool, rig, reminders[0].ID, tc.model, tc.effort, tc.applied, tc.mode, modelrouter.TurnSessionPick)
+		})
+	}
+}
+
+// finishSnapshot answers the snapshot a turn's end asked of the session's
+// sandbox (gen 1), as the sandbox does, so its next turn can be sent.
+func finishSnapshot(ctx context.Context, t *testing.T, pool *pgxpool.Pool, a *Actor, sessionID pgtype.UUID) {
+	t.Helper()
+	var pending *string
+	waitUntil(t, 10*time.Second, func() bool {
+		err := pool.QueryRow(ctx, `SELECT pending_snapshot_message_id FROM sandboxes WHERE session_id = $1`, sessionID).Scan(&pending)
+		return err == nil && pending != nil
+	})
+	id := "sr-" + *pending
+	raw := json.RawMessage(`{"type":"snapshot_ready","messageId":"` + id + `","sessionId":"` + sessionID.String() + `","gen":1,"ackId":"snapshot_ready:` + id + `","snapshotId":"snap-` + *pending + `","commandMessageId":"` + *pending + `"}`)
+	sendSandboxEventForTest(ctx, t, a, SandboxEvent{Type: "snapshot_ready", Gen: 1, MessageID: id, Raw: raw})
+	barrier(ctx, t, a)
+}
+
+// attachMandatedStep makes turnID the attempt of a one-step workflow whose
+// step requires an outcome report (§36.2).
+func attachMandatedStep(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID, turnID pgtype.UUID) {
+	t.Helper()
+	var defID, stepID pgtype.UUID
+	if err := pool.QueryRow(ctx, `INSERT INTO workflow_definitions (lane, name, is_built_in, version) VALUES ('request', 'test-router-reminder', false, 1) RETURNING id`).Scan(&defID); err != nil {
+		t.Fatalf("insert the definition: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO workflow_step_definitions (workflow_definition_id, step_order, kind, prompt_template, requires_outcome) VALUES ($1, 1, 'agent', 'Audit: {{prompt}}', true) RETURNING id`, defID).Scan(&stepID); err != nil {
+		t.Fatalf("insert the step: %v", err)
+	}
+	workflows := narvipg.NewWorkflowStore(pool)
+	run, err := workflows.CreateRun(ctx, sessionID, "request", defID, 1)
+	if err != nil {
+		t.Fatalf("create the run: %v", err)
+	}
+	stepRun, err := workflows.CreateStepRun(ctx, run.ID, stepID)
+	if err != nil {
+		t.Fatalf("create the attempt: %v", err)
+	}
+	if err := workflows.AttachTurn(ctx, stepRun.ID, turnID); err != nil {
+		t.Fatalf("attach the turn: %v", err)
 	}
 }

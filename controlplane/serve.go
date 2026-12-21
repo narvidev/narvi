@@ -2333,7 +2333,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// write is admin only (authz.ActionManageModelRouter), refused with an
 	// MCP grant on the request, audited in its own transaction. A version
 	// is judged through the session store's resolver, at this binary's
-	// pin. Nothing else reads the trigger yet.
+	// pin. The session actor reads the trigger in each deciding
+	// transaction, with no cache (sessionactor/modelrouter.go): a change
+	// made here applies at the next dispatched turn, with no restart.
 	modelRouterDeps := httpapi.ModelRouterDeps{
 		Pool:           pool,
 		Settings:       platformSettingsStore,

@@ -410,15 +410,15 @@ export interface TurnRouterRecord {
    */
   mode: 'shadow' | 'enforcing';
   /**
-   * Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since. Always false in shadow.
+   * Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since, the pick's provider not resolving a person's own credential when the turn was dispatched. Always false in shadow.
    */
   applied: boolean;
   /**
-   * session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked. An open enum.
+   * session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked; personal_credential: the trigger enforced the session, but the pick's provider resolved a person's own credential when the turn was dispatched (one added after the decision), so the turn ran what it would have run without the router, since the router never moves spend onto a person's account, pickModel recording the pick. An open enum.
    */
-  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed' | 'decided_in_shadow';
+  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed' | 'decided_in_shadow' | 'personal_credential';
   /**
-   * For session_pick and decided_in_shadow, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
+   * For session_pick, decided_in_shadow and personal_credential, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
    */
   pickModel: string | null;
   /**

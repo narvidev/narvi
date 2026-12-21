@@ -102,7 +102,7 @@ func (a *Actor) refuseAtDispatchPending(
 		// Technical plan §50.5: enforcing writes the model router's pick
 		// onto the turn first, so the checks below read the routed model
 		// (modelrouter.go); the round's turns carry it from here on.
-		target, err := a.applyRouterPick(ctx, tx, target)
+		target, err := a.applyRouterPick(ctx, tx, sessionRow, target, &reads.credentials)
 		if err != nil {
 			return nil, pgtype.UUID{}, false, err
 		}

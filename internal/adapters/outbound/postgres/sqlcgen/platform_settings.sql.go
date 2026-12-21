@@ -58,7 +58,7 @@ SET autonomy_frozen = true,
     autonomy_freeze_reason = EXCLUDED.autonomy_freeze_reason,
     updated_at = now()
 WHERE NOT platform_settings.autonomy_frozen
-RETURNING id, autonomy_frozen, autonomy_frozen_at, autonomy_frozen_by, autonomy_freeze_reason, updated_at, model_router_mode, model_router_mode_changed_at, model_router_mode_changed_by, model_router_mode_reason, model_router_parameters_id
+RETURNING id, autonomy_frozen, autonomy_frozen_at, autonomy_frozen_by, autonomy_freeze_reason, updated_at, model_router_mode, model_router_mode_changed_at, model_router_mode_changed_by, model_router_mode_reason, model_router_parameters_id, model_router_mode_generation
 `
 
 type FreezeAutonomyParams struct {
@@ -85,6 +85,7 @@ func (q *Queries) FreezeAutonomy(ctx context.Context, arg FreezeAutonomyParams) 
 		&i.ModelRouterModeChangedBy,
 		&i.ModelRouterModeReason,
 		&i.ModelRouterParametersID,
+		&i.ModelRouterModeGeneration,
 	)
 	return i, err
 }
@@ -201,7 +202,7 @@ func (q *Queries) GetModelRouter(ctx context.Context) (GetModelRouterRow, error)
 const getModelRouterActive = `-- name: GetModelRouterActive :one
 SELECT
     p.model_router_mode,
-    p.model_router_mode_changed_at AS mode_changed_at,
+    p.model_router_mode_generation AS mode_generation,
     v.id AS parameters_id,
     v.version AS parameters_version,
     v.content AS parameters_content
@@ -211,24 +212,25 @@ WHERE p.id = 1
 `
 
 type GetModelRouterActiveRow struct {
-	ModelRouterMode   string             `json:"model_router_mode"`
-	ModeChangedAt     pgtype.Timestamptz `json:"mode_changed_at"`
-	ParametersID      pgtype.UUID        `json:"parameters_id"`
-	ParametersVersion *string            `json:"parameters_version"`
-	ParametersContent []byte             `json:"parameters_content"`
+	ModelRouterMode   string      `json:"model_router_mode"`
+	ModeGeneration    int64       `json:"mode_generation"`
+	ParametersID      pgtype.UUID `json:"parameters_id"`
+	ParametersVersion *string     `json:"parameters_version"`
+	ParametersContent []byte      `json:"parameters_content"`
 }
 
 // What the session actor reads each time the router decides (technical
-// plan §50.1): the trigger, when it last changed (NULL while never), and
-// the active version, its name and content. pgx.ErrNoRows when the row is
-// missing, which reads as shadow with no version. Run inside the deciding
-// transaction, with no cache.
+// plan §50.1): the trigger and its generation, read together (0 while it
+// never changed, migrations/000215), and the active version, its name and
+// content. pgx.ErrNoRows when the row is missing, which reads as shadow at
+// generation 0 with no version. Run inside the deciding transaction, with
+// no cache.
 func (q *Queries) GetModelRouterActive(ctx context.Context) (GetModelRouterActiveRow, error) {
 	row := q.db.QueryRow(ctx, getModelRouterActive)
 	var i GetModelRouterActiveRow
 	err := row.Scan(
 		&i.ModelRouterMode,
-		&i.ModeChangedAt,
+		&i.ModeGeneration,
 		&i.ParametersID,
 		&i.ParametersVersion,
 		&i.ParametersContent,
@@ -503,6 +505,7 @@ func (q *Queries) LockModelRouter(ctx context.Context) (LockModelRouterRow, erro
 const setModelRouterMode = `-- name: SetModelRouterMode :exec
 UPDATE platform_settings
 SET model_router_mode = $1,
+    model_router_mode_generation = model_router_mode_generation + 1,
     model_router_mode_changed_at = now(),
     model_router_mode_changed_by = $2,
     model_router_mode_reason = $3,
@@ -516,8 +519,11 @@ type SetModelRouterModeParams struct {
 	Reason    *string     `json:"reason"`
 }
 
-// Sets the trigger, recording who (NULL for no user), when and why. Run
-// under LockModelRouter's lock, by a caller that checked the mode changes.
+// Sets the trigger, recording who (NULL for no user), when and why, and
+// counts the change (model_router_mode_generation, migrations/000215):
+// a session's pick applies only while the trigger is at the generation
+// the session was considered under. Run under LockModelRouter's lock, by a
+// caller that checked the mode changes.
 func (q *Queries) SetModelRouterMode(ctx context.Context, arg SetModelRouterModeParams) error {
 	_, err := q.db.Exec(ctx, setModelRouterMode, arg.Mode, arg.ChangedBy, arg.Reason)
 	return err
