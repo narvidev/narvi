@@ -14675,9 +14675,11 @@ management writes, and Step 209 audits a default account's choice.
   suggested fix (`review_finding.apply_suggestion`). Applying a fix commits on the code host first,
   with the person's own token, and records its row after: the one write whose effect precedes its
   row, a row that fails leaving that commit, attributed there to the person, since no transaction is
-  held across the call. An OpenCode config's row names its scope and its
-  environment and nothing of the document, which is any JSON object; a repository setting's names each
-  column the route writes with its previous and new value, read under the row's lock. A URL, a
+  held across the call. An OpenCode config's row names its scope, its environment and the MCP
+  servers the document declares (`mcp_servers`, the keys of its `mcp` object, which OpenCode's schema
+  makes names, as an agent configuration's row names its servers), never what each one holds; a
+  repository setting's names each column the route writes with its previous and new value, read
+  under the row's lock. A URL, a
   cluster binding's server URL or the preview endpoint template, is recorded by its scheme, host,
   port and path, never its user information, query or fragment, previous and new value alike.
 - **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's

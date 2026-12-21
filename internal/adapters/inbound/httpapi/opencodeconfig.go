@@ -54,6 +54,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -136,13 +137,12 @@ func decodeOpenCodeConfigDocument(w http.ResponseWriter, r *http.Request) ([]byt
 }
 
 // The audit_log names of an OpenCode configuration's writes (technical
-// plan §51.2): resource opencode_config/<id>, the detail naming the scope
-// and, for an environment's document, the environment (scope_target).
-// Nothing of the
-// document itself is read into the row: unlike an agent configuration,
-// whose closed shape (internal/domain/agentconfig) makes its server names
-// names, an OpenCode document is any JSON object, so no part of it is known
-// not to be a value.
+// plan §51.2): resource opencode_config/<id>, the detail naming the scope,
+// for an environment's document the environment (scope_target), and the
+// names of the MCP servers the document declares (mcp_servers), as an agent
+// configuration's row names its servers. OpenCode's schema makes the keys
+// of the document's "mcp" object server names; nothing else of the
+// document, and no value under those keys, is read into the row.
 const (
 	auditResourceTypeOpenCodeConfig = "opencode_config"
 	auditActionOpenCodeConfigSet    = "opencode_config.set"
@@ -151,12 +151,32 @@ const (
 
 // openCodeConfigAuditDetail is an OpenCode configuration write's audit
 // detail: the global scope when environmentID is nil, the environment's
-// otherwise.
-func openCodeConfigAuditDetail(environmentID *string) map[string]any {
+// otherwise, and the names of the MCP servers document declares (the
+// document written, or the one deleted).
+func openCodeConfigAuditDetail(environmentID *string, document []byte) map[string]any {
+	detail := map[string]any{"mcp_servers": openCodeMCPServerNames(document)}
 	if environmentID == nil {
-		return scopeTargetDetail(map[string]any{}, "global", nil)
+		return scopeTargetDetail(detail, "global", nil)
 	}
-	return scopeTargetDetail(map[string]any{}, "environment", environmentID)
+	return scopeTargetDetail(detail, "environment", environmentID)
+}
+
+// openCodeMCPServerNames is the keys of document's "mcp" object, sorted:
+// the names OpenCode's schema gives the MCP servers, never what each one
+// holds. A document whose "mcp" is absent, or not an object, names none.
+func openCodeMCPServerNames(document []byte) []string {
+	var doc struct {
+		MCP map[string]json.RawMessage `json:"mcp"`
+	}
+	names := []string{}
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return names
+	}
+	for name := range doc.MCP {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // --- Environment-scoped route group: /api/environments/{environmentID}/opencode-config ---
@@ -225,7 +245,7 @@ func PutEnvironmentOpenCodeConfig(pool *pgxpool.Pool, store *postgres.OpenCodeCo
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(&environmentID)) {
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(&environmentID, row.Document)) {
 			return
 		}
 		writeJSON(w, http.StatusOK, openCodeConfigToDTO(row))
@@ -277,7 +297,7 @@ func DeleteEnvironmentOpenCodeConfigHandler(pool *pgxpool.Pool, store *postgres.
 			writeError(w, http.StatusNotFound, "no opencode config configured for this environment")
 			return
 		}
-		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(&environmentID)) {
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(&environmentID, existing.Document)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -338,7 +358,7 @@ func PutGlobalOpenCodeConfig(pool *pgxpool.Pool, store *postgres.OpenCodeConfigS
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(nil)) {
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(nil, row.Document)) {
 			return
 		}
 		writeJSON(w, http.StatusOK, openCodeConfigToDTO(row))
@@ -385,7 +405,7 @@ func DeleteGlobalOpenCodeConfigHandler(pool *pgxpool.Pool, store *postgres.OpenC
 			writeError(w, http.StatusNotFound, "no global opencode config configured")
 			return
 		}
-		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(nil)) {
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(nil, existing.Document)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

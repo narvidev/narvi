@@ -279,11 +279,13 @@ func openCodeConfigCases() []auditedWriteCase {
 	}
 	var cases []auditedWriteCase
 	for _, sc := range scopes {
+		// The row names the document's one MCP server, never its URL or
+		// headers, which hold the marker.
 		detail := func(target string) map[string]any {
 			if target == "" {
-				return map[string]any{"scope": "global"}
+				return map[string]any{"scope": "global", "mcp_servers": []any{"tracker"}}
 			}
-			return map[string]any{"scope": "environment", "scope_target": target}
+			return map[string]any{"scope": "environment", "scope_target": target, "mcp_servers": []any{"tracker"}}
 		}
 		cases = append(cases,
 			auditedWriteCase{name: "opencode_config set at " + sc.name, action: "opencode_config.set", resourceType: "opencode_config",
