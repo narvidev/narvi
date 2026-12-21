@@ -313,14 +313,10 @@ func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAud
 		if e.Exempt != ExemptLaterStep {
 			continue
 		}
-		if strings.TrimSpace(e.LaterStep) == "" {
-			add(RouteAuditErrLaterStep, e.Route, "a later_step exemption names the plan row that owns the audit, by its title")
-			continue
-		}
 		num, title, ok := findPlanRow(planTitles, e.LaterStep)
 		switch {
 		case !ok:
-			add(RouteAuditErrLaterStep, e.Route, fmt.Sprintf("no single plan row is titled %q: the row was renamed, renumbered or removed", e.LaterStep))
+			add(RouteAuditErrLaterStep, e.Route, fmt.Sprintf("no single plan row is titled %q: a later_step exemption names the plan row that owns the audit, by its title, and fails once that row is renamed, renumbered or removed", e.LaterStep))
 		case planRowShipped(title):
 			add(RouteAuditErrLaterStep, e.Route, fmt.Sprintf("plan row %s (%q) has shipped: bind the route to the action it now records", num, e.LaterStep))
 		}
