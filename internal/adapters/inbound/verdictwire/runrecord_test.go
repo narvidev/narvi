@@ -269,3 +269,51 @@ func TestRunRecordVocabularyMatchesTheContract(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeRunRecord_RefusesAMemberNamedTwiceOrInAnotherCase pins that a
+// record or a pass naming one of its own members twice, or in another case,
+// is refused: encoding/json matches names without regard to case and keeps
+// the last, so either would set a known field from a member the schema
+// refuses. The verdict's own object is read by Decode, as today.
+func TestDecodeRunRecord_RefusesAMemberNamedTwiceOrInAnotherCase(t *testing.T) {
+	envelope := func(members string) []byte {
+		return []byte(`{"checkedOutCommit":"` + recHead + `","engineDigest":"` + recDigest + `","promptHashes":{},` + members + `}`)
+	}
+	verdict := `"verdict":` + happyBody
+	tests := []struct {
+		name    string
+		body    []byte
+		refused string // "" when the record is accepted
+	}{
+		{name: "a pass's status in another case after it", body: recordAround(`[{"pass":"primary","status":"ran"},{"pass":"synthesis","status":"skipped","reason":"budget","Status":"ran","Reason":null}]`, []byte(happyBody)), refused: `passes[1] names "status" twice`},
+		{name: "a pass's reason in another case, alone", body: recordAround(`[{"pass":"primary","status":"ran"},{"pass":"synthesis","status":"skipped","Reason":"budget"}]`, []byte(happyBody)), refused: `passes[1] names "reason" in another case`},
+		{name: "a pass's killed spelled with the Kelvin sign", body: recordAround(`[{"pass":"primary","status":"ran"},{"pass":"fact_check","status":"ran","inputFindings":1,"`+"K"+`illed":0}]`, []byte(happyBody)), refused: `passes[1] names "killed" in another case`},
+		{name: "a pass's status twice", body: recordAround(`[{"pass":"primary","status":"failed","status":"ran"}]`, []byte(happyBody)), refused: `passes[0] names "status" twice`},
+		{name: "the verdict in another case after it", body: envelope(`"passes":` + primaryOnly + `,` + verdict + `,"Verdict":` + happyBody), refused: `the record names "verdict" twice`},
+		{name: "the engine digest twice", body: envelope(`"engineDigest":"` + recDigest + `","passes":` + primaryOnly + `,` + verdict), refused: `the record names "engineDigest" twice`},
+		{name: "an unknown member twice", body: envelope(`"shippable":"auto","passes":` + primaryOnly + `,` + verdict + `,"shippable":"auto"`), refused: "the record names a member twice"},
+		{name: "an unknown member in two cases", body: envelope(`"Shippable":"auto","passes":` + primaryOnly + `,` + verdict + `,"shippable":"auto"`), refused: "the record names a member twice"},
+		{name: "an unknown member once", body: envelope(`"shippable":"auto","passes":` + primaryOnly + `,` + verdict)},
+		{name: "a member twice inside the verdict, read by Decode as today", body: recordAround(primaryOnly, []byte(strings.Replace(happyBody, `"summary": "Looks good overall, one minor nit below.",`, `"summary": "first", "summary": "second",`, 1)))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, _, err := verdictwire.DecodeRunRecord(bytes.NewReader(tt.body))
+			if tt.refused == "" {
+				if err != nil {
+					t.Fatalf("got %v, want the record accepted", err)
+				}
+				if strings.Contains(tt.name, "inside the verdict") && rec.Verdict.Summary != "second" {
+					t.Fatalf("got summary %q, want the last one, as Decode reads it", rec.Verdict.Summary)
+				}
+				return
+			}
+			if !errors.Is(err, verdictwire.ErrRunRecordMalformed) || !strings.Contains(err.Error(), tt.refused) {
+				t.Fatalf("got %v, want ErrRunRecordMalformed naming %q", err, tt.refused)
+			}
+			if got := verdictwire.RunRecordStatus(err); got != http.StatusBadRequest {
+				t.Fatalf("got status %d, want 400", got)
+			}
+		})
+	}
+}
