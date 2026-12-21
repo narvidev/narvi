@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,13 +163,18 @@ type plantedCase struct {
 	controlWrites bool
 	branch        *string
 	pathScope     []string
+	// cold makes the same plant in a repository a cold boot is building
+	// (runColdBootPlants), where the entry may not exist yet; pathScope
+	// applies to that boot too.
+	cold func(t *testing.T, r fetchRig, workTree, outside string) string
 }
 
 // runPlantedCase proves the case: the control, root through the shared
 // agent git-dir, does to the target what controlWrites says on this
 // machine's git; then a warm boot over the same plant, every local step
 // as the runtime, leaves the target byte for byte as it was, and root owns
-// nothing in the runtime's tree.
+// nothing in the runtime's tree; and so does a cold boot the runtime
+// plants the same way while it runs (tc.cold, runColdBootPlants).
 func runPlantedCase(t *testing.T, b twoUIDBoot, tc plantedCase) {
 	t.Helper()
 
@@ -207,6 +213,39 @@ func runPlantedCase(t *testing.T, b twoUIDBoot, tc plantedCase) {
 	if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
 		t.Errorf("root owns %v under the runtime's tree after the boot", owned)
 	}
+
+	if tc.cold != nil {
+		runColdBootPlants(t, newFetchRig(t), fetchPlant{name: tc.name, plant: tc.cold}, tc.pathScope)
+	}
+}
+
+// plantFile replaces the file at path with a symlink to target, a file of
+// root's holding path's content, or content when nothing has written path
+// yet.
+func plantFile(t *testing.T, path, target, content string) string {
+	t.Helper()
+	if data, err := os.ReadFile(path); err == nil {
+		content = string(data)
+	}
+	twoUIDWrite(t, target, content)
+	twoUIDMkdir(t, filepath.Dir(path))
+	linkTo(t, path, target)
+	return target
+}
+
+// plantDir replaces the directory at path with a symlink to target: the
+// directory itself, moved there, or an empty one when nothing has made
+// path yet.
+func plantDir(t *testing.T, path, target string) string {
+	t.Helper()
+	if _, err := os.Lstat(path); err == nil {
+		moveAndLink(t, path, target)
+		return target
+	}
+	twoUIDMkdir(t, target)
+	twoUIDMkdir(t, filepath.Dir(path))
+	linkTo(t, path, target)
+	return target
 }
 
 func dirtyA(t *testing.T, _ twoUIDBoot, workTree string) {
@@ -230,6 +269,9 @@ func TestPlantedSymlink_Index_LocalStepsWriteNothingOutside(t *testing.T) {
 		},
 		control:       [][]string{{"stash", "push", "--include-untracked"}},
 		controlWrites: true,
+		cold: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+			return plantFile(t, filepath.Join(workTree, ".git", "index"), filepath.Join(outside, "index"), "root's own\n")
+		},
 	})
 }
 
@@ -249,6 +291,9 @@ func TestPlantedSymlink_Info_SparseCheckoutWritesNothingOutside(t *testing.T) {
 		control:       [][]string{{"sparse-checkout", "set", "--no-cone", "--", "/a.txt"}},
 		controlWrites: true,
 		pathScope:     []string{"/a.txt"},
+		cold: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+			return plantDir(t, filepath.Join(workTree, ".git", "info"), filepath.Join(outside, "info"))
+		},
 	})
 }
 
@@ -269,6 +314,9 @@ func TestPlantedSymlink_RefsHeads_CheckoutWritesNothingOutside(t *testing.T) {
 			},
 			control:       [][]string{{"checkout", "-q", "-b", "t6"}},
 			controlWrites: true,
+			cold: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+				return plantDir(t, filepath.Join(workTree, ".git", "refs", "heads"), filepath.Join(outside, "heads"))
+			},
 		},
 		{
 			name: "a-leaf-ref",
@@ -285,6 +333,9 @@ func TestPlantedSymlink_RefsHeads_CheckoutWritesNothingOutside(t *testing.T) {
 			},
 			control:       [][]string{{"update-ref", "refs/heads/main", "refs/heads/side"}, {"commit", "-q", "--allow-empty", "-m", "control"}},
 			controlWrites: false,
+			cold: func(t *testing.T, r fetchRig, workTree, outside string) string {
+				return plantFile(t, filepath.Join(workTree, ".git", "refs", "heads", "main"), filepath.Join(outside, "main"), r.second+"\n")
+			},
 		},
 	}
 	for _, tc := range tests {
@@ -308,6 +359,9 @@ func TestPlantedSymlink_LogsFile_CheckoutAppendsNothingOutside(t *testing.T) {
 		},
 		control:       [][]string{{"checkout", "-q", "-b", "t3"}},
 		controlWrites: true,
+		cold: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+			return plantFile(t, filepath.Join(workTree, ".git", "logs", "HEAD"), filepath.Join(outside, "HEAD"), "root's own\n")
+		},
 	})
 }
 
@@ -330,6 +384,10 @@ func TestPlantedSymlink_PackedRefs_StashPopWritesNothingOutside(t *testing.T) {
 		},
 		control:       [][]string{{"stash", "push", "--include-untracked"}, {"stash", "pop", "--index"}},
 		controlWrites: true,
+		// The cold boot's own pack-refs rewrites packed-refs.
+		cold: func(t *testing.T, r fetchRig, workTree, outside string) string {
+			return plantFile(t, filepath.Join(workTree, ".git", "packed-refs"), filepath.Join(outside, "packed-refs"), r.first+" refs/stash\n")
+		},
 	})
 }
 
@@ -490,13 +548,17 @@ func TestTwoUID_SyncAll_LeavesNothingRootOwnedAfterTheBootFetch(t *testing.T) {
 
 // fetchRig is a runtime's tree one commit behind an origin served over
 // https, whose pull request ref is origin's tip: a warm boot's fetch and
-// the checkout command's both bring that tip into the tree.
+// the checkout command's both bring that tip into the tree. coldURL serves
+// the origin a cold boot clones: every branch at the first commit, the
+// pull request ref alone at the second, so the pull request's fetch, after
+// the clone, still brings objects into the tree.
 type fetchRig struct {
-	b      twoUIDBoot
-	origin string // the bare origin, a path root's control fetches by
-	url    string
-	first  string
-	second string
+	b       twoUIDBoot
+	origin  string // the bare origin, a path root's control fetches by
+	url     string
+	coldURL string
+	first   string
+	second  string
 }
 
 func newFetchRig(t *testing.T) fetchRig {
@@ -514,8 +576,12 @@ func newFetchRig(t *testing.T) fetchRig {
 	b.l.Git(t, b.l.Root, "clone", "-q", "--bare", seedTree, origin)
 	b.l.Git(t, origin, "update-ref", testPullRef, second)
 	b.l.Git(t, origin, "update-ref", "refs/heads/behind", first)
-	url := startGitHTTPSServer(t, originParent).URL + "/fetched.git"
-	return fetchRig{b: b, origin: origin, url: url, first: first, second: second}
+	cold := filepath.Join(originParent, "cold.git")
+	b.l.Git(t, b.l.Root, "clone", "-q", "--bare", origin, cold)
+	b.l.Git(t, cold, "update-ref", "refs/heads/main", first)
+	b.l.Git(t, cold, "update-ref", testPullRef, second)
+	server := startGitHTTPSServer(t, originParent)
+	return fetchRig{b: b, origin: origin, url: server.URL + "/fetched.git", coldURL: server.URL + "/cold.git", first: first, second: second}
 }
 
 // tree makes the runtime's tree name: origin's first commit alone, on
@@ -576,7 +642,9 @@ type fetchPlant struct {
 // through the shared agent git-dir (the shape the boot and checkout
 // fetches used to run in), writes the target on this machine's git; then
 // each production path over the same plant leaves the target byte for
-// byte as it was, and root owns nothing in the runtime's tree.
+// byte as it was, and root owns nothing in the runtime's tree: a warm
+// boot, the checkout command, and a cold boot planted while it runs
+// (runColdBootPlants).
 func runFetchPlant(t *testing.T, p fetchPlant) {
 	t.Helper()
 	r := newFetchRig(t)
@@ -612,58 +680,109 @@ func runFetchPlant(t *testing.T, p fetchPlant) {
 			}
 		})
 	}
-	t.Run("a cold boot on a pull request ref", func(t *testing.T) {
-		runColdBootPlant(t, r, p)
-	})
+	runColdBootPlants(t, r, p, nil)
 }
 
-// runColdBootPlant runs a cold boot of the repository on a pull request
-// ref while the runtime plants p in the .git its own `git init` has just
-// made, right before the boot's next command: what a runtime live during
-// the boot can do. Every write into the tree -- the publish of origin's
-// branches and tags, the checkout, the pull request's fetch -- is the
-// runtime's own, so the target is left byte for byte as it was and root
-// owns nothing in the tree, whether or not the boot gets through.
-func runColdBootPlant(t *testing.T, r fetchRig, p fetchPlant) {
-	t.Helper()
-	name := "cold-boot"
-	workTree := filepath.Join(r.b.l.Workspace, name)
-	outside := r.b.readableOutside(t, name)
-	var mu sync.Mutex
-	var target string
-	var before map[string]string
-	sup := supervisor.New()
-	sup.Observe(func(spec supervisor.Spec) {
-		mu.Lock()
-		defer mu.Unlock()
-		if target != "" || spec.Credential == nil || gitSubcommand(spec.Args) != "remote" {
-			return
-		}
-		twoUIDMkdir(t, filepath.Join(workTree, ".git", "refs", "remotes"))
-		target = p.plant(t, r, workTree, outside)
-		// A plant that moves an entry the runtime's init made (objects)
-		// moves a directory of the runtime's: the target is handed to root,
-		// as every other path's target is root's.
-		gitdirtest.Chown(t, target, gitdirtest.Self())
-		gitdirtest.Chown(t, workTree, r.b.id)
-		before = gitdirtest.Snapshot(t, target)
-	})
-	ref := testPullRef
-	layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: r.b.l.Workspace}
-	repos := []sessionconfig.SessionConfigReposElem{{Name: name, Url: r.url, Ref: &ref}}
-	results, err := gitclone.CloneAll(context.Background(), sup, layout, r.b.rt, repos, nil, testCloneTimeout, testStopGrace)
-	t.Logf("the cold boot: %+v, %v", results, err)
+// coldBootPlantPoint is a moment of a cold boot at which the runtime,
+// live during the boot, plants under the .git its own `git init` made.
+type coldBootPlantPoint struct {
+	name string
+	// at says whether spec is the command the plant is made right before.
+	at func(spec supervisor.Spec) bool
+	// thenRuns lists, for each command the boot must still run after the
+	// plant, the subcommands that count as it: the plant is proven
+	// against those writes, not only against the ones before it.
+	thenRuns [][]string
+}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if target == "" {
-		t.Fatal("the runtime never ran `git remote` in its new repository, so nothing was planted")
-	}
-	if after := gitdirtest.Snapshot(t, target); !maps.Equal(before, after) {
-		t.Errorf("the cold boot wrote the plant's target: %v -> %v", before, after)
-	}
-	if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
-		t.Errorf("root owns %v under the runtime's tree", owned)
+// coldBootPlantPoints are the two moments a cold boot on a pull request
+// ref is planted at: right after the runtime's `git init`, before the
+// publish of origin's branches and tags and the clone's checkout; and at
+// the private store's fetch of the pull request ref, after the clone,
+// before that ref's publish and its checkout (or, when the publish fails,
+// the checkout of the head branch).
+var coldBootPlantPoints = []coldBootPlantPoint{
+	{
+		name: "planted after the runtime's init",
+		at: func(spec supervisor.Spec) bool {
+			return spec.Credential != nil && gitSubcommand(spec.Args) == "remote"
+		},
+		thenRuns: [][]string{{"fetch"}},
+	},
+	{
+		name: "planted at the pull request's fetch",
+		at: func(spec supervisor.Spec) bool {
+			return spec.Credential == nil && gitSubcommand(spec.Args) == "fetch" &&
+				slices.ContainsFunc(spec.Args, func(arg string) bool { return strings.Contains(arg, testPullRef) })
+		},
+		thenRuns: [][]string{{"fetch"}, {"read-tree", "checkout"}},
+	},
+}
+
+// runColdBootPlants runs, at each of coldBootPlantPoints, a cold boot of
+// the rig's cold origin on a pull request ref, its head branch main, with
+// pathScope, while the runtime plants p at that point. Every write into
+// the tree -- the publish of origin's branches and tags, the checkout, the
+// pull request's publish and checkout -- is the runtime's own, so the
+// target is left byte for byte as it was and root owns nothing in the
+// tree, whether or not the boot gets through; and the boot still runs, as
+// the runtime, the commands the point names after the plant.
+func runColdBootPlants(t *testing.T, r fetchRig, p fetchPlant, pathScope []string) {
+	t.Helper()
+	for i, point := range coldBootPlantPoints {
+		t.Run("a cold boot on a pull request ref, "+point.name, func(t *testing.T) {
+			name := "cold-boot-" + strconv.Itoa(i)
+			workTree := filepath.Join(r.b.l.Workspace, name)
+			outside := r.b.readableOutside(t, name)
+			var mu sync.Mutex
+			var target string
+			var before map[string]string
+			var after []string
+			sup := supervisor.New()
+			sup.Observe(func(spec supervisor.Spec) {
+				mu.Lock()
+				defer mu.Unlock()
+				if target != "" {
+					if spec.Credential != nil {
+						after = append(after, gitSubcommand(spec.Args))
+					}
+					return
+				}
+				if !point.at(spec) {
+					return
+				}
+				twoUIDMkdir(t, filepath.Join(workTree, ".git", "refs", "remotes"))
+				target = p.plant(t, r, workTree, outside)
+				// A plant that moves an entry the runtime's git made
+				// (objects) moves a directory of the runtime's: the target
+				// is handed to root, as every other path's target is root's.
+				gitdirtest.Chown(t, target, gitdirtest.Self())
+				gitdirtest.Chown(t, workTree, r.b.id)
+				before = gitdirtest.Snapshot(t, target)
+			})
+			ref, branch := testPullRef, "main"
+			layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: r.b.l.Workspace}
+			repos := []sessionconfig.SessionConfigReposElem{{Name: name, Url: r.coldURL, Ref: &ref, Branch: &branch}}
+			results, err := gitclone.CloneAll(context.Background(), sup, layout, r.b.rt, repos, pathScope, testCloneTimeout, testStopGrace)
+			t.Logf("the cold boot: %+v, %v; the runtime's commands after the plant: %v", results, err, after)
+
+			mu.Lock()
+			defer mu.Unlock()
+			if target == "" {
+				t.Fatalf("the cold boot never reached the point %q, so nothing was planted", point.name)
+			}
+			if got := gitdirtest.Snapshot(t, target); !maps.Equal(before, got) {
+				t.Errorf("the cold boot wrote the plant's target: %v -> %v", before, got)
+			}
+			if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
+				t.Errorf("root owns %v under the runtime's tree", owned)
+			}
+			for _, oneOf := range point.thenRuns {
+				if !slices.ContainsFunc(after, func(sub string) bool { return slices.Contains(oneOf, sub) }) {
+					t.Errorf("after the plant the runtime ran %v, none of %v: the plant was not proven against that step", after, oneOf)
+				}
+			}
+		})
 	}
 }
 
