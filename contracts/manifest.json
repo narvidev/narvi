@@ -1,10 +1,11 @@
 {
-  "version": "1.65.0",
+  "version": "1.66.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
       "direction": "by-suffix",
       "directionOverrides": {
+        "ReviewRunPass": "client-to-platform",
         "SkillContract": "client-to-platform"
       },
       "status": "current"
@@ -73,6 +74,10 @@
     "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingStatusCount/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingSourceCount/properties/status",
+    "rest/v1/dtos.schema.json#/$defs/ReviewEngineBundle/properties/mode",
+    "rest/v1/dtos.schema.json#/$defs/ReviewEngineAnsweredFinding/properties/status",
+    "rest/v1/dtos.schema.json#/$defs/ReviewEngineInvocation/properties/trigger",
+    "rest/v1/dtos.schema.json#/$defs/ReviewEngineCounterReviewer/properties/pin",
     "rest/v1/dtos.schema.json#/$defs/Session/properties/spawnSource",
     "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/reviewRetriggerDropped/properties/reason",
     "rest/v1/dtos.schema.json#/$defs/SessionActivity/properties/awaiting/properties/kind",
