@@ -14672,7 +14672,10 @@ management writes, and Step 209 audits a default account's choice.
   (`repo_settings.updated`, its dispatch key recorded only as `replaced`, `cleared` or `unchanged`), a
   workflow binding (`workflow_binding.set`), an environment's cluster binding (`cluster_binding.set` and
   `.deleted`), a decision on a workflow step (`workflow_step.decided`) and applying a finding's
-  suggested fix (`review_finding.apply_suggestion`). An OpenCode config's row names its scope and its
+  suggested fix (`review_finding.apply_suggestion`). Applying a fix commits on the code host first,
+  with the person's own token, and records its row after: the one write whose effect precedes its
+  row, a row that fails leaving that commit, attributed there to the person, since no transaction is
+  held across the call. An OpenCode config's row names its scope and its
   environment and nothing of the document, which is any JSON object; a repository setting's names each
   column the route writes with its previous and new value, read under the row's lock. A URL, a
   cluster binding's server URL or the preview endpoint template, is recorded by its scheme, host,

@@ -129,6 +129,23 @@ type auditedWrite struct {
 	// writes; the rollback tests compare their rows before and after a
 	// write whose audit row, or whose commit, fails.
 	tables []string
+	// codeHostCommits counts the commits the write made on the code host,
+	// before its transaction; nil for a write that makes none. Such a commit
+	// precedes the audit row and stays when the transaction fails, made
+	// with the acting person's own token (technical plan §51.2).
+	codeHostCommits func() int
+}
+
+// assertCodeHostCommits checks that a write that commits on the code host
+// did so exactly once, whatever became of its transaction.
+func assertCodeHostCommits(t *testing.T, w auditedWrite) {
+	t.Helper()
+	if w.codeHostCommits == nil {
+		return
+	}
+	if got := w.codeHostCommits(); got != 1 {
+		t.Errorf("%d commits on the code host, want 1: the code host's commit precedes the transaction and stays", got)
+	}
 }
 
 // auditedWriteCase is one audited route.
@@ -434,11 +451,16 @@ func applySuggestionCase() auditedWriteCase {
 			const repo = "acme/audited-suggestion"
 			session, hash := setupFindingWithSuggestedFix(ctx, t, rig, repo, 61)
 			maintainer, token := createMaintainerWithGitHubToken(ctx, t, rig, "acting-maintainer-token")
+			codeHost, ok := rig.sourceControl.(*applySuggestionFakeSourceControl)
+			if !ok {
+				t.Fatalf("the rig's code host is %T, want the fake that counts commits", rig.sourceControl)
+			}
 			return auditedWrite{actor: maintainer.ID, token: token, method: http.MethodPost,
 				path: "/api/sessions/" + session.ID.String() + "/review/findings/" + hash + "/apply-suggestion", wantStatus: http.StatusOK,
-				resourceID: func() string { return hash },
-				wantDetail: map[string]any{"session_id": session.ID.String(), "repo_full_name": repo, "pr_number": 61, "commit_sha": "new-commit-sha", "applied": true},
-				tables:     []string{"review_findings"}}
+				resourceID:      func() string { return hash },
+				wantDetail:      map[string]any{"session_id": session.ID.String(), "repo_full_name": repo, "pr_number": 61, "commit_sha": "new-commit-sha", "applied": true},
+				tables:          []string{"review_findings"},
+				codeHostCommits: func() int { return codeHost.updateCalls }}
 		}}
 }
 
@@ -543,13 +565,15 @@ func TestAuditedWrites_RecordOneRow(t *testing.T) {
 				t.Errorf("audit row detail = %v, want %v", got.detail, want)
 			}
 			assertNoAuditMarker(ctx, t, rig)
+			assertCodeHostCommits(t, w)
 		})
 	}
 }
 
 // TestAuditedWrites_RollBackWithTheirRow: a write whose audit row fails to
-// insert answers 500 and changes nothing (§13.3: the change and its row
-// commit together).
+// insert answers 500 and changes nothing stored (§13.3: the change and its
+// row commit together); a commit it made on the code host before its
+// transaction stays, the declared exception.
 func TestAuditedWrites_RollBackWithTheirRow(t *testing.T) {
 	for _, tc := range auditedWriteCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -569,6 +593,7 @@ func TestAuditedWrites_RollBackWithTheirRow(t *testing.T) {
 			if got := len(auditedRows(ctx, t, rig)); got != rowsBefore {
 				t.Errorf("%d audit rows, want %d", got, rowsBefore)
 			}
+			assertCodeHostCommits(t, w)
 		})
 	}
 }
@@ -615,6 +640,7 @@ func TestAuditedWrites_RowRollsBackWithTheWrite(t *testing.T) {
 			if after := tableSnapshot(ctx, t, rig, w.tables...); after != before {
 				t.Errorf("the write changed its tables without committing:\nbefore:\n%s\nafter:\n%s", before, after)
 			}
+			assertCodeHostCommits(t, w)
 		})
 	}
 }
