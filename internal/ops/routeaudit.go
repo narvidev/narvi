@@ -20,9 +20,11 @@ import (
 // workflow definitions came to audit nothing. CheckRouteAudits reads one
 // register, RouteAudits: every route the control plane registers with a
 // writing method is bound there to the audit actions its handler records,
-// or exempt with one of a closed list of kinds and a reason. A writing route
-// the register does not name fails the build, and so does an entry that no
-// longer names a writing route.
+// or exempt with one of a closed list of kinds and a reason. So is every GET
+// route WritingGETs names: a GET whose handler changes state anyway (an
+// OAuth callback, a poll that completes a link), which no method reveals. A
+// writing route the register does not name fails the build, and so does an
+// entry that no longer names a writing route.
 //
 // What the check proves, and what it does not: a bound action must be
 // recorded somewhere in the production code, as a string literal or as the
@@ -75,6 +77,9 @@ var exemptionKinds = map[string]bool{
 // writingMethods are the methods whose routes the register must name.
 var writingMethods = map[string]bool{"POST": true, "PUT": true, "PATCH": true, "DELETE": true}
 
+// writingGETMethod is the one reading method a route of WritingGETs carries.
+const writingGETMethod = "GET"
+
 // RouteAudit is one entry of the register: a writing route, exactly as
 // ScanRegisteredRoutes reports it ("METHOD /path"), and either the audit
 // actions its handler records or an exemption.
@@ -97,9 +102,11 @@ type RouteAudit struct {
 const (
 	// RouteAuditErrUnbound: a writing route the register does not name.
 	RouteAuditErrUnbound = "unbound"
-	// RouteAuditErrStale: an entry naming no registered writing route.
+	// RouteAuditErrStale: an entry naming no registered writing route, or a
+	// writing GET naming no registered GET route.
 	RouteAuditErrStale = "stale"
-	// RouteAuditErrDuplicate: a route named by two entries.
+	// RouteAuditErrDuplicate: a route named by two entries, or twice among
+	// the writing GETs.
 	RouteAuditErrDuplicate = "duplicate"
 	// RouteAuditErrShape: an entry with both actions and an exemption, or
 	// neither, or a LaterStep outside ExemptLaterStep.
@@ -253,13 +260,29 @@ func findPlanRow(titles map[string]string, laterStep string) (string, string, bo
 }
 
 // CheckRouteAudits returns every RouteAuditError between the registered
-// routes (as ScanRegisteredRoutes returns them), the register, the action
-// literals the production code carries and the plan's Step titles (row
-// number to title), sorted: none is the passing state.
-func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAudit, actions AuditActionLiterals, planTitles map[string]string) []RouteAuditError {
+// routes (as ScanRegisteredRoutes returns them), the register, the GET routes
+// whose handlers write (writingGETs, "GET /path"), the action literals the
+// production code carries and the plan's Step titles (row number to title),
+// sorted: none is the passing state.
+func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAudit, writingGETs []string, actions AuditActionLiterals, planTitles map[string]string) []RouteAuditError {
 	var errs []RouteAuditError
 	add := func(kind, route, detail string) {
 		errs = append(errs, RouteAuditError{Kind: kind, Route: route, Detail: detail})
+	}
+
+	writesOnGET := map[string]bool{}
+	for _, key := range writingGETs {
+		if writesOnGET[key] {
+			add(RouteAuditErrDuplicate, key, "named twice in WritingGETs: keep one")
+			continue
+		}
+		writesOnGET[key] = true
+		if reg, ok := registered[key]; !ok || reg.Method != writingGETMethod {
+			add(RouteAuditErrStale, key, "a writing GET names no GET route the control plane registers: drop it from WritingGETs, or correct its GET /path")
+		}
+	}
+	writing := func(key string, reg RegisteredRoute) bool {
+		return writingMethods[reg.Method] || (reg.Method == writingGETMethod && writesOnGET[key])
 	}
 
 	named := map[string]bool{}
@@ -271,8 +294,8 @@ func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAud
 		named[e.Route] = true
 
 		reg, ok := registered[e.Route]
-		if !ok || !writingMethods[reg.Method] {
-			add(RouteAuditErrStale, e.Route, "names no writing route the control plane registers: drop the entry, or correct its METHOD /path")
+		if !ok || !writing(e.Route, reg) {
+			add(RouteAuditErrStale, e.Route, "names no writing route the control plane registers: drop the entry, or correct its METHOD /path (a GET whose handler writes is listed in WritingGETs)")
 		}
 
 		switch {
@@ -323,10 +346,10 @@ func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAud
 	}
 
 	for key, reg := range registered {
-		if !writingMethods[reg.Method] || named[key] {
+		if !writing(key, reg) || named[key] {
 			continue
 		}
-		add(RouteAuditErrUnbound, key, fmt.Sprintf("registered at %s:%d with a writing method, bound to no audit action and not exempt: record an audit row in its transaction and bind it in RouteAudits (internal/ops/routeaudit_register.go), or exempt it with a reason (technical plan §51.2)", reg.File, reg.Line))
+		add(RouteAuditErrUnbound, key, fmt.Sprintf("registered at %s:%d as a writing route, bound to no audit action and not exempt: record an audit row in its transaction and bind it in RouteAudits (internal/ops/routeaudit_register.go), or exempt it with a reason (technical plan §51.2)", reg.File, reg.Line))
 	}
 
 	sort.Slice(errs, func(i, j int) bool {

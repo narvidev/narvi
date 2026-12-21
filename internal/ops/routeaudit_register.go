@@ -1,10 +1,25 @@
 package ops
 
+// WritingGETs are the GET routes whose handlers change state anyway, which
+// their method does not reveal: an OAuth callback that signs a person in or
+// stores an installation, a link a poll or a nonce completes, an OAuth
+// authorization request. Each is a writing route of RouteAudits like any
+// POST. A GET handler that starts writing is added here.
+var WritingGETs = []string{
+	"GET /auth/github/callback",
+	"GET /auth/oidc/callback",
+	"GET /auth/identity-link/{nonce}",
+	"GET /auth/linear/callback",
+	"GET /api/me/chatgpt-link",
+	"GET /oauth/authorize",
+}
+
 // RouteAudits is technical plan §51.2's register: every route the control
-// plane registers with a writing method (POST, PUT, PATCH, DELETE), bound to
-// the audit actions its handler records, or exempt with a kind and a reason.
-// CheckRouteAudits (routeaudit.go) reads this exact slice. A new writing
-// route fails TestEveryWritingRouteIsAudited until it is named here.
+// plane registers with a writing method (POST, PUT, PATCH, DELETE), and every
+// GET route of WritingGETs, bound to the audit actions its handler records,
+// or exempt with a kind and a reason. CheckRouteAudits (routeaudit.go) reads
+// this exact slice. A new writing route fails TestEveryWritingRouteIsAudited
+// until it is named here.
 var RouteAudits = []RouteAudit{
 	// The sandbox's own callbacks (controlplane/serve.go, /sessions/...).
 	{Route: "POST /sessions/{sessionID}/scm-credentials", Exempt: ExemptSandbox, Reason: "the session's sandbox asks for a short-lived code-host credential with its own session token, never a person; the one thing it stores is a warning event on the session when the code-host app is not installed"},
@@ -32,6 +47,20 @@ var RouteAudits = []RouteAudit{
 
 	// Sign-in.
 	{Route: "POST /auth/logout", Exempt: ExemptOwnCredential, Reason: "ends the caller's own cookie session and nothing else; no other person's access or configuration changes"},
+	{Route: "GET /auth/github/callback", Actions: []string{
+		"user.created", "identity.auto_linked", "identity.email_updated", "user.primary_email_changed",
+		"identity.github_ambiguous_match", "identity.github_already_linked", "identity.github_email_held",
+	}},
+	{Route: "GET /auth/oidc/callback", Actions: []string{
+		"user.created", "identity.auto_linked", "identity.email_updated", "user.primary_email_changed",
+		"identity.oidc_ambiguous_match", "identity.oidc_already_linked", "identity.oidc_email_held",
+		"identity.oidc_empty_subject", "identity.oidc_nonce_mismatch", "identity.oidc_audience_mismatch",
+		"identity.oidc_email_not_verified", "identity.oidc_first_time_denied",
+	}},
+	{Route: "GET /auth/identity-link/{nonce}", Actions: []string{"identity.linked_via_prompt"}},
+
+	// An integration a person installs.
+	{Route: "GET /auth/linear/callback", Actions: []string{"integration.linear_connected", "integration.linear_reconnected"}},
 
 	// Members and identities.
 	{Route: "PATCH /api/members/{userID}/role", Actions: []string{"member.role_changed"}},
@@ -47,6 +76,7 @@ var RouteAudits = []RouteAudit{
 
 	// A person's own ChatGPT account.
 	{Route: "POST /api/me/chatgpt-link", Exempt: ExemptOwnCredential, Reason: "starts linking the caller's own ChatGPT account and stores only a pending attempt; the link is audited as chatgpt_account.linked when it completes"},
+	{Route: "GET /api/me/chatgpt-link", Actions: []string{"chatgpt_account.linked"}},
 	{Route: "DELETE /api/me/chatgpt-link", Actions: []string{"chatgpt_account.unlinked"}},
 
 	// The model catalogue and the model router.
@@ -162,6 +192,7 @@ var RouteAudits = []RouteAudit{
 	{Route: "PUT /api/automations/{automationID}/model", Actions: []string{"automation_model.set"}},
 
 	// OAuth for MCP clients, and the MCP transport.
+	{Route: "GET /oauth/authorize", Exempt: ExemptOAuthClient, Reason: "an MCP client's authorization request, stored pending before any person consents; it can act for nobody until a person's consent, which is audited as mcp_authorization.granted"},
 	{Route: "POST /oauth/consent", Actions: []string{"mcp_authorization.granted"}},
 	{Route: "POST /oauth/token", Exempt: ExemptOAuthClient, Reason: "an MCP client exchanges a code or a refresh token for its own access token; the grant it uses was audited at consent, and a refresh token's reuse revokes the grant and records mcp_authorization.revoked"},
 	{Route: "POST /oauth/revoke", Actions: []string{"mcp_authorization.revoked"}},

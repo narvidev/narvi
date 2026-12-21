@@ -14649,7 +14649,11 @@ management writes, and Step 209 audits a default account's choice.
 - **The check.** Every route the control plane registers with a writing method (`ScanRegisteredRoutes`,
   `internal/ops/routes.go`) is bound to its audit action, or listed as exempt with a reason: a write
   that changes no state, or a route a later Step owns, Step 264's automation routes until it ships. A
-  route bound to neither fails the build. As built (Step 320, PR 2): one register, `RouteAudits`
+  route bound to neither fails the build. A GET whose handler writes anyway, which its method does
+  not reveal (an OAuth callback that signs a person in or stores an installation, a poll or a nonce
+  that completes a link, an OAuth authorization request), is a writing route too: it is listed in
+  `WritingGETs` and bound or exempt like any other, and a listed GET the control plane does not
+  register fails the build. As built (Step 320, PR 2): one register, `RouteAudits`
   (`internal/ops/routeaudit_register.go`), names every writing route once, with the actions its
   handler records or an exemption of a closed list of kinds and a reason; `TestEveryWritingRouteIsAudited`
   fails on a writing route the register does not name, on an entry that names no writing route, on

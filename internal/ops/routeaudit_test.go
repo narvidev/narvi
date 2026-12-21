@@ -17,9 +17,10 @@ func routeAuditFixture() (map[string]RegisteredRoute, AuditActionLiterals, map[s
 		"DELETE /api/things/{id}":  {Method: "DELETE", Path: "/api/things/{id}", File: "serve.go", Line: 4},
 		"PATCH /api/things/{id}":   {Method: "PATCH", Path: "/api/things/{id}", File: "serve.go", Line: 5},
 		"POST /webhooks/somewhere": {Method: "POST", Path: "/webhooks/somewhere", File: "serve.go", Line: 6},
+		"GET /api/things/callback": {Method: "GET", Path: "/api/things/callback", File: "serve.go", Line: 7},
 	}
 	actions := AuditActionLiterals{
-		Literals: map[string]bool{"thing.created": true, "thing.updated": true, "thing.deleted": true},
+		Literals: map[string]bool{"thing.created": true, "thing.updated": true, "thing.deleted": true, "thing.linked": true},
 		Prefixes: map[string]bool{"thing.": true},
 	}
 	titles := map[string]string{
@@ -31,6 +32,12 @@ func routeAuditFixture() (map[string]RegisteredRoute, AuditActionLiterals, map[s
 	return registered, actions, titles
 }
 
+// routeAuditBaseWritingGETs is the GET route of routeAuditFixture whose
+// handler writes.
+func routeAuditBaseWritingGETs() []string {
+	return []string{"GET /api/things/callback"}
+}
+
 // routeAuditBaseRegister binds every writing route of routeAuditFixture.
 func routeAuditBaseRegister() []RouteAudit {
 	return []RouteAudit{
@@ -39,6 +46,7 @@ func routeAuditBaseRegister() []RouteAudit {
 		{Route: "DELETE /api/things/{id}", Actions: []string{"thing.deleted"}},
 		{Route: "PATCH /api/things/{id}", Actions: []string{"thing.patched"}},
 		{Route: "POST /webhooks/somewhere", Exempt: ExemptProvider, Reason: "an external system's signed delivery, never a person's session"},
+		{Route: "GET /api/things/callback", Actions: []string{"thing.linked"}},
 	}
 }
 
@@ -47,7 +55,8 @@ func TestCheckRouteAudits(t *testing.T) {
 	tests := []struct {
 		name   string
 		mutate func([]RouteAudit) []RouteAudit
-		want   []string // "kind route", in order
+		gets   func([]string) []string // the writing GETs; unchanged when nil
+		want   []string                // "kind route", in order
 	}{
 		{
 			name:   "every writing route bound or exempt passes",
@@ -71,6 +80,31 @@ func TestCheckRouteAudits(t *testing.T) {
 				return append(r, RouteAudit{Route: "POST /webhooks/gone", Exempt: ExemptProvider, Reason: reason})
 			},
 			want: []string{"stale POST /webhooks/gone"},
+		},
+		{
+			name: "a writing GET bound to nothing fails",
+			mutate: func(r []RouteAudit) []RouteAudit {
+				return r[:len(r)-1]
+			},
+			want: []string{"unbound GET /api/things/callback"},
+		},
+		{
+			name:   "a GET entry outside the writing GETs is stale",
+			mutate: func(r []RouteAudit) []RouteAudit { return r },
+			gets:   func([]string) []string { return nil },
+			want:   []string{"stale GET /api/things/callback"},
+		},
+		{
+			name:   "a writing GET naming no registered GET route is stale",
+			mutate: func(r []RouteAudit) []RouteAudit { return r },
+			gets:   func(g []string) []string { return append(g, "GET /api/gone", "POST /api/things") },
+			want:   []string{"stale GET /api/gone", "stale POST /api/things"},
+		},
+		{
+			name:   "a writing GET named twice fails",
+			mutate: func(r []RouteAudit) []RouteAudit { return r },
+			gets:   func(g []string) []string { return append(g, "GET /api/things/callback") },
+			want:   []string{"duplicate GET /api/things/callback"},
 		},
 		{
 			name: "an entry naming a reading route is stale",
@@ -189,7 +223,11 @@ func TestCheckRouteAudits(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			registered, actions, titles := routeAuditFixture()
-			errs := CheckRouteAudits(registered, tt.mutate(routeAuditBaseRegister()), actions, titles)
+			gets := routeAuditBaseWritingGETs()
+			if tt.gets != nil {
+				gets = tt.gets(gets)
+			}
+			errs := CheckRouteAudits(registered, tt.mutate(routeAuditBaseRegister()), gets, actions, titles)
 			got := make([]string, len(errs))
 			for i, e := range errs {
 				got[i] = e.Kind + " " + e.Route
@@ -270,7 +308,8 @@ var bound = []string{"register.only"}
 }
 
 // TestEveryWritingRouteIsAudited is technical plan §51.2's check on the
-// real tree: every writing route controlplane registers is bound in
+// real tree: every writing route controlplane registers (a writing method,
+// or a GET of WritingGETs) is bound in
 // RouteAudits to the audit actions its handler records, or exempt with a
 // kind and a reason; every entry names a registered writing route; every
 // bound action is carried by production code; and a later_step exemption
@@ -304,7 +343,8 @@ func TestEveryWritingRouteIsAudited(t *testing.T) {
 	if writing == 0 {
 		t.Fatal("ScanRegisteredRoutes found no writing route: a scan-path bug")
 	}
-	for _, e := range CheckRouteAudits(registered, RouteAudits, actions, titles) {
+	writing += len(WritingGETs)
+	for _, e := range CheckRouteAudits(registered, RouteAudits, WritingGETs, actions, titles) {
 		t.Error(e)
 	}
 	for _, e := range RouteAudits {
