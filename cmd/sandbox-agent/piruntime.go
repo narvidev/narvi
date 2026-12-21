@@ -96,26 +96,33 @@ func piOwnership(cfg boot.Config) piproc.Ownership {
 	return piproc.Ownership{RootUID: os.Geteuid(), RuntimeUID: int(cfg.RuntimeUID), RuntimeGID: int(cfg.RuntimeGID)}
 }
 
-// piAPIKeys keeps the API-key credentials pi can be given, one per
-// provider it has a key variable for. An OAuth credential never reaches
-// pi (docs/DECISIONS.md), and is only logged.
-func piAPIKeys(resolved map[string]credentials.AuthValue) []piruntime.APIKey {
+// piCredentials keeps the credentials pi can be given: one API key per
+// provider it has a key variable for, and the ChatGPT link (openai's OAuth
+// credential, technical plan §29.4) as its access token and expiry, which
+// reach pi through its auth file as openai-codex's (docs/DECISIONS.md).
+// The delivery carries no refresh token (§29.6), so none can reach pi. Any
+// other OAuth credential, or one without its token or a positive expiry,
+// which piruntime.AuthFile would refuse and so fail every pi turn of the
+// sandbox, its key-only ones included, is only logged.
+func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credentials {
 	providers := make([]string, 0, len(resolved))
 	for provider := range resolved {
 		providers = append(providers, provider)
 	}
 	sort.Strings(providers)
-	var keys []piruntime.APIKey
+	var creds piruntime.Credentials
 	for _, provider := range providers {
 		value := resolved[provider]
 		switch {
 		case value.Type == "api" && value.Key != nil && *value.Key != "" && isPiKeyProvider(provider):
-			keys = append(keys, piruntime.APIKey{Provider: provider, Key: *value.Key})
+			creds.APIKeys = append(creds.APIKeys, piruntime.APIKey{Provider: provider, Key: *value.Key})
+		case value.Type == "oauth" && provider == piruntime.ProviderOpenAI && value.Access != nil && *value.Access != "" && value.Expires != nil && *value.Expires > 0:
+			creds.ChatGPT = &piruntime.ChatGPTToken{Access: *value.Access, Expires: *value.Expires}
 		case value.Type == "oauth":
-			slog.Info("sandbox-agent: an OAuth credential is not given to pi; only API keys are", "provider", provider)
+			slog.Info("sandbox-agent: an OAuth credential pi cannot use is not given to it", "provider", provider)
 		}
 	}
-	return keys
+	return creds
 }
 
 // isPiKeyProvider reports whether pi takes a key for provider.
@@ -127,20 +134,21 @@ func isPiKeyProvider(provider string) bool {
 	return false
 }
 
-// fetchPiAPIKeys fetches the session's provider credentials, as before
-// every pi turn: a rotation between turns restarts pi on the same session.
-func fetchPiAPIKeys(ctx context.Context, cfg boot.Config, timeout time.Duration) ([]piruntime.APIKey, error) {
+// fetchPiCredentials fetches the session's provider credentials, as before
+// every pi turn: a rotated key or a refreshed ChatGPT token between turns
+// restarts pi on the same session.
+func fetchPiCredentials(ctx context.Context, cfg boot.Config, timeout time.Duration) (piruntime.Credentials, error) {
 	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeout)
 	if err != nil {
-		return nil, fmt.Errorf("build the provider-credentials client: %w", err)
+		return piruntime.Credentials{}, fmt.Errorf("build the provider-credentials client: %w", err)
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resolved, err := client.FetchProviderCredentials(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
 	if err != nil {
-		return nil, err
+		return piruntime.Credentials{}, err
 	}
-	return piAPIKeys(resolved), nil
+	return piCredentials(resolved), nil
 }
 
 // piRuntimeConfig is a pi session's adapter config, in the image's layout.
@@ -162,8 +170,8 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 		DefaultModel:         defaultModel,
 		CapabilityRestricted: cfg.SessionConfig.CapabilityRestricted,
 		SandboxID:            cfg.SessionConfig.SandboxId,
-		APIKeys: func(ctx context.Context) ([]piruntime.APIKey, error) {
-			return fetchPiAPIKeys(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
+		Credentials: func(ctx context.Context) (piruntime.Credentials, error) {
+			return fetchPiCredentials(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
 		},
 		SubAgents: cfg.PiSubAgents,
 	}

@@ -18,9 +18,12 @@
 //     lies in the runtime's home, which that user can rearrange, so it is
 //     handed over only through a descriptor opened without following a
 //     link.
-//   - The auth.json pi locks is reset to {} in a directory the runtime's
-//     user owns, before every spawn: never a credential, and nothing a
-//     previous process or command left there.
+//   - The auth.json pi locks is reset in a directory the runtime's user
+//     owns, before every spawn, to {} or, when the session's openai
+//     credential is the ChatGPT link, to pi-ai's OAuth entry for
+//     openai-codex holding its access token and an empty refresh token
+//     (piruntime.AuthFile): never an API key, never a refresh token, and
+//     nothing a previous process or command left there.
 //   - The agent directory holds exactly what PrepareSlot laid there: when
 //     the spawn declares models added in Settings (Config.Models), a
 //     models.json holding piruntime.ModelsFile's bytes for them, root's

@@ -351,7 +351,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 		return nil, fmt.Errorf("pi: no tools for a %s sub-agent in mode %s", sa.typ, sa.primary.mode)
 	}
 	l := &live{
-		mode: sa.primary.mode, session: sa.id, keys: sa.primary.keys, sub: sa,
+		mode: sa.primary.mode, session: sa.id, creds: sa.primary.creds, sub: sa,
 		models: sa.primary.models, entries: sa.primary.entries,
 		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
 	}
@@ -365,12 +365,13 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 			InstructionsPath: a.cfg.InstructionsPath,
 			Tools:            tools,
 		},
-		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.apiKeys},
+		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.credentials.APIKeys},
 		Pin:         a.cfg.Pin,
 		Slots:       a.cfg.Slots,
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
 		Models:      sa.primary.entries,
+		ChatGPT:     sa.primary.credentials.ChatGPT,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },

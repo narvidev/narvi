@@ -191,23 +191,25 @@ func TestResetAuth(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, authFileName+".lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := resetAuth(dir, own); err != nil {
+	if err := resetAuth(dir, own, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(outside)
 	if err != nil || string(raw) != "untouched" {
 		t.Errorf("reset wrote through a symlink a command planted: %q, %v", raw, err)
 	}
-	assertEmptyAuth(t, dir)
+	assertAuth(t, dir, "{}")
 
 	writeMode(t, filepath.Join(dir, authFileName), `{"anthropic":{"type":"api_key","key":"stale"}}`, 0o600)
-	if err := resetAuth(dir, own); err != nil {
+	if err := resetAuth(dir, own, []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	assertEmptyAuth(t, dir)
+	assertAuth(t, dir, "{}")
 }
 
-func assertEmptyAuth(t *testing.T, dir string) {
+// assertAuth checks dir holds auth.json alone, holding want, the runtime
+// user's and 0600, in a 0700 directory.
+func assertAuth(t *testing.T, dir, want string) {
 	t.Helper()
 	path := filepath.Join(dir, authFileName)
 	info, err := os.Lstat(path)
@@ -215,8 +217,8 @@ func assertEmptyAuth(t *testing.T, dir string) {
 		t.Fatalf("auth file: %v, %v; want a 0600 regular file", info, err)
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil || string(raw) != "{}" {
-		t.Errorf("auth file holds %q, %v; want {}", raw, err)
+	if err != nil || string(raw) != want {
+		t.Errorf("auth file holds %q, %v; want %s", raw, err, want)
 	}
 	dirInfo, err := os.Lstat(dir)
 	if err != nil || dirInfo.Mode().Perm() != 0o700 {
@@ -341,7 +343,7 @@ func TestRecreateRootDir_RefusesAParentOthersCanWrite(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := tt.setup(t, t.TempDir())
-			if err := resetAuth(dir, testOwnership()); !errors.Is(err, ErrFileCheck) {
+			if err := resetAuth(dir, testOwnership(), []byte("{}")); !errors.Is(err, ErrFileCheck) {
 				t.Errorf("resetAuth = %v, want ErrFileCheck", err)
 			}
 			if err := resetPiHome(dir, testOwnership()); !errors.Is(err, ErrFileCheck) {

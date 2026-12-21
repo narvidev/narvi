@@ -49,8 +49,8 @@ type rig struct {
 	cfg     Config
 	adapter *Adapter
 
-	keysMu sync.Mutex
-	keys   []piruntime.APIKey
+	credsMu sync.Mutex
+	creds   piruntime.Credentials
 }
 
 // rigOption edits a rig's config before its adapter is built.
@@ -96,7 +96,7 @@ func newRigWithModels(t *testing.T, respond func(n int, req pitest.Request) []ma
 			return nil
 		})
 	})
-	r.keys = []piruntime.APIKey{{Provider: piruntime.ProviderAnthropic, Key: "sk-ant-rig"}}
+	r.creds = piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: piruntime.ProviderAnthropic, Key: "sk-ant-rig"}}}
 	r.cfg = Config{
 		Supervisor:       supervisor.New(),
 		Layout:           layout,
@@ -111,10 +111,10 @@ func newRigWithModels(t *testing.T, respond func(n int, req pitest.Request) []ma
 		Timeouts:         piproc.TimeoutsFrom(platform.DefaultTimeouts()),
 		DefaultModel:     "anthropic/" + pitest.RealModel,
 		SandboxID:        "sbx-rig",
-		APIKeys: func(context.Context) ([]piruntime.APIKey, error) {
-			r.keysMu.Lock()
-			defer r.keysMu.Unlock()
-			return append([]piruntime.APIKey(nil), r.keys...), nil
+		Credentials: func(context.Context) (piruntime.Credentials, error) {
+			r.credsMu.Lock()
+			defer r.credsMu.Unlock()
+			return r.creds, nil
 		},
 	}
 	for _, opt := range opts {
@@ -127,9 +127,16 @@ func newRigWithModels(t *testing.T, respond func(n int, req pitest.Request) []ma
 
 // setKeys changes the keys the next turn fetches.
 func (r *rig) setKeys(keys ...piruntime.APIKey) {
-	r.keysMu.Lock()
-	defer r.keysMu.Unlock()
-	r.keys = keys
+	r.credsMu.Lock()
+	defer r.credsMu.Unlock()
+	r.creds.APIKeys = keys
+}
+
+// setChatGPT changes the ChatGPT link's token the next turn fetches.
+func (r *rig) setChatGPT(token *piruntime.ChatGPTToken) {
+	r.credsMu.Lock()
+	defer r.credsMu.Unlock()
+	r.creds.ChatGPT = token
 }
 
 // turnResult is one turn's events, in order, and its conversation id.
