@@ -308,6 +308,9 @@ func TestCheckAgreement(t *testing.T) {
 		{name: "factCheckKilled differs from the pass", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
 			in.FactCheckKilled = 2
 		}, field: "passes (fact_check).killed"},
+		{name: "factCheckKilled under the pass's killed", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
+			in.FactCheckKilled = 0
+		}, field: "passes (fact_check).killed"},
 		{name: "counter-review done, pass skipped", mutate: func(t *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput) {
 			*pass(t, r, reviewengine.PassCounterReview) = reviewengine.PassRecord{Pass: reviewengine.PassCounterReview, Status: reviewengine.StatusSkipped, Reason: ptr("budget")}
 		}, field: "passes (counter_review)"},
@@ -317,6 +320,10 @@ func TestCheckAgreement(t *testing.T) {
 		{name: "light: counterReview is not compared", light: true, mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
 			in.CounterReview = review.CounterReviewDone
 		}},
+		{name: "an unknown depth: counterReview is compared", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
+			in.ReviewDepth = ""
+			in.CounterReview = review.CounterReviewSkipped
+		}, field: "passes (counter_review)"},
 		{name: "additions done, pass absent", mutate: func(_ *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput) {
 			dropPass(r, reviewengine.PassAdditionsFactCheck)
 		}, field: "passes (additions_fact_check)"},
@@ -325,6 +332,9 @@ func TestCheckAgreement(t *testing.T) {
 		}, field: "passes (additions_fact_check)"},
 		{name: "additionsFactCheckKilled differs from the pass", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
 			in.AdditionsFactCheckKilled = 0
+		}, field: "passes (additions_fact_check).killed"},
+		{name: "additionsFactCheckKilled over the pass's killed", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput) {
+			in.AdditionsFactCheckKilled = 2
 		}, field: "passes (additions_fact_check).killed"},
 	}
 	for _, tt := range tests {
@@ -417,6 +427,10 @@ func TestReadRunRecord(t *testing.T) {
 			l.Read = false
 			dropPass(r, reviewengine.PassPrimary)
 		}, err: reviewengine.ErrRunRecordInvalid},
+		{name: "the agreement is checked before the ledger", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, in *reviewpost.VerdictInput, _ *reviewengine.AttemptFacts, l *reviewengine.RelayLedger) {
+			l.Read = false
+			in.FactCheckKilled = 3
+		}, err: reviewengine.ErrRunRecordInvalid},
 		{name: "the primary with no relayed call", mutate: func(_ *testing.T, _ *reviewengine.RunRecord, _ *reviewpost.VerdictInput, _ *reviewengine.AttemptFacts, l *reviewengine.RelayLedger) {
 			l.Calls[reviewengine.PassPrimary] = 0
 		}, err: reviewengine.ErrPrimaryNotRelayed},
@@ -462,6 +476,19 @@ func TestReadRunRecord(t *testing.T) {
 		}, check: func(t *testing.T, r reviewengine.Reading) {
 			if got := readOf(t, r, reviewengine.PassArchitectureRecap); got.Read != reviewengine.StatusSkipped || got.Calls != 3 {
 				t.Fatalf("got %+v, want read skipped with 3 calls", got)
+			}
+		}},
+		{name: "a pass claimed skipped or failed with no call keeps its claim", mutate: func(t *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput, _ *reviewengine.AttemptFacts, l *reviewengine.RelayLedger) {
+			*pass(t, r, reviewengine.PassArchitectureRecap) = reviewengine.PassRecord{Pass: reviewengine.PassArchitectureRecap, Status: reviewengine.StatusSkipped, Reason: ptr("budget")}
+			*pass(t, r, reviewengine.PassSynthesis) = reviewengine.PassRecord{Pass: reviewengine.PassSynthesis, Status: reviewengine.StatusFailed, Reason: ptr("model_error")}
+			delete(l.Calls, reviewengine.PassArchitectureRecap)
+			l.Calls[reviewengine.PassSynthesis] = 0
+		}, check: func(t *testing.T, r reviewengine.Reading) {
+			if got := readOf(t, r, reviewengine.PassArchitectureRecap); got.Read != reviewengine.StatusSkipped || got.Calls != 0 {
+				t.Fatalf("got %+v, want read skipped with no call", got)
+			}
+			if got := readOf(t, r, reviewengine.PassSynthesis); got.Read != reviewengine.StatusFailed || got.Calls != 0 {
+				t.Fatalf("got %+v, want read failed with no call", got)
 			}
 		}},
 		{name: "fact-check skipped: no measurement", mutate: func(t *testing.T, r *reviewengine.RunRecord, in *reviewpost.VerdictInput, _ *reviewengine.AttemptFacts, _ *reviewengine.RelayLedger) {
