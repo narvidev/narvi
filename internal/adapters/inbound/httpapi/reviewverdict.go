@@ -218,6 +218,12 @@ func PostReviewVerdict(
 	// degradation either way.
 	diffFetcher reviewcontext.Fetcher,
 	positionResolver *findingposition.Resolver,
+	// fileReader (§22.1.2) reads a finding's file at a head,
+	// with the bot credential, so a whole review's confirmation that the
+	// finding is fixed is judged against a change of the code under it
+	// (appreviewverdict.ReadCodeChanges). Nil reads nothing: no finding is
+	// ever confirmed, since an unread fact never confirms.
+	fileReader appreviewverdict.FileContentReader,
 	timeouts platform.Timeouts,
 	// platformShadow (§30.8) is platform.Config.ShadowMode
 	// (NARVI_SHADOW_MODE) -- threaded through to appreviewverdict.
@@ -767,6 +773,32 @@ func PostReviewVerdict(
 			}
 		}
 
+		// §22.1.2: the code under each finding this verdict
+		// stated fixed, read before the transaction like the diff above --
+		// the finding's file at the verdict's head and at every head where a
+		// verdict stated it, was last raised and was rebutted, with the bot
+		// credential. Only a whole
+		// verdict can confirm, and only at a head; GitHub outbound off, no
+		// reader, a failed read of the findings or of a file all leave the
+		// change unread, which never confirms and never fails the verdict.
+		// The transaction re-checks the baselines against its own read.
+		kind := reviewverdict.KindOf("", attributed.IsReviewAttempt)
+		var codeReads map[string]appreviewverdict.CodeRead
+		if kind == reviewverdict.KindWhole && verdictHeadSHA != "" && fileReader != nil && statesFixed(matchedOutcomes) {
+			if outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewVerdict); outboundNow == nil {
+				logger.Warn("httpapi: review-verdict: GitHub outbound is off, no finding's code can be read -- no fix this verdict states is confirmed",
+					"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			} else if preStored, preErr := appreviewverdict.ReadStoredFindings(ctx, reviewFindings, prSession.RepoFullName, prSession.PrNumber); preErr != nil {
+				logger.Warn("httpapi: review-verdict: read the findings before judging a confirmed fix failed -- no fix this verdict states is confirmed",
+					"error", preErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			} else if preStated, statedErr := appreviewverdict.ReadStatedHeads(ctx, reviewVerdicts, prSession.RepoFullName, prSession.PrNumber, preStored, matchedOutcomes); statedErr != nil {
+				logger.Warn("httpapi: review-verdict: read the findings' statement history before judging a confirmed fix failed -- no fix this verdict states is confirmed",
+					"error", statedErr, "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			} else {
+				codeReads = appreviewverdict.ReadCodeChanges(ctx, logger, fileReader, timeouts.GitHubGetPRTimeout, owner, repo, outboundNow.BotToken(), verdictHeadSHA, preStored, preStated, matchedOutcomes)
+			}
+		}
+
 		// blockOnHighRisk/sentinelAutofixEnabled (§21.2, §17.1): both
 		// admin, per-repo, strict-boolean settings -- a missing row OR any
 		// read error defaults BOTH to false (fail-closed, mirroring
@@ -968,7 +1000,37 @@ func PostReviewVerdict(
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		// §22.1.2: the confirmations this verdict makes and the
+		// lapses its head causes, decided on the rows just read
+		// (reviewpost.DecideFindingStatuses) and written, each guarded on
+		// what was read, before the tally: the class counts the result.
+		// Only the newest attempt's verdict decides, read under the lock
+		// above: an older attempt posting late moves nothing. Only the
+		// newest attempt created confirms: one created since was given the
+		// finding as not fixed and stays silent while the defect holds. A
+		// finding confirmed fixed no longer counts; one whose confirmed,
+		// applied or merged fix lapsed at a head where it was stated counts
+		// again. When anything moved, the rows are read again.
+		reported := make(map[string]bool, len(findingIdentityHashes))
+		for _, h := range findingIdentityHashes {
+			reported[h] = true
+		}
+		statusChanges, applyErr := appreviewverdict.ApplyFindingStatuses(ctx, findingsTx, reviewVerdicts.WithTx(tx), turns.WithTx(tx), prSession.RepoFullName, prSession.PrNumber, attributed, kind == reviewverdict.KindWhole, verdictHeadSHA, storedFindings, reported, matchedOutcomes, codeReads)
+		if applyErr != nil {
+			logger.Error("httpapi: review-verdict: decide the findings' statuses failed", "error", applyErr)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if len(statusChanges) > 0 {
+			if storedFindings, readErr = appreviewverdict.ReadStoredFindings(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber); readErr != nil {
+				logger.Error("httpapi: review-verdict: read the pull request's review findings again failed", "error", readErr)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+		}
 		findingsView := reviewpost.BuildFindingsView(findings, storedFindings)
+		findingsView.ConfirmedFixed = confirmedFixed(statusChanges, storedFindings)
+		findingsView.IgnoredOutcomes = len(ignoredOutcomes)
 		input.OpenFindings = findingsView.Tally.Open
 		verdict, shippable := reviewpost.BuildVerdict(input)
 
@@ -1058,7 +1120,6 @@ func PostReviewVerdict(
 		if verdictHeadSHA == "" {
 			logger.Warn("httpapi: review-verdict: no review head sha on record, skipping review_verdicts insert", "repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		} else {
-			kind := reviewverdict.KindOf("", attributed.IsReviewAttempt)
 			record, insertErr := appreviewverdict.Insert(ctx, reviewVerdicts.WithTx(tx), repoSettings.WithTx(tx), platformShadow, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, sessionID, verdict, input.Digest, reviewDepth, input.CounterReview, input.FactCheck, input.FactCheckKilled, secondFactCheck, archDecisionTags, archDecisionRoots, knowledgeMode, knowledgeInfluenced, verdictContext, attemptID, counterReviewRecord, verdictHeader, kind,
 				appreviewverdict.InsertOptions{FactCheckCorroborated: factCheckCorroborated})
 			if insertErr != nil {
@@ -1596,4 +1657,33 @@ func lineColumn(line *int) *int32 {
 	}
 	l := int32(*line)
 	return &l
+}
+
+// statesFixed reports whether a verdict's matched outcomes state any
+// finding fixed (§22.1.2): only then are findings' files read.
+func statesFixed(matched []reviewpost.MatchedOutcome) bool {
+	for _, m := range matched {
+		if m.Outcome == reviewpost.OutcomeFixed {
+			return true
+		}
+	}
+	return false
+}
+
+// confirmedFixed is the findings changes moved to fixed, as stored after
+// the move, in the store's order: the comment lists them (§22.1.2).
+func confirmedFixed(changes []reviewpost.StatusChange, stored []reviewpost.StoredFinding) []reviewpost.StoredFinding {
+	fixed := make(map[string]bool, len(changes))
+	for _, c := range changes {
+		if c.To == reviewpost.FindingStatusFixed {
+			fixed[c.IdentityHash] = true
+		}
+	}
+	var out []reviewpost.StoredFinding
+	for _, f := range stored {
+		if fixed[f.IdentityHash] && f.Status == reviewpost.FindingStatusFixed {
+			out = append(out, f)
+		}
+	}
+	return out
 }

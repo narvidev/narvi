@@ -308,7 +308,9 @@ func TestRenderAlreadyAnsweredFacts_PathVocabularyReconciliation(t *testing.T) {
 // tells the reviewer to state "fixed" in findingOutcomes, by the id each
 // finding is listed with, only after checking at this head, to state
 // nothing for a finding still present, and to re-check one an earlier
-// review found fixed; every finding is listed with that id.
+// review found fixed, its "do not re-report" making an exception for one
+// whose defect is back, even exactly as it was; every finding is listed
+// with that id.
 func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
 	hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
@@ -323,6 +325,7 @@ func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
 		`never state "fixed" for a finding you did not check at this head`,
 		"if the defect is still present, state nothing for it",
 		"A finding listed with status fixed was found fixed by an earlier review: check it again at this head, and if the defect is back, report it again as a finding.",
+		"or it is listed with status fixed and the defect is back at this head, even exactly as it was (then report it again, as the rule below says)",
 	} {
 		if !strings.Contains(head, want) {
 			t.Errorf("the block's head does not say %q:\n%s", want, head)
