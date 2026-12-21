@@ -2,9 +2,12 @@ package piruntime
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 )
 
 func testProfile() Profile {
@@ -217,6 +220,9 @@ func TestEnv_ExactlyTheAllowlist(t *testing.T) {
 			"ANTHROPIC_API_KEY=sk-ant", "GEMINI_API_KEY=g-key", "OPENAI_API_KEY=sk-openai",
 		}},
 		{"one key", []APIKey{{Provider: ProviderAnthropic, Key: "sk-ant"}}, []string{"ANTHROPIC_API_KEY=sk-ant"}},
+		{"an opened provider's key, under pi-ai's variable", []APIKey{{Provider: "huggingface", Key: "hf-key"}, {Provider: "minimax-cn", Key: "mm-key"}}, []string{
+			"HF_TOKEN=hf-key", "MINIMAX_CN_API_KEY=mm-key",
+		}},
 		{"no key", nil, nil},
 	}
 	base := []string{
@@ -276,10 +282,69 @@ func TestEnv_Refuses(t *testing.T) {
 	}
 }
 
+// TestKeyEnvNames: the one key table gives each provider pi takes a key
+// for pi-ai's own variable (pi-ai's env-api-keys.js at the pinned
+// version), no two providers one variable; it holds exactly the providers
+// of pi's generated catalogue but openai-codex, whose credential is the
+// ChatGPT link's auth file, never a variable; KeyEnvName reads it, and
+// knows no provider the decision of 2026-12-18 leaves out; KeyEnvNames is
+// every variable once, sorted: the names the commands pi runs have unset.
 func TestKeyEnvNames(t *testing.T) {
-	want := []string{"ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"}
-	if got := KeyEnvNames(); !slices.Equal(got, want) {
-		t.Errorf("KeyEnvNames = %q, want %q", got, want)
+	want := map[string]string{
+		"anthropic":         "ANTHROPIC_API_KEY",
+		"google":            "GEMINI_API_KEY",
+		"openai":            "OPENAI_API_KEY",
+		"baseten":           "BASETEN_API_KEY",
+		"cerebras":          "CEREBRAS_API_KEY",
+		"deepseek":          "DEEPSEEK_API_KEY",
+		"fireworks":         "FIREWORKS_API_KEY",
+		"groq":              "GROQ_API_KEY",
+		"huggingface":       "HF_TOKEN",
+		"minimax":           "MINIMAX_API_KEY",
+		"minimax-cn":        "MINIMAX_CN_API_KEY",
+		"mistral":           "MISTRAL_API_KEY",
+		"moonshotai":        "MOONSHOT_API_KEY",
+		"openrouter":        "OPENROUTER_API_KEY",
+		"together":          "TOGETHER_API_KEY",
+		"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
+		"xai":               "XAI_API_KEY",
+		"xiaomi":            "XIAOMI_API_KEY",
+		"zai":               "ZAI_API_KEY",
+	}
+	if !maps.Equal(keyEnvNames, want) {
+		t.Errorf("keyEnvNames =\n  %v\nwant\n  %v", keyEnvNames, want)
+	}
+	owner := map[string]string{}
+	for provider, name := range keyEnvNames {
+		if other, taken := owner[name]; taken {
+			t.Errorf("%s and %s share %s: pi's environment holds one key per variable", provider, other, name)
+		}
+		owner[name] = provider
+	}
+	catalogue := map[string]bool{}
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		catalogue[p.ID] = true
+		name, ok := KeyEnvName(p.ID)
+		switch {
+		case p.ID == ProviderOpenAICodex && ok:
+			t.Errorf("KeyEnvName(%s) = %q, true; want none: its credential is the ChatGPT link's auth file", p.ID, name)
+		case p.ID != ProviderOpenAICodex && (!ok || name != keyEnvNames[p.ID]):
+			t.Errorf("KeyEnvName(%s) = %q, %v; want its variable", p.ID, name, ok)
+		}
+	}
+	for provider := range keyEnvNames {
+		if !catalogue[provider] {
+			t.Errorf("%s has a key variable and no model in pi's generated catalogue", provider)
+		}
+	}
+	for _, provider := range []string{"", "Anthropic", "amazon-bedrock", "moonshotai-cn", "opencode", "ant-ling", "meta", "kimi-coding"} {
+		if name, ok := KeyEnvName(provider); ok {
+			t.Errorf("KeyEnvName(%q) = %q, true; want none", provider, name)
+		}
+	}
+	names := slices.Sorted(maps.Values(want))
+	if got := KeyEnvNames(); !slices.Equal(got, names) {
+		t.Errorf("KeyEnvNames = %q, want %q", got, names)
 	}
 }
 

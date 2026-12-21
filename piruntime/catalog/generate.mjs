@@ -15,8 +15,9 @@
 // current level. A model whose input or output price is not strictly
 // positive is unpriced, `cost: null`, never 0, so it never reads as free.
 // Each provider records `api`, the one API its chat models are served
-// through. The output is stable: providers and models sorted by id, object
-// keys sorted, the `source` header first.
+// through, or null when they are served through more than one. The output
+// is stable: providers and models sorted by id, object keys sorted, the
+// `source` header first.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
@@ -25,10 +26,35 @@ import { getBuiltinModelDataGeneratedAt, getBuiltinModels } from "@earendil-work
 const PACKAGE = "@earendil-works/pi-ai";
 
 // The providers pi runs a model of: the three Narvi delivers an API key
-// for (technical plan §25.1), and openai-codex, pi-ai's provider for the
+// for (technical plan §25.1); openai-codex, pi-ai's provider for the
 // models a linked ChatGPT account serves, run on the session's openai
-// credential when it is the ChatGPT link (§29, docs/DECISIONS.md).
-const PROVIDERS = ["anthropic", "google", "openai", "openai-codex"];
+// credential when it is the ChatGPT link (§29, docs/DECISIONS.md); and the
+// providers OpenCode ran on a key from a sandbox secret that one deployment
+// key in one variable authenticates at an endpoint fixed in pi's data,
+// with a priced chat model, confirmed against the pinned OpenCode's bundled
+// catalogue (docs/DECISIONS.md, the opened providers). pi-ai's ids.
+const PROVIDERS = [
+  "anthropic",
+  "google",
+  "openai",
+  "openai-codex",
+  "baseten",
+  "cerebras",
+  "deepseek",
+  "fireworks",
+  "groq",
+  "huggingface",
+  "minimax",
+  "minimax-cn",
+  "mistral",
+  "moonshotai",
+  "openrouter",
+  "together",
+  "vercel-ai-gateway",
+  "xai",
+  "xiaomi",
+  "zai",
+];
 
 // The level a turn runs at when it names none, before clamping to the
 // model's own levels.
@@ -122,19 +148,27 @@ function entry(provider, model) {
 
 // chatAPI is the one API every chat model of a provider is served through:
 // the `api` a models-file entry Narvi writes for a model added in Settings
-// names (technical plan §45.3), since pi otherwise takes the provider's first chat
-// model's, or openai-completions. A provider whose chat models use two
-// APIs fails: which one an added model speaks would be a guess.
+// names (technical plan §45.3), since pi otherwise takes the provider's
+// first chat model's, or openai-completions. It is null for a provider
+// whose chat models use two or more APIs, whose generated models still
+// run, each on its own: which one an added model would speak is a guess,
+// so none is recorded.
 function chatAPI(id, models) {
   const apis = [...new Set(models.map((m) => m.api))];
-  if (apis.length !== 1 || typeof apis[0] !== "string" || apis[0] === "") {
-    fail(`${id}'s chat models use ${apis.length === 0 ? "no API" : `the APIs ${apis.join(", ")}`}, want exactly one`);
+  if (apis.some((api) => typeof api !== "string" || api === "")) {
+    fail(`${id} has a chat model with no API`);
   }
-  return apis[0];
+  if (apis.length === 0) {
+    fail(`${id} has no chat model`);
+  }
+  return apis.length === 1 ? apis[0] : null;
 }
 
 function providers() {
-  return PROVIDERS.map((id) => {
+  if (new Set(PROVIDERS).size !== PROVIDERS.length) {
+    fail("a provider is listed twice");
+  }
+  return [...PROVIDERS].sort().map((id) => {
     const builtin = getBuiltinModels(id);
     const models = builtin.map((m) => entry(id, m));
     if (models.length === 0) {

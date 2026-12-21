@@ -9,6 +9,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // fakeAdded is an AddedReader over a fixed set of rows, keyed
@@ -232,4 +233,49 @@ func firstPiModel(t *testing.T) string {
 	}
 	t.Fatal("pi's generated catalogue is empty")
 	return ""
+}
+
+// TestResolver_AdmittedProviderNotRunOnPiYet: an admitted provider's
+// generated model reads as listed, with its levels, yet pi's declaration
+// does not hold the provider until Narvi's credential table does
+// (docs/DECISIONS.md), so CheckModel refuses it provider_not_run, on an
+// API key or none, naming the provider: nothing runs on it. OpenCode's
+// open providers still run it, as before. The models come from the
+// catalogue.
+func TestResolver_AdmittedProviderNotRunOnPiYet(t *testing.T) {
+	t.Parallel()
+	pi, _ := agentruntime.Declared(agentruntime.Pi)
+	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	seen := 0
+	for _, p := range PiCatalog().Providers {
+		if _, admitted := admittedProviders[p.ID]; !admitted {
+			continue
+		}
+		seen++
+		model := p.ID + "/" + p.Models[0].ID
+		t.Run(p.ID, func(t *testing.T) {
+			t.Parallel()
+			facts, err := NewResolver("1.8.0", 3).Facts(context.Background(), &fakeAdded{}, agentruntime.Pi, model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !facts.Listed || !slices.Equal(facts.Levels, p.Models[0].Variants) {
+				t.Fatalf("facts %+v, want %s listed with its levels %v", facts, model, p.Models[0].Variants)
+			}
+			for _, kind := range []providercredential.Kind{"", providercredential.KindAPIKey} {
+				f := facts
+				f.ResolvedKind = kind
+				got, refused := agentruntime.CheckModel(pi, f)
+				if !refused || got.Reason != agentruntime.RefusalProviderNotRun || string(got.Provider) != p.ID {
+					t.Errorf("CheckModel(pi, %s, kind %q) = %+v, %v; want provider_not_run naming %s", model, kind, got, refused, p.ID)
+				}
+			}
+			if got, refused := agentruntime.CheckModel(openCode, agentruntime.ModelFacts{Model: model, Listed: true}); refused {
+				t.Errorf("CheckModel(opencode, %s) = %+v, want it run on OpenCode's open providers", model, got)
+			}
+		})
+	}
+	if seen != len(admittedProviders) {
+		t.Errorf("the catalogue holds %d admitted providers, want %d", seen, len(admittedProviders))
+	}
 }
