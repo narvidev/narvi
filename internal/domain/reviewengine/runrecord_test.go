@@ -213,6 +213,24 @@ func TestValidateRunRecord(t *testing.T) {
 		{name: "an empty model", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).Model = ptr("")
 		}, field: "passes[0] (primary).model"},
+		{name: "a model of 128 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("m", 128))
+		}},
+		{name: "a model of 129 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("m", 129))
+		}, field: "passes[0] (primary).model"},
+		{name: "a model with a line break", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\nopus")
+		}, field: "passes[0] (primary).model"},
+		{name: "a model with a zero-width space", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\u200bopus")
+		}, field: "passes[0] (primary).model"},
+		{name: "a model that is not UTF-8", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\xff")
+		}, field: "passes[0] (primary).model"},
+		{name: "a model in printable non-ASCII text", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr("modèle 5")
+		}},
 		{name: "an input hash in upper case", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).InputSha256 = ptr(strings.ToUpper(hex64))
 		}, field: "passes[0] (primary).inputSha256"},

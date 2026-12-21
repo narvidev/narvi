@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -135,6 +137,8 @@ const (
 	MaxPromptHashes = 64
 	// MaxPromptUnitNameBytes bounds one prompt unit's name.
 	MaxPromptUnitNameBytes = 64
+	// MaxModelBytes bounds the model a pass states it ran on.
+	MaxModelBytes = 128
 )
 
 var (
@@ -170,7 +174,8 @@ func invalid(field, why string) error {
 }
 
 // ValidateRunRecord checks a record's own structure at the attempt's depth,
-// without its payload: the engine digest's and the prompt hashes' format;
+// without its payload: the engine digest's and the prompt hashes' format; a
+// pass's model non-empty printable text of at most MaxModelBytes;
 // each pass known, listed once, with a status a host may post, and a reason
 // exactly when it did not run, from the closed list; the primary present
 // and run; on the light path, each deep-path pass absent or skipped with
@@ -263,13 +268,35 @@ func validatePass(field string, p PassRecord, light bool) error {
 	if p.Pass == PassPrimary && p.Status != StatusRan {
 		return invalid(field+".status", "the primary pass did not run")
 	}
-	if p.Model != nil && *p.Model == "" {
-		return invalid(field+".model", "empty")
+	if p.Model != nil {
+		switch m := *p.Model; {
+		case m == "":
+			return invalid(field+".model", "empty")
+		case len(m) > MaxModelBytes:
+			return invalid(field+".model", fmt.Sprintf("over %d bytes", MaxModelBytes))
+		case !printable(m):
+			return invalid(field+".model", "not printable text")
+		}
 	}
 	if p.InputSha256 != nil && !sha256HexPattern.MatchString(*p.InputSha256) {
 		return invalid(field+".inputSha256", "not 64 lowercase hexadecimal characters")
 	}
 	return validateCounts(field, p)
+}
+
+// printable reports whether s is valid UTF-8 made of printable runes
+// (unicode.IsPrint: letters, marks, numbers, punctuation, symbols and the
+// ASCII space).
+func printable(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateCounts(field string, p PassRecord) error {

@@ -14,15 +14,21 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
 )
 
+// MaxRunRecordRestBytes caps a run record beside its verdict member: the
+// body's bytes less the verdict's.
+const MaxRunRecordRestBytes = 64 << 10
+
 // MaxRunRecordBytes caps a run record body (technical plan §26.4, D-15):
-// the verdict cap and 64 KiB for the rest of the record. The verdict part
-// is capped again at MaxBodyBytes by Decode, so a run record never admits
-// a payload the verdict endpoint would refuse.
-const MaxRunRecordBytes = MaxBodyBytes + 64<<10
+// the verdict cap and MaxRunRecordRestBytes for the rest of the record,
+// each enforced on its own. The verdict part is capped again at
+// MaxBodyBytes by Decode, so a run record never admits a payload the
+// verdict endpoint would refuse.
+const MaxRunRecordBytes = MaxBodyBytes + MaxRunRecordRestBytes
 
 // ErrRunRecordMalformed wraps every failure to decode a run record: a body
 // over a cap (*http.MaxBytesError), JSON that does not parse, a value the
-// generated decoder refuses, or a member named twice or in another case.
+// generated decoder refuses, a member named twice or in another case, or a
+// record over MaxRunRecordRestBytes beside its verdict.
 var ErrRunRecordMalformed = errors.New("malformed run record")
 
 // DecodeRunRecord reads one run record body: at most MaxRunRecordBytes, a
@@ -51,6 +57,9 @@ func DecodeRunRecord(r io.Reader) (restdtos.PostReviewRunRecordRequest, []byte, 
 	}
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&parts); err != nil {
 		return restdtos.PostReviewRunRecordRequest{}, nil, fmt.Errorf("%w: %w", ErrRunRecordMalformed, err)
+	}
+	if len(body)-len(parts.Verdict) > MaxRunRecordRestBytes {
+		return restdtos.PostReviewRunRecordRequest{}, nil, fmt.Errorf("%w: the record beside its verdict is over %d bytes", ErrRunRecordMalformed, MaxRunRecordRestBytes)
 	}
 	verdict, err := Decode(bytes.NewReader(parts.Verdict))
 	if err != nil {

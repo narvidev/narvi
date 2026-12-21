@@ -317,3 +317,32 @@ func TestDecodeRunRecord_RefusesAMemberNamedTwiceOrInAnotherCase(t *testing.T) {
 		})
 	}
 }
+
+// TestDecodeRunRecord_BoundsTheRecordBesideItsVerdict pins that the record
+// beside its verdict member is capped on its own: with a small verdict, a
+// record at MaxRunRecordRestBytes beside it is read, one byte more is not.
+func TestDecodeRunRecord_BoundsTheRecordBesideItsVerdict(t *testing.T) {
+	withPad := func(n int) []byte {
+		head := `{"pad":"` + strings.Repeat("p", n) + `","checkedOutCommit":"` + recHead + `","engineDigest":"` + recDigest +
+			`","promptHashes":{},"passes":` + primaryOnly + `,"verdict":`
+		return []byte(head + happyBody + `}`)
+	}
+	rest := func(body []byte) int { return len(body) - len(bytes.TrimSpace([]byte(happyBody))) }
+	base := withPad(0)
+	atCap := withPad(verdictwire.MaxRunRecordRestBytes - rest(base))
+	if got := rest(atCap); got != verdictwire.MaxRunRecordRestBytes {
+		t.Fatalf("the fixture's rest is %d bytes, want %d", got, verdictwire.MaxRunRecordRestBytes)
+	}
+	if _, _, err := verdictwire.DecodeRunRecord(bytes.NewReader(atCap)); err != nil {
+		t.Fatalf("at the cap: got %v, want the record read", err)
+	}
+	over := withPad(verdictwire.MaxRunRecordRestBytes - rest(base) + 1)
+	_, _, err := verdictwire.DecodeRunRecord(bytes.NewReader(over))
+	if !errors.Is(err, verdictwire.ErrRunRecordMalformed) || !strings.Contains(err.Error(), "beside its verdict") {
+		t.Fatalf("one byte over: got %v, want ErrRunRecordMalformed for the record beside its verdict", err)
+	}
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		t.Fatalf("one byte over: refused by the body cap (%d), not by the cap beside the verdict", tooBig.Limit)
+	}
+}
