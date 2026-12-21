@@ -190,7 +190,7 @@ func GetReleaseManifestReadout(
 		// render the "pending: has been dispatched but has not completed
 		// yet" sentinel forever. CompositionReviewedAt is left nil (its own
 		// "not yet available" sentinel, restdtos.
-		// ReleaseManifestReadoutCompositionReviewedAt's own doc comment)
+		// ReleaseManifestReadout.CompositionReviewedAt's own doc comment)
 		// exactly when row.CompositionReviewedAt itself is not Valid --
 		// never fabricated -- mirroring ComputedAt/BaseRef/HeadRef's own
 		// identical pgtype-Valid-gated pattern immediately above.

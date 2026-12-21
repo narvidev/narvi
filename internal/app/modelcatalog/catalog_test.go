@@ -216,7 +216,9 @@ func TestPiCatalog_EveryModelIsWellFormed(t *testing.T) {
 	for _, p := range c.Providers {
 		ids = append(ids, p.ID)
 	}
-	if want := []string{"anthropic", "google", "openai"}; !slices.Equal(ids, want) {
+	// The three Narvi delivers an API key for, and openai-codex, a linked
+	// ChatGPT account's models (docs/DECISIONS.md).
+	if want := []string{"anthropic", "google", "openai", "openai-codex"}; !slices.Equal(ids, want) {
 		t.Fatalf("providers = %v, want %v", ids, want)
 	}
 	for _, p := range c.Providers {
@@ -451,6 +453,9 @@ func TestPiCatalog_EveryProviderNamesOneChatAPI(t *testing.T) {
 		"anthropic": "anthropic-messages",
 		"google":    "google-generative-ai",
 		"openai":    "openai-responses",
+		// pi-ai's API for the subscription endpoint a linked ChatGPT
+		// account's models are served from.
+		"openai-codex": "openai-codex-responses",
 	}
 	got := map[string]string{}
 	for _, p := range PiCatalog().Providers {

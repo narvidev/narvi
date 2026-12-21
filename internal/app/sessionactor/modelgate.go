@@ -5,10 +5,13 @@
 // control plane knows when it names none (Offer.EffectiveModel). The
 // runtime's catalogue may not list it (pi's set_model refuses a model it
 // does not know), the runtime may not run its provider, or the credential
-// the session resolves for that provider -- the one the sandbox's delivery
-// would give it (credentialscope.Scope.Winners) -- may be of a kind the
-// runtime does not accept (pi takes API keys only, and never sees an
-// OAuth credential), or, on a closed catalogue, the effort the turn names
+// the session resolves for the provider it runs on -- the one the
+// sandbox's delivery would give it (credentialscope.Scope.Winners), read
+// for openai when the model is pi's openai-codex
+// (agentruntime.CredentialProvider) -- may be of a kind the runtime does
+// not accept (pi takes the three providers by API key, and openai-codex,
+// a linked ChatGPT account's models, by the ChatGPT link alone), or, on a
+// closed catalogue, the effort the turn names
 // may be one the model does not serve (agentruntime.ResolveEffort over
 // the levels the resolver reads; an OpenCode name with an equivalent
 // passes, and no effort is the model's default). Such a turn would only
@@ -42,7 +45,6 @@ import (
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
-	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 )
 
@@ -94,7 +96,7 @@ func (a *Actor) modelRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 		if err != nil {
 			return dispatchRefusal{}, false, err
 		}
-		provider, _ := providercredential.ModelProvider(facts.Model)
+		provider, _ := agentruntime.CredentialProvider(have, facts.Model)
 		facts.ResolvedKind = resolved[provider]
 		refusal, refused = agentruntime.CheckModel(have, facts)
 	}
