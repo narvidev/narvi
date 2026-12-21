@@ -223,12 +223,15 @@ func validatePromptHashes(hashes map[string]string) error {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
+	// A refusal names a unit by its index in name order, never by the name
+	// the host chose.
+	for i, name := range names {
+		field := fmt.Sprintf("promptHashes, unit %d in name order", i)
 		if len(name) > MaxPromptUnitNameBytes || !promptUnitPattern.MatchString(name) {
-			return invalid("promptHashes", fmt.Sprintf("a unit name is not lowercase letters, digits and hyphens of at most %d bytes", MaxPromptUnitNameBytes))
+			return invalid(field, fmt.Sprintf("name not lowercase letters, digits and hyphens of at most %d bytes", MaxPromptUnitNameBytes))
 		}
 		if !digestPattern.MatchString(hashes[name]) {
-			return invalid(fmt.Sprintf("promptHashes[%q]", name), "not sha256: and 64 lowercase hexadecimal characters")
+			return invalid(field, "hash not sha256: and 64 lowercase hexadecimal characters")
 		}
 	}
 	return nil

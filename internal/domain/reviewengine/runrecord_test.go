@@ -137,11 +137,11 @@ func TestValidateRunRecord(t *testing.T) {
 		}},
 		{name: "engine digest without sha256:", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.EngineDigest = hex64 }, field: "engineDigest"},
 		{name: "engine digest upper case", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.EngineDigest = strings.ToUpper(digest) }, field: "engineDigest"},
-		{name: "prompt unit name upper case", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes["Primary"] = digest }, field: "promptHashes"},
+		{name: "prompt unit name upper case", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes["Primary"] = digest }, field: "promptHashes, unit 0 in name order: name"},
 		{name: "prompt unit name starting with a hyphen", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes["-x"] = digest }, field: "promptHashes"},
 		{name: "prompt unit name of 64 bytes", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes[strings.Repeat("a", 64)] = digest }},
 		{name: "prompt unit name of 65 bytes", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes[strings.Repeat("a", 65)] = digest }, field: "promptHashes"},
-		{name: "prompt hash malformed", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes["primary"] = "sha256:abc" }, field: `promptHashes["primary"]`},
+		{name: "prompt hash malformed", mutate: func(_ *testing.T, r *reviewengine.RunRecord) { r.PromptHashes["primary"] = "sha256:abc" }, field: "promptHashes, unit 2 in name order: hash"},
 		{name: "64 prompt units", mutate: func(_ *testing.T, r *reviewengine.RunRecord) {
 			r.PromptHashes = map[string]string{}
 			for i := range 64 {
@@ -634,8 +634,11 @@ func TestReadRunRecord_ErrorsNeverQuoteHostText(t *testing.T) {
 		"inputSha256":      func(r *reviewengine.RunRecord) { r.Passes[0].InputSha256 = ptr(marker) },
 		"prompt unit name": func(r *reviewengine.RunRecord) { r.PromptHashes[marker] = digest },
 		"prompt hash":      func(r *reviewengine.RunRecord) { r.PromptHashes["primary"] = marker },
-		"engine digest":    func(r *reviewengine.RunRecord) { r.EngineDigest = marker },
-		"commit":           func(r *reviewengine.RunRecord) { r.CheckedOutCommit = marker },
+		// A lowercase marker passes the name's pattern, so the hash's
+		// refusal is the one that could quote it.
+		"prompt unit name with a bad hash": func(r *reviewengine.RunRecord) { r.PromptHashes[strings.ToLower(marker)] = "sha256:abc" },
+		"engine digest":                    func(r *reviewengine.RunRecord) { r.EngineDigest = marker },
+		"commit":                           func(r *reviewengine.RunRecord) { r.CheckedOutCommit = marker },
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -646,7 +649,7 @@ func TestReadRunRecord_ErrorsNeverQuoteHostText(t *testing.T) {
 				if err == nil {
 					t.Fatal("got no error, want a refusal")
 				}
-				if strings.Contains(err.Error(), marker) {
+				if strings.Contains(strings.ToLower(err.Error()), strings.ToLower(marker)) {
 					t.Fatalf("the error quotes the host's text: %q", err)
 				}
 			}
