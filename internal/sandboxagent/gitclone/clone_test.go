@@ -893,7 +893,7 @@ func plainGit(t *testing.T, env []string, dir string, args ...string) string {
 
 // repositoryFacts describes the repository at dir by what a clone sets:
 // every ref with its object and symbolic target, HEAD, the local
-// configuration, the status against the upstream, the index, the files in
+// configuration, the status against the tracked branch, the index, the files in
 // the work tree and, when withReflog, the length of HEAD's reflog.
 func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []string {
 	t.Helper()
