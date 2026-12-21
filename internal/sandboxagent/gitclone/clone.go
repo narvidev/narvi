@@ -697,6 +697,12 @@ func checkOutAsAClone(ctx context.Context, sup *supervisor.Supervisor, rt gitdir
 	return nil
 }
 
+// afterRepoDirMkdir runs between the creation of a repository's directory
+// and the opening that hands it to the runtime. A test replaces it to play
+// the runtime swapping the directory in that window; it does nothing
+// otherwise.
+var afterRepoDirMkdir = func(string) {}
+
 // makeRuntimeRepoDir creates <workspaceDir>/<name>, the directory a cold
 // boot builds a repository in, and hands it to the runtime: made with
 // mkdirat relative to the workspace directory, which fails when the name
@@ -729,6 +735,7 @@ func makeRuntimeRepoDir(workspaceDir, name string, cred *syscall.Credential) err
 		}
 		return fmt.Errorf("create %s for the runtime: %w", name, err)
 	}
+	afterRepoDirMkdir(filepath.Join(workspaceDir, name))
 	var dir int
 	err = retryOnEINTR(func() (err error) {
 		dir, err = unix.Openat(ws, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
