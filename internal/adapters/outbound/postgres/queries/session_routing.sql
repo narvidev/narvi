@@ -8,24 +8,37 @@
 -- its rating started more than overdue_seconds ago, so an answer lost with
 -- an actor that stopped is decided late rather than never), and how many
 -- microseconds remain until it would be, 0 once it is or when no rating is
--- pending. pgx.ErrNoRows when the router never considered the session.
+-- pending. past_grace is whether the decision's deadline is reached
+-- (grace_seconds after ready_at, the instant the session's first turn
+-- could be sent: RecordSessionRoutingAnswer's late, read before an answer
+-- comes), and until_grace_us how many microseconds remain until it is,
+-- 0 once it is or while ready_at is not recorded: the instant of the
+-- deadline itself is past it, so a hold that has no time left is never
+-- read as undecided and on time. pgx.ErrNoRows when the router never
+-- considered the session.
 SELECT
     sqlc.embed(r),
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
         AND r.rating_started_at < now() - make_interval(secs => sqlc.arg('overdue_seconds')::float8))::boolean AS overdue,
     COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
-        (r.rating_started_at + make_interval(secs => sqlc.arg('overdue_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
+        (r.rating_started_at + make_interval(secs => sqlc.arg('overdue_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us,
+    (r.ready_at IS NOT NULL AND now() >= r.ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8))::boolean AS past_grace,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8) - now())) * 1000000), 0)::bigint AS until_grace_us
 FROM session_routing r
 WHERE r.session_id = sqlc.arg('session_id');
 
 -- name: InsertSessionRouting :one
 -- Considers a session: decided at once with reason when it is not routed,
--- or a rating started now when reason is NULL. Of two considerations at
--- once, the second writes nothing and matches no row (pgx.ErrNoRows).
-INSERT INTO session_routing (session_id, mode, parameters_id, reason, decided_at, rater_model, rating_started_at)
+-- or a rating started now when reason is NULL. mode and mode_generation
+-- are the trigger and its generation as one read returned them
+-- (GetModelRouterActive). Of two considerations at once, the second
+-- writes nothing and matches no row (pgx.ErrNoRows).
+INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, reason, decided_at, rater_model, rating_started_at)
 VALUES (
     sqlc.arg('session_id'),
     sqlc.arg('mode'),
+    sqlc.arg('mode_generation'),
     sqlc.narg('parameters_id'),
     sqlc.narg('reason'),
     CASE WHEN sqlc.narg('reason')::text IS NULL THEN NULL ELSE now() END,
@@ -36,15 +49,18 @@ ON CONFLICT (session_id) DO NOTHING
 RETURNING *;
 
 -- name: RecordSessionRoutingReady :exec
--- Records the instant the session's first turn was dispatched, from which
--- the decision's deadline runs. Set once.
+-- Records the instant the session's first turn could be sent, from which
+-- the decision's deadline runs: its first dispatch, or, in enforcing, the
+-- round that holds it for the decision while its sandbox is ready. Set
+-- once.
 UPDATE session_routing
 SET ready_at = now()
 WHERE session_id = sqlc.arg('session_id') AND ready_at IS NULL;
 
 -- name: RecordSessionRoutingAnswer :one
 -- Records how the rating call ended, once, and whether the answer came
--- after the decision's deadline: grace_seconds after ready_at, never late
+-- at or after the decision's deadline (as GetSessionRouting's past_grace
+-- reads it): grace_seconds after ready_at, never late
 -- while the first turn is not dispatched. pgx.ErrNoRows when it was
 -- recorded already.
 UPDATE session_routing
@@ -53,7 +69,7 @@ SET answered_at = now(),
     latency_ms = sqlc.arg('latency_ms'),
     cost_usd = sqlc.narg('cost_usd'),
     raw_distribution = sqlc.narg('raw_distribution'),
-    late = (ready_at IS NOT NULL AND now() > ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8))
+    late = (ready_at IS NOT NULL AND now() >= ready_at + make_interval(secs => sqlc.arg('grace_seconds')::float8))
 WHERE session_id = sqlc.arg('session_id') AND answered_at IS NULL
 RETURNING *;
 

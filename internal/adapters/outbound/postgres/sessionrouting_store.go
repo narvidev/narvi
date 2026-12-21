@@ -31,10 +31,11 @@ func (s *SessionRoutingStore) WithTx(tx pgx.Tx) *SessionRoutingStore {
 
 // Get returns the session's record, whether it is overdue (undecided,
 // unanswered, its rating started more than overdueSeconds ago) and the
-// microseconds until it would be. pgx.ErrNoRows when the router never
-// considered the session.
-func (s *SessionRoutingStore) Get(ctx context.Context, sessionID pgtype.UUID, overdueSeconds float64) (sqlcgen.GetSessionRoutingRow, error) {
-	return s.q.GetSessionRouting(ctx, sqlcgen.GetSessionRoutingParams{SessionID: sessionID, OverdueSeconds: overdueSeconds})
+// microseconds until it would be, and whether the decision's deadline
+// (graceSeconds after ready_at) has passed and the microseconds until it
+// does. pgx.ErrNoRows when the router never considered the session.
+func (s *SessionRoutingStore) Get(ctx context.Context, sessionID pgtype.UUID, overdueSeconds, graceSeconds float64) (sqlcgen.GetSessionRoutingRow, error) {
+	return s.q.GetSessionRouting(ctx, sqlcgen.GetSessionRoutingParams{SessionID: sessionID, OverdueSeconds: overdueSeconds, GraceSeconds: graceSeconds})
 }
 
 // Insert considers a session: decided at once when arg.Reason is set, or
@@ -44,8 +45,8 @@ func (s *SessionRoutingStore) Insert(ctx context.Context, arg sqlcgen.InsertSess
 	return s.q.InsertSessionRouting(ctx, arg)
 }
 
-// RecordReady records the instant the session's first turn was
-// dispatched, once.
+// RecordReady records the instant the session's first turn could be
+// sent, once.
 func (s *SessionRoutingStore) RecordReady(ctx context.Context, sessionID pgtype.UUID) error {
 	return s.q.RecordSessionRoutingReady(ctx, sessionID)
 }
