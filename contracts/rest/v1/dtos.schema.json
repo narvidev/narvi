@@ -2200,7 +2200,7 @@
     "ReviewEngineBundle": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt (Step 277) and served to the host under the attempt's credential (Steps 281, 282); nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.",
+      "description": "What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.",
       "required": [
         "head",
         "base",
@@ -2699,7 +2699,7 @@
     "PostReviewRunRecordRequest": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet (Steps 281, 282). It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable), and a key this schema does not list is ignored by the platform's decoder. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.",
+      "description": "What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet. It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable), and a key this schema does not list is ignored by the platform's decoder. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.",
       "required": [
         "verdict",
         "checkedOutCommit",
@@ -2775,16 +2775,7 @@
             "string",
             "null"
           ],
-          "enum": [
-            "light_path",
-            "budget",
-            "no_input",
-            "deadline",
-            "model_error",
-            "invalid_output",
-            null
-          ],
-          "description": "Why a pass was skipped or failed: the light path runs no such pass, the cost ceiling was reached, it had nothing to work on, the attempt's deadline, the model's error, or output the engine could not read. Required for 'skipped' and 'failed', absent or null for 'ran' (checked by the platform)."
+          "description": "Why a pass was skipped or failed, one of a closed list the platform checks (no schema enum on this nullable string, as counterReview): light_path (the light path runs no such pass), budget (the cost ceiling was reached), no_input (it had nothing to work on), deadline (the attempt's deadline), model_error (the model's error) or invalid_output (output the engine could not read). Required for 'skipped' and 'failed', absent or null for 'ran'; an unknown value refuses the record."
         },
         "model": {
           "type": [
