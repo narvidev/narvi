@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.67.0]
+## [1.68.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -41,6 +41,35 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   (row 41).
 
 No MCP tool's schema changed.
+
+## [1.67.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.5): `decided_in_shadow`, a value of the open
+  enum `TurnRouterRecord.reason`, listed in `manifest.json`'s `openEnums`:
+  the trigger read enforcing when the turn was dispatched, but its session
+  was considered while it did not (in shadow, or before the trigger last
+  turned to enforcing), so the turn ran what it would have run without the
+  router, `pickModel` recording what it would have picked. An enum value
+  added to an open enum: MINOR (row 11).
+- Added (technical plan §50.5): `personal_credential`, a value of the same
+  open enum: the trigger enforced the turn's session, but its pick's
+  provider resolved a person's own credential when the turn was dispatched
+  (one added after the decision), so the turn ran what it would have run
+  without the router, `pickModel` recording the pick. MINOR (row 11), in
+  this same MINOR.
+- Changed, descriptions only (PATCH, within this MINOR):
+  `SessionTurn.modelId` is the router's pick for a turn the router applied
+  it to (enforcing), the runtime's default left null;
+  `TurnRouterRecord.applied` is true only in enforcing, for a turn naming
+  neither model nor effort in a session considered while the trigger read
+  enforcing and unchanged since, the pick's provider not resolving a
+  person's own credential when the turn was dispatched;
+  `TurnRouterRecord.pickModel` is carried for `decided_in_shadow` and
+  `personal_credential` too; `SetModelRouterModeRequest` no longer refuses
+  `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
+  stops answering, no schema change).
 
 ## [1.66.0]
 
