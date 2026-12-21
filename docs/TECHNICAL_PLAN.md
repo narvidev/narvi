@@ -4089,6 +4089,44 @@ documented slots rather than inventing a merge:
   design); the management surface above is the gate, and it is role-checked server-side like
   every other state change (§13.3).
 
+**The agent configuration document, for any runtime (Step 272, docs/DECISIONS.md "The configuration
+documents on pi").** pi replaces OpenCode, and of everything an OpenCode document configures two
+things are functions a session uses rather than settings of OpenCode itself: MCP servers and extra
+instructions. They move to a Narvi-owned document every runtime reads, beside the one above until
+OpenCode's removal takes `opencode_configs`, its routes and its Settings editor (a MAJOR contract
+change, Step 272's PR 9):
+
+- **Storage**: `agent_configs` (migration 000215), the scopes, the `scope_target_id` convention and
+  the partial unique indexes of `opencode_configs`: one global document, at most one per
+  environment. Plaintext JSONB, returned in full, as above.
+- **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
+  `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
+  joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
+  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
+  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
+  checks every level before a write and refuses anything else with a `400` naming where; two
+  CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
+  instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
+  value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
+  A credential, a header's or an environment variable's value, may instead name a sandbox secret
+  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
+  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+- **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
+  `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
+  `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
+  `agent_config.deleted`, naming the scope, the server names and the instruction count, never a
+  value) commit together, and a write is refused to a request carrying an MCP grant: an
+  agent-held credential never changes what every agent runs. Settings -> Environments edits both
+  scopes.
+- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
+  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
+  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
+  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
+  agent. The trust note above holds unchanged: a configured server is code an organization's
+  administrator or maintainer chose to run in its sandboxes.
+
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
 The pattern is the one GitHub Actions standardized for CI↔cloud federation, applied to sandboxes:
