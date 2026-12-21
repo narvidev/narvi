@@ -1673,7 +1673,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// mounted. guardCount records the floors each verdict evaluated
 	// (§33.6).
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardCount))
+		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, sourceControl, cfg.Timeouts, cfg.ShadowMode, guardCount))
 
 	// workflow/step-outcome ("workflow execution engine", §25.6):
 	// the GENERIC step-outcome-posting tool -- deliberately mounted

@@ -14172,6 +14172,7 @@ const ReviewAnalyticsFindingSourceCountStatusFixMerged ReviewAnalyticsFindingSou
 const ReviewAnalyticsFindingSourceCountStatusFixOpen ReviewAnalyticsFindingSourceCountStatus = "fix_open"
 const ReviewAnalyticsFindingSourceCountStatusFixPending ReviewAnalyticsFindingSourceCountStatus = "fix_pending"
 const ReviewAnalyticsFindingSourceCountStatusFixRecorded ReviewAnalyticsFindingSourceCountStatus = "fix_recorded"
+const ReviewAnalyticsFindingSourceCountStatusFixed ReviewAnalyticsFindingSourceCountStatus = "fixed"
 const ReviewAnalyticsFindingSourceCountStatusOpen ReviewAnalyticsFindingSourceCountStatus = "open"
 const ReviewAnalyticsFindingSourceCountStatusRebutted ReviewAnalyticsFindingSourceCountStatus = "rebutted"
 
@@ -14183,6 +14184,7 @@ var enumValues_ReviewAnalyticsFindingSourceCountStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -14249,6 +14251,7 @@ const ReviewAnalyticsFindingStatusCountStatusFixMerged ReviewAnalyticsFindingSta
 const ReviewAnalyticsFindingStatusCountStatusFixOpen ReviewAnalyticsFindingStatusCountStatus = "fix_open"
 const ReviewAnalyticsFindingStatusCountStatusFixPending ReviewAnalyticsFindingStatusCountStatus = "fix_pending"
 const ReviewAnalyticsFindingStatusCountStatusFixRecorded ReviewAnalyticsFindingStatusCountStatus = "fix_recorded"
+const ReviewAnalyticsFindingStatusCountStatusFixed ReviewAnalyticsFindingStatusCountStatus = "fixed"
 const ReviewAnalyticsFindingStatusCountStatusOpen ReviewAnalyticsFindingStatusCountStatus = "open"
 const ReviewAnalyticsFindingStatusCountStatusRebutted ReviewAnalyticsFindingStatusCountStatus = "rebutted"
 
@@ -14260,6 +14263,7 @@ var enumValues_ReviewAnalyticsFindingStatusCountStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -14518,6 +14522,7 @@ const ReviewFindingStatusFixMerged ReviewFindingStatus = "fix_merged"
 const ReviewFindingStatusFixOpen ReviewFindingStatus = "fix_open"
 const ReviewFindingStatusFixPending ReviewFindingStatus = "fix_pending"
 const ReviewFindingStatusFixRecorded ReviewFindingStatus = "fix_recorded"
+const ReviewFindingStatusFixed ReviewFindingStatus = "fixed"
 const ReviewFindingStatusOpen ReviewFindingStatus = "open"
 const ReviewFindingStatusRebutted ReviewFindingStatus = "rebutted"
 
@@ -14529,6 +14534,7 @@ var enumValues_ReviewFindingStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -14707,6 +14713,13 @@ type ReviewReadoutFinding struct {
 	// FilePath corresponds to the JSON schema field "filePath".
 	FilePath string `json:"filePath" yaml:"filePath" mapstructure:"filePath"`
 
+	// Technical plan 22.1.2: the head of the whole review that confirmed this finding
+	// fixed, present only while its status is 'fixed', absent or null otherwise. A
+	// later verdict that restates the finding, or the pull request's newest verdict
+	// posted at a head where it was stated, ends the confirmation, and a rebuttal
+	// makes it rebutted again; the field goes with the status.
+	FixedHeadSha ReviewReadoutFindingFixedHeadSha `json:"fixedHeadSha,omitempty,omitzero" yaml:"fixedHeadSha,omitempty" mapstructure:"fixedHeadSha,omitempty"`
+
 	// IdentityHash corresponds to the JSON schema field "identityHash".
 	IdentityHash string `json:"identityHash" yaml:"identityHash" mapstructure:"identityHash"`
 
@@ -14736,10 +14749,11 @@ type ReviewReadoutFinding struct {
 	// its author; 'could_not_read' holds it for a person; 'optional' (a low finding
 	// rated under the severity rubric and never rated higher) and 'suggestion' (a
 	// coverage finding rated low and never rated higher) hold nothing; 'resolved' is
-	// a fix that reached the head or is in flight; 'dismissed' is a finding a person
-	// rebutted (status 'rebutted'): in no count, as a resolved one, though nothing
-	// showed the defect gone. An open enum: a consumer shows a value it does not know
-	// as it arrives.
+	// a fix that reached the head or is in flight, or one a later whole review
+	// confirmed fixed (status 'fixed'); 'dismissed' is a finding a person rebutted
+	// (status 'rebutted'): in no count, as a resolved one, though nothing showed the
+	// defect gone. An open enum: a consumer shows a value it does not know as it
+	// arrives.
 	Standing ReviewReadoutFindingStanding `json:"standing" yaml:"standing" mapstructure:"standing"`
 
 	// §22.1.1's own content-anchored position, re-resolved at read time against the
@@ -14803,6 +14817,13 @@ func (j *ReviewReadoutFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 	*j = ReviewReadoutFindingCouldNotRead(plain)
 	return nil
 }
+
+// Technical plan 22.1.2: the head of the whole review that confirmed this finding
+// fixed, present only while its status is 'fixed', absent or null otherwise. A
+// later verdict that restates the finding, or the pull request's newest verdict
+// posted at a head where it was stated, ends the confirmation, and a rebuttal
+// makes it rebutted again; the field goes with the status.
+type ReviewReadoutFindingFixedHeadSha *string
 
 type ReviewReadoutFindingLine *int
 
@@ -14895,6 +14916,7 @@ const ReviewReadoutFindingStatusFixMerged ReviewReadoutFindingStatus = "fix_merg
 const ReviewReadoutFindingStatusFixOpen ReviewReadoutFindingStatus = "fix_open"
 const ReviewReadoutFindingStatusFixPending ReviewReadoutFindingStatus = "fix_pending"
 const ReviewReadoutFindingStatusFixRecorded ReviewReadoutFindingStatus = "fix_recorded"
+const ReviewReadoutFindingStatusFixed ReviewReadoutFindingStatus = "fixed"
 const ReviewReadoutFindingStatusOpen ReviewReadoutFindingStatus = "open"
 const ReviewReadoutFindingStatusRebutted ReviewReadoutFindingStatus = "rebutted"
 
@@ -14906,6 +14928,7 @@ var enumValues_ReviewReadoutFindingStatus = []interface{}{
 	"fix_merged",
 	"fix_applied",
 	"fix_recorded",
+	"fixed",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -23610,7 +23633,7 @@ const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+type SessionTurnRouter_0 = TurnRouterRecord
 
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
@@ -23701,16 +23724,16 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
-type SessionTurnRouter_0 = TurnRouterRecord
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
 type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
@@ -23720,6 +23743,6 @@ type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
 type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
-
 type ModelRouterModeChange_0 = ModelRouterLastChange
+
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead

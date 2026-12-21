@@ -98,7 +98,20 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 			SeverityRubric: int(r.SeverityRubric),
 			RubricBlocking: r.RubricBlocking,
 			RebuttedAt:     r.RebuttedAt.Time,
+			// §22.1.2's amendment: the confirmation's baselines
+			// and its head, "" for NULL.
+			LastSeenHeadSHA: stringOrEmpty(r.LastSeenHeadSha),
+			RebuttedHeadSHA: stringOrEmpty(r.RebuttedHeadSha),
+			FixedHeadSHA:    stringOrEmpty(r.FixedHeadSha),
 		})
 	}
 	return out
+}
+
+// stringOrEmpty reads a nullable text column, "" for NULL.
+func stringOrEmpty(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }

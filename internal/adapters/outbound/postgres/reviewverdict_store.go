@@ -57,6 +57,18 @@ func (s *ReviewVerdictStore) InsertFinding(ctx context.Context, arg sqlcgen.Inse
 	return s.q.InsertReviewVerdictFinding(ctx, arg)
 }
 
+// ListFindingStatementHistory reads, for each of identityHashes, the heads
+// of every verdict of repoFullName#prNumber that reported it and whether
+// its history is complete (the lapse and the confirmation, technical
+// plan §22.1.2). An identity with no history row is absent.
+func (s *ReviewVerdictStore) ListFindingStatementHistory(ctx context.Context, repoFullName string, prNumber int32, identityHashes []string) ([]sqlcgen.ListFindingStatementHistoryRow, error) {
+	return s.q.ListFindingStatementHistory(ctx, sqlcgen.ListFindingStatementHistoryParams{
+		RepoFullName:   repoFullName,
+		PrNumber:       prNumber,
+		IdentityHashes: identityHashes,
+	})
+}
+
 // ExistsForAttempt reports whether ANY review_verdicts row has ever been
 // posted for attemptID -- see ExistsReviewVerdictForAttempt's own
 // generated doc comment. The review's own GitHub-native result surface's
@@ -66,6 +78,29 @@ func (s *ReviewVerdictStore) InsertFinding(ctx context.Context, arg sqlcgen.Inse
 // reviewcheck.PhaseTerminalNotAssessed emission.
 func (s *ReviewVerdictStore) ExistsForAttempt(ctx context.Context, attemptID pgtype.UUID) (bool, error) {
 	return s.q.ExistsReviewVerdictForAttempt(ctx, attemptID)
+}
+
+// IsNewestAttempt reports whether a verdict about to be inserted, in this
+// transaction, for an attempt created at attemptCreatedAt is the one
+// GetLatest will return once it is: no verdict already recorded for
+// repoFullName#prNumber ranks at or above it (see
+// ExistsReviewVerdictRankingAtOrAbove's generated doc comment for the
+// ordering and the tie). An attempt with no creation time is never the
+// newest. Read under the per-pull-request lock (LockPullRequest) to hold
+// until the insert (technical plan §22.1.2).
+func (s *ReviewVerdictStore) IsNewestAttempt(ctx context.Context, repoFullName string, prNumber int32, attemptCreatedAt pgtype.Timestamptz) (bool, error) {
+	if !attemptCreatedAt.Valid {
+		return false, nil
+	}
+	ranksAbove, err := s.q.ExistsReviewVerdictRankingAtOrAbove(ctx, sqlcgen.ExistsReviewVerdictRankingAtOrAboveParams{
+		RepoFullName:     repoFullName,
+		PrNumber:         prNumber,
+		AttemptCreatedAt: attemptCreatedAt,
+	})
+	if err != nil {
+		return false, err
+	}
+	return !ranksAbove, nil
 }
 
 // GetLatest fetches (repoFullName, prNumber)'s own LATEST verdict --

@@ -105,6 +105,7 @@ function reviewAnalytics(startMs: number, repoFullName: string): ReviewAnalytics
     findingOutcomes: [
       { status: 'fix_merged', count: scaled(48) },
       { status: 'fix_applied', count: scaled(17) },
+      { status: 'fixed', count: scaled(7) },
       { status: 'rebutted', count: scaled(12) },
       { status: 'open', count: scaled(9) },
       { status: 'fix_open', count: scaled(3) },
