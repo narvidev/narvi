@@ -33,6 +33,19 @@ type StoredFinding struct {
 	// waives the dismissed findings rebutted at or before it, never one
 	// rebutted after (autoapproval.UnnamedDismissedAfter).
 	RebuttedAt time.Time
+	// LastSeenHeadSHA is the head the finding's latest publication was
+	// reviewed at (review_findings.last_seen_head_sha, §22.1.2's
+	// amendment), "" when its turn recorded none: the head where it was
+	// last raised, one baseline of a confirmation's code change.
+	LastSeenHeadSHA string
+	// RebuttedHeadSHA is the head its latest rebuttal recorded
+	// (review_findings.rebutted_head_sha), "" when none: the other
+	// baseline for a rebutted finding.
+	RebuttedHeadSHA string
+	// FixedHeadSHA is the head of the verdict that confirmed it fixed
+	// (review_findings.fixed_head_sha), "" unless its status is
+	// FindingStatusFixed.
+	FixedHeadSHA string
 }
 
 // OpenFindingTally is TallyOpenFindings' result: the open findings by
@@ -141,6 +154,19 @@ type FindingsView struct {
 	// Tally is the count the verdict's class reads (VerdictInput.OpenFindings
 	// takes Tally.Open).
 	Tally OpenFindingTally
+	// ConfirmedFixed is the findings this verdict confirmed fixed (§22.1.2,
+	// DecideFindingStatuses), in the store's order, as stored after the
+	// confirmation: the comment quotes them. On a live delivery only those
+	// a live verdict reported are quoted (ForLiveDelivery); the rest are
+	// counted in ConfirmedFixedWithheld.
+	ConfirmedFixed []StoredFinding
+	// ConfirmedFixedWithheld counts the confirmed findings a live comment
+	// counts without quoting: zero unless the view is for a live delivery.
+	ConfirmedFixedWithheld int
+	// IgnoredOutcomes counts the outcomes the verdict stated that named no
+	// finding its turn was given, or two (MatchOutcomes): they changed
+	// nothing, and the comment says how many.
+	IgnoredOutcomes int
 }
 
 // BuildFindingsView builds the FindingsView for a verdict that reported
@@ -214,6 +240,14 @@ func (v FindingsView) ForLiveDelivery() FindingsView {
 			continue
 		}
 		countSeverity(&out.Withheld.High, &out.Withheld.Medium, &out.Withheld.Low, f.Severity)
+	}
+	out.ConfirmedFixed = nil
+	for _, f := range v.ConfirmedFixed {
+		if f.LiveReported {
+			out.ConfirmedFixed = append(out.ConfirmedFixed, f)
+			continue
+		}
+		out.ConfirmedFixedWithheld++
 	}
 	return out
 }

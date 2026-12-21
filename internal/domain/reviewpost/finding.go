@@ -126,6 +126,21 @@ const (
 	// Open/Rebutted for exactly that reason: a re-reviewing agent must
 	// see it as still live, never as already resolved.
 	FindingStatusFixRecorded FindingStatus = "fix_recorded"
+
+	// FindingStatusFixed (technical plan §22.1.2) is a finding a
+	// later whole review confirmed fixed: its turn was given the finding in
+	// the already-answered block, it stated the outcome fixed after
+	// checking at its head, the code under the finding changed since the
+	// head where it was last raised (judged per file, by blob), its history
+	// is complete and the head is not one where it was stated
+	// (DecideFindingStatuses decides it, in the verdict's transaction). It
+	// no longer blocks merge (BlocksMerge), and StoredFinding.Standing
+	// reads it resolved. It lapses back to open: when a verdict restates
+	// the finding (the upsert's reopen), and when a verdict is posted at a
+	// head where a verdict stated it (DecideFindingStatuses' rule (a)); a
+	// rebuttal makes it rebutted again. The next review is given it again
+	// and asked to check it at its head.
+	FindingStatusFixed FindingStatus = "fixed"
 )
 
 // EligibleForManualApply reports whether a finding's suggested fix can
@@ -182,10 +197,11 @@ func (s FindingStatus) BlocksMerge() bool {
 	default:
 		// Rebutted (a maintainer answered it), fix_pending/fix_open/
 		// fix_merged/fix_applied (remediation is owned by another path,
-		// and really did reach the head). Each has an explicit
-		// resolution. A verdict restating a fix_merged or fix_applied
-		// finding stores it open again, so it blocks through the case
-		// above, never through this one.
+		// and really did reach the head), fixed (a later whole review
+		// confirmed the fix after the code under it changed). Each has an
+		// explicit resolution. A verdict restating a fix_merged,
+		// fix_applied or fixed finding stores it open again, so it blocks
+		// through the case above, never through this one.
 		return false
 	}
 }

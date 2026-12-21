@@ -31,6 +31,10 @@
 -- their fix has not landed. fix_recorded is kept: it already blocks, and
 -- its suggested fix was recorded, never committed. A verdict that does not
 -- restate a finding writes nothing to its row, so silence reopens nothing.
+-- A finding a later whole review confirmed fixed (status 'fixed',
+-- §22.1.2, migrations/000216) is reopened the same way: a verdict restating
+-- it says the defect is back, and the reopen clears fixed_head_sha, which
+-- is set only while the status is 'fixed'.
 -- A late write for the fix that preceded the reopen leaves the reopened
 -- row as is: MarkReviewFindingFixOpen and
 -- MarkReviewFindingsFixMergedByFixSession are guarded on the status they
@@ -99,7 +103,8 @@ VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, s
     sqlc.narg('last_seen_head_sha'))
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
-    status = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged') THEN 'open' ELSE review_findings.status END,
+    status = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN 'open' ELSE review_findings.status END,
+    fixed_head_sha = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN NULL ELSE review_findings.fixed_head_sha END,
     last_seen_head_sha = EXCLUDED.last_seen_head_sha,
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
@@ -136,9 +141,11 @@ WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3;
 -- shadow-suppressed) is included for the OPPOSITE reason: it claims no
 -- such stronger signal at all -- nothing reached the real repository -- so
 -- a re-reviewing agent must keep treating it as still open, never as
--- already resolved.
+-- already resolved. 'fixed' (§22.1.2, a later whole review confirmed the
+-- fix) is included so the next review checks it again at its head: the
+-- block lists it with its status, and a restatement reopens it.
 SELECT * FROM review_findings
-WHERE repo_full_name = $1 AND pr_number = $2 AND status IN ('open', 'rebutted', 'fix_recorded')
+WHERE repo_full_name = $1 AND pr_number = $2 AND status IN ('open', 'rebutted', 'fix_recorded', 'fixed')
 ORDER BY first_seen_at ASC;
 
 -- name: ListAllReviewFindingsForPR :many
@@ -173,10 +180,13 @@ ORDER BY f.first_seen_at ASC;
 -- rebuttal_text, rebutted_by, rebutted_at and rebutted_head_sha together,
 -- atomically. rebutted_head_sha (§26.1) is the head of the pull
 -- request's latest verdict when the person rebutted it, NULL when it had
--- none or the caller does not know it; every rebuttal rewrites it.
+-- none or the caller does not know it; every rebuttal rewrites it. A
+-- rebuttal of a finding confirmed fixed makes it rebutted again (§22.1.2:
+-- a confirmation older than a person's answer says nothing about it) and
+-- clears fixed_head_sha, set only while the status is 'fixed'.
 UPDATE review_findings
 SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now(),
-    rebutted_head_sha = sqlc.narg('rebutted_head_sha')
+    rebutted_head_sha = sqlc.narg('rebutted_head_sha'), fixed_head_sha = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -217,9 +227,10 @@ RETURNING *;
 -- name: MarkReviewFindingFixApplied :one
 -- Set by the manual apply-suggestion endpoint once it has successfully
 -- committed a finding's own SuggestedFix directly (§12.2 item 2) -- the
--- OTHER of the two mutually-exclusive remediation paths.
+-- OTHER of the two mutually-exclusive remediation paths. fixed_head_sha
+-- is cleared with any status but 'fixed' (§22.1.2).
 UPDATE review_findings
-SET status = 'fix_applied'
+SET status = 'fix_applied', fixed_head_sha = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -237,7 +248,7 @@ RETURNING *;
 -- for why this status is included in re-review reconciliation while
 -- 'fix_applied' is not.
 UPDATE review_findings
-SET status = 'fix_recorded'
+SET status = 'fix_recorded', fixed_head_sha = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -265,3 +276,34 @@ UPDATE review_findings
 SET status = 'fix_merged'
 WHERE fix_child_session_id = $1 AND status IN ('fix_pending', 'fix_open')
 RETURNING *;
+
+-- name: MarkReviewFindingFixed :execrows
+-- Technical plan §22.1.2: a later whole review confirmed the
+-- finding fixed -- the verdict endpoint's write, in the verdict's
+-- transaction, after its upserts and before the tally its class reads
+-- (reviewpost.DecideFindingStatuses decided it). Guarded on everything the
+-- decision read: the status it moves from, and the baselines the code
+-- change was judged against (the head where the finding was last raised
+-- and, for a rebutted finding, the head the rebuttal recorded), so a
+-- rebuttal or a publication that landed since the decision's read makes
+-- it match no row and change nothing. fixed_head_sha is the confirming
+-- verdict's head.
+UPDATE review_findings
+SET status = 'fixed', fixed_head_sha = sqlc.arg('fixed_head_sha')
+WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
+  AND status = sqlc.arg('from_status')
+  AND last_seen_head_sha IS NOT DISTINCT FROM sqlc.narg('last_seen_head_sha')
+  AND rebutted_head_sha IS NOT DISTINCT FROM sqlc.narg('rebutted_head_sha');
+
+-- name: ReopenReviewFinding :execrows
+-- Technical plan §22.1.2: a confirmation lapses -- a finding
+-- whose fix was confirmed ('fixed'), applied ('fix_applied') or merged
+-- ('fix_merged') returns to 'open' when a verdict is posted at a head where
+-- a verdict reported it (reviewpost.DecideFindingStatuses' rule (a)): the
+-- code is back to where the finding was stated. The verdict endpoint's
+-- write, in the verdict's transaction, guarded on the status it moves
+-- from; it clears fixed_head_sha.
+UPDATE review_findings
+SET status = 'open', fixed_head_sha = NULL
+WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
+  AND status = sqlc.arg('from_status');
