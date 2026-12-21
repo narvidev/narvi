@@ -2390,6 +2390,10 @@ type ReviewFinding struct {
 	LastSeenHeadSha       *string            `json:"last_seen_head_sha"`
 	RebuttedHeadSha       *string            `json:"rebutted_head_sha"`
 	FixedHeadSha          *string            `json:"fixed_head_sha"`
+	DefectClass           *string            `json:"defect_class"`
+	DefectClassVersion    *int32             `json:"defect_class_version"`
+	RepairScope           *string            `json:"repair_scope"`
+	RepairLocator         *string            `json:"repair_locator"`
 }
 
 type ReviewVerdict struct {
@@ -2462,16 +2466,19 @@ type ReviewVerdictAcceptance struct {
 }
 
 type ReviewVerdictFinding struct {
-	VerdictID        pgtype.UUID `json:"verdict_id"`
-	IdentityHash     string      `json:"identity_hash"`
-	Presence         string      `json:"presence"`
-	Severity         string      `json:"severity"`
-	Status           *string     `json:"status"`
-	Standing         *string     `json:"standing"`
-	Source           *string     `json:"source"`
-	AdditionCheck    *string     `json:"addition_check"`
-	FirstPublication bool        `json:"first_publication"`
-	Outcome          *string     `json:"outcome"`
+	VerdictID          pgtype.UUID `json:"verdict_id"`
+	IdentityHash       string      `json:"identity_hash"`
+	Presence           string      `json:"presence"`
+	Severity           string      `json:"severity"`
+	Status             *string     `json:"status"`
+	Standing           *string     `json:"standing"`
+	Source             *string     `json:"source"`
+	AdditionCheck      *string     `json:"addition_check"`
+	FirstPublication   bool        `json:"first_publication"`
+	Outcome            *string     `json:"outcome"`
+	DefectClass        *string     `json:"defect_class"`
+	DefectClassVersion *int32      `json:"defect_class_version"`
+	RepairScope        *string     `json:"repair_scope"`
 }
 
 type Sandbox struct {

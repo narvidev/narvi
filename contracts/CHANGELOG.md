@@ -10,6 +10,27 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.69.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): `PostedFinding.defectClass`,
+  `PostedFinding.repairScope` and `PostedFinding.repairLocator`, each an
+  optional string or null. `defectClass` names what fails from the closed,
+  versioned list of defect classes the review instruction defines (version
+  1: `input_validation`, `error_path`, `concurrency_ordering`,
+  `authorization_identity`, `resource_bounds`, `data_integrity`,
+  `contract_compatibility`, `test_only`); `repairScope` says how wide the
+  fix must be (`local`, `pattern` or `rethink`); `repairLocator` is the
+  search or the symbol that finds every place of a `pattern` finding. The
+  vocabularies are checked by `internal/domain/reviewpost.ValidateVerdictInput`
+  against the list of the version the posting turn's stored prompt
+  carried, never by the schema, so a later list may drop or split a class.
+  A class and a scope are required on a medium or high finding when that
+  prompt carried the list. Request properties added, not required: MINOR
+  (row 2). The review engine's run record, whose `verdict` is a `$ref` to
+  `PostReviewVerdictRequest`, carries them with no change of its own.
+
 ## [1.65.0]
 
 ### rest/v1/dtos.schema.json

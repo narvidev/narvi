@@ -293,13 +293,13 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 			if f.Source == FindingSourceCounterReview {
 				note = checkedAdditionNote
 			}
-			b.WriteString(renderFindingLine(f, note+findings.notCountedNote(f)))
+			b.WriteString(renderFindingLine(f, note+repairNote(f)+findings.notCountedNote(f)))
 		}
 	}
 	if len(unverified) > 0 {
 		fmt.Fprintf(&b, "\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))
 		for _, f := range unverified {
-			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+findings.notCountedNote(f)))
+			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+repairNote(f)+findings.notCountedNote(f)))
 		}
 	}
 	// §26.1: the open findings earlier verdicts reported, which the
@@ -467,10 +467,28 @@ func carriedOverNote(f StoredFinding) string {
 	if f.Status == FindingStatusFixRecorded {
 		note += " _(a fix was recorded and has not reached the head; still counted)_"
 	}
+	note += repairNote(f.Finding)
 	if f.Standing() == StandingCouldNotRead {
 		note += couldNotReadNote(f.CouldNotRead)
 	}
 	return note
+}
+
+// repairNote says how wide a finding's fix must be (§26.1) when it reaches
+// past the cited place: every place the same cause shows, with the
+// locator that finds them, or the approach itself. A local finding, or one
+// naming no scope, gets none. The locator is reviewer text, stored
+// sanitized, and shown in a code span that nothing in it can close or
+// break.
+func repairNote(f Finding) string {
+	switch f.RepairScope {
+	case review.RepairScopePattern:
+		return " _(repair every place the same cause shows: `" + escapeFilePathForCodeSpan(f.RepairLocator) + "`)_"
+	case review.RepairScopeRethink:
+		return " _(repair: rethink the approach, not this place)_"
+	default:
+		return ""
+	}
 }
 
 // notCountedNote marks a reported finding outside the author's blocking

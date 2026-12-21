@@ -337,4 +337,16 @@
 //     ReportedRiskLevel to keep the reviewer's own value beside it. A verdict
 //     still carries no finding (design call #4): the count is a server
 //     fact its caller reads from the store and passes in.
+//
+//  12. (§26.1) The closed, versioned list of defect classes and the three
+//     repair scopes live here (defectclass.go), beside the severity rubric
+//     whose instruction they extend, with their exported checks
+//     (ValidDefectClass, DefectClasses, DefectClassLabel,
+//     CanonicalDefectClass, ImpliedDefectClass, ValidRepairScope) and
+//     PromptDefectClassListVersion, the server's reading of a stored
+//     prompt, as PromptSeverityRubricVersion is. None computes one of the
+//     eight results counted above, so the count and its "no second path"
+//     rule stand, as for design calls #8 and #9. reviewpost validates the
+//     payload's fields against them; a class and a scope never reach
+//     ComputeShippable or any floor.
 package review

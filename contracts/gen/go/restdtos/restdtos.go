@@ -12020,6 +12020,24 @@ type PostedFinding struct {
 	// refused.
 	CouldNotRead *PostedFindingCouldNotRead `json:"couldNotRead,omitempty,omitzero" yaml:"couldNotRead,omitempty" mapstructure:"couldNotRead,omitempty"`
 
+	// Technical plan 26.1: what fails, from the closed, versioned list of defect
+	// classes the review instruction defines (version 1: input_validation,
+	// error_path, concurrency_ordering, authorization_identity, resource_bounds,
+	// data_integrity, contract_compatibility, test_only). Deliberately an
+	// unconstrained nullable string here, like sentinelKind and source:
+	// internal/domain/reviewpost.ValidateVerdictInput checks it against the list of
+	// the version the posting turn's own stored prompt carried, with its own 400
+	// messages, and a later version may drop or split a class without a breaking
+	// change to this request. Required on a finding whose severity is medium or high
+	// when that prompt carried the class list (ErrMissingDefectClass); a value
+	// outside the list is refused on any finding (ErrInvalidDefectClass), and a
+	// coverage finding classed otherwise than test_only, or a docs_drift finding
+	// otherwise than contract_compatibility, is refused
+	// (ErrDefectClassSentinelMismatch). Absent is admitted from a turn whose prompt
+	// predates the list. The class is the reviewer's: the server never rewrites it,
+	// and it changes no severity, standing, count, verdict class or merge decision.
+	DefectClass PostedFindingDefectClass `json:"defectClass,omitempty,omitzero" yaml:"defectClass,omitempty" mapstructure:"defectClass,omitempty"`
+
 	// Description corresponds to the JSON schema field "description".
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
 
@@ -12030,6 +12048,25 @@ type PostedFinding struct {
 	// finding re-reported at a shifted line number is still recognized as the same
 	// finding (§22.1).
 	Line PostedFindingLine `json:"line,omitempty,omitzero" yaml:"line,omitempty" mapstructure:"line,omitempty"`
+
+	// Technical plan 26.1: for a 'pattern' finding, the search or the symbol that
+	// finds every place the same cause shows (a grep pattern, a function or a type
+	// name); the server never runs it. Required, non-blank after trimming and
+	// placeholder stripping, when repairScope is 'pattern'
+	// (ErrPatternWithoutLocator); at most 512 bytes (ErrRepairLocatorTooLong).
+	// Dropped, not refused, beside another scope. Stored with placeholder tokens
+	// stripped and angle brackets escaped.
+	RepairLocator PostedFindingRepairLocator `json:"repairLocator,omitempty,omitzero" yaml:"repairLocator,omitempty" mapstructure:"repairLocator,omitempty"`
+
+	// Technical plan 26.1: how wide this finding's fix must be: 'local' (the cited
+	// place alone), 'pattern' (every place the same cause shows, which repairLocator
+	// finds) or 'rethink' (the approach itself). An unconstrained nullable string,
+	// checked by internal/domain/reviewpost.ValidateVerdictInput: required on a
+	// medium or high finding under the same condition as defectClass
+	// (ErrMissingRepairScope), any other value refused (ErrInvalidRepairScope). It
+	// instructs the author and changes no severity, standing, count, verdict class or
+	// merge decision.
+	RepairScope PostedFindingRepairScope `json:"repairScope,omitempty,omitzero" yaml:"repairScope,omitempty" mapstructure:"repairScope,omitempty"`
 
 	// Null for an ordinary (non-sentinel) risk-map finding. One of
 	// 'coverage'/'docs_drift' when present (§17.1: only these two sentinels can ever
@@ -12116,6 +12153,24 @@ func (j *PostedFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan 26.1: what fails, from the closed, versioned list of defect
+// classes the review instruction defines (version 1: input_validation, error_path,
+// concurrency_ordering, authorization_identity, resource_bounds, data_integrity,
+// contract_compatibility, test_only). Deliberately an unconstrained nullable
+// string here, like sentinelKind and source:
+// internal/domain/reviewpost.ValidateVerdictInput checks it against the list of
+// the version the posting turn's own stored prompt carried, with its own 400
+// messages, and a later version may drop or split a class without a breaking
+// change to this request. Required on a finding whose severity is medium or high
+// when that prompt carried the class list (ErrMissingDefectClass); a value outside
+// the list is refused on any finding (ErrInvalidDefectClass), and a coverage
+// finding classed otherwise than test_only, or a docs_drift finding otherwise than
+// contract_compatibility, is refused (ErrDefectClassSentinelMismatch). Absent is
+// admitted from a turn whose prompt predates the list. The class is the
+// reviewer's: the server never rewrites it, and it changes no severity, standing,
+// count, verdict class or merge decision.
+type PostedFindingDefectClass *string
+
 // Informational only -- NEVER part of this finding's own identity hash, so a
 // finding re-reported at a shifted line number is still recognized as the same
 // finding (§22.1).
@@ -12160,6 +12215,24 @@ func (j *PostedFindingOutcome) UnmarshalJSON(value []byte) error {
 	*j = PostedFindingOutcome(plain)
 	return nil
 }
+
+// Technical plan 26.1: for a 'pattern' finding, the search or the symbol that
+// finds every place the same cause shows (a grep pattern, a function or a type
+// name); the server never runs it. Required, non-blank after trimming and
+// placeholder stripping, when repairScope is 'pattern' (ErrPatternWithoutLocator);
+// at most 512 bytes (ErrRepairLocatorTooLong). Dropped, not refused, beside
+// another scope. Stored with placeholder tokens stripped and angle brackets
+// escaped.
+type PostedFindingRepairLocator *string
+
+// Technical plan 26.1: how wide this finding's fix must be: 'local' (the cited
+// place alone), 'pattern' (every place the same cause shows, which repairLocator
+// finds) or 'rethink' (the approach itself). An unconstrained nullable string,
+// checked by internal/domain/reviewpost.ValidateVerdictInput: required on a medium
+// or high finding under the same condition as defectClass (ErrMissingRepairScope),
+// any other value refused (ErrInvalidRepairScope). It instructs the author and
+// changes no severity, standing, count, verdict class or merge decision.
+type PostedFindingRepairScope *string
 
 // Null for an ordinary (non-sentinel) risk-map finding. One of
 // 'coverage'/'docs_drift' when present (§17.1: only these two sentinels can ever
@@ -23631,13 +23704,8 @@ type WorkflowStepRunStatus string
 const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 
 type SessionTurnRouter_0 = TurnRouterRecord
-
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
@@ -23659,6 +23727,8 @@ func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
 var enumValues_WorkflowStepRunStatus = []interface{}{
 	"awaiting_decision",
 	"running",
@@ -23666,6 +23736,27 @@ var enumValues_WorkflowStepRunStatus = []interface{}{
 	"failed",
 	"cancelled",
 }
+
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
+
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -23724,25 +23815,8 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
 type SessionRouting_0 = SessionRoutingDecision
 
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
