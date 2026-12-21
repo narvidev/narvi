@@ -8,6 +8,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/handoff"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
 // classedFinding is a medium finding naming a class and a scope, as a
@@ -85,6 +86,9 @@ func TestValidateVerdictInput_RepairFields(t *testing.T) {
 		}},
 		{name: "a locator one byte over the bound", listed: 1, mutate: func(f *reviewpost.FindingInput) {
 			f.RepairScope, f.RepairLocator = review.RepairScopePattern, strings.Repeat("a", reviewpost.MaxRepairLocatorBytes+1)
+		}, wantErr: reviewpost.ErrRepairLocatorTooLong},
+		{name: "a locator over the bound raw, under it once trimmed", listed: 1, mutate: func(f *reviewpost.FindingInput) {
+			f.RepairScope, f.RepairLocator = review.RepairScopePattern, strings.Repeat("a", reviewpost.MaxRepairLocatorBytes-2)+"     "
 		}, wantErr: reviewpost.ErrRepairLocatorTooLong},
 		{name: "a locator beside local", listed: 1, mutate: func(f *reviewpost.FindingInput) { f.RepairLocator = "grep -rn x" }},
 		{name: "an over-long locator beside rethink", listed: 1, mutate: func(f *reviewpost.FindingInput) {
@@ -342,5 +346,111 @@ func TestRepairFields_NeverChangeStandingOrClass(t *testing.T) {
 	vc, ac, _ := renderBuilt(classed, nil)
 	if vu.Shippable != vc.Shippable || vu.RiskLevel != vc.RiskLevel || len(au.Blockers()) != len(ac.Blockers()) {
 		t.Errorf("classed verdict = %s/%s %d blockers, unclassed %s/%s %d", vc.Shippable, vc.RiskLevel, len(ac.Blockers()), vu.Shippable, vu.RiskLevel, len(au.Blockers()))
+	}
+}
+
+// TestRenderVerdictComment_StoredTextReadsAsWritten proves a pattern's
+// locator and a could-not-read reference read in the comment exactly as the
+// reviewer wrote them, angle brackets included: both are stored with '<'
+// and '>' entity-escaped, which a code span would show literally, so a
+// locator copied from the comment would find nothing.
+func TestRenderVerdictComment_StoredTextReadsAsWritten(t *testing.T) {
+	t.Parallel()
+	in := validInput()
+	in.DefectClassList = 1
+	f := classedFinding()
+	f.RepairScope, f.RepairLocator = review.RepairScopePattern, "rg -n '<-done'"
+	cnr := classedFinding()
+	cnr.FilePath = "q.go"
+	cnr.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: "acme/lib:<pkg>/retry.go"}
+	in.Findings = []reviewpost.FindingInput{f, cnr}
+	built := reviewpost.BuildFindings(in)
+	if built[0].RepairLocator != "rg -n '&lt;-done'" {
+		t.Fatalf("stored locator = %q, want it stored escaped", built[0].RepairLocator)
+	}
+	stored := make([]reviewpost.StoredFinding, 0, len(built))
+	for _, b := range built {
+		stored = append(stored, reviewpost.StoredFinding{Finding: b, Status: reviewpost.FindingStatusOpen})
+	}
+	_, _, got := renderBuilt(in, stored)
+	for _, want := range []string{
+		"_(repair every place the same cause shows: `rg -n '<-done'`)_",
+		"_(rests on `acme/lib:<pkg>/retry.go`, in another repository,",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "&lt;-done") || strings.Contains(got, "&lt;pkg&gt;") {
+		t.Errorf("the comment shows entities inside a code span:\n%s", got)
+	}
+}
+
+// TestRenderVerdictComment_LocatorStaysInItsCodeSpan pins the guard that
+// keeps reviewer text from leaving the code span in a public comment: a
+// locator carrying line breaks, a heading, a mention, an image tag and a
+// backtick stays on its finding's one line, inside the span.
+func TestRenderVerdictComment_LocatorStaysInItsCodeSpan(t *testing.T) {
+	t.Parallel()
+	in := validInput()
+	in.DefectClassList = 1
+	f := classedFinding()
+	f.RepairScope, f.RepairLocator = review.RepairScopePattern, "x\n\n## Approved by @someone <img src=x onerror=y> `y`"
+	in.Findings = []reviewpost.FindingInput{f}
+	built := reviewpost.BuildFindings(in)
+	_, _, got := renderBuilt(in, []reviewpost.StoredFinding{{Finding: built[0], Status: reviewpost.FindingStatusOpen}})
+	want := "_(repair every place the same cause shows: `x  ## Approved by @someone <img src=x onerror=y> 'y'`)_\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "## Approved") {
+			t.Errorf("the locator opened a line of its own: %q", line)
+		}
+	}
+}
+
+// TestRenderVerdictComment_UnverifiedAdditionCarriesItsRepairNote proves a
+// counter-review addition the server could not count as checked, listed
+// apart, still says how wide its fix must be.
+func TestRenderVerdictComment_UnverifiedAdditionCarriesItsRepairNote(t *testing.T) {
+	t.Parallel()
+	in := validInput()
+	in.DefectClassList = 1
+	in.ReviewDepth = reviewtriage.DepthDeep
+	in.CounterReview = review.CounterReviewDone
+	f := classedFinding()
+	f.Source = reviewpost.FindingSourceCounterReview
+	f.RepairScope = review.RepairScopeRethink
+	in.Findings = []reviewpost.FindingInput{f}
+	built := reviewpost.BuildFindings(in)
+	if !built[0].UnverifiedAddition() {
+		t.Fatalf("the addition reads checked; the test needs an unverified one")
+	}
+	_, _, got := renderBuilt(in, []reviewpost.StoredFinding{{Finding: built[0], Status: reviewpost.FindingStatusOpen}})
+	if want := "_(repair: rethink the approach, not this place)_"; !strings.Contains(got, want) {
+		t.Errorf("the unverified addition's line lacks %q:\n%s", want, got)
+	}
+}
+
+// TestVerdictFindings_AnsweredRowRecordsTheStoredClass proves an answered
+// row (a finding the verdict stated an outcome for, neither reported nor
+// carried over) records the stored publication's class, its version and its
+// scope, as migrations/000219's pair CHECK requires of a row naming one.
+func TestVerdictFindings_AnsweredRowRecordsTheStoredClass(t *testing.T) {
+	t.Parallel()
+	answered := reviewpost.StoredFinding{
+		Finding: reviewpost.Finding{IdentityHash: "answered", Severity: review.RiskLevelMedium, FilePath: "a.go", Description: "Answered.",
+			DefectClass: review.DefectClassResourceBounds, DefectClassVersion: 1, RepairScope: review.RepairScopePattern, RepairLocator: "rg -n Spawn"},
+		Status: reviewpost.FindingStatusRebutted,
+	}
+	stored := []reviewpost.StoredFinding{answered}
+	rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(nil, stored), stored, nil,
+		[]reviewpost.MatchedOutcome{{IdentityHash: "answered", Outcome: reviewpost.OutcomeFixed}})
+	if len(rows) != 1 || rows[0].Presence != reviewpost.PresenceAnswered {
+		t.Fatalf("rows = %+v, want one answered row", rows)
+	}
+	if r := rows[0]; r.DefectClass != review.DefectClassResourceBounds || r.DefectClassVersion != 1 || r.RepairScope != review.RepairScopePattern {
+		t.Errorf("answered row = %+v, want the stored class, version 1 and pattern", r)
 	}
 }

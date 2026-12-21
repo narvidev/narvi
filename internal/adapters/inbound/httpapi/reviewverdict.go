@@ -1395,15 +1395,6 @@ func couldNotReadReferenceColumn(c *reviewpost.CouldNotRead) *string {
 	return &reference
 }
 
-// turnSeverityRubric is the severity-rubric version a verdict's findings
-// are published at (§26.1): the lower of the versions the dispatched turn's
-// stored prompt and the attributed turn's carried
-// (review.PromptSeverityRubricVersion), and 0 when either prompt is not
-// stored. For an ordinary verdict the two turns are one. For a follow-up's
-// (§36.2), the severities were fixed by the reminded review, which the
-// follow-up tells not to review again: a review rendered before the rubric
-// publishes at 0, whose low severities keep blocking, even though the
-// follow-up's own prompt carries the rubric.
 // defectClassVersionColumn is a finding's class-list version as its
 // nullable column: NULL when it names no class (version 0).
 func defectClassVersionColumn(v int) *int32 {
@@ -1426,6 +1417,15 @@ func turnDefectClassList(dispatched sqlcgen.Turn) int {
 	return review.PromptDefectClassListVersion(*dispatched.Prompt)
 }
 
+// turnSeverityRubric is the severity-rubric version a verdict's findings
+// are published at (§26.1): the lower of the versions the dispatched turn's
+// stored prompt and the attributed turn's carried
+// (review.PromptSeverityRubricVersion), and 0 when either prompt is not
+// stored. For an ordinary verdict the two turns are one. For a follow-up's
+// (§36.2), the severities were fixed by the reminded review, which the
+// follow-up tells not to review again: a review rendered before the rubric
+// publishes at 0, whose low severities keep blocking, even though the
+// follow-up's own prompt carries the rubric.
 func turnSeverityRubric(dispatched, attributed sqlcgen.Turn) int {
 	if dispatched.Prompt == nil || attributed.Prompt == nil {
 		return 0

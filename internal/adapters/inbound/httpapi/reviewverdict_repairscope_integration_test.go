@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -187,7 +189,7 @@ func TestPostReviewVerdict_RecordsClassAndScope(t *testing.T) {
 
 	body := latestVerdictOutboxBody(ctx, t, rig, session.ID)
 	for _, want := range []string{
-		"`internal/queue/queue.go`: Acknowledges a delivery before the write commits. _(repair every place the same cause shows: `grep -rn 'Ack(' &lt;internal&gt;`)_",
+		"`internal/queue/queue.go`: Acknowledges a delivery before the write commits. _(repair every place the same cause shows: `grep -rn 'Ack(' <internal>`)_",
 		"`internal/cache/cache.go`: Serves a stale entry after an eviction. _(repair: rethink the approach, not this place)_",
 		"`internal/auth/token.go`: Logs the refresh token.\n",
 	} {
@@ -220,5 +222,93 @@ func TestPostReviewVerdict_TurnBeforeTheClassListStillPosts(t *testing.T) {
 	hash := reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", "Drops a message on shutdown.")
 	if got, want := readRepairColumns(ctx, t, rig, repo, pr, hash), (repairColumns{Class: "<nil>", Scope: "<nil>", Locator: "<nil>"}); got != want {
 		t.Errorf("stored %+v, want %+v", got, want)
+	}
+}
+
+// setTurnPrompt stores prompt (nil for none) on the session's turn
+// dispatched under messageID.
+func setTurnPrompt(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, messageID string, prompt *string) {
+	t.Helper()
+	if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $3 WHERE session_id = $1 AND dispatched_message_id = $2`, sessionID, messageID, prompt); err != nil {
+		t.Fatalf("store the prompt of %s: %v", messageID, err)
+	}
+}
+
+// TestPostReviewVerdict_RepublicationWithoutAClassClearsIt proves the
+// finding's class, its version, its scope and its locator follow its latest
+// publication (migrations/000219): a finding first published classed, as a
+// pattern with a locator, then re-published by a turn rendered before the
+// list without any of them, stores none. A later rule (the escalation)
+// depends on a publication rewriting what an earlier one recorded.
+func TestPostReviewVerdict_RepublicationWithoutAClassClearsIt(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const repo, pr = "acme/repair-republished", int32(2694)
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repo, pr)
+	const path, description = "internal/queue/queue.go", "Drops a message on shutdown."
+	hash := reviewpost.ComputeFindingIdentity(nil, path, description)
+
+	current := review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{})
+	seedRefoundTurn(ctx, t, rig, session.ID, "sha-classed", "classed", true)
+	setTurnPrompt(ctx, t, rig, session.ID, "classed", &current)
+	classed := `{"severity": "medium", "filePath": "` + path + `", "description": "` + description + `", "source": "primary", "defectClass": "data_integrity", "repairScope": "pattern", "repairLocator": "rg -n Close"}`
+	if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "classed", openFindingsVerdictJSON("low", "["+classed+"]", "")); status != http.StatusCreated {
+		t.Fatalf("the classed publication: status %d", status)
+	}
+	if got, want := readRepairColumns(ctx, t, rig, repo, pr, hash), (repairColumns{Class: "data_integrity", Version: int32(review.DefectClassListVersion), Scope: "pattern", Locator: "rg -n Close"}); got != want {
+		t.Fatalf("after the classed publication: %+v, want %+v", got, want)
+	}
+
+	seedRefoundTurn(ctx, t, rig, session.ID, "sha-unclassed", "unclassed", true)
+	if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", "unclassed", openFindingsVerdictJSON("low", "["+findingJSON("medium", path, description)+"]", "")); status != http.StatusCreated {
+		t.Fatalf("the unclassed publication: status %d", status)
+	}
+	if got, want := readRepairColumns(ctx, t, rig, repo, pr, hash), (repairColumns{Class: "<nil>", Scope: "<nil>", Locator: "<nil>"}); got != want {
+		t.Errorf("after a publication naming none: %+v, want every column NULL", got)
+	}
+}
+
+// TestPostReviewVerdict_AReminderIsReadUnderItsOwnPrompt pins where a
+// follow-up's class list comes from (§26.1, the dispatched turn's prompt):
+// the follow-up re-renders the verdict block, so its payload follows that
+// block. A medium finding with no class, posted by a follow-up whose own
+// prompt carries the list, is refused even when the reminded review's
+// prompt predates it; posted by a follow-up whose prompt is not stored, it
+// is admitted even when the reminded review's prompt carries the list.
+func TestPostReviewVerdict_AReminderIsReadUnderItsOwnPrompt(t *testing.T) {
+	current := review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{})
+	reminder := review.RenderVerdictReminderPrompt(false)
+	before := "Review this pull request. (an instruction rendered before the class list)"
+	for i, tc := range []struct {
+		name           string
+		remindedPrompt *string
+		followUpPrompt *string
+		want           int
+	}{
+		{"the follow-up carries the list, the reminded review does not", &before, &reminder, http.StatusBadRequest},
+		{"the reminded review carries the list, the follow-up's prompt is not stored", &current, nil, http.StatusCreated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			repo := fmt.Sprintf("acme/repair-reminder-%d", i)
+			prNumber := int32(2695 + i)
+			session := setupReviewSessionWithSandbox(ctx, t, rig, repo, prNumber)
+			reminded, followUp := seedRemindedReview(ctx, t, rig, session.ID, "sha-repair-reminded", false, true)
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $2 WHERE id = $1`, reminded.ID, tc.remindedPrompt); err != nil {
+				t.Fatalf("store the reminded review's prompt: %v", err)
+			}
+			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $2 WHERE id = $1`, followUp.ID, tc.followUpPrompt); err != nil {
+				t.Fatalf("store the follow-up's prompt: %v", err)
+			}
+			body := openFindingsVerdictJSON("low", "["+findingJSON("medium", "internal/queue/queue.go", "Drops a message on shutdown.")+"]", "")
+			status, raw := postReviewVerdictRaw(t, rig, session.ID.String(), "sandbox-bearer-token", "1", followUpMessageID, body)
+			if status != tc.want {
+				t.Fatalf("status = %d (%s), want %d", status, raw, tc.want)
+			}
+			if tc.want == http.StatusBadRequest && !strings.Contains(raw, "defectClass") {
+				t.Errorf("the refusal %q does not name defectClass", raw)
+			}
+		})
 	}
 }

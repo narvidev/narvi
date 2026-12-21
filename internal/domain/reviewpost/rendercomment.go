@@ -474,6 +474,23 @@ func carriedOverNote(f StoredFinding) string {
 	return note
 }
 
+// storedAngleBracketDecoder undoes the one escaping SanitizeWhyLine applies
+// to stored reviewer text ('<' and '>' as entities, escapeFindingDescription).
+var storedAngleBracketDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">")
+
+// storedTextInCodeSpan renders stored reviewer text that names something
+// to search or read (a pattern's locator, a could-not-read reference)
+// inside a code span, as it was written. Such text is stored with '<' and
+// '>' entity-escaped, which a code span shows literally: a locator such as
+// `rg -n '<-done'` would read `&lt;-done` and, copied, find nothing. A code
+// span is inert, so the brackets are restored; escapeFilePathForCodeSpan
+// still replaces backticks and folds line breaks, so nothing in the text
+// can close the span or start a line of its own. A literal "&lt;" the
+// reviewer typed reads as "<": the one ambiguity of decoding stored text.
+func storedTextInCodeSpan(s string) string {
+	return escapeFilePathForCodeSpan(storedAngleBracketDecoder.Replace(s))
+}
+
 // repairNote says how wide a finding's fix must be (§26.1) when it reaches
 // past the cited place: every place the same cause shows, with the
 // locator that finds them, or the approach itself. A local finding, or one
@@ -483,7 +500,7 @@ func carriedOverNote(f StoredFinding) string {
 func repairNote(f Finding) string {
 	switch f.RepairScope {
 	case review.RepairScopePattern:
-		return " _(repair every place the same cause shows: `" + escapeFilePathForCodeSpan(f.RepairLocator) + "`)_"
+		return " _(repair every place the same cause shows: `" + storedTextInCodeSpan(f.RepairLocator) + "`)_"
 	case review.RepairScopeRethink:
 		return " _(repair: rethink the approach, not this place)_"
 	default:
@@ -522,7 +539,7 @@ func couldNotReadNote(c *CouldNotRead) string {
 	if c == nil {
 		return ""
 	}
-	return " _(rests on `" + escapeFilePathForCodeSpan(c.Reference) + "`, " + couldNotReadKindLabel(c.Kind) + ", which the reviewer could not read; a person decides)_"
+	return " _(rests on `" + storedTextInCodeSpan(c.Reference) + "`, " + couldNotReadKindLabel(c.Kind) + ", which the reviewer could not read; a person decides)_"
 }
 
 // couldNotReadKindLabel names a CouldNotReadKind in the comment's words.

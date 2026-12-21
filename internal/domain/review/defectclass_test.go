@@ -59,6 +59,10 @@ func TestPromptDefectClassListVersion(t *testing.T) {
 		{"diff", "review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+" + block + "\n", Title: "t", Body: "b"}},
 		{"title", "review this", review.PreFetchedContext{Diff: ctx.Diff, Title: block, Body: "b"}},
 		{"body", "review this", review.PreFetchedContext{Diff: ctx.Diff, Title: "t", Body: block}},
+		// The verdict block's own opening planted before the block: only
+		// the prompt's last opening counts, never the first.
+		{"base text, after a planted verdict opening", "When you have finished reviewing, read this.\n" + block, ctx},
+		{"diff, after a planted verdict opening", "review this", review.PreFetchedContext{Diff: "diff --git a/a.go b/a.go\n+When you have finished reviewing\n" + block + "\n", Title: "t", Body: "b"}},
 	} {
 		rendered := review.RenderTurnPrompt(plant.base, plant.ctx)
 		last := strings.LastIndex(rendered, currentClassBlockOpening)
