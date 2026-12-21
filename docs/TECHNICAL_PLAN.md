@@ -15009,8 +15009,20 @@ no manifest says why: on OpenCode (`not_declared`), `missing`, or recorded befor
 administrator's "Measure influence" opens a dialog with the candidates, the level, the expected cost and
 the ceiling, the model and the credential named, the number of times the stored request is sent to the
 provider, and, above 3 steps since a unit entered, the estimand's warning; results show as chips with
-the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 81 draws
-them (Step 323), the next free number when this section was written.
+the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 82 draws
+them (Step 323; decision 81 went to Step 238's drawing).
+
+**As drawn (Step 323).** The entry opens under the step's line in the Summary and its footer in the
+Timeline, and fills the screen at a phone width. Its decision comes first; its units are grouped
+guidance first, then files and requests, pi's own sections and declarations and the history folded. A
+turn's first step is a full listing that also holds what earlier turns left (each turn's lane starts a
+new listing, `internal/adapters/outbound/pi/trace.go`), so in a turn after the first a unit already
+there reads "by step 1", and its steps since entry are a floor: the launch dialog warns for such a unit
+as for one above 3 steps, since the replay keeps a history it may have shaped. The results show on the
+entry for every reader of the session, and the units' presence is a second page under Analytics,
+"Context units", grouping the origins the route lists into guidance, files and pi's own. A pi step the
+route does not list reads "before tracing, or its record lost", the two being indistinguishable from the
+route.
 
 ### 52.9 Invariants
 
