@@ -30,9 +30,11 @@ import (
 // test-only models.json each slot's agent directory holds. No test
 // reaches a real provider.
 
-// TestMain lets this package's test binary run pi's reaper.
+// TestMain lets this package's test binary run pi's reaper, and serve as
+// an MCP server over stdio (mcp_integration_test.go).
 func TestMain(m *testing.M) {
 	piproc.RunReaperIfRequested(os.Args)
+	runStdioMCPIfRequested(os.Args)
 	os.Exit(m.Run())
 }
 

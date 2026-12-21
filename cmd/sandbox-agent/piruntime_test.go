@@ -108,15 +108,33 @@ func TestPiAPIKeys(t *testing.T) {
 // TestPiInstructions: Narvi's header, then the manifest, which pi reads
 // nowhere else; a placeholder until the boot rendered it.
 func TestPiInstructions(t *testing.T) {
-	got := string(piInstructions("| Repo | Role |\n"))
+	got := string(piInstructions("| Repo | Role |\n", nil))
 	if !strings.HasPrefix(got, piInstructionsHeader) || !strings.HasSuffix(got, "| Repo | Role |\n") {
 		t.Errorf("piInstructions = %q", got)
 	}
-	if early := string(piInstructions("")); !strings.Contains(early, "still being prepared") {
+	if early := string(piInstructions("", nil)); !strings.Contains(early, "still being prepared") {
 		t.Errorf("piInstructions before the manifest = %q", early)
 	}
 	if !strings.Contains(piInstructionsHeader, "stopped") {
 		t.Error("the instructions do not say a mode change stops what the previous process left running")
+	}
+}
+
+// TestPiInstructions_Configured: the agent configuration's instructions
+// follow the manifest, under their own heading, in order, one paragraph
+// each whatever line breaks an instruction ends with; none leaves the text
+// as it was.
+func TestPiInstructions_Configured(t *testing.T) {
+	got := string(piInstructions("| Repo | Role |\n", []string{"Run make test before a commit.\n\n", "Answer in English."}))
+	want := piInstructionsHeader + "| Repo | Role |\n\n" + piConfiguredInstructionsHeader + "Run make test before a commit.\n\nAnswer in English.\n"
+	if got != want {
+		t.Errorf("piInstructions =\n%q\nwant\n%q", got, want)
+	}
+	if early := string(piInstructions("", []string{"Be brief."})); !strings.Contains(early, "still being prepared") || !strings.HasSuffix(early, piConfiguredInstructionsHeader+"Be brief.\n") {
+		t.Errorf("piInstructions before the manifest = %q", early)
+	}
+	if none := string(piInstructions("m\n", []string{})); strings.Contains(none, piConfiguredInstructionsHeader) {
+		t.Errorf("piInstructions with no configured instruction = %q", none)
 	}
 }
 

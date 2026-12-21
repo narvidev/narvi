@@ -71,6 +71,13 @@ type Config struct {
 	// SubAgents bounds each turn's sub-agents, validated at the sandbox
 	// agent's boot; zero is piruntime.DefaultSubAgentBounds.
 	SubAgents piruntime.SubAgentBounds
+	// MCP is the session's MCP servers (piruntime.BuildMCP): given to
+	// every process piruntime.TakesMCP admits, none to the others. The
+	// zero MCP gives none to any.
+	MCP piruntime.MCP
+	// MCPWarnings are what the session is told once, at its first turn in
+	// this sandbox, of the servers BuildMCP left out (Unresolved.Warning).
+	MCPWarnings []string
 	// Skills is the session's delivered set (technical plan §46.2): a
 	// file read under one of its directories is that skill's unit in a
 	// step's manifest (trace.go). The session's delivery of its skills
@@ -142,11 +149,13 @@ type Adapter struct {
 	// turnMu serialises StartTurn.
 	turnMu sync.Mutex
 
-	// mu guards cur, turn and closed.
+	// mu guards cur, turn, closed and warned.
 	mu     sync.Mutex
 	cur    *live
 	turn   *turnState
 	closed bool
+	// warned is set once the first turn has carried cfg.MCPWarnings.
+	warned bool
 
 	statsMu sync.Mutex
 	stats   Stats
@@ -350,6 +359,8 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 		return id, nil
 	}
 	a.turn = ts
+	warn := !a.warned
+	a.warned = true
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
@@ -358,6 +369,13 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 		}
 		a.mu.Unlock()
 	}()
+	if warn && len(a.cfg.MCPWarnings) > 0 {
+		ts.mu.Lock()
+		for _, w := range a.cfg.MCPWarnings {
+			ts.warning(w)
+		}
+		ts.mu.Unlock()
+	}
 
 	if missing := agentruntime.Missing(a.needs(cmd), a.Capabilities()); len(missing) > 0 {
 		ts.finalize(failed(agentruntime.RefusalMessage(agentruntime.Pi, missing)))
@@ -614,6 +632,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 	}
 
 	tools, _ := piruntime.ToolsFor(mode)
+	servers, mcpFile := a.mcpFor(mode, nil)
 	l := &live{
 		mode: mode, session: session, keys: digest, apiKeys: slices.Clone(keys),
 		models: models, entries: slices.Clone(entries),
@@ -628,6 +647,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 			Mode:             mode,
 			InstructionsPath: a.cfg.InstructionsPath,
 			Tools:            tools,
+			MCPServers:       servers,
 		},
 		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: keys},
 		Pin:         a.cfg.Pin,
@@ -635,6 +655,7 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
 		Models:      entries,
+		MCPFile:     mcpFile,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },
@@ -664,6 +685,16 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 	res := resolve(named, state.MessageCount)
 	a.count(func(s *Stats) { s.Resolutions[res]++ })
 	return l, res, nil
+}
+
+// mcpFor is the MCP servers and the mcp.json a process of mode, a
+// sub-agent of type sub when sub is not nil, is given: the session's when
+// piruntime.TakesMCP admits it, none otherwise.
+func (a *Adapter) mcpFor(mode piruntime.Mode, sub *piruntime.SubAgentType) ([]string, []byte) {
+	if len(a.cfg.MCP.Servers) == 0 || !piruntime.TakesMCP(mode, sub) {
+		return nil, nil
+	}
+	return a.cfg.MCP.Servers, a.cfg.MCP.File
 }
 
 // retire stops l, waits for its exit and its consumer, and forgets it.

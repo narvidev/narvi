@@ -840,8 +840,10 @@ type AgentConfig struct {
 // An agent configuration document's closed shape: mcpServers, instructions, or
 // both, and no other key at any level; the server refuses anything else with a 400
 // naming where it is (internal/domain/agentconfig.Parse). Every value is literal:
-// no runtime's substitution syntax applies to it. Bounds the server enforces: 256
-// KiB in all, 32 servers, 32 instructions.
+// no runtime's substitution syntax applies to it. A credential is not written in
+// the document: secretEnv and secretHeaders name the sandbox secret it is read
+// from at delivery. Bounds the server enforces: 256 KiB in all, 32 servers, 32
+// instructions.
 type AgentConfigDocument struct {
 	// Texts appended to the agent's instructions, in order. Each is non-blank, at
 	// most 64 KiB, and may hold line breaks and tabs.
@@ -859,10 +861,11 @@ type AgentConfigDocument struct {
 type AgentConfigDocumentMcpServers map[string]AgentConfigMCPServer
 
 // One MCP server: a command (a local program speaking MCP over stdin and stdout:
-// command, with args and env) or a url (an MCP server over HTTP: url, with
-// headers), never both and never neither. A command server takes no headers, a url
-// server no args or env. Each value is one line of at most 4 KiB; a server takes
-// at most 64 args, 64 env entries and 64 headers.
+// command, with args, env and secretEnv) or a url (an MCP server over HTTP: url,
+// with headers and secretHeaders), never both and never neither. A command server
+// takes no headers or secretHeaders, a url server no args, env or secretEnv. Each
+// value is one line of at most 4 KiB; a server takes at most 64 args, and at most
+// 64 entries in each of env, secretEnv, headers and secretHeaders.
 type AgentConfigMCPServer struct {
 	// The command's arguments.
 	Args []string `json:"args,omitempty,omitzero" yaml:"args,omitempty" mapstructure:"args,omitempty"`
@@ -878,6 +881,17 @@ type AgentConfigMCPServer struct {
 	// Sent with every request to a url server, by name (an HTTP token).
 	Headers AgentConfigMCPServerHeaders `json:"headers,omitempty,omitzero" yaml:"headers,omitempty" mapstructure:"headers,omitempty"`
 
+	// Added to the command's environment too, by name (the rule env's names follow),
+	// each value read at delivery from the sandbox secret its reference names, so the
+	// document holds the secret's name and never its value. A name is in env or in
+	// secretEnv, never both.
+	SecretEnv AgentConfigMCPServerSecretEnv `json:"secretEnv,omitempty,omitzero" yaml:"secretEnv,omitempty" mapstructure:"secretEnv,omitempty"`
+
+	// Sent with every request to a url server too, by name (an HTTP token), each
+	// value read at delivery from the sandbox secret its reference names. A header is
+	// in headers or in secretHeaders, never both, whatever its case.
+	SecretHeaders AgentConfigMCPServerSecretHeaders `json:"secretHeaders,omitempty,omitzero" yaml:"secretHeaders,omitempty" mapstructure:"secretHeaders,omitempty"`
+
 	// A url server's endpoint: an absolute http or https URL carrying no credentials.
 	Url *string `json:"url,omitempty,omitzero" yaml:"url,omitempty" mapstructure:"url,omitempty"`
 }
@@ -888,6 +902,17 @@ type AgentConfigMCPServerEnv map[string]string
 
 // Sent with every request to a url server, by name (an HTTP token).
 type AgentConfigMCPServerHeaders map[string]string
+
+// Added to the command's environment too, by name (the rule env's names follow),
+// each value read at delivery from the sandbox secret its reference names, so the
+// document holds the secret's name and never its value. A name is in env or in
+// secretEnv, never both.
+type AgentConfigMCPServerSecretEnv map[string]AgentConfigSecretReference
+
+// Sent with every request to a url server too, by name (an HTTP token), each value
+// read at delivery from the sandbox secret its reference names. A header is in
+// headers or in secretHeaders, never both, whatever its case.
+type AgentConfigMCPServerSecretHeaders map[string]AgentConfigSecretReference
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *AgentConfigMCPServer) UnmarshalJSON(value []byte) error {
@@ -938,6 +963,42 @@ func (j *AgentConfigScope) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AgentConfigScope, v)
 	}
 	*j = AgentConfigScope(v)
+	return nil
+}
+
+// A value read at delivery from a sandbox secret (§27.1): prefix, a literal, then
+// the secret's value, the one the session's commands see under that name
+// (repository, then environment, then global). A secret the session does not have
+// leaves its server out of that session, which is warned of it; its other servers
+// run.
+type AgentConfigSecretReference struct {
+	// Comes before the secret's value: `Bearer ` for an Authorization header whose
+	// secret holds the token alone. One line of at most 4 KiB.
+	Prefix *string `json:"prefix,omitempty,omitzero" yaml:"prefix,omitempty" mapstructure:"prefix,omitempty"`
+
+	// The sandbox secret's name, accepted as a sandbox secret's name is: uppercase
+	// letters, digits and _, not starting with a digit, outside the reserved names.
+	Secret string `json:"secret" yaml:"secret" mapstructure:"secret"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentConfigSecretReference) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["secret"]; raw != nil && !ok {
+		return fmt.Errorf("field secret in AgentConfigSecretReference: required")
+	}
+	type Plain AgentConfigSecretReference
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Z_][A-Z0-9_]*$`, string(plain.Secret)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Secret", `^[A-Z_][A-Z0-9_]*$`)
+	}
+	*j = AgentConfigSecretReference(plain)
 	return nil
 }
 
@@ -23610,7 +23671,12 @@ const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
 
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+type SessionTurnRouter_0 = TurnRouterRecord
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
 
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
@@ -23701,25 +23767,20 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
-
 type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
 type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
 type SessionRouting_0 = SessionRoutingDecision
 
 type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
 type ModelRouterModeChange_0 = ModelRouterLastChange

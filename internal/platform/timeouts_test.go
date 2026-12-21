@@ -1051,7 +1051,7 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 	}
 }
 
-// TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget
+// TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget
 // is an adversarial-review MEDIUM fix's timing-budget proof,
 // mirroring TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget's
 // own shape exactly (a standalone test, not a new Validate() invariant --
@@ -1070,8 +1070,9 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 // fetches, shares; this test proves the combined worst case leaves
 // meaningful headroom for every OTHER boot-time activity (git clone,
 // hooks, opencode serve's own readiness wait) that shares the same
-// ceiling.
-func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget(t *testing.T) {
+// ceiling. A pi session fetches the agent configuration in place of
+// OpenCode's, so the larger of the two configuration fetches is summed.
+func TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget(t *testing.T) {
 	t.Parallel()
 
 	to := platform.DefaultTimeouts()
@@ -1088,7 +1089,9 @@ func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudge
 		time.Duration(to.SandboxSecretFetchMaxAttempts-1)*to.SandboxSecretFetchRetryMaxDelay
 	openCodeConfigWorstCase := time.Duration(to.OpenCodeConfigFetchMaxAttempts)*to.OpenCodeConfigFetchTimeout +
 		time.Duration(to.OpenCodeConfigFetchMaxAttempts-1)*to.OpenCodeConfigFetchRetryMaxDelay
-	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase
+	agentConfigWorstCase := time.Duration(to.AgentConfigFetchMaxAttempts)*to.AgentConfigFetchTimeout +
+		time.Duration(to.AgentConfigFetchMaxAttempts-1)*to.AgentConfigFetchRetryMaxDelay
+	combinedWorstCase := sandboxSecretWorstCase + max(openCodeConfigWorstCase, agentConfigWorstCase)
 
 	if combinedWorstCase >= to.FirstConnectBudget {
 		t.Fatalf("sandbox-secret + opencode-config combined fetch worst case = %v (sandbox-secret %v + opencode-config %v), want < FirstConnectBudget (%v)",

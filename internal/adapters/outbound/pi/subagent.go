@@ -350,6 +350,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 	if !ok {
 		return nil, fmt.Errorf("pi: no tools for a %s sub-agent in mode %s", sa.typ, sa.primary.mode)
 	}
+	servers, mcpFile := a.mcpFor(sa.primary.mode, &sa.typ)
 	l := &live{
 		mode: sa.primary.mode, session: sa.id, keys: sa.primary.keys, sub: sa,
 		models: sa.primary.models, entries: sa.primary.entries,
@@ -364,6 +365,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 			Mode:             sa.primary.mode,
 			InstructionsPath: a.cfg.InstructionsPath,
 			Tools:            tools,
+			MCPServers:       servers,
 		},
 		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.apiKeys},
 		Pin:         a.cfg.Pin,
@@ -371,6 +373,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
 		Models:      sa.primary.entries,
+		MCPFile:     mcpFile,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },

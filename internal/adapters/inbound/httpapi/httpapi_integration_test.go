@@ -1210,6 +1210,8 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Put("/", httpapi.PutGlobalAgentConfig(rig.agentConfigDeps()))
 		r.Delete("/", httpapi.DeleteGlobalAgentConfig(rig.agentConfigDeps()))
 	})
+	router.Post("/sessions/{sessionID}/agent-config",
+		httpapi.AgentConfigDelivery(rig.sessions, rig.sandboxes, rig.prSessions, rig.agentConfigs))
 	// /api/automations ("automations: triggers & extras", §8.4) --
 	// mounted exactly like cmd/control-plane/main.go's own wiring (see
 	// automations.go's own doc comment).

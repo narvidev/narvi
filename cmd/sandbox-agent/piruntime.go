@@ -80,14 +80,36 @@ previous process left running is stopped then.
 
 `
 
+// piConfiguredInstructionsHeader heads the instructions of the session's
+// agent configuration (§27.2), after Narvi's own.
+const piConfiguredInstructionsHeader = `# Instructions from this deployment's agent configuration
+
+`
+
 // piInstructions is the text pi appends to its system prompt: Narvi's
 // header, then the generated manifest (§6.4), which pi, started with
-// --no-context-files, never reads from the workspace's AGENTS.md.
-func piInstructions(manifest string) []byte {
+// --no-context-files, never reads from the workspace's AGENTS.md, then the
+// session's configured instructions, in order, each a paragraph of its
+// own.
+func piInstructions(manifest string, configured []string) []byte {
 	if manifest == "" {
 		manifest = "The repositories are still being prepared.\n"
 	}
-	return []byte(piInstructionsHeader + manifest)
+	text := piInstructionsHeader + manifest
+	if len(configured) > 0 {
+		text += "\n" + piConfiguredInstructionsHeader + strings.Join(trimmedEach(configured), "\n\n") + "\n"
+	}
+	return []byte(text)
+}
+
+// trimmedEach is texts, each without its trailing line breaks and spaces,
+// so a paragraph break is one blank line whatever an instruction ends with.
+func trimmedEach(texts []string) []string {
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		out[i] = strings.TrimRight(t, " \t\r\n")
+	}
+	return out
 }
 
 // piOwnership is who owns what the sandbox agent writes for pi: this
@@ -173,10 +195,11 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 // docs/DECISIONS.md) and returns its adapter: the default model checked against pi's
 // catalogue; the command environment file written with the same entries
 // OpenCode's commands got (automation env vars, sandbox secrets, cloud
-// identity, kubeconfig); the instructions written, Narvi's header alone
-// until the manifest is rendered; and the preflight run. pi itself starts
-// at the first prompt.
-func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, commandEnv []string) (*pi.Adapter, error) {
+// identity, kubeconfig); the instructions written, Narvi's header and the
+// agent configuration's instructions until the manifest is rendered; the
+// agent configuration's MCP servers and warnings given to the adapter; and
+// the preflight run. pi itself starts at the first prompt.
+func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, commandEnv []string, agentCfg piAgentConfig) (*pi.Adapter, error) {
 	defaultModel, err := piDefaultModel(cfg.SessionConfig)
 	if err != nil {
 		return nil, err
@@ -189,10 +212,11 @@ func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Co
 	if err := piproc.WriteCommandEnv(piruntime.CommandEnvPath, boot.RuntimeHomePath(cfg.WorkspaceDir), commandEnv, own); err != nil {
 		return nil, fmt.Errorf("write pi's command environment: %w", err)
 	}
-	if err := piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions(""), own); err != nil {
+	if err := piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions("", agentCfg.Instructions), own); err != nil {
 		return nil, fmt.Errorf("write pi's instructions: %w", err)
 	}
 	rc := piRuntimeConfig(sup, cfg, timeouts, cred, pin, defaultModel)
+	rc.MCP, rc.MCPWarnings = agentCfg.MCP, agentCfg.Warnings
 	if err := piproc.Preflight(ctx, sup, piproc.Config{
 		Profile:     piruntime.Profile{Layout: rc.Layout, InstructionsPath: rc.InstructionsPath},
 		Environment: piruntime.Environment{CommandEnvPath: rc.CommandEnvPath},
@@ -208,8 +232,8 @@ func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Co
 }
 
 // writePiManifest rewrites pi's instructions with the generated manifest,
-// once the boot sequence has rendered it; a process already running keeps
-// what it read, and the next one reads this.
-func writePiManifest(cfg boot.Config, manifest string) error {
-	return piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions(manifest), piOwnership(cfg))
+// once the boot sequence has rendered it, configured still following it; a
+// process already running keeps what it read, and the next one reads this.
+func writePiManifest(cfg boot.Config, manifest string, configured []string) error {
+	return piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions(manifest, configured), piOwnership(cfg))
 }

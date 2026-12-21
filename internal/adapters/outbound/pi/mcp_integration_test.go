@@ -1,0 +1,299 @@
+//go:build integration
+
+package pi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
+	"github.com/narvidev/narvi/piruntime"
+)
+
+// stdioMCPArg is the argument that makes this test binary an MCP server
+// over stdin and stdout (runStdioMCPIfRequested), the command server a
+// configured document names.
+const stdioMCPArg = "--narvi-test-stdio-mcp"
+
+// stdioMCPEnv are the variables the stdio server's env tool reports.
+var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "LITERAL", "FROM_SECRET"}
+
+// runStdioMCPIfRequested serves one MCP server over stdin and stdout when
+// this binary was started with stdioMCPArg, and exits: its one tool, env,
+// reports stdioMCPEnv as pi's command server sees them, each "<unset>"
+// when it is not set.
+func runStdioMCPIfRequested(args []string) {
+	if !slices.Contains(args, stdioMCPArg) {
+		return
+	}
+	s := mcp.NewServer(&mcp.Implementation{Name: "narvi-test-stdio", Version: "1"}, nil)
+	s.AddTool(&mcp.Tool{Name: "env", Description: "Reports environment variables.", InputSchema: json.RawMessage(`{"type":"object","properties":{}}`)},
+		func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			seen := map[string]string{}
+			for _, name := range stdioMCPEnv {
+				value, ok := os.LookupEnv(name)
+				if !ok {
+					value = "<unset>"
+				}
+				seen[name] = value
+			}
+			text, _ := json.Marshal(seen)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(text)}}}, nil
+		})
+	if err := s.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+
+// httpMCP is an MCP server over HTTP on loopback with one tool, echo,
+// which answers ECHO:<text>; it records every request's headers.
+type httpMCP struct {
+	srv *httptest.Server
+
+	mu      sync.Mutex
+	headers []http.Header
+}
+
+func newHTTPMCP(t *testing.T) *httpMCP {
+	t.Helper()
+	s := mcp.NewServer(&mcp.Implementation{Name: "narvi-test-http", Version: "1"}, nil)
+	s.AddTool(&mcp.Tool{Name: "echo", Description: "Echoes its text.", InputSchema: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}}}`)},
+		func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			var in struct {
+				Text string `json:"text"`
+			}
+			_ = json.Unmarshal(req.Params.Arguments, &in)
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ECHO:" + in.Text}}}, nil
+		})
+	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	m := &httpMCP{}
+	m.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.mu.Lock()
+		m.headers = append(m.headers, r.Header.Clone())
+		m.mu.Unlock()
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(m.srv.Close)
+	return m
+}
+
+// requests is how many requests reached the server.
+func (m *httpMCP) requests() []http.Header {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.headers)
+}
+
+// withMCP rebuilds r's adapter with the MCP configuration doc gives, its
+// secrets read from secrets, and returns what BuildMCP left out.
+func (r *rig) withMCP(doc agentconfig.Document, secrets map[string]string) []piruntime.Unresolved {
+	r.t.Helper()
+	built, unresolved, err := piruntime.BuildMCP(piruntime.MCPInput{Document: doc, Secrets: secrets, RuntimeHome: r.home})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.cfg.MCP = built
+	for _, u := range unresolved {
+		r.cfg.MCPWarnings = append(r.cfg.MCPWarnings, u.Warning())
+	}
+	r.adapter.Close()
+	r.adapter = New(r.cfg)
+	r.t.Cleanup(r.adapter.Close)
+	return unresolved
+}
+
+// testMCPDocument is a document with one url server and one command
+// server, each value pi would read as a substitution written literally,
+// and a credential of each read from a sandbox secret.
+func testMCPDocument(t *testing.T, url string) agentconfig.Document {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+		"docs": {
+			URL:           url,
+			Headers:       map[string]string{"X-Literal": "${HOME} $PATH $$ !echo pwned"},
+			SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "DOCS_TOKEN", Prefix: "Bearer "}},
+		},
+		"local-env": {
+			Command:   exe,
+			Args:      []string{stdioMCPArg},
+			Env:       map[string]string{"LITERAL": "!echo pwned"},
+			SecretEnv: map[string]agentconfig.SecretRef{"FROM_SECRET": {Secret: "LOCAL_TOKEN", Prefix: "$x="}},
+		},
+	}}
+}
+
+// TestRealPi_ConfiguredMCPServerToolRuns: on the pinned pi, a session's
+// configured MCP servers, one over HTTP and one a command, are declared to
+// the model as mcp__<server>__<tool> (- read as _), their tools run and
+// answer; every value reaches the server as written, pi's substitutions
+// never applied; a secret reference reaches it as the secret's value after
+// its prefix; the command server runs with the runtime's home and none of
+// pi's provider keys; no other MCP tool, codemode or resource tool is
+// declared.
+func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
+	remote := newHTTPMCP(t)
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		if n == 0 {
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_echo", "mcp__docs__echo", map[string]any{"text": "hello"}),
+				pitest.ToolBlock(1, "toolu_env", "mcp__local_env__env", map[string]any{}))
+		}
+		return pitest.TextReply("done")
+	})
+	if missing := r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCAL_TOKEN": "s3cret-local"}); len(missing) > 0 {
+		t.Fatalf("BuildMCP left out %v", missing)
+	}
+	res := r.turn(context.Background(), prompt("call the tools", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v)", ec.Outcome, ec.Reason)
+	}
+
+	reqs := r.fake.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("no model request")
+	}
+	got := reqs[0].ToolNames()
+	want := []string{"bash", "edit", "find", "grep", "ls", "mcp__docs__echo", "mcp__local_env__env", piruntime.SubAgentTool, "read", "write"}
+	if !slices.Equal(got, want) {
+		t.Errorf("a build turn's request declares %v, want %v", got, want)
+	}
+
+	results := map[string]sandboxws.ToolResult{}
+	for _, ev := range res.events {
+		if tr, ok := ev.(sandboxws.ToolResult); ok {
+			results[tr.CallId] = tr
+		}
+	}
+	if echo := results["toolu_echo"]; echo.IsError || !strings.Contains(pitest.Flatten(map[string]any(echo.Output)), "ECHO:hello") {
+		t.Errorf("the url server's tool result = %+v, want ECHO:hello", echo)
+	}
+	envResult := results["toolu_env"]
+	if envResult.IsError {
+		t.Fatalf("the command server's tool failed: %+v", envResult)
+	}
+	text := pitest.Flatten(map[string]any(envResult.Output))
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	var seen map[string]string
+	if start < 0 || end < start || json.Unmarshal([]byte(text[start:end+1]), &seen) != nil {
+		t.Fatalf("the command server's tool answered %q, not its environment", text)
+	}
+	wantEnv := map[string]string{
+		"HOME":              r.home,
+		"ANTHROPIC_API_KEY": "",
+		"OPENAI_API_KEY":    "",
+		"GEMINI_API_KEY":    "",
+		"LITERAL":           "!echo pwned",
+		"FROM_SECRET":       "$x=s3cret-local",
+	}
+	for name, value := range wantEnv {
+		if seen[name] != value {
+			t.Errorf("the command server's %s = %q, want %q", name, seen[name], value)
+		}
+	}
+
+	headers := remote.requests()
+	if len(headers) == 0 {
+		t.Fatal("no request reached the url server")
+	}
+	for _, h := range headers {
+		if got := h.Get("Authorization"); got != "Bearer s3cret-docs" {
+			t.Errorf("the url server got Authorization %q, want the secret after its prefix", got)
+		}
+		if got := h.Get("X-Literal"); got != "${HOME} $PATH $$ !echo pwned" {
+			t.Errorf("the url server got X-Literal %q, want it as written", got)
+		}
+	}
+}
+
+// TestRealPi_MCPServersNeverInPlanMode: a session with configured servers
+// gives a plan-mode turn's process none: no MCP tool is declared, and no
+// request reaches the server.
+func TestRealPi_MCPServersNeverInPlanMode(t *testing.T) {
+	remote := newHTTPMCP(t)
+	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("planned") })
+	r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"DOCS_TOKEN": "t", "LOCAL_TOKEN": "t"})
+	cmd := prompt("plan it", nil)
+	cmd.PlanMode = true
+	res := r.turn(context.Background(), cmd)
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	res.complete(t)
+	reqs := r.fake.Requests()
+	if len(reqs) == 0 {
+		t.Fatal("no model request")
+	}
+	for _, name := range reqs[0].ToolNames() {
+		if strings.HasPrefix(name, "mcp__") {
+			t.Errorf("a plan-mode request declares %s", name)
+		}
+	}
+	if n := len(remote.requests()); n != 0 {
+		t.Errorf("%d requests reached the url server from a plan-mode process, want none", n)
+	}
+}
+
+// TestRealPi_UnresolvedSecretLeavesItsServerOut: a server whose secret
+// the session lacks is not configured, the other is, and the first turn
+// carries one warning naming the server, the header and the secret, and
+// the second none.
+func TestRealPi_UnresolvedSecretLeavesItsServerOut(t *testing.T) {
+	remote := newHTTPMCP(t)
+	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+	missing := r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"LOCAL_TOKEN": "t"})
+	if len(missing) != 1 || missing[0].Server != "docs" {
+		t.Fatalf("BuildMCP left out %v, want docs alone", missing)
+	}
+	warnings := func(res turnResult) []string {
+		var out []string
+		for _, ev := range res.events {
+			if w, ok := ev.(sandboxws.Warning); ok {
+				out = append(out, w.Message)
+			}
+		}
+		return out
+	}
+	first := r.turn(context.Background(), prompt("one", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	first.complete(t)
+	if got := warnings(first); len(got) != 1 || !strings.Contains(got[0], `"docs"`) || !strings.Contains(got[0], "header Authorization") || !strings.Contains(got[0], "DOCS_TOKEN") {
+		t.Errorf("the first turn's warnings = %q, want one naming docs, its header and its secret", got)
+	}
+	conv := first.conversationID
+	second := r.turn(context.Background(), prompt("two", &conv))
+	if second.err != nil {
+		t.Fatal(second.err)
+	}
+	second.complete(t)
+	if got := warnings(second); len(got) != 0 {
+		t.Errorf("the second turn's warnings = %q, want none", got)
+	}
+	got := r.fake.Requests()[0].ToolNames()
+	if slices.Contains(got, "mcp__docs__echo") || !slices.Contains(got, "mcp__local_env__env") {
+		t.Errorf("the request declares %v, want local-env's tool and not docs'", got)
+	}
+	if n := len(remote.requests()); n != 0 {
+		t.Errorf("%d requests reached the server left out, want none", n)
+	}
+}

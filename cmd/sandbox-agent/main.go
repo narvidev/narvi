@@ -1566,6 +1566,10 @@ func run() error {
 	// below; on pi only API keys ever reach the runtime (technical plan
 	// §45.3).
 	var openCodeAdapter *opencode.Adapter
+	// piConfiguredInstructions are a pi session's instructions from its
+	// agent configuration (§27.2), which every rewrite of pi's
+	// instructions keeps after the manifest.
+	var piConfiguredInstructions []string
 	// runtimeName is the runtime SESSION_CONFIG names, OpenCode when it
 	// names none.
 	runtimeName := sessionRuntime(cfg.SessionConfig)
@@ -1925,7 +1929,16 @@ func run() error {
 			// first prompt; the boot writes its command environment file
 			// (the same entries OpenCode's commands get, without OpenCode's
 			// configuration) and its instructions, and runs the preflight.
-			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv)
+			// The agent configuration (§27.2): fetched once, here, its
+			// secret references read from the sandbox secrets fetched
+			// above, never from the control plane again.
+			agentConfigDelivery, agentConfigFetchOK := fetchAgentConfig(ctx, cfg, timeouts)
+			agentCfg, agentCfgErr := buildPiAgentConfig(agentConfigDelivery, agentConfigFetchOK, resolvedSandboxSecrets, boot.RuntimeHomePath(cfg.WorkspaceDir))
+			if agentCfgErr != nil {
+				return fmt.Errorf("sandbox-agent: prepare pi's agent configuration: %w", agentCfgErr)
+			}
+			piConfiguredInstructions = agentCfg.Instructions
+			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv, agentCfg)
 			if piErr != nil {
 				return fmt.Errorf("sandbox-agent: prepare pi: %w", piErr)
 			}
@@ -2344,7 +2357,7 @@ func run() error {
 		runBoot: func() error {
 			var onManifest func(string) error
 			if runtimeName == agentruntime.Pi {
-				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest) }
+				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest, piConfiguredInstructions) }
 			}
 			return runBootSequence(ctx, sup, cfg, layout, runtimeCredential, timeouts, sandboxSecretEnv, bootDegradeNotes, reportBootProgress, onGitSync, onGitFetchTiming, onGitCheckoutTiming, onHookRerunTiming, onManifest)
 		},
