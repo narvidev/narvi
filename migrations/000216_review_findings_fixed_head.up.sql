@@ -1,0 +1,49 @@
+-- Technical plan §22.1.2 and §21.2 (Step 238): the head a later whole
+-- review confirmed a finding fixed at.
+--
+--   - fixed_head_sha: the head of the verdict that moved the finding to
+--     status `fixed` (a whole verdict that stated the outcome `fixed` for a
+--     finding its turn was given, after the code under it changed since the
+--     head where it was last raised). Written with the status, in the
+--     verdict's transaction, by a write guarded on the status it moves
+--     from; set to NULL by every write that moves the status away from
+--     `fixed`: a verdict that restates the finding (the upsert's reopen), a
+--     verdict at a head where the finding was stated (the lapse write), and
+--     a rebuttal. Read only while the status is `fixed`: the review readout
+--     serves it, and the Code review view shows "fixed at" its short form.
+--     Status is text with no CHECK, so `fixed` needs no constraint change.
+--
+-- # Existing rows
+--
+-- Every row reads NULL: no finding was ever confirmed fixed before this
+-- runs, so no row has status `fixed`. Nothing is backfilled.
+--
+-- # Locks
+--
+-- ADD COLUMN with no default rewrites no row and takes ACCESS EXCLUSIVE on
+-- review_findings for the file's one implicit transaction, a catalog
+-- change; every read and write of the table waits for it. It names no
+-- other table.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes this
+-- one. It never writes `fixed`, and it reads a finding a newer binary moved
+-- to `fixed` through FindingStatus.BlocksMerge's default branch: not
+-- blocking, as the newer binary reads it. Its upsert reopens only
+-- `fix_applied` and `fix_merged`, so a `fixed` finding it sees restated
+-- stays `fixed` until a newer binary's verdict judges it; its rebuttal
+-- write leaves fixed_head_sha as it was beside the status `rebutted`,
+-- which no reader reads.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 216"). With the control plane scaled to zero, run the down: it
+-- sets every `fixed` finding back to `open`, so each blocks again until a
+-- review judges it, then drops the column. Keeping the column instead
+-- (`migrate force 215`; this file, run again, keeps its values) leaves
+-- `fixed` findings the previous binary reads as not blocking; set them back
+-- to `open` by hand before it serves.
+ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS fixed_head_sha TEXT;

@@ -225,6 +225,23 @@ func (s *TurnStore) ExistsNewerReviewAttempt(ctx context.Context, sessionID pgty
 	})
 }
 
+// ReviewAttemptCreatedSince reports whether a genuine review attempt other
+// than attempt was created in its session at or after its creation (see
+// ExistsReviewAttemptCreatedSince in queries/turns.sql, which also shows
+// why the session's attempts are its pull request's). An attempt with no
+// session, id or creation time reads as one created since: a fix is never
+// confirmed on a fact that cannot be read.
+func (s *TurnStore) ReviewAttemptCreatedSince(ctx context.Context, attempt sqlcgen.Turn) (bool, error) {
+	if !attempt.SessionID.Valid || !attempt.ID.Valid || !attempt.CreatedAt.Valid {
+		return true, nil
+	}
+	return s.q.ExistsReviewAttemptCreatedSince(ctx, sqlcgen.ExistsReviewAttemptCreatedSinceParams{
+		SessionID: attempt.SessionID,
+		AttemptID: attempt.ID,
+		CreatedAt: attempt.CreatedAt,
+	})
+}
+
 // NewestReviewAttempt returns sessionID's newest genuine review attempt
 // (is_review_attempt = true): its id, state and creation time -- see
 // GetNewestReviewAttempt's own generated doc comment (queries/turns.sql).
