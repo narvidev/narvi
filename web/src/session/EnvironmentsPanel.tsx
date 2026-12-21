@@ -24,10 +24,11 @@
 // # Every place a secret could have been rendered here, and what happens
 // # instead
 //
-// This panel touches TWO §27 sub-resources scoped by environment id:
-// OpenCode config (§27.2, plaintext by design -- never secret, rendered
-// in full) and cloud-identity bindings (§27.3, params are identifiers
-// never secrets, rendered in full). Cluster bindings (§27.4) are NOT
+// This panel touches THREE §27 sub-resources scoped by environment id:
+// the agent config (§27.2, MCP servers and instructions for any runtime,
+// plaintext by design -- never secret, rendered in full), OpenCode config
+// (§27.2, the same) and cloud-identity bindings (§27.3, params are
+// identifiers never secrets, rendered in full). Cluster bindings (§27.4) are NOT
 // among them -- EnvironmentDetail's own doc comment below records why
 // they were declined here, and this paragraph used to count them anyway,
 // so a reader was told the panel already surfaced something it never
@@ -45,12 +46,13 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import type { CloudIdentityBinding, Environment } from '@narvi/contracts/rest-dtos'
+import type { AgentConfigDocument, CloudIdentityBinding, Environment } from '@narvi/contracts/rest-dtos'
 
-import { createCloudIdentityBinding, deleteCloudIdentityBinding, deleteOpenCodeConfig, getOpenCodeConfig, listCloudIdentityBindings, listEnvironments, putOpenCodeConfig } from '../api/endpoints'
+import { createCloudIdentityBinding, deleteAgentConfig, deleteCloudIdentityBinding, deleteOpenCodeConfig, getAgentConfig, getOpenCodeConfig, listCloudIdentityBindings, listEnvironments, putAgentConfig, putOpenCodeConfig, type AgentConfigScope } from '../api/endpoints'
 import { ApiError } from '../api/http'
-import { cloudIdentityBindingQueryKeys, environmentQueryKeys, openCodeConfigQueryKeys } from '../api/queryKeys'
+import { agentConfigQueryKeys, cloudIdentityBindingQueryKeys, environmentQueryKeys, openCodeConfigQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
+import { AGENT_CONFIG_TEMPLATE, agentConfigText, parseAgentConfigDraft } from './agentConfigDraft'
 import { cloudIdentityParamFields, cloudIdentityParamsComplete, environmentSummaryLine, formatDateTime } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 
@@ -262,7 +264,88 @@ function OpenCodeConfigEditor({ scope, canManage }: { scope: { kind: 'environmen
   )
 }
 
-/** EnvironmentDetail -- the §27 sub-resources scoped to one Environment id: docker/egress (already summarized on the card, read-only -- no PUT exists, environments rows are immutable after creation), OpenCode config, cloud-identity bindings. Cluster-binding editing is declined here for the same reason as elsewhere: kept minimal given this Step's already-large scope; the binding's own real read (GET) is not wired into this panel, but the identical CloudIdentityBindingsList/OpenCodeConfigEditor pattern above would extend to it directly if a later pass adds it. */
+/** AgentConfigEditor -- §27.2's agent config document at one scope: the MCP servers a session's agent may call and extra instructions appended to its own, for any runtime. GET/PUT/DELETE; a document the server refuses shows the server's message, which names where it is wrong. Exported for render tests. */
+export function AgentConfigEditor({ scope, canManage }: { scope: AgentConfigScope; canManage: boolean }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: agentConfigQueryKeys.detail(scope),
+    queryFn: ({ signal }) => getAgentConfig(scope, signal),
+    retry: false,
+  })
+  const [draft, setDraft] = useState<string | null>(null)
+  const [parseError, setParseError] = useState<string | null>(null)
+
+  const saveMutation = useMutation({
+    mutationFn: (document: AgentConfigDocument) => putAgentConfig(scope, { document }),
+    onSuccess: () => {
+      setDraft(null)
+      void queryClient.invalidateQueries({ queryKey: agentConfigQueryKeys.detail(scope) })
+    },
+  })
+  const deleteMutation = useMutation({
+    mutationFn: () => deleteAgentConfig(scope),
+    onSuccess: () => {
+      setDraft(null)
+      void queryClient.invalidateQueries({ queryKey: agentConfigQueryKeys.detail(scope) })
+    },
+  })
+
+  const notConfigured = query.isError && query.error instanceof ApiError && query.error.status === 404
+  const text = draft ?? (query.isSuccess ? agentConfigText(query.data.document) : AGENT_CONFIG_TEMPLATE)
+
+  if (query.isPending) return <p className="rail-empty">Loading agent config…</p>
+  if (query.isError && !notConfigured) return <p className="rail-empty">Couldn't load agent config.</p>
+
+  return (
+    <div>
+      <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
+        A JSON object holding <code>mcpServers</code> (each a <code>command</code> with <code>args</code> and <code>env</code>, or a <code>url</code> with <code>headers</code>) and <code>instructions</code> (texts appended to the agent&apos;s own). Values are literal.
+      </p>
+      {notConfigured && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No document saved for this scope yet.</p>}
+      <textarea
+        className="btn"
+        aria-label="Agent config document"
+        style={{ width: '100%', minHeight: 100, textAlign: 'left', fontFamily: 'var(--mono)', fontSize: 'var(--text-body)', resize: 'vertical' }}
+        readOnly={!canManage}
+        value={text}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          setParseError(null)
+          saveMutation.reset()
+        }}
+      />
+      {parseError && <p className="sidebar-notice">{parseError}</p>}
+      {saveMutation.isError && <p className="sidebar-notice">{saveMutation.error instanceof ApiError ? <T text={saveMutation.error.message} /> : 'Save failed. Try again.'}</p>}
+      {deleteMutation.isError && <p className="sidebar-notice">{deleteMutation.error instanceof ApiError ? <T text={deleteMutation.error.message} /> : 'Delete failed. Try again.'}</p>}
+      {canManage && (
+        <div className="btnrow">
+          <button
+            type="button"
+            className="btn primary"
+            disabled={saveMutation.isPending}
+            onClick={() => {
+              const parsed = parseAgentConfigDraft(text)
+              if ('error' in parsed) {
+                setParseError(parsed.error)
+                return
+              }
+              saveMutation.mutate(parsed.document)
+            }}
+          >
+            {saveMutation.isPending ? 'Saving…' : 'Save'}
+          </button>
+          {!notConfigured && (
+            <button type="button" className="btn danger" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate()}>
+              Delete
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** EnvironmentDetail -- the §27 sub-resources scoped to one Environment id: docker/egress (already summarized on the card, read-only -- no PUT exists, environments rows are immutable after creation), agent config, OpenCode config, cloud-identity bindings. Cluster-binding editing is declined here for the same reason as elsewhere: kept minimal given this Step's already-large scope; the binding's own real read (GET) is not wired into this panel, but the identical CloudIdentityBindingsList/OpenCodeConfigEditor pattern above would extend to it directly if a later pass adds it. */
 /** EnvironmentCardHeader renders one environment's own card header -- exported for direct render-safety testing: env.contractsPath (a repo-relative path derived from a repo's own contracts/api/* layout, §14.3) and pathScope patterns (glob patterns, server-syntax-validated by internal/domain/environment.ValidatePathScope but never HTML-safety-validated) are the two free-ish-text fields Environment carries -- environments has no name column at all (this file's own top doc comment), so those two are the adversarial-content surface here. Both render through the T plain-text path. */
 export function EnvironmentCardHeader({ env, expanded, onToggle }: { env: Environment; expanded: boolean; onToggle: () => void }) {
   return (
@@ -297,6 +380,10 @@ export function EnvironmentCardHeader({ env, expanded, onToggle }: { env: Enviro
 function EnvironmentDetail({ env, canManage }: { env: Environment; canManage: boolean }) {
   return (
     <div style={{ paddingLeft: 8, borderLeft: '2px solid var(--line)', marginTop: 8, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div>
+        <b style={{ fontSize: 'var(--text-label)' }}>Agent config: MCP servers and instructions (this environment)</b>
+        <AgentConfigEditor scope={{ kind: 'environment', environmentId: env.id }} canManage={canManage} />
+      </div>
       <div>
         <b style={{ fontSize: 'var(--text-label)' }}>OpenCode config (this environment)</b>
         <OpenCodeConfigEditor scope={{ kind: 'environment', environmentId: env.id }} canManage={canManage} />
@@ -343,9 +430,13 @@ export function EnvironmentsPanel() {
       </div>
 
       <div className="panel">
-        <h4>Global OpenCode config &amp; cloud identity</h4>
+        <h4>Global agent config, OpenCode config &amp; cloud identity</h4>
         <p className="ph">applies to every session with no more specific environment or repository configuration. Signing-key rotation lives on Settings -&gt; Integrations, alongside every other surface that connects this platform to something outside it.</p>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <b style={{ fontSize: 'var(--text-label)' }}>Agent config: MCP servers and instructions (global)</b>
+            <AgentConfigEditor scope={{ kind: 'global' }} canManage={isAdmin(meQuery.data?.role)} />
+          </div>
           <div>
             <b style={{ fontSize: 'var(--text-label)' }}>OpenCode config (global)</b>
             <OpenCodeConfigEditor scope={{ kind: 'global' }} canManage={isAdmin(meQuery.data?.role)} />

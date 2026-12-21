@@ -1,0 +1,62 @@
+{
+  "title": "Narvi: Security",
+  "description": "Who was refused access, and what minted or carried a credential (technical plan §13.2, §27.3, §30.4, §31.4, §51.1): repository entitlement refusals, cloud-identity tokens minted, the client socket's read checks, the control plane's push endpoint, the email evidence sign-ins record and the provider reads behind it, and the Slack installation's workspace lookup that automatic identity linking waits on. None of these alerts: a refusal is the control doing its job, and whether one was right stays a person's reading of the audit log (GET /api/audit-log) and the log line each names; what this board shows is a rate moving away from its usual level. Every metric name below is checked against the real registered OTel instruments by internal/ops's drift and reverse checks.",
+  "panels": [
+    {
+      "id": "repo-entitlement-denied-rate",
+      "title": "Repository entitlement refusals (rate)",
+      "description": "Rate of session_repo_entitlement_denied_total by stage, reason and spawn_source: stage create is a session creation refused by §31.4's per-repository predicate or the caller's own GitHub access; stages spawn, dispatch, resend and auto_retrigger are the session actor refusing work on a session whose repository an administrator revoked (reason revoked). A create rate that jumps is members launching on repositories they cannot read; a revoked rate that never falls is sessions still trying to run on a revoked repository. The audit rows session.repo_entitlement_denied and repo_entitlement.revoked name who and which.",
+      "type": "counter_rate",
+      "metrics": ["session_repo_entitlement_denied_total"],
+      "unit": "{denial}/hour"
+    },
+    {
+      "id": "cloud-identity-mint-rate",
+      "title": "Cloud-identity tokens minted (rate)",
+      "description": "Rate of cloud_identity_mint_total by kind (aws, gcp, azure, generic): successful POST /sessions/{id}/cloud-identity-token mints (§27.3), counted only after every gate passed. A rate far above the sessions running is a sandbox minting in a loop; docs/runbooks/signing-key-rotation.md reads it across a key rotation.",
+      "type": "counter_rate",
+      "metrics": ["cloud_identity_mint_total"],
+      "unit": "{mint}/hour"
+    },
+    {
+      "id": "client-ws-access-check-rate",
+      "title": "Client socket read checks (rate)",
+      "description": "Rate of client_ws_access_check_total by phase (subscribe, recheck) and outcome (allowed, denied, error): every session read check the client socket makes (technical plan §6.2, §13.3). denied closes the socket 4001 (a viewer who lost access, or a socket opened on a session the user cannot read); error closes it 1011 (the check itself could not be made, a database read failing). A rising error share is the database, not the users.",
+      "type": "counter_rate",
+      "metrics": ["client_ws_access_check_total"],
+      "unit": "{check}/min"
+    },
+    {
+      "id": "git-push-proxy-rate",
+      "title": "Push endpoint answers (rate)",
+      "description": "Rate of git_push_proxy_total by outcome: advertised, pushed, refused (the endpoint refused: a fence, a review or shadow session, no delivery under way, a creator who cannot push, or a command other than an update of the session's branch), code_host_refused (the code host refused the creator's credential) and code_host_failed (unreachable, or answering with an error). A sustained refused rate on live sessions is sandboxes pushing outside the delivery the control plane started (technical plan §30.4).",
+      "type": "counter_rate",
+      "metrics": ["git_push_proxy_total"],
+      "unit": "{request}/hour"
+    },
+    {
+      "id": "identity-email-evidence-rate",
+      "title": "Sign-ins recording email evidence (rate)",
+      "description": "Rate of identity_email_evidence_refreshes_total by provider and result: GitHub and OIDC sign-ins that recorded the email their provider presented (§13.2's email evidence), confirmed (already held, verified) or updated. A provider whose rate falls to 0 while sign-ins continue stopped presenting an email, which leaves automatic identity linking without its evidence.",
+      "type": "counter_rate",
+      "metrics": ["identity_email_evidence_refreshes_total"],
+      "unit": "{sign_in}/hour"
+    },
+    {
+      "id": "identity-email-fetch-failures-rate",
+      "title": "Provider email reads that failed (rate)",
+      "description": "Rate of identity_email_fetch_failures_total by provider: profile-email reads whose every retry failed transiently, a broken provider profile API, never a user with no email on file nor a definitive not-found. Any sustained rate is the provider's API, read against its status page.",
+      "type": "counter_rate",
+      "metrics": ["identity_email_fetch_failures_total"],
+      "unit": "{fetch}/hour"
+    },
+    {
+      "id": "slack-team-lookup-failures-rate",
+      "title": "Slack workspace lookups that failed (rate)",
+      "description": "Rate of slack_installation_team_lookup_failures_total by reason (request_failed, no_team): auth.test lookups that did not learn the Slack installation's own workspace. While it is unknown no Slack profile email reads as verified (§13.2), so no Slack identity links automatically; request_failed is Slack or the network, no_team is the bot token's own installation.",
+      "type": "counter_rate",
+      "metrics": ["slack_installation_team_lookup_failures_total"],
+      "unit": "{lookup}/hour"
+    }
+  ]
+}

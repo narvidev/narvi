@@ -221,7 +221,7 @@ type GetModelRouterActiveRow struct {
 
 // What the session actor reads each time the router decides (technical
 // plan §50.1): the trigger and its generation, read together (0 while it
-// never changed, migrations/000215), and the active version, its name and
+// never changed, migrations/000216), and the active version, its name and
 // content. pgx.ErrNoRows when the row is missing, which reads as shadow at
 // generation 0 with no version. Run inside the deciding transaction, with
 // no cache.
@@ -520,7 +520,7 @@ type SetModelRouterModeParams struct {
 }
 
 // Sets the trigger, recording who (NULL for no user), when and why, and
-// counts the change (model_router_mode_generation, migrations/000215):
+// counts the change (model_router_mode_generation, migrations/000216):
 // a session's pick applies only while the trigger is at the generation
 // the session was considered under. Run under LockModelRouter's lock, by a
 // caller that checked the mode changes.

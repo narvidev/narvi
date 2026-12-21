@@ -52,8 +52,8 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 215"). With the control plane scaled to zero, either keep the
--- columns (`migrate force 214`; this file, run again, keeps them and the
+-- version 216"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force 215`; this file, run again, keeps them and the
 -- values the new binary wrote, and gives the rows the previous binary
 -- wrote meanwhile what its first run gave the existing rows) or run the
 -- down, which drops them.

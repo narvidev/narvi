@@ -324,3 +324,40 @@ func mkdirWithFile(t *testing.T, dir string) {
 		t.Fatalf("write keep: %v", err)
 	}
 }
+
+// TestStoreBuilt: a store's shape is read without running git: a built
+// store has it; nothing at the path, a file, and a shared agent git-dir,
+// whose objects and refs are symlinks, do not.
+func TestStoreBuilt(t *testing.T) {
+	tests := []struct {
+		name  string
+		build func(t *testing.T, l gitdirtest.Layout, store githarden.Store)
+		want  bool
+	}{
+		{name: "nothing there", build: func(*testing.T, gitdirtest.Layout, githarden.Store) {}},
+		{name: "a built store", want: true, build: func(t *testing.T, _ gitdirtest.Layout, store githarden.Store) {
+			ensureStore(t, supervisor.New(), store, testRepoURL)
+		}},
+		{name: "a file", build: func(t *testing.T, _ gitdirtest.Layout, store githarden.Store) {
+			if err := os.WriteFile(store.GitDir, []byte("not a store\n"), 0o600); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+		}},
+		{name: "a shared agent git-dir", build: func(t *testing.T, l gitdirtest.Layout, store githarden.Store) {
+			workTree := filepath.Join(l.Workspace, "repo")
+			l.Git(t, l.Root, "init", "-q", "-b", "main", workTree)
+			commitFile(t, l, workTree, "a.txt", "runtime\n")
+			l.SharedShape(t, workTree, store.GitDir)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := gitdirtest.NewLayout(t, gitdirtest.Self())
+			store := storeIn(l)
+			tt.build(t, l, store)
+			if got := gitdir.StoreBuilt(store); got != tt.want {
+				t.Errorf("StoreBuilt() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

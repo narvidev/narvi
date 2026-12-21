@@ -11,7 +11,6 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/gitstate"
-	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitclone"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
@@ -22,11 +21,11 @@ import (
 // uids (gitdirtest.Require): sandbox-agent is root and the runtime another
 // uid, so a write can be told apart by who made it (technical plan
 // §30.5). CI runs them as root (make test-two-uids); elsewhere they skip.
-// Every one drives a warm boot (SyncAll) or the image-build clean the way
-// production does: the runtime's tree handed to it, the boot's re-own
-// (boot.ChownWorkspaceForRuntime) as chownRepo, and an origin no fetch
-// reaches unless the case needs one, so the boot proceeds on the tree it
-// has (§19.3's degrade).
+// Every one drives a warm boot (SyncAll), the checkout command
+// (CheckoutPullRef) or the image-build clean the way production does: the
+// runtime's tree handed to it, and an origin no fetch reaches unless the
+// case needs one, so the boot proceeds on the tree it has (§19.3's
+// degrade).
 
 // unreachableOrigin is an https url nothing listens on: the boot's
 // ls-remote and fetches fail at once and the boot degrades.
@@ -45,11 +44,6 @@ func newTwoUIDBoot(t *testing.T, id gitdirtest.Identity) twoUIDBoot {
 	return twoUIDBoot{l: l, id: id, rt: gitdir.Runtime{Credential: id.Credential(), Home: l.Home, WorkspaceDir: l.Workspace}}
 }
 
-// chown is the boot's re-own of one repo for the runtime.
-func (b twoUIDBoot) chown(dir string) error {
-	return boot.ChownWorkspaceForRuntime(dir, b.id.UID, b.id.GID)
-}
-
 // tree makes a repository named name in the workspace, as root, with one
 // commit of a.txt on main; the caller prepares and plants, then hands it
 // to the runtime.
@@ -65,8 +59,8 @@ func (b twoUIDBoot) tree(t *testing.T, name string) string {
 func (b twoUIDBoot) sync(t *testing.T, name, url string, branch *string, pathScope []string) gitclone.SyncResult {
 	t.Helper()
 	repos := []sessionconfig.SessionConfigReposElem{{Name: name, Url: url, Branch: branch}}
-	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), gitdir.Layout{Root: b.l.GitDirRoot, WorkspaceDir: b.l.Workspace}, b.rt, b.chown, repos, pathScope, "twouid",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), gitdir.Layout{Root: b.l.GitDirRoot, WorkspaceDir: b.l.Workspace}, b.rt, repos, pathScope, "twouid",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if len(results) != 1 {
 		t.Fatalf("SyncAll() = %+v, %v, want one result", results, err)
 	}
@@ -451,11 +445,11 @@ func TestTwoUID_StashResolvesAnIdentityWithAnEmptyHome(t *testing.T) {
 }
 
 // TestTwoUID_SyncAll_LeavesNothingRootOwnedAfterTheBootFetch: a warm
-// boot's fetch, still root's through the shared agent git-dir, writes the
-// objects and refs it brings into the runtime's tree; the boot re-owns the
-// tree right after it, so the runtime's own steps write into a tree that
-// is wholly theirs (a loose object stashed into a fan-out directory root
-// created would fail), and root owns nothing in it when the boot ends.
+// boot's fetch runs on the private store and its publish writes the
+// runtime's tree as the runtime, so the runtime's own steps write into a
+// tree that is wholly theirs (a loose object stashed into a fan-out
+// directory root created would fail), and root owns nothing in it when
+// the boot ends, with no re-own.
 func TestTwoUID_SyncAll_LeavesNothingRootOwnedAfterTheBootFetch(t *testing.T) {
 	b := newTwoUIDBoot(t, gitdirtest.Require(t))
 
@@ -489,5 +483,252 @@ func TestTwoUID_SyncAll_LeavesNothingRootOwnedAfterTheBootFetch(t *testing.T) {
 	}
 	if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
 		t.Errorf("root owns %v under the runtime's tree after the boot", owned)
+	}
+}
+
+// fetchRig is a runtime's tree one commit behind an origin served over
+// https, whose pull request ref is origin's tip: a warm boot's fetch and
+// the checkout command's both bring that tip into the tree.
+type fetchRig struct {
+	b      twoUIDBoot
+	origin string // the bare origin, a path root's control fetches by
+	url    string
+	first  string
+	second string
+}
+
+func newFetchRig(t *testing.T) fetchRig {
+	t.Helper()
+	b := newTwoUIDBoot(t, gitdirtest.Require(t))
+	originParent := filepath.Join(b.l.Root, "origins")
+	if err := os.Mkdir(originParent, 0o755); err != nil {
+		t.Fatalf("mkdir origins: %v", err)
+	}
+	seedTree := filepath.Join(b.l.Root, "seed")
+	b.l.Git(t, b.l.Root, "init", "-q", "-b", "main", seedTree)
+	first := twoUIDCommit(t, b.l, seedTree, "a.txt", "one\n")
+	second := twoUIDCommit(t, b.l, seedTree, "b.txt", "two\n")
+	origin := filepath.Join(originParent, "fetched.git")
+	b.l.Git(t, b.l.Root, "clone", "-q", "--bare", seedTree, origin)
+	b.l.Git(t, origin, "update-ref", testPullRef, second)
+	b.l.Git(t, origin, "update-ref", "refs/heads/behind", first)
+	url := startGitHTTPSServer(t, originParent).URL + "/fetched.git"
+	return fetchRig{b: b, origin: origin, url: url, first: first, second: second}
+}
+
+// tree makes the runtime's tree name: origin's first commit alone, on
+// main, its origin/main there too as a loose ref, origin's url as its
+// remote, so a fetch of origin has a commit, a tree and a blob to bring
+// and a ref to move; still root's, for the caller to plant in and hand to
+// the runtime.
+func (r fetchRig) tree(t *testing.T, name string) string {
+	t.Helper()
+	workTree := filepath.Join(r.b.l.Workspace, name)
+	r.b.l.Git(t, r.b.l.Root, "clone", "-q", "--no-local", "--single-branch", "--branch", "behind", r.origin, workTree)
+	r.b.l.Git(t, workTree, "branch", "-q", "-m", "behind", "main")
+	r.b.l.Git(t, workTree, "update-ref", "-d", "refs/remotes/origin/behind")
+	r.b.l.Git(t, workTree, "update-ref", "refs/remotes/origin/main", r.first)
+	r.b.l.Git(t, workTree, "remote", "set-url", "origin", r.url)
+	if _, err := r.b.l.TryGit(workTree, "cat-file", "-e", r.second); err == nil {
+		t.Fatalf("the runtime's tree already holds %s", r.second)
+	}
+	return workTree
+}
+
+// fetchPaths are the two production paths that fetch into the runtime's
+// tree: a warm boot (SyncAll) and the checkout command (CheckoutPullRef),
+// each over the tree name.
+func (r fetchRig) fetchPaths() []struct {
+	name string
+	run  func(t *testing.T, name string)
+} {
+	layout := gitdir.Layout{Root: r.b.l.GitDirRoot, WorkspaceDir: r.b.l.Workspace}
+	return []struct {
+		name string
+		run  func(t *testing.T, name string)
+	}{
+		{name: "a warm boot", run: func(t *testing.T, name string) {
+			result := r.b.sync(t, name, r.url, nil, nil)
+			t.Logf("the boot: state %q, error %v", result.State, result.Err)
+		}},
+		{name: "the checkout command", run: func(t *testing.T, name string) {
+			repo := sessionconfig.SessionConfigReposElem{Name: name, Url: r.url}
+			got := gitclone.CheckoutPullRef(context.Background(), supervisor.New(), layout, r.b.rt, repo, testPullRef, "", nil,
+				testFetchStepTimeout, testSyncStepTimeout, testStopGrace)
+			t.Logf("the checkout: %+v", got)
+		}},
+	}
+}
+
+// fetchPlant is one symlink the runtime plants under its own .git, aimed at
+// a target of root's the runtime can read but not write, which a fetch
+// into the tree writes through.
+type fetchPlant struct {
+	name string
+	// plant puts the symlink in workTree's .git aimed at a target under
+	// outside, and returns the target.
+	plant func(t *testing.T, r fetchRig, workTree, outside string) string
+}
+
+// runFetchPlant proves the plant: the control, root's fetch of origin
+// through the shared agent git-dir (the shape the boot and checkout
+// fetches used to run in), writes the target on this machine's git; then
+// each production path over the same plant leaves the target byte for
+// byte as it was, and root owns nothing in the runtime's tree.
+func runFetchPlant(t *testing.T, p fetchPlant) {
+	t.Helper()
+	r := newFetchRig(t)
+
+	controlTree := r.tree(t, "control")
+	controlTarget := p.plant(t, r, controlTree, r.b.readableOutside(t, "control"))
+	agentDir := filepath.Join(r.b.l.GitDirRoot, "agent-control")
+	r.b.l.SharedShape(t, controlTree, agentDir)
+	gitdirtest.Chown(t, controlTree, r.b.id)
+	before := gitdirtest.Snapshot(t, controlTarget)
+	if out, err := r.b.l.SharedGit(controlTree, agentDir, "fetch", "-q", r.origin, "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		t.Logf("control fetch: %v (%s)", err, out)
+	}
+	if maps.Equal(before, gitdirtest.Snapshot(t, controlTarget)) {
+		t.Fatalf("control: root's fetch through the shared agent git-dir did not write the target, so this plant proves nothing")
+	}
+
+	for _, path := range r.fetchPaths() {
+		t.Run(path.name, func(t *testing.T) {
+			name := strings.ReplaceAll(path.name, " ", "-")
+			workTree := r.tree(t, name)
+			target := p.plant(t, r, workTree, r.b.readableOutside(t, name))
+			gitdirtest.Chown(t, workTree, r.b.id)
+			before := gitdirtest.Snapshot(t, target)
+
+			path.run(t, name)
+
+			if after := gitdirtest.Snapshot(t, target); !maps.Equal(before, after) {
+				t.Errorf("the fetch wrote the plant's target: %v -> %v", before, after)
+			}
+			if owned := gitdirtest.RootOwned(t, workTree); len(owned) != 0 {
+				t.Errorf("root owns %v under the runtime's tree", owned)
+			}
+		})
+	}
+}
+
+// TestPlantedSymlink_Objects_FetchWritesNothingOutside: the runtime's
+// .git/objects planted as a symlink to a directory of root's. The fetch's
+// objects reach the runtime's tree only through the publish, written by
+// the runtime, which cannot write there.
+func TestPlantedSymlink_Objects_FetchWritesNothingOutside(t *testing.T) {
+	runFetchPlant(t, fetchPlant{name: "objects", plant: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+		target := filepath.Join(outside, "objects")
+		moveAndLink(t, filepath.Join(workTree, ".git", "objects"), target)
+		return target
+	}})
+}
+
+// TestPlantedSymlink_ObjectsFanout_FetchWritesNothingOutside: the fan-out
+// directory of origin's new commit planted as a symlink to a directory of
+// root's, where the fetch would unpack that commit.
+func TestPlantedSymlink_ObjectsFanout_FetchWritesNothingOutside(t *testing.T) {
+	runFetchPlant(t, fetchPlant{name: "objects fan-out", plant: func(t *testing.T, r fetchRig, workTree, outside string) string {
+		target := filepath.Join(outside, "fanout")
+		twoUIDMkdir(t, target)
+		linkTo(t, filepath.Join(workTree, ".git", "objects", r.second[:2]), target)
+		return target
+	}})
+}
+
+// TestPlantedSymlink_LogsDir_FetchWritesNothingOutside: the runtime's
+// .git/logs planted as a symlink to a directory of root's, where a fetch
+// writes the reflog of every ref it moves.
+func TestPlantedSymlink_LogsDir_FetchWritesNothingOutside(t *testing.T) {
+	runFetchPlant(t, fetchPlant{name: "logs", plant: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+		target := filepath.Join(outside, "logs")
+		twoUIDMkdir(t, target)
+		linkTo(t, filepath.Join(workTree, ".git", "logs"), target)
+		return target
+	}})
+}
+
+// TestPlantedSymlink_LogsFile_FetchAppendsNothingOutside: the reflog of
+// origin/main planted as a symlink to a file of root's, to which a fetch
+// moving origin/main appends.
+func TestPlantedSymlink_LogsFile_FetchAppendsNothingOutside(t *testing.T) {
+	runFetchPlant(t, fetchPlant{name: "a reflog", plant: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+		target := filepath.Join(outside, "reflog")
+		twoUIDWrite(t, target, "root's own\n")
+		reflog := filepath.Join(workTree, ".git", "logs", "refs", "remotes", "origin", "main")
+		twoUIDMkdir(t, filepath.Dir(reflog))
+		linkTo(t, reflog, target)
+		return target
+	}})
+}
+
+// TestPlantedSymlink_RefsRemotes_PublishWritesNothingOutside: the
+// runtime's .git/refs/remotes planted as a symlink to a directory of
+// root's, where a fetch writes origin's refs.
+func TestPlantedSymlink_RefsRemotes_PublishWritesNothingOutside(t *testing.T) {
+	runFetchPlant(t, fetchPlant{name: "refs/remotes", plant: func(t *testing.T, _ fetchRig, workTree, outside string) string {
+		target := filepath.Join(outside, "remotes")
+		moveAndLink(t, filepath.Join(workTree, ".git", "refs", "remotes"), target)
+		return target
+	}})
+}
+
+// TestPlantedSymlink_RootOnlyObject_FetchNeverReadsIt: the runtime's
+// objects/info/alternates names a repository of root's the runtime cannot
+// read, which holds origin's new commit. A control first checks the plant
+// takes effect: after it, origin/main names that commit and the runtime
+// cannot read it. Each production path fetches into the store and
+// publishes as the runtime, so the runtime holds the commit itself.
+func TestPlantedSymlink_RootOnlyObject_FetchNeverReadsIt(t *testing.T) {
+	r := newFetchRig(t)
+	rootOnly := filepath.Join(r.b.l.Outside, "root-only.git")
+	r.b.l.Git(t, r.b.l.Root, "clone", "-q", "--bare", r.origin, rootOnly)
+	plant := func(t *testing.T, workTree string) {
+		t.Helper()
+		twoUIDWrite(t, filepath.Join(workTree, ".git", "objects", "info", "alternates"), filepath.Join(rootOnly, "objects")+"\n")
+	}
+	runtimeHolds := func(t *testing.T, workTree, sha string) bool {
+		t.Helper()
+		result, err := r.b.rt.Run(context.Background(), supervisor.New(),
+			gitdir.LocalGit{WorkTree: workTree, Args: []string{"cat-file", "-e", sha + "^{commit}"}}, testSyncStepTimeout, testStopGrace)
+		return err == nil && result.Err == nil && result.ExitCode == 0
+	}
+
+	controlTree := r.tree(t, "control")
+	plant(t, controlTree)
+	agentDir := filepath.Join(r.b.l.GitDirRoot, "agent-control")
+	r.b.l.SharedShape(t, controlTree, agentDir)
+	gitdirtest.Chown(t, controlTree, r.b.id)
+	if out, err := r.b.l.SharedGit(controlTree, agentDir, "fetch", "-q", r.origin, "+refs/heads/main:refs/remotes/origin/main"); err != nil {
+		t.Fatalf("control fetch: %v (%s)", err, out)
+	}
+	if got := r.b.l.Git(t, controlTree, "rev-parse", "refs/remotes/origin/main"); got != r.second {
+		t.Fatalf("control origin/main = %s, want %s", got, r.second)
+	}
+	if runtimeHolds(t, controlTree, r.second) {
+		t.Fatalf("control: the runtime holds %s, so the plant did not take effect and this test proves nothing", r.second)
+	}
+
+	for _, path := range r.fetchPaths() {
+		t.Run(path.name, func(t *testing.T) {
+			name := strings.ReplaceAll(path.name, " ", "-")
+			workTree := r.tree(t, name)
+			plant(t, workTree)
+			gitdirtest.Chown(t, workTree, r.b.id)
+
+			path.run(t, name)
+
+			if !runtimeHolds(t, workTree, r.second) {
+				t.Errorf("the runtime cannot read %s after the fetch: it came from a directory the runtime's alternates named", r.second)
+			}
+		})
+	}
+}
+
+// twoUIDMkdir makes dir and its parents, 0755.
+func twoUIDMkdir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", dir, err)
 	}
 }

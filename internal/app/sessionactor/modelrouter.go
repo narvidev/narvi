@@ -79,7 +79,7 @@ func (routerDeadlinePassed) isCommand() {}
 
 // routerActive is the trigger and the active version, as one deciding
 // transaction reads them; generation counts the trigger's changes
-// (migrations/000215), read in the same statement as its mode.
+// (migrations/000216), read in the same statement as its mode.
 type routerActive struct {
 	mode       modelrouter.Mode
 	generation int64
