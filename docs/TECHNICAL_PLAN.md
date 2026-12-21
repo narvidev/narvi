@@ -5004,6 +5004,29 @@ using CP-side static config and MUST NOT be pointed at a ChatGPT-subscription to
 authenticates the Codex backend, not the general OpenAI API, and per-user seats are the wrong
 identity for platform-internal classification calls); and §25.2's Gemini design is untouched.
 
+**Amendment (2026-12-20, Step 272's pull request 7b, docs/DECISIONS.md): the ChatGPT link reaches
+pi through its auth file.** On a pi session there is no `PUT /auth/openai`: the sandbox agent keeps
+the resolved `oauth` value for `openai` as a `piruntime.ChatGPTToken` (its access token and expiry;
+the delivery carries no refresh token, so none can reach pi), and before every spawn writes it into
+the auth file it resets in the process's slot (`piruntime.AuthFile`): pi-ai's OAuth entry for
+`openai-codex` alone, `{"type":"oauth","access":...,"refresh":"","expires":...}`, the runtime
+user's and 0600 as the `{}` it replaces. An `api` value still reaches pi as its key variable alone,
+never the file. The credentials are fetched before every turn (`pi.Config.Credentials`), and a
+changed token or expiry starts a new pi process on the same session, its sub-agents running on the
+primary's. pi resolves the entry before every model request and, once fewer than five minutes of
+the token remain, tries a refresh with the empty refresh token, which cannot be honoured: the
+request fails, the turn fails with it, and pi never refreshes (§29.5 serves a token with days
+left). The token is as readable by the commands pi runs, which share the runtime's user, as by
+OpenCode's: the parity the owner's decision accepts. With the delivery, pi's declaration
+drops pull request 7a's `Capabilities.NotDelivered` flag and `CheckModel` its
+`credential_not_delivered` refusal (§45.3's amendment of the same day): `openai-codex` runs on the
+link, and is refused `credential_kind` on an `openai` API key. Its provider, for §29.4's gate, is
+the credential it runs on (`agentruntime.CredentialProvider`): in a session that withholds its
+creator's link, `openai-codex/<id>` is refused `personal_link_only` as `openai/<id>` is, its reason
+offering no deployment credential, which could not run it (`agentruntime.LinkOnly`). An automation's
+run, which never resolves a link, is refused `runtime_model` at launch (§3.5) on a model pi runs on
+the link alone when its target resolves no `openai` credential.
+
 ### 29.7 Contract tests and the honest verification gap
 
 Mirroring §25.2/§7.2's pinned-binary discipline, Step 59 adds CI contract cases against the real
@@ -12993,7 +13016,8 @@ model id is never rewritten. The token reaches pi in the pull request after (§2
 there); until then pi's declaration marks `openai-codex` not delivered
 (`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
 naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
-and every entry that runs the check.
+and every entry that runs the check. Pull request 7b delivers the token and removes the flag and
+the refusal (§29.6's amendment).
 
 ### 45.4 Phasing
 

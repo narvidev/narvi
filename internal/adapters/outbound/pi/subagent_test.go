@@ -309,9 +309,14 @@ func indexOf(events []any, f func(any) bool) int {
 // the control plane anchors it; sub_task_start names its label, parent
 // message, parent call and type; at its settle its sub_task_finish, then
 // the answer with its last text, then its Stop; its spend is the turn's,
-// and every event of it precedes the turn's execution_complete.
+// and every event of it precedes the turn's execution_complete. It runs on
+// the primary's credentials: its keys, and the ChatGPT link's token.
 func TestSubAgent_FansOutWithinTheTurn(t *testing.T) {
 	r := newSubRig(t)
+	r.creds = piruntime.Credentials{
+		APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k1"}},
+		ChatGPT: &piruntime.ChatGPTToken{Access: "t1", Expires: 1767225600000},
+	}
 	cmd := testCmd()
 	cmd.PlanMode = true
 	effort := "high"
@@ -338,6 +343,9 @@ func TestSubAgent_FansOutWithinTheTurn(t *testing.T) {
 	}
 	if sub.cfg.Profile.SessionID == primary.cfg.Profile.SessionID {
 		t.Error("the sub-agent runs on the primary's session")
+	}
+	if sub.cfg.ChatGPT == nil || *sub.cfg.ChatGPT != *r.creds.ChatGPT || !slices.Equal(sub.cfg.Environment.APIKeys, r.creds.APIKeys) {
+		t.Errorf("the sub-agent runs on %v and %v, want the primary's %v and %v", sub.cfg.Environment.APIKeys, sub.cfg.ChatGPT, r.creds.APIKeys, r.creds.ChatGPT)
 	}
 	if !slices.Contains(sub.calls, "set_model anthropic/claude-haiku-4-5@high") {
 		t.Errorf("the sub-agent's calls %v select no turn model and effort", sub.calls)

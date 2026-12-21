@@ -207,14 +207,14 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 	}
 	// A linked ChatGPT account's model (openai-codex), read from the
 	// catalogue: pi runs it on the target's openai credential, the ChatGPT
-	// link alone, and refuses it on the link too, named, until the link
-	// reaches pi (docs/DECISIONS.md).
+	// link alone (docs/DECISIONS.md).
 	codex := launchTestCodexModel(t)
-	notDelivered := "the automation's runtime `pi` cannot run the model `" + codex + "`: `openai-codex` runs on the ChatGPT link, which does not reach `pi` yet"
 	codexOnKey := "the automation's runtime `pi` cannot run the model `" + codex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
 		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
-	// linkDelivered is pi once the ChatGPT link reaches it.
-	linkDelivered := func(c *agentruntime.Capabilities) { c.NotDelivered = nil }
+	// A run never resolves a person's link: on no openai credential at all,
+	// openai-codex could only fail inside the sandbox.
+	codexUnresolved := "the automation's runtime `pi` cannot run the model `" + codex + "`: it runs `openai-codex` only on a linked account's `openai` credential, " +
+		"and an automation's run never uses a person's own link"
 	for _, tc := range []struct {
 		name string
 		// offer is the deployment's; nil offers OpenCode alone.
@@ -241,8 +241,9 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		{name: "capability", offer: launchTestOffer(t, launchTestPiModel, noCompaction), pin: "pi", want: domainautomation.LaunchRuntimeCapability},
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
-		{name: "model, openai-codex on an openai api key, once delivered", offer: launchTestOffer(t, codex, linkDelivered), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexOnKey},
-		{name: "model, openai-codex on an openai oauth credential, not delivered yet", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel, wantRefusal: notDelivered},
+		{name: "model, openai-codex on an openai api key", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexOnKey},
+		{name: "model, openai-codex on no openai credential", offer: launchTestOffer(t, codex, nil), pin: "pi", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexUnresolved},
+		{name: "control, openai-codex on an openai oauth credential", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth"},
 		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
