@@ -90,7 +90,8 @@ type FindingStatusInput struct {
 	// confirms: an attempt created since was given the finding as it stood
 	// then, not fixed, and told to state nothing while the defect holds, so
 	// its silence would keep a fix it was never told to check. A lapse does
-	// not need it.
+	// not need it. The pull request's attempts are its review session's: a
+	// pull request has one review session for its whole life.
 	NewestCreated bool
 	// Head is the verdict's head, "" when its turn recorded none.
 	Head string

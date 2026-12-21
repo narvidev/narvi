@@ -395,6 +395,19 @@ type ExistsReviewAttemptCreatedSinceParams struct {
 // counts as created since, so it never confirms. A turn with an end_reason
 // is no attempt (migrations/000159): the attempt it stands for is the one
 // its re-request queues, composed with the finding as it then stands.
+//
+// The session is the pull request: a pull request has one review session
+// for its whole life, so every attempt of the pull request is one of
+// session_id's. github_pr_sessions holds it, one row per (repo_full_name,
+// pr_number) by its primary key; its session_id is written once, by
+// SetGitHubPRSessionID, which only the GitHub ingress calls
+// (internal/adapters/inbound/github/coalesce.go), and only after
+// LockGitHubPRSessionForUpdate read it NULL under the row lock. No query clears it or deletes the row, and no
+// session is ever deleted. The verdict endpoint, the one writer of
+// review_verdicts, resolves its pull request from the posting session
+// through that row (GetGitHubPRSessionBySessionID), so the attempts
+// ExistsReviewVerdictRankingAtOrAbove ranks for a pull request are this
+// session's too.
 func (q *Queries) ExistsReviewAttemptCreatedSince(ctx context.Context, arg ExistsReviewAttemptCreatedSinceParams) (bool, error) {
 	row := q.db.QueryRow(ctx, existsReviewAttemptCreatedSince, arg.SessionID, arg.AttemptID, arg.CreatedAt)
 	var created_since bool

@@ -1863,13 +1863,15 @@ moved past. A confirmation also needs no other review attempt of the session cre
 verdict's (a tie counting as created, a turn ended for a reason of its own, §24.9, not counting): an
 attempt created since was given the finding as it stood then, not fixed, and told to state nothing
 while the defect holds, so its silence, at a head that may have brought the defect back, would keep a
-fix it was never told to check; it states `fixed` itself when it finds the fix. A lapse does not need
-it. One window remains: a newer attempt's prompt is composed just before its turn is recorded, so a
-confirmation committed between the two, a few milliseconds, reaches an attempt told the finding is
-open. The reads are made before the verdict's transaction; inside it, the
-decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's status and
-baselines are those it was judged for, and each write is guarded on them, so a rebuttal landing in
-between changes nothing it did not decide. The confirming head is recorded
+fix it was never told to check; it states `fixed` itself when it finds the fix. The session's attempts
+are the pull request's: a pull request has one review session for its whole life (its
+`github_pr_sessions` row's session, written once, under the row lock, by the first mention, and never
+cleared). A lapse does not need it. One window remains: a newer attempt's prompt is composed just
+before its turn is recorded, so a confirmation committed between the two, a few milliseconds,
+reaches an attempt told the finding is open. The reads are made before the verdict's transaction;
+inside it, the decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's
+status and baselines are those it was judged for, and each write is guarded on them, so a rebuttal
+landing in between changes nothing it did not decide. The confirming head is recorded
 (`review_findings.fixed_head_sha`, migration `000215`, whose down sets every `fixed` finding back to
 `open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
 lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
