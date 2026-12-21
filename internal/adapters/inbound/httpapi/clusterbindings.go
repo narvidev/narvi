@@ -61,9 +61,8 @@ import (
 
 // The audit_log names of a cluster binding's writes (technical plan §51.2):
 // resource cluster_binding/<id>, the detail naming the environment, the
-// binding's name, its auth kind and its server URL, the identifiers GET
-// already returns in full (§27.4). Its params and CA bundle are not read
-// into the row.
+// binding's name, its auth kind and its server URL's scheme, host, port and
+// path (auditURL). Its params and CA bundle are not read into the row.
 const (
 	auditResourceTypeClusterBinding = "cluster_binding"
 	auditActionClusterBindingSet    = "cluster_binding.set"
@@ -74,7 +73,7 @@ const (
 func clusterBindingAuditDetail(row sqlcgen.ClusterBinding) map[string]any {
 	detail := scopeTargetDetail(map[string]any{"name": row.Name, "auth_kind": string(row.AuthKind)}, "environment", &row.EnvironmentID)
 	if row.ServerUrl != nil {
-		detail["server_url"] = *row.ServerUrl
+		detail["server_url"] = auditURL(*row.ServerUrl)
 	}
 	return detail
 }

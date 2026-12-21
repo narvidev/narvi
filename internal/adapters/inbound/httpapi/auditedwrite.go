@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -52,6 +53,33 @@ func commitAuditedWrite(w http.ResponseWriter, r *http.Request, tx pgx.Tx, audit
 		return false
 	}
 	return true
+}
+
+// auditURL is a URL as an audit row records it: its scheme, host, port and
+// path, never its user information, query or fragment, which can carry a
+// credential. It cuts the text rather than parse it, so a URL template's
+// placeholders, braces in the host included, are kept as written.
+func auditURL(raw string) string {
+	s := raw
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	prefix, rest := "", s
+	switch {
+	case strings.Contains(s, "://"):
+		i := strings.Index(s, "://") + len("://")
+		prefix, rest = s[:i], s[i:]
+	case strings.HasPrefix(s, "//"):
+		prefix, rest = "//", s[len("//"):]
+	}
+	authority, path := rest, ""
+	if i := strings.IndexByte(rest, '/'); i >= 0 {
+		authority, path = rest[:i], rest[i:]
+	}
+	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+		authority = authority[i+1:]
+	}
+	return prefix + authority + path
 }
 
 // scopeTargetDetail adds "scope" and, when the scope has one, "scope_target"

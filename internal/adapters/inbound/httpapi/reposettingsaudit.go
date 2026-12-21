@@ -45,8 +45,9 @@ const (
 
 // repoSettingsColumns reads each column a settings route writes, as its
 // audit detail shows it: a flag as a boolean, a number or text as itself or
-// null, a JSON list as the list. rwx_preview_dispatch_key is absent on
-// purpose: it is a credential, and no reader of it exists here.
+// null, a JSON list as the list, the preview endpoint template as its
+// scheme, host, port and path (auditURL). rwx_preview_dispatch_key is
+// absent on purpose: it is a credential, and no reader of it exists here.
 var repoSettingsColumns = map[string]func(sqlcgen.RepoSetting) any{
 	repoSettingBlockOnHighRisk:        func(s sqlcgen.RepoSetting) any { return s.BlockOnHighRisk },
 	repoSettingSentinelAutofixEnabled: func(s sqlcgen.RepoSetting) any { return s.SentinelAutofixEnabled },
@@ -64,8 +65,13 @@ var repoSettingsColumns = map[string]func(sqlcgen.RepoSetting) any{
 	repoSettingReviewDepthDeepPaths:     func(s sqlcgen.RepoSetting) any { return auditJSONColumn(s.ReviewDepthDeepPaths) },
 	repoSettingReviewCostBudgetLight:    func(s sqlcgen.RepoSetting) any { return auditUSDColumn(s.ReviewCostBudgetLightUsd) },
 	repoSettingReviewCostBudgetDeep:     func(s sqlcgen.RepoSetting) any { return auditUSDColumn(s.ReviewCostBudgetDeepUsd) },
-	repoSettingPreviewEndpointTemplate:  func(s sqlcgen.RepoSetting) any { return auditTextColumn(s.RwxPreviewEndpointTemplate) },
-	repoSettingPreviewOrgSlug:           func(s sqlcgen.RepoSetting) any { return auditTextColumn(s.RwxPreviewOrgSlug) },
+	repoSettingPreviewEndpointTemplate: func(s sqlcgen.RepoSetting) any {
+		if s.RwxPreviewEndpointTemplate == nil {
+			return nil
+		}
+		return auditURL(*s.RwxPreviewEndpointTemplate)
+	},
+	repoSettingPreviewOrgSlug: func(s sqlcgen.RepoSetting) any { return auditTextColumn(s.RwxPreviewOrgSlug) },
 }
 
 func auditTextColumn(v *string) any {

@@ -10,6 +10,30 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
 
+func TestAuditURL(t *testing.T) {
+	tests := []struct {
+		name, raw, want string
+	}{
+		{"a plain URL", "https://k8s.example.test:6443/base", "https://k8s.example.test:6443/base"},
+		{"user information", "https://admin:s3cret@k8s.example.test:6443/", "https://k8s.example.test:6443/"},
+		{"a user alone", "https://deploy@k8s.example.test", "https://k8s.example.test"},
+		{"an at sign in the password", "https://admin:p@ss@k8s.example.test/x", "https://k8s.example.test/x"},
+		{"a query and a fragment", "https://k8s.example.test/x?token=s3cret#part", "https://k8s.example.test/x"},
+		{"an at sign in the path is kept", "https://k8s.example.test/@team/x", "https://k8s.example.test/@team/x"},
+		{"a template", "https://deploy:s3cret@{{prNumber}}.preview.example.test/app?key=s3cret", "https://{{prNumber}}.preview.example.test/app"},
+		{"no scheme", "deploy:s3cret@k8s.example.test:6443/x?k=v", "k8s.example.test:6443/x"},
+		{"scheme-relative", "//deploy:s3cret@k8s.example.test/x", "//k8s.example.test/x"},
+		{"empty", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := auditURL(tt.raw); got != tt.want {
+				t.Errorf("auditURL(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPreviewDispatchKeyChange(t *testing.T) {
 	key := "a-dispatch-key"
 	tests := []struct {
@@ -39,7 +63,9 @@ func TestRepoSettingsAuditDetail(t *testing.T) {
 	if err := light.Scan("1.25"); err != nil {
 		t.Fatal(err)
 	}
-	previous := sqlcgen.RepoSetting{RepoFullName: "acme/widgets"}
+	oldTemplate := "https://deploy:s3cret@{{prNumber}}.old.example.test/app?key=s3cret"
+	newTemplate := "https://{{prNumber}}.preview.example.test:8443/app#part"
+	previous := sqlcgen.RepoSetting{RepoFullName: "acme/widgets", RwxPreviewEndpointTemplate: &oldTemplate}
 	written := sqlcgen.RepoSetting{
 		RepoFullName:               "acme/widgets",
 		BlockOnHighRisk:            true,
@@ -50,6 +76,7 @@ func TestRepoSettingsAuditDetail(t *testing.T) {
 		ReviewDepthDeepPaths:       []byte(`not json`),
 		ReviewCostBudgetLightUsd:   light,
 		RwxPreviewDispatchKey:      &mode,
+		RwxPreviewEndpointTemplate: &newTemplate,
 	}
 	tests := []struct {
 		name    string
@@ -65,6 +92,8 @@ func TestRepoSettingsAuditDetail(t *testing.T) {
 			`{"max_auto_approve_files_changed":{"previous":null,"value":15},"sensitive_blast_radius_tags":{"previous":null,"value":["auth"]}}`},
 		{"text, a list that does not decode, and an amount", []string{repoSettingReviewDepthMode, repoSettingReviewDepthDeepPaths, repoSettingReviewCostBudgetLight}, nil,
 			`{"review_cost_budget_light_usd":{"previous":null,"value":1.25},"review_depth_deep_paths":{"previous":null,"value":null},"review_depth_mode":{"previous":null,"value":"always_deep"}}`},
+		{"a URL template, by its scheme, host, port and path", []string{repoSettingPreviewEndpointTemplate}, nil,
+			`{"rwx_preview_endpoint_template":{"previous":"https://{{prNumber}}.old.example.test/app","value":"https://{{prNumber}}.preview.example.test:8443/app"}}`},
 		{"an extra entry", []string{repoSettingPreviewOrgSlug}, map[string]any{repoSettingPreviewDispatchKey: "replaced"},
 			`{"rwx_preview_dispatch_key":"replaced","rwx_preview_org_slug":{"previous":null,"value":null}}`},
 	}

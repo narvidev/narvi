@@ -14674,7 +14674,9 @@ management writes, and Step 209 audits a default account's choice.
   `.deleted`), a decision on a workflow step (`workflow_step.decided`) and applying a finding's
   suggested fix (`review_finding.apply_suggestion`). An OpenCode config's row names its scope and its
   environment and nothing of the document, which is any JSON object; a repository setting's names each
-  column the route writes with its previous and new value, read under the row's lock.
+  column the route writes with its previous and new value, read under the row's lock. A URL, a
+  cluster binding's server URL or the preview endpoint template, is recorded by its scheme, host,
+  port and path, never its user information, query or fragment, previous and new value alike.
 - **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's
   value and finds it in no audit row.
 

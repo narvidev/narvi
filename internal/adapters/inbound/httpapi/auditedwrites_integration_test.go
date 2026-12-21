@@ -317,8 +317,8 @@ func repoSettingsCases() []auditedWriteCase {
 			map[string]any{"review_depth_mode": changed(nil, "always_deep"), "review_depth_deep_paths": changed(nil, []any{"internal/billing"})}},
 		{"review-cost-budget", sqlcgen.UserRoleAdmin, "review-cost-budget", `{"lightUsd":1.25,"deepUsd":10}`,
 			map[string]any{"review_cost_budget_light_usd": changed(nil, 1.25), "review_cost_budget_deep_usd": changed(nil, 10)}},
-		{"preview-config", sqlcgen.UserRoleAdmin, "preview-config", `{"endpointTemplate":"https://{{prNumber}}.preview.acme.dev","orgSlug":"acme","dispatchKey":"` + auditMarker + `"}`,
-			map[string]any{"rwx_preview_endpoint_template": changed(nil, "https://{{prNumber}}.preview.acme.dev"), "rwx_preview_org_slug": changed(nil, "acme"), "rwx_preview_dispatch_key": "replaced"}},
+		{"preview-config", sqlcgen.UserRoleAdmin, "preview-config", `{"endpointTemplate":"https://deploy:` + auditMarker + `@{{prNumber}}.preview.acme.dev/app?key=` + auditMarker + `","orgSlug":"acme","dispatchKey":"` + auditMarker + `"}`,
+			map[string]any{"rwx_preview_endpoint_template": changed(nil, "https://{{prNumber}}.preview.acme.dev/app"), "rwx_preview_org_slug": changed(nil, "acme"), "rwx_preview_dispatch_key": "replaced"}},
 	}
 	var cases []auditedWriteCase
 	for _, rt := range routes {
@@ -397,6 +397,16 @@ func clusterBindingCases() []auditedWriteCase {
 				return auditedWrite{actor: user.ID, token: token, method: http.MethodPut, path: "/api/environments/" + env.ID.String() + "/cluster-binding", body: []byte(body), wantStatus: http.StatusOK,
 					resourceID: queryString(ctx, t, rig, `SELECT id::text FROM cluster_bindings`),
 					wantDetail: map[string]any{"scope": "environment", "scope_target": env.ID.String(), "name": "prod", "auth_kind": "static"},
+					tables:     []string{"cluster_bindings"}}
+			}},
+		{name: "cluster_binding set with a server URL", action: "cluster_binding.set", resourceType: "cluster_binding",
+			setup: func(ctx context.Context, t *testing.T, rig testRig) auditedWrite {
+				user, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+				env := createEnvironment(ctx, t, rig)
+				cloud := `{"name":"prod-eks","authKind":"cloud","serverUrl":"https://admin:` + auditMarker + `@k8s.example.test:6443/base?token=` + auditMarker + `","caBundle":"ca-` + auditMarker + `","params":{"cloud":"aws"}}`
+				return auditedWrite{actor: user.ID, token: token, method: http.MethodPut, path: "/api/environments/" + env.ID.String() + "/cluster-binding", body: []byte(cloud), wantStatus: http.StatusOK,
+					resourceID: queryString(ctx, t, rig, `SELECT id::text FROM cluster_bindings`),
+					wantDetail: map[string]any{"scope": "environment", "scope_target": env.ID.String(), "name": "prod-eks", "auth_kind": "cloud", "server_url": "https://k8s.example.test:6443/base"},
 					tables:     []string{"cluster_bindings"}}
 			}},
 		{name: "cluster_binding deleted", action: "cluster_binding.deleted", resourceType: "cluster_binding",
