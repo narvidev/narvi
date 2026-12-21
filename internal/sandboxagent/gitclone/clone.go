@@ -433,8 +433,9 @@ var cloneRefspecs = []string{
 //  1. Sandbox-agent builds the store (gitdir.EnsureStore), fetches every
 //     branch and tag of origin into it (`fetch --tags origin`, with the
 //     per-invocation credential helper), and reads what to check out
-//     (cloneTargetOf), the network steps a `git clone` made. A failure
-//     here leaves nothing in the workspace.
+//     (cloneTargetOf), refusing a branch origin lacks: the network steps a
+//     `git clone` made, and its check of --branch. A failure here leaves
+//     nothing in the workspace.
 //  2. It creates the directory for the runtime (makeRuntimeRepoDir),
 //     refusing a name that already exists.
 //  3. The runtime, in that directory, runs `init`, `remote add origin`,
@@ -509,11 +510,23 @@ type cloneTarget struct {
 	defaultBranch string
 	// branch is what HEAD becomes: the spec's branch, or origin's HEAD.
 	branch string
-	// named says branch is the spec's, which origin must have (as a
-	// branch or, as `git clone --branch` accepts, a tag); otherwise a
-	// branch origin lacks is left unborn, as `git clone` leaves it.
-	named bool
+	// kind is what branch is on origin, read on the store.
+	kind cloneTargetKind
 }
+
+// cloneTargetKind is what the branch a cold boot checks out is on origin.
+type cloneTargetKind int
+
+const (
+	// targetBranch: one of origin's branches.
+	targetBranch cloneTargetKind = iota
+	// targetTag: one of origin's tags and none of its branches, which
+	// `git clone --branch` checks out detached.
+	targetTag
+	// targetUnborn: origin's HEAD names a branch origin lacks (an empty
+	// repository above all), left unborn as `git clone` leaves it.
+	targetUnborn
+)
 
 // cloneTargetOf reads origin's HEAD on the store (resolveDefaultBranch)
 // and decides what to check out: the spec's branch when it names one and
@@ -522,7 +535,10 @@ type cloneTarget struct {
 // HEAD names no branch ls-remote can report, the branch a clone would
 // leave HEAD on comes from probeRemoteHead -- needed only when the spec
 // names none. A failed ls-remote fails the clone unless the spec names
-// the branch, when it only leaves origin/HEAD unset.
+// the branch, when it only leaves origin/HEAD unset. What the branch is on
+// origin is read on the store too (storeRefsNamed): a spec's branch origin
+// has neither as a branch nor as a tag fails here, as `git clone --branch`
+// fails, before the runtime's directory exists.
 func cloneTargetOf(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot, credHelperArg string, store githarden.Store, repo sessionconfig.SessionConfigReposElem, timeout, stopGrace time.Duration) (cloneTarget, error) {
 	named := repo.Branch != nil && repo.Ref == nil
 	defaultBranch, err := resolveDefaultBranch(ctx, sup, credHelperArg, store, timeout, stopGrace)
@@ -537,7 +553,7 @@ func cloneTargetOf(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot, 
 	default:
 		return cloneTarget{}, fmt.Errorf("read origin's HEAD for %s: %w", repo.Name, err)
 	}
-	target := cloneTarget{defaultBranch: defaultBranch, branch: defaultBranch, named: named}
+	target := cloneTarget{defaultBranch: defaultBranch, branch: defaultBranch}
 	switch {
 	case named:
 		target.branch = *repo.Branch
@@ -548,7 +564,41 @@ func cloneTargetOf(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot, 
 		}
 		target.branch = branch
 	}
+
+	branchRef, tagRef := "refs/remotes/origin/"+target.branch, "refs/tags/"+target.branch
+	held, err := storeRefsNamed(ctx, sup, store, []string{branchRef, tagRef}, timeout, stopGrace)
+	if err != nil {
+		return cloneTarget{}, fmt.Errorf("look up %s of %s: %w", target.branch, repo.Name, err)
+	}
+	switch {
+	case held[branchRef]:
+		target.kind = targetBranch
+	case named && held[tagRef]:
+		target.kind = targetTag
+	case named:
+		return cloneTarget{}, fmt.Errorf("branch %s not found in origin of %s", target.branch, repo.Name)
+	default:
+		target.kind = targetUnborn
+	}
 	return target, nil
+}
+
+// storeRefsNamed reports which of refs, each a full ref name, the store
+// holds, as sandbox-agent on its own repository.
+func storeRefsNamed(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, refs []string, timeout, stopGrace time.Duration) (map[string]bool, error) {
+	out, err := storeGitStep(ctx, sup, store, append([]string{"for-each-ref", "--format=%(refname)"}, refs...), timeout, stopGrace)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(refs))
+	for _, line := range strings.Split(out, "\n") {
+		for _, ref := range refs {
+			if line == ref {
+				held[ref] = true
+			}
+		}
+	}
+	return held, nil
 }
 
 // probeRemoteHead returns the branch a `git clone` of repo leaves HEAD on
@@ -595,42 +645,30 @@ func probeRemoteHead(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot
 //     (read-tree --reset -u), and the branch tracks origin's;
 //   - a branch the spec names that origin has only as a tag: HEAD
 //     detached at the tag's commit, as `git clone --branch <tag>`;
-//   - a branch the spec names that origin lacks: an error, as `git clone
-//     --branch` fails;
 //   - origin's HEAD naming a branch origin lacks (an empty repository
 //     above all): HEAD left on it, unborn, tracking origin's, and nothing
 //     checked out.
 //
-// `checkout -b <branch> --track` would do the first in one command, but
-// writes HEAD's reflog twice when `git init` already left HEAD on that
-// branch name.
+// A branch the spec names that origin lacks never reaches here:
+// cloneTargetOf refuses it on the store. `checkout -b <branch> --track`
+// would do the first in one command, but writes HEAD's reflog twice when
+// `git init` already left HEAD on that branch name.
 func checkOutAsAClone(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, url, name string, target cloneTarget, timeout, stopGrace time.Duration) error {
 	branch := target.branch
-	onOrigin, err := remoteBranchExists(ctx, sup, rt, workTree, branch, timeout, stopGrace)
-	if err != nil {
-		return fmt.Errorf("look up branch %s of %s: %w", branch, name, err)
-	}
 	reflog := "clone: from " + url
 	tracking := [][]string{
 		{"config", "branch." + branch + ".remote", "origin"},
 		{"config", "branch." + branch + ".merge", "refs/heads/" + branch},
 	}
 	var steps [][]string
-	switch {
-	case onOrigin:
+	switch target.kind {
+	case targetBranch:
 		steps = append([][]string{
 			{"symbolic-ref", "HEAD", "refs/heads/" + branch},
 			{"update-ref", "-m", reflog, "refs/heads/" + branch, "refs/remotes/origin/" + branch},
 			{"read-tree", "--reset", "-u", "HEAD"},
 		}, tracking...)
-	case target.named:
-		tag, err := refExistsQuiet(ctx, sup, rt, workTree, "refs/tags/"+branch, timeout, stopGrace)
-		if err != nil {
-			return fmt.Errorf("look up tag %s of %s: %w", branch, name, err)
-		}
-		if !tag {
-			return fmt.Errorf("branch %s not found in origin of %s", branch, name)
-		}
+	case targetTag:
 		steps = [][]string{
 			{"update-ref", "--no-deref", "-m", reflog, "HEAD", "refs/tags/" + branch + "^{commit}"},
 			{"read-tree", "--reset", "-u", "HEAD"},

@@ -1023,7 +1023,8 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 // TestCloneAll_PrimaryBranchAbsentIsFatal: a spec naming a branch origin
 // has neither as a branch nor as a tag fails its repo, as `git clone
 // --branch` fails: fatally for the primary, before any later repo is
-// attempted.
+// attempted, and, decided on the private store, before the repo's
+// directory exists.
 func TestCloneAll_PrimaryBranchAbsentIsFatal(t *testing.T) {
 	t.Parallel()
 	reposParent := t.TempDir()
@@ -1044,8 +1045,42 @@ func TestCloneAll_PrimaryBranchAbsentIsFatal(t *testing.T) {
 	if !strings.Contains(results[0].Err.Error(), "branch no-such-branch not found in origin") {
 		t.Errorf("error = %v, want it to name the branch origin lacks", results[0].Err)
 	}
+	if _, statErr := os.Lstat(filepath.Join(workspaceDir, "primary")); !os.IsNotExist(statErr) {
+		t.Errorf("primary repo's directory stat = %v, want IsNotExist (`git clone --branch` leaves none)", statErr)
+	}
 	if _, statErr := os.Stat(filepath.Join(workspaceDir, "later")); !os.IsNotExist(statErr) {
 		t.Errorf("later repo's directory stat = %v, want IsNotExist (never attempted)", statErr)
+	}
+}
+
+// TestCloneAll_SecondaryBranchAbsentLeavesNoDirectory: a secondary repo
+// whose spec names a branch origin lacks fails before its directory
+// exists, as `git clone --branch` leaves none, so a later boot finds no
+// half-built repository there; the boot goes on to the next repo.
+func TestCloneAll_SecondaryBranchAbsentLeavesNoDirectory(t *testing.T) {
+	t.Parallel()
+	reposParent := t.TempDir()
+	initRepo(t, filepath.Join(reposParent, "primary-src"))
+	initRepo(t, filepath.Join(reposParent, "second-src"))
+	initRepo(t, filepath.Join(reposParent, "later-src"))
+	server := startGitHTTPSServer(t, reposParent)
+
+	workspaceDir := t.TempDir()
+	branch := "no-such-branch"
+	repos := []sessionconfig.SessionConfigReposElem{
+		{Name: "primary", Url: server.URL + "/primary-src"},
+		{Name: "second", Url: server.URL + "/second-src", Branch: &branch},
+		{Name: "later", Url: server.URL + "/later-src"},
+	}
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}, selfRuntime(workspaceDir), repos, nil, testCloneTimeout, testStopGrace)
+	if err != nil || len(results) != 3 || results[0].Err != nil || results[2].Err != nil {
+		t.Fatalf("CloneAll() = %+v, %v, want the primary and later repos cloned", results, err)
+	}
+	if results[1].Err == nil || !strings.Contains(results[1].Err.Error(), "branch no-such-branch not found in origin") {
+		t.Errorf("second repo's error = %v, want it to name the branch origin lacks", results[1].Err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(workspaceDir, "second")); !os.IsNotExist(statErr) {
+		t.Errorf("second repo's directory stat = %v, want IsNotExist (`git clone --branch` leaves none)", statErr)
 	}
 }
 
