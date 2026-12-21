@@ -210,6 +210,28 @@ func KindsMatter(have Capabilities, model string) bool {
 	return false
 }
 
+// LinkOnly reports whether have runs model on a person's own provider link
+// alone, and the provider model names: every kind have accepts for that
+// provider is OAuth, and the link is how an OAuth credential is made
+// (providercredential.KindOAuth, user scope). A session that never
+// resolves its creator's link (providercredential.UserScopeTarget), an
+// automation's run among them, cannot run such a model on a deployment
+// credential: pi's openai-codex. False for a provider have does not
+// declare, or one it accepts an API key for.
+func LinkOnly(have Capabilities, model string) (providercredential.Provider, bool) {
+	provider := namedProvider(model)
+	kinds := have.Providers[provider]
+	if len(kinds) == 0 {
+		return "", false
+	}
+	for _, k := range kinds {
+		if k != providercredential.KindOAuth {
+			return "", false
+		}
+	}
+	return provider, true
+}
+
 // Message is the refusal's reason as a refused turn and its session
 // warning carry it: the runtime name and the model, then why (Why). have
 // is the runtime's declaration, which names the kinds it accepts.

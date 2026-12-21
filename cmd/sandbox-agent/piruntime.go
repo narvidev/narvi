@@ -101,8 +101,9 @@ func piOwnership(cfg boot.Config) piproc.Ownership {
 // credential, technical plan §29.4) as its access token and expiry, which
 // reach pi through its auth file as openai-codex's (docs/DECISIONS.md).
 // The delivery carries no refresh token (§29.6), so none can reach pi. Any
-// other OAuth credential, or one without its token or expiry, is only
-// logged.
+// other OAuth credential, or one without its token or a positive expiry,
+// which piruntime.AuthFile would refuse and so fail every pi turn of the
+// sandbox, its key-only ones included, is only logged.
 func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credentials {
 	providers := make([]string, 0, len(resolved))
 	for provider := range resolved {
@@ -115,7 +116,7 @@ func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credenti
 		switch {
 		case value.Type == "api" && value.Key != nil && *value.Key != "" && isPiKeyProvider(provider):
 			creds.APIKeys = append(creds.APIKeys, piruntime.APIKey{Provider: provider, Key: *value.Key})
-		case value.Type == "oauth" && provider == piruntime.ProviderOpenAI && value.Access != nil && *value.Access != "" && value.Expires != nil:
+		case value.Type == "oauth" && provider == piruntime.ProviderOpenAI && value.Access != nil && *value.Access != "" && value.Expires != nil && *value.Expires > 0:
 			creds.ChatGPT = &piruntime.ChatGPTToken{Access: *value.Access, Expires: *value.Expires}
 		case value.Type == "oauth":
 			slog.Info("sandbox-agent: an OAuth credential pi cannot use is not given to it", "provider", provider)

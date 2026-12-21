@@ -211,6 +211,10 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 	codex := launchTestCodexModel(t)
 	codexOnKey := "the automation's runtime `pi` cannot run the model `" + codex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
 		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
+	// A run never resolves a person's link: on no openai credential at all,
+	// openai-codex could only fail inside the sandbox.
+	codexUnresolved := "the automation's runtime `pi` cannot run the model `" + codex + "`: it runs `openai-codex` only on a linked account's `openai` credential, " +
+		"and an automation's run never uses a person's own link"
 	for _, tc := range []struct {
 		name string
 		// offer is the deployment's; nil offers OpenCode alone.
@@ -238,6 +242,7 @@ func TestAutomationLaunch_RefusedBeforeAnySandbox(t *testing.T) {
 		{name: "model, an oauth credential pi does not take", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "oauth", want: domainautomation.LaunchRuntimeModel},
 		{name: "control, the same model on an api key", offer: launchTestOffer(t, launchTestOpenAIModel, nil), pin: "pi", credentialKind: "api_key"},
 		{name: "model, openai-codex on an openai api key", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "api_key", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexOnKey},
+		{name: "model, openai-codex on no openai credential", offer: launchTestOffer(t, codex, nil), pin: "pi", want: domainautomation.LaunchRuntimeModel, wantRefusal: codexUnresolved},
 		{name: "control, openai-codex on an openai oauth credential", offer: launchTestOffer(t, codex, nil), pin: "pi", credentialKind: "oauth"},
 		{name: "control, added in Settings and active", offer: launchTestOffer(t, launchTestAddedModel, nil), pin: "pi", added: "active"},
 	} {

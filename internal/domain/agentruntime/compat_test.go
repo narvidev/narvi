@@ -218,6 +218,38 @@ func TestCredentialProvider(t *testing.T) {
 	}
 }
 
+func TestLinkOnly(t *testing.T) {
+	t.Parallel()
+	pi, _ := Declared(Pi)
+	openCode, _ := Declared(OpenCode)
+	oauth := providercredential.KindOAuth
+	openAIByLink := Capabilities{Providers: map[providercredential.Provider][]providercredential.Kind{providercredential.ProviderOpenAI: {oauth}}}
+	noKinds := Capabilities{Providers: map[providercredential.Provider][]providercredential.Kind{providercredential.ProviderOpenAI: {}}}
+	for _, tc := range []struct {
+		name   string
+		have   Capabilities
+		model  string
+		want   providercredential.Provider
+		wantOK bool
+	}{
+		{"pi's openai-codex", pi, "openai-codex/gpt-linked-1", ProviderOpenAICodex, true},
+		{"pi's openai-codex, as a provider is read", pi, " OpenAI-Codex/gpt-linked-1", ProviderOpenAICodex, true},
+		{"pi's openai, by key", pi, "openai/gpt-5.4", "", false},
+		{"pi's anthropic, by key", pi, "anthropic/claude-haiku-4-5", "", false},
+		{"opencode's openai, by key or link", openCode, "openai/gpt-5.4", "", false},
+		{"openai-codex on opencode, undeclared", openCode, "openai-codex/gpt-linked-1", "", false},
+		{"a table provider taken by link alone", openAIByLink, "openai/gpt-5.4", providercredential.ProviderOpenAI, true},
+		{"a provider declared with no kind", noKinds, "openai/gpt-5.4", "", false},
+		{"no provider", pi, "big-pickle", "", false},
+		{"no model", pi, "", "", false},
+	} {
+		got, ok := LinkOnly(tc.have, tc.model)
+		if got != tc.want || ok != tc.wantOK {
+			t.Errorf("%s: LinkOnly(%q) = %q, %v; want %q, %v", tc.name, tc.model, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
 func TestRuntimeModelMessage(t *testing.T) {
 	t.Parallel()
 	pi, _ := Declared(Pi)

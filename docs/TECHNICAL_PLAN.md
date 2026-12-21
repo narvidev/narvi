@@ -4953,7 +4953,12 @@ left). The token is as readable by the commands pi runs, which share the runtime
 OpenCode's: the parity the owner's decision accepts. With the delivery, pi's declaration
 drops pull request 7a's `Capabilities.NotDelivered` flag and `CheckModel` its
 `credential_not_delivered` refusal (§45.3's amendment of the same day): `openai-codex` runs on the
-link, and is refused `credential_kind` on an `openai` API key.
+link, and is refused `credential_kind` on an `openai` API key. Its provider, for §29.4's gate, is
+the credential it runs on (`agentruntime.CredentialProvider`): in a session that withholds its
+creator's link, `openai-codex/<id>` is refused `personal_link_only` as `openai/<id>` is, its reason
+offering no deployment credential, which could not run it (`agentruntime.LinkOnly`). An automation's
+run, which never resolves a link, is refused `runtime_model` at launch (§3.5) on a model pi runs on
+the link alone when its target resolves no `openai` credential.
 
 ### 29.7 Contract tests and the honest verification gap
 

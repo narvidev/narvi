@@ -93,11 +93,11 @@ func TestPiDefaultModel(t *testing.T) {
 // TestPiCredentials: pi gets one API key per provider it has a variable
 // for, sorted, and the ChatGPT link, openai's OAuth credential, as its
 // access token and expiry; a provider pi takes no key for, another
-// provider's OAuth credential, or a link without its token or expiry,
-// never.
+// provider's OAuth credential, or a link without its token or a positive
+// expiry (which would fail every pi turn of the sandbox), never.
 func TestPiCredentials(t *testing.T) {
 	str := func(v string) *string { return &v }
-	expires := int64(1767225600000)
+	expires, zero, negative := int64(1767225600000), int64(0), int64(-1)
 	keys := map[string]credentials.AuthValue{
 		"google":    {Type: "api", Key: str("g-key")},
 		"anthropic": {Type: "api", Key: str("sk-ant")},
@@ -117,6 +117,8 @@ func TestPiCredentials(t *testing.T) {
 		{name: "a link without its access token", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Expires: &expires}}},
 		{name: "a link with an empty access token", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str(""), Expires: &expires}}},
 		{name: "a link without its expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access")}}},
+		{name: "a link with a zero expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access"), Expires: &zero}}},
+		{name: "a link with a negative expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access"), Expires: &negative}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

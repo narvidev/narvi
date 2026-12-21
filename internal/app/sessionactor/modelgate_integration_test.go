@@ -77,14 +77,19 @@ func piRunsNoGoogle(c *agentruntime.Capabilities) {
 }
 
 // modelGateSession creates a session on runtime of kind "web" (created by
-// creator, none when creator is not valid) or "review" (a pull request's
-// review session), its sandbox ready at gen 1 and its agent stating
-// runtime.
+// creator, none when creator is not valid), "review" (a pull request's
+// review session) or "child" (started from another session, creator its
+// created_by), its sandbox ready at gen 1 and its agent stating runtime.
 func modelGateSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, runtime agentruntime.Name, kind string, creator pgtype.UUID) pgtype.UUID {
 	t.Helper()
 	params := sqlcgen.CreateSessionParams{CreatedBy: creator}
-	if kind == "review" {
+	switch kind {
+	case "review":
 		params.SpawnSource = sqlcgen.SessionSpawnSourceGithub
+	case "child":
+		params.SpawnSource = sqlcgen.SessionSpawnSourceGithub
+		params.ParentSessionID = createTestSessionWithSpawnSource(ctx, t, pool, sqlcgen.SessionSpawnSourceGithub)
+		params.SpawnDepth = 1
 	}
 	sessionID := createRuntimeSession(ctx, t, pool, runtime, params)
 	if kind == "review" {
@@ -414,6 +419,51 @@ func TestDispatchGate_ChatGPTAccountModelRuns(t *testing.T) {
 			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
 			if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 1 {
 				t.Fatalf("prompts sent %d, want the turn's", len(prompts))
+			}
+		})
+	}
+}
+
+// TestDispatchGate_ChatGPTAccountModelPersonalLinkOnly: in a session that
+// never resolves its creator's link, a child's or a pull request's review
+// session, a ChatGPT account's model (openai-codex) is refused
+// personal_link_only when only the creator's link carries openai, the
+// credential it runs on, exactly as its openai twin is; its reason offers
+// no deployment credential, which could not run it. The owner's own
+// session runs it (TestDispatchGate_ChatGPTAccountModelRuns).
+func TestDispatchGate_ChatGPTAccountModelPersonalLinkOnly(t *testing.T) {
+	id := gateLinkedModel(t)
+	codex, twin := "openai-codex/"+id, "openai/"+id
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		model   string
+		edit    func(*agentruntime.Capabilities)
+		offered string
+	}{
+		{name: "child, the account's model", kind: "child", model: codex},
+		{name: "child, its openai twin", kind: "child", model: twin, offered: "deployment credential for openai"},
+		{name: "review attempt, the account's model", kind: "review", model: codex, edit: piRunsReviews},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			creator := createLinkedMember(ctx, t, pool, "chatgpt-withheld")
+			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, tc.kind, creator)
+			created := modelGateTurn(ctx, t, pool, sessionID, tc.model, tc.kind == "review")
+			refusal, refused, _ := gateOnce(ctx, t, pool, sessionID, created.ID, modelGateOffer(t, runtimeTestPiModel, tc.edit))
+			if !refused || refusal.notAssessed != reviewcheck.NotAssessedPersonalLinkOnly {
+				t.Fatalf("refused %v with %q (%s), want %q", refused, refusal.notAssessed, refusal.reason, reviewcheck.NotAssessedPersonalLinkOnly)
+			}
+			if !strings.HasPrefix(refusal.reason, string(providercredential.RefusalPersonalLinkOnly)+": the model "+tc.model+" ") ||
+				!strings.Contains(refusal.reason, "openai link") {
+				t.Errorf("reason = %q, want it to name %q, the model and the openai link", refusal.reason, providercredential.RefusalPersonalLinkOnly)
+			}
+			switch {
+			case tc.offered == "" && strings.Contains(refusal.reason, "deployment credential"):
+				t.Errorf("reason = %q offers a deployment credential, which cannot run %s", refusal.reason, tc.model)
+			case tc.offered != "" && !strings.Contains(refusal.reason, tc.offered):
+				t.Errorf("reason = %q, want it to offer %q", refusal.reason, tc.offered)
 			}
 		})
 	}
