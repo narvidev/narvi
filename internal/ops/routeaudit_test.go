@@ -20,7 +20,7 @@ func routeAuditFixture() (map[string]RegisteredRoute, AuditActionLiterals, map[s
 		"GET /api/things/callback": {Method: "GET", Path: "/api/things/callback", File: "serve.go", Line: 7},
 	}
 	actions := AuditActionLiterals{
-		Literals: map[string]bool{"thing.created": true, "thing.updated": true, "thing.deleted": true, "thing.linked": true},
+		Literals: map[string]bool{"thing.created": true, "thing.updated": true, "thing.deleted": true, "thing.linked": true, "name": true, "merge_pr": true},
 		Prefixes: map[string]bool{"thing.": true},
 	}
 	titles := map[string]string{
@@ -178,6 +178,15 @@ func TestCheckRouteAudits(t *testing.T) {
 			want: []string{"action_shape POST /api/things", "action_shape PUT /api/things/{id}"},
 		},
 		{
+			name: "a bare word fails even when a literal carries it, an undotted action passes",
+			mutate: func(r []RouteAudit) []RouteAudit {
+				r[0].Actions = []string{"name"}
+				r[1].Actions = []string{"merge_pr"}
+				return r
+			},
+			want: []string{"action_shape POST /api/things"},
+		},
+		{
 			name: "an action no production literal carries fails",
 			mutate: func(r []RouteAudit) []RouteAudit {
 				r[0].Actions = []string{"widget.created"}
@@ -265,7 +274,7 @@ func TestScanAuditActionLiterals(t *testing.T) {
 	files := map[string]string{
 		"a.go": `package a
 const actionSet = "thing.set"
-func f(verdict string) { record("plan." + verdict); record("Not An Action"); record("x.y.z") }
+func f(verdict string) { record("plan." + verdict); record("Not An Action"); record("x.y.z"); record("name"); record("merge_pr") }
 func record(string) {}
 `,
 		"a_test.go": `package a
@@ -300,6 +309,8 @@ var bound = []string{"register.only"}
 		{"register.only", false},
 		{"Not An Action", false},
 		{"other.set", false},
+		{"name", false},
+		{"merge_pr", true},
 	} {
 		if r := got.recorded(tt.action); r != tt.want {
 			t.Errorf("recorded(%q) = %v, want %v (literals %v, prefixes %v)", tt.action, r, tt.want, got.Literals, got.Prefixes)

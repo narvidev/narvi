@@ -27,11 +27,13 @@ import (
 // entry that no longer names a writing route.
 //
 // What the check proves, and what it does not: a bound action must be
+// dotted (resource.verb, a closed list of older undotted actions aside) and
 // recorded somewhere in the production code, as a string literal or as the
 // literal prefix of an action computed at run time ("plan." + verdict), so
 // a typo or a removed action fails here; that a route's handler records its
 // action in the change's own transaction is what each write's own
-// integration test proves, never this static check.
+// integration test proves, never this static check, and the audited writes'
+// test also reads each route's entry here for the action its row records.
 
 // The kinds of exemption a writing route may carry: a closed list (§51.2).
 const (
@@ -117,7 +119,7 @@ const (
 	// stock non-answer.
 	RouteAuditErrReason = "reason"
 	// RouteAuditErrActionShape: an action that is not dotted lower snake
-	// case.
+	// case, nor one of the undotted actions.
 	RouteAuditErrActionShape = "action_shape"
 	// RouteAuditErrActionUnrecorded: an action no production code carries.
 	RouteAuditErrActionUnrecorded = "action_unrecorded"
@@ -138,9 +140,20 @@ func (e RouteAuditError) Error() string {
 }
 
 // actionShape is an audit action's form: lower snake case words joined by
-// dots (resource.verb), or one word for the older actions that have no
-// resource part (merge_pr).
-var actionShape = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$`)
+// dots, a resource and a verb at least (resource.verb). A bare word is a
+// JSON key or a permission as often as an action, so it is no action unless
+// undottedActions names it.
+var actionShape = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+
+// undottedActions are the older actions that have no resource part: a closed
+// list, never grown.
+var undottedActions = map[string]bool{"merge_pr": true}
+
+// isActionShaped reports whether a has an action's form, or is one of the
+// undotted actions.
+func isActionShaped(a string) bool {
+	return actionShape.MatchString(a) || undottedActions[a]
+}
 
 // AuditActionLiterals is what ScanAuditActionLiterals finds: every string
 // literal of the production code shaped like an action, and every literal
@@ -207,7 +220,7 @@ func ScanAuditActionLiterals(skip []string, roots ...string) (AuditActionLiteral
 					if n.Kind != token.STRING {
 						return true
 					}
-					if v, err := strconv.Unquote(n.Value); err == nil && actionShape.MatchString(v) {
+					if v, err := strconv.Unquote(n.Value); err == nil && isActionShaped(v) {
 						out.Literals[v] = true
 					}
 				}
@@ -312,8 +325,8 @@ func CheckRouteAudits(registered map[string]RegisteredRoute, register []RouteAud
 
 		for _, a := range e.Actions {
 			switch {
-			case !actionShape.MatchString(a):
-				add(RouteAuditErrActionShape, e.Route, fmt.Sprintf("action %q is not dotted lower snake case (resource.verb)", a))
+			case !isActionShaped(a):
+				add(RouteAuditErrActionShape, e.Route, fmt.Sprintf("action %q is not dotted lower snake case (resource.verb), nor one of the undotted actions", a))
 			case !actions.recorded(a):
 				add(RouteAuditErrActionUnrecorded, e.Route, fmt.Sprintf("action %q is carried by no production string literal: the handler records another action, or none", a))
 			}

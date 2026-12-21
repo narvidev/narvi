@@ -13,12 +13,14 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/ops"
 )
 
 // auditMarker is planted in every secret, credential, configuration and
@@ -443,6 +445,50 @@ func auditedWriteCases() []auditedWriteCase {
 	return cases
 }
 
+// boundRoute is the RouteAudits entry whose route serves method and path: a
+// "{param}" segment of its pattern matches any one segment, and of several
+// matches the one with the most literal segments wins, as the router's own
+// choice does. It fails unless exactly one entry wins.
+func boundRoute(t *testing.T, method, path string) ops.RouteAudit {
+	t.Helper()
+	segments := strings.Split(strings.SplitN(path, "?", 2)[0], "/")
+	best, bestLiterals, tie := -1, -1, false
+	for i, e := range ops.RouteAudits {
+		m, pattern, ok := strings.Cut(e.Route, " ")
+		if !ok || m != method {
+			continue
+		}
+		parts := strings.Split(pattern, "/")
+		if len(parts) != len(segments) {
+			continue
+		}
+		literals, match := 0, true
+		for j, part := range parts {
+			switch {
+			case strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}"):
+				match = match && segments[j] != ""
+			case part == segments[j]:
+				literals++
+			default:
+				match = false
+			}
+		}
+		if !match {
+			continue
+		}
+		switch {
+		case literals > bestLiterals:
+			best, bestLiterals, tie = i, literals, false
+		case literals == bestLiterals:
+			tie = true
+		}
+	}
+	if best < 0 || tie {
+		t.Fatalf("%s %s: no single RouteAudits entry serves it (found %d, tie %v)", method, path, best+1, tie)
+	}
+	return ops.RouteAudits[best]
+}
+
 // newAuditedWriteRig is a rig whose code host accepts a suggested fix.
 func newAuditedWriteRig(t *testing.T) testRig {
 	t.Helper()
@@ -452,7 +498,8 @@ func newAuditedWriteRig(t *testing.T) testRig {
 
 // TestAuditedWrites_RecordOneRow: each write records exactly one audit row,
 // by the acting user, on its target, naming what changed, and no audit row
-// holds a value the write carried.
+// holds a value the write carried; the route's RouteAudits entry names the
+// action the row records.
 func TestAuditedWrites_RecordOneRow(t *testing.T) {
 	for _, tc := range auditedWriteCases() {
 		t.Run(tc.name, func(t *testing.T) {
@@ -478,6 +525,9 @@ func TestAuditedWrites_RecordOneRow(t *testing.T) {
 			}
 			if got.actor != w.actor.String() {
 				t.Errorf("audit row actor = %q, want the acting user %q", got.actor, w.actor.String())
+			}
+			if e := boundRoute(t, w.method, w.path); !slices.Contains(e.Actions, tc.action) {
+				t.Errorf("RouteAudits binds %s to %v, want %s among them: the register names the action the handler records", e.Route, e.Actions, tc.action)
 			}
 			if want := normalizeDetail(t, w.wantDetail); !reflect.DeepEqual(got.detail, want) {
 				t.Errorf("audit row detail = %v, want %v", got.detail, want)

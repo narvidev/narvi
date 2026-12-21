@@ -14658,7 +14658,8 @@ management writes, and Step 209 audits a default account's choice.
   handler records or an exemption of a closed list of kinds and a reason; `TestEveryWritingRouteIsAudited`
   fails on a writing route the register does not name, on an entry that names no writing route, on
   an entry with both or neither, on a kind outside the list, on a short or stock reason, on an action
-  no production string literal carries (the literal prefix of an action computed at run time counts),
+  that is not dotted (`resource.verb`; a closed list of older undotted actions, `merge_pr`, aside) or
+  that no production string literal carries (the literal prefix of an action computed at run time counts),
   and on a `later_step` exemption whose plan row, named by its title, is missing or has shipped. The
   kinds, beyond the two above (`no_state`, `later_step`), name what is not a person's authorized change
   of shared state: `sandbox` (the session's sandbox, with its session token), `provider` (a signed
