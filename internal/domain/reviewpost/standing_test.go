@@ -33,6 +33,7 @@ func TestStanding(t *testing.T) {
 		{reviewpost.FindingStatusFixOpen, false},
 		{reviewpost.FindingStatusFixMerged, false},
 		{reviewpost.FindingStatusFixApplied, false},
+		{reviewpost.FindingStatusFixed, false},
 		{"bogus", false},
 	}
 	kinds := []struct {

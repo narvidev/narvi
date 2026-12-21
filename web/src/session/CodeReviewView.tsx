@@ -57,7 +57,7 @@ import { applySuggestion, getReviewReadout, listFalsePositivePatterns, rebutRevi
 import { falsePositivePatternQueryKeys, reviewQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
 import { formatRelativeTime } from './relativeTime'
-import { additionCheckReason, additionsRunSummary, blockerNote, couldNotReadKindLabel, descriptionAdequacyTone, findingStandingChip, findingStatusLabel, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
+import { additionCheckReason, additionsRunSummary, blockerNote, couldNotReadKindLabel, descriptionAdequacyTone, findingStandingChip, findingStatusText, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 import { LocalDateTime } from './Timestamp'
@@ -337,7 +337,7 @@ export function FindingCard({
         </span>
         <span className={`chip ${findingStatusTone(finding.status)}`} style={{ marginLeft: 6 }}>
           <span className="dot" />
-          {findingStatusLabel(finding.status)}
+          {findingStatusText(finding)}
         </span>
         {standingChip && (
           <span className={`chip ${standingChip.tone}`} style={{ marginLeft: 6 }}>
