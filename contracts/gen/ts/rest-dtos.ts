@@ -374,7 +374,7 @@ export interface SessionTurn {
    */
   dispatchedMessageId: string | null;
   /**
-   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none.
+   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none, unless the model router applied its pick to it (technical plan §50.5, enforcing; router.applied once it is dispatched): then the pick, the runtime's default left null.
    */
   modelId: string | null;
   /**
@@ -410,15 +410,15 @@ export interface TurnRouterRecord {
    */
   mode: 'shadow' | 'enforcing';
   /**
-   * Whether the turn ran on the router's pick. Always false in shadow.
+   * Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since, the pick's provider not resolving a person's own credential when the turn was dispatched. Always false in shadow.
    */
   applied: boolean;
   /**
-   * session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum.
+   * session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked; personal_credential: the trigger enforced the session, but the pick's provider resolved a person's own credential when the turn was dispatched (one added after the decision), so the turn ran what it would have run without the router, since the router never moves spend onto a person's account, pickModel recording the pick. An open enum.
    */
-  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed';
+  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed' | 'decided_in_shadow' | 'personal_credential';
   /**
-   * For session_pick, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
+   * For session_pick, decided_in_shadow and personal_credential, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
    */
   pickModel: string | null;
   /**
@@ -1396,6 +1396,453 @@ export interface PostEpistemicOutcomeRequest {
  */
 export interface PostEpistemicOutcomeResponse {
   turnId: string;
+}
+/**
+ * What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineBundle".
+ */
+export interface ReviewEngineBundle {
+  /**
+   * The commit under review, 40 lowercase hexadecimal characters: the attempt's head (turns.review_head_sha), never resolved again by the host. A run record's checkedOutCommit must equal it.
+   */
+  head: string;
+  base: ReviewEngineBase;
+  /**
+   * What the attempt reviews: 'whole', the pull request's whole diff against its immediate base. An open enum: a later Step adds the modes of a narrowed and of a delta review, and an engine refuses to run on a mode it does not know.
+   */
+  mode: 'whole';
+  /**
+   * The depth triage chose on this bundle's diff (internal/domain/reviewtriage.ReviewDepth): which passes run, and which digest fields the verdict must carry.
+   */
+  depth: 'light' | 'deep';
+  models: ReviewEngineModels;
+  budget: ReviewEngineBudget;
+  pullRequest: ReviewEnginePullRequest;
+  request: ReviewEngineInvocation;
+  /**
+   * The diff the attempt reviews, as the control plane fetched it, pinned to the base commit and the head; null when the fetch failed, in which case triage has already routed the attempt deep. The host never fetches a diff of its own: triage and the already-answered findings' retirement were computed on this one.
+   */
+  diff: ReviewEngineDiff | null;
+  /**
+   * The stack the pull request belongs to, as context only, never as more diff to review; null when it belongs to none.
+   */
+  stack: ReviewEngineStack | null;
+  /**
+   * The findings an earlier review of this pull request reported that are still open, rebutted or recorded as fixed, oldest first: the reviewer is told not to report them again unless the issue materially changed. Bounded at 200 entries.
+   */
+  alreadyAnswered: ReviewEngineAnsweredFinding[];
+  /**
+   * The repository's active learned false-positive patterns, an advisory the reviewer weighs. Bounded at 100 entries.
+   */
+  falsePositivePatterns: ReviewEngineFalsePositivePattern[];
+  /**
+   * Architecture decisions earlier reviews of this repository recorded, selected for this pull request, in the order the reviewer is shown them. Bounded at 12 entries.
+   */
+  archDecisions: ReviewEngineArchDecision[];
+  conventions: ReviewEngineConventions;
+}
+/**
+ * The pull request's immediate base.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineBase".
+ */
+export interface ReviewEngineBase {
+  /**
+   * The base branch's name.
+   */
+  ref: string;
+  /**
+   * The commit the base branch resolved to when the diff was fetched, the diff's own base; null when that resolution failed and the diff was taken against the branch's name.
+   */
+  sha: string | null;
+}
+/**
+ * The models the review's passes run on: the review's own, never the model router's pick.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineModels".
+ */
+export interface ReviewEngineModels {
+  primary: ReviewEngineModel;
+  /**
+   * The counter-review's model on the deep path; null on the light path, which runs no counter-review.
+   */
+  counterReviewer: ReviewEngineCounterReviewer | null;
+}
+/**
+ * A model and the effort it runs at.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineModel".
+ */
+export interface ReviewEngineModel {
+  /**
+   * The model's id, resolved by the composer (a light review's model is the session's default).
+   */
+  model: string;
+  /**
+   * The reasoning effort, null for the model's default.
+   */
+  effort: string | null;
+}
+/**
+ * The counter-review's model and how it was chosen.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineCounterReviewer".
+ */
+export interface ReviewEngineCounterReviewer {
+  /**
+   * The counter-reviewer's model id.
+   */
+  model: string;
+  /**
+   * 'opposed', a model of another family than the review's own; 'same_family', none was available, and the counter-review runs on the review's own model. An open enum.
+   */
+  pin: 'opposed' | 'same_family';
+}
+/**
+ * The cost ceiling the engine checks before each optional pass (technical plan §26.7).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineBudget".
+ */
+export interface ReviewEngineBudget {
+  /**
+   * The ceiling, in US dollars, of the attempt's spend past which an optional pass is skipped; 0 means no ceiling.
+   */
+  optionalPassUsd: number;
+  /**
+   * The share of the ceiling, as a whole percentage, past which the next optional pass is skipped.
+   */
+  safetyMarginPercent: number;
+}
+/**
+ * The pull request under review, as its author wrote it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEnginePullRequest".
+ */
+export interface ReviewEnginePullRequest {
+  /**
+   * The repository's full name, owner/name.
+   */
+  repository: string;
+  number: number;
+  /**
+   * Bounded at 1 KiB.
+   */
+  title: string;
+  /**
+   * Bounded at 256 KiB.
+   */
+  body: string;
+}
+/**
+ * What asked for the review.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineInvocation".
+ */
+export interface ReviewEngineInvocation {
+  /**
+   * 'mention', a person mentioned the bot; 'auto', the automatic re-review; 'label', a person's request through the configured label; 'button', a person's request through the web's re-review. An open enum.
+   */
+  trigger: 'mention' | 'auto' | 'label' | 'button';
+  /**
+   * The request's text: the mention's or the person's words, or the platform's fixed text for its lane. Bounded at 256 KiB.
+   */
+  text: string;
+}
+/**
+ * The pull request's diff against its immediate base.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineDiff".
+ */
+export interface ReviewEngineDiff {
+  /**
+   * The unified diff, bounded at 4 MiB (the fetch's own cap), cut at a line.
+   */
+  text: string;
+  /**
+   * Whether the diff was cut short of the pull request's whole diff.
+   */
+  truncated: boolean;
+}
+/**
+ * The pull request's place in its stack.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineStack".
+ */
+export interface ReviewEngineStack {
+  /**
+   * The pull request's 1-based position in the stack.
+   */
+  position: number;
+  /**
+   * How many pull requests the stack holds.
+   */
+  size: number;
+  /**
+   * The branch the bottom of the stack targets.
+   */
+  ultimateBaseRef: string;
+  /**
+   * The commit that branch resolved to; null when unknown.
+   */
+  ultimateBaseSha: string | null;
+}
+/**
+ * A finding an earlier review of the pull request reported, as the reviewer is told about it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineAnsweredFinding".
+ */
+export interface ReviewEngineAnsweredFinding {
+  /**
+   * The first 12 characters of the finding's identity hash: what the reviewer names it by in the verdict's findingOutcomes. The full identities stay on the turn (turns.review_given_findings).
+   */
+  id: string;
+  /**
+   * 'general', or the sentinel kind the finding was reported under.
+   */
+  kind: string;
+  /**
+   * The file the finding names. Bounded at 1 KiB.
+   */
+  filePath: string;
+  /**
+   * The finding as a reviewer wrote it. Bounded at 4 KiB.
+   */
+  description: string;
+  /**
+   * The finding's stored status. An open enum.
+   */
+  status: 'open' | 'rebutted' | 'fix_recorded' | 'fixed';
+  /**
+   * A rebutted finding's rebuttal, as a maintainer wrote it in Narvi, on every host (owner's decision, 2026-12-21); null for any other status or a blank rebuttal. Bounded at 4 KiB.
+   */
+  rebuttal: string | null;
+  /**
+   * Whether the finding's file has left this bundle's diff, set only when the diff is complete (not truncated) and its changed paths settle it; a note to the reviewer, never a reason to leave the finding out.
+   */
+  retired: boolean;
+}
+/**
+ * A learned false-positive pattern.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineFalsePositivePattern".
+ */
+export interface ReviewEngineFalsePositivePattern {
+  /**
+   * Why findings of this shape were dismissed, as maintainers stated it. Bounded at 4 KiB.
+   */
+  reason: string;
+}
+/**
+ * An architecture decision an earlier review of the repository recorded.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineArchDecision".
+ */
+export interface ReviewEngineArchDecision {
+  /**
+   * The pull request whose review recorded it.
+   */
+  pullRequest: number;
+  /**
+   * Bounded at 2000 bytes, as each field below.
+   */
+  decision: string;
+  rejectedAlternative: string;
+  conventionConformance: string;
+}
+/**
+ * The repository's conventions files the review applies, read at its default branch's tip, never at the pull request's head: a pull request that rewrites them is reviewed against the rules it would change (D-15). Always present: an attempt whose default branch cannot be read is not composed.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineConventions".
+ */
+export interface ReviewEngineConventions {
+  defaultBranch: ReviewEngineBranch;
+  /**
+   * The root AGENTS.md and CLAUDE.md, those of the two that exist (owner's decision, 2026-12-21); nested ones are not read.
+   */
+  files: ReviewEngineConventionsFile[];
+}
+/**
+ * A branch and the commit it was read at.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineBranch".
+ */
+export interface ReviewEngineBranch {
+  ref: string;
+  sha: string;
+}
+/**
+ * One conventions file.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewEngineConventionsFile".
+ */
+export interface ReviewEngineConventionsFile {
+  /**
+   * The file's path from the repository's root.
+   */
+  path: string;
+  /**
+   * The file's git blob id: the version a step's manifest records for it.
+   */
+  blobSha: string;
+  /**
+   * The file's text, bounded at 64 KiB, cut at a line.
+   */
+  content: string;
+  /**
+   * Whether the file was cut to its bound.
+   */
+  truncated: boolean;
+}
+/**
+ * What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet. It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable), and a key this schema does not list is ignored by the platform's decoder. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PostReviewRunRecordRequest".
+ */
+export interface PostReviewRunRecordRequest {
+  verdict: PostReviewVerdictRequest1;
+  /**
+   * The commit the run reviewed, 40 lowercase hexadecimal characters. Refused at ingest (409) unless it is the attempt's head.
+   */
+  checkedOutCommit: string;
+  /**
+   * The digest of the engine that ran. Informational for the host; at ingest it is compared with the digest the attempt expects when one is known (409 on a mismatch), never trusted to name the attempt's engine.
+   */
+  engineDigest: string;
+  /**
+   * The hash of each prompt unit the run used, by the unit's name (lowercase letters, digits and hyphens, at most 64 entries, checked by the platform), in the format of evals/prompt-hashes.json.
+   */
+  promptHashes: {
+    [k: string]: string;
+  };
+  /**
+   * Each pass the engine knows, at most once, the primary always: what the host states it did. A pass's reading at ingest rests on the relay's record of its calls, never on this list alone.
+   *
+   * @minItems 1
+   */
+  passes: [ReviewRunPass, ...ReviewRunPass[]];
+}
+/**
+ * Today's verdict payload, byte for byte: the platform takes this member's raw bytes and parses them with the verdict endpoint's own decoder (internal/adapters/inbound/verdictwire.Decode), never through a re-encoding.
+ */
+export interface PostReviewVerdictRequest1 {
+  /**
+   * The reviewer's own overall risk, one of internal/domain/review.RiskLevel's three values. The server keeps it as the reported risk and derives the verdict's risk from it, raised to the highest severity among the pull request's open findings, never lowered (technical plan §26.2 as amended); the response's syncedLabel and formalReviewEvent follow the derived risk.
+   */
+  riskLevel: 'low' | 'medium' | 'high';
+  /**
+   * Matches internal/domain/review.PremiseState's own three values exactly.
+   */
+  premise: 'ok' | 'questionable' | 'not_a_pr';
+  /**
+   * Matches internal/domain/review.Tag's own fixed, closed vocabulary exactly -- an empty array is legal (the reviewer found no tagged area touched).
+   */
+  blastRadius: (
+    'auth' | 'migrations' | 'contracts' | 'secrets' | 'infra' | 'public_api' | 'data_layer' | 'dependencies'
+  )[];
+  filesChanged: number;
+  /**
+   * Matches internal/domain/review.TestsCoverageState's own three values exactly.
+   */
+  testsCoverage: 'adequate' | 'insufficient' | 'skipped';
+  /**
+   * Matches internal/domain/review.DocsDriftState's own three values exactly.
+   */
+  docsDrift: 'none' | 'found' | 'skipped';
+  /**
+   * The MODEL's own self-report (internal/domain/review.ProposedShippable) -- advisory only, carried for audit/transparency, and structurally incapable of influencing the server-computed Shippable this endpoint returns (review.ComputeShippable's own signature does not accept it).
+   */
+  proposedShippable: 'auto' | 'needs_human' | 'block';
+  /**
+   * The agent's own free-text narrative explaining the verdict -- required, never re-parsed back out as structured data once posted (review/doc.go's own 'nothing here even imports a markdown parser, on principle' stance).
+   */
+  summary: string;
+  /**
+   * §8.2's own additive extension (§8.2/§17/§22.1): zero or more per-finding typed fields, alongside the verdict's own aggregate fields above. OPTIONAL -- absent/empty means this verdict reports no individual findings, exactly like every verdict posted before this Step. See internal/domain/reviewpost/finding.go's own doc comment for why identityHash is NEVER accepted here (server-computed only, from sentinelKind+filePath+description).
+   */
+  findings?: PostedFinding[];
+  digest: Digest;
+  /**
+   * §26.4's own addition (§26.6, 'diff-only fact-check pass, both paths'): whether the primary reviewer's orchestration spawned the diff-only fact-check sub-task (§7.1's engine-native fan-out, no tool access) before posting this verdict. Matches internal/domain/reviewpost.FactCheckStatus's own two values exactly. REQUIRED UNCONDITIONALLY -- both paths, not merely deep, since the fact-check pass itself runs on every review regardless of depth. Never an input to the server-computed Shippable -- 'skipped' can only mean published findings were not additionally pruned of provably-wrong ones, never that a real defect went unverified (the deliberate, load-bearing difference from counterReview below).
+   */
+  factCheck: 'done' | 'skipped';
+  /**
+   * §26.4's own addition (§26.6): the count of findings the fact-check pass actually removed as provably wrong from the diff alone. REQUIRED UNCONDITIONALLY, alongside factCheck above -- MUST be 0 when factCheck is 'skipped' (a skipped pass, by construction, removed nothing; internal/domain/reviewpost.ValidateVerdictInput's own ErrFactCheckKilledOnSkip rejects any other combination).
+   */
+  factCheckKilled: number;
+  /**
+   * §26.4's own addition (§26.4, 'the deep path: adversarial counter-review'): whether the primary reviewer's orchestration spawned and adjudicated the counter-reviewer sub-task (§7.1's engine-native fan-out) before posting this verdict. One of 'done'/'skipped' when present, matching internal/domain/review.CounterReviewStatus's own two values -- deliberately modeled as an unconstrained nullable string here, not a schema-level enum (mirroring PostedFinding.sentinelKind's own identical precedent immediately above, itself mirroring UpdateMemberRoleRequest.role's precedent): null/absent is legal on every path (the light path never runs a counter-reviewer at all, §26.9), and the closed vocabulary plus the CONDITIONAL requirement (application-level REQUIRED whenever this session's own server-resolved review-depth is 'deep') are both enforced at the application layer (internal/domain/reviewpost.ValidateVerdictInput's own ErrInvalidCounterReview), which this JSON Schema cannot express (review-depth lives on the turn, not on this payload -- mirrors digest.archDecisions/stackRisks/unverifiedLimits' own identical conditional-requirement shape, §26.3. 'skipped' raises the server-computed Shippable floor to needs_human (review.CounterReviewFloor) -- the deliberate, load-bearing difference from factCheck above, which never raises anything.
+   */
+  counterReview?: string | null;
+  /**
+   * §26.6's amendment: the reviewer's report of the deep path's SECOND fact-check run, the diff-only pass over what the counter-review added, run after it and before publication -- 'done' or 'skipped' when present (internal/domain/reviewpost.ValidateVerdictInput's ErrInvalidAdditionsFactCheck), absent when the counter-review added nothing. Refused off the deep path (ErrCounterReviewAdditionOffDeepPath). Self-reported and recorded apart from factCheck, the first run. 'done' is necessary but never sufficient: an addition counts as checked only when the server also finds that run in the turn's own sub-task trace.
+   */
+  additionsFactCheck?: string | null;
+  /**
+   * §26.6's amendment: the count of counter-review additions the second fact-check run removed as provably wrong from the diff alone -- self-reported, and 0 or absent unless additionsFactCheck is 'done' (ErrAdditionsFactCheckKilledWithoutRun). Recorded apart from factCheckKilled.
+   */
+  additionsFactCheckKilled?: number | null;
+  /**
+   * §22.1.2's amendment: what this review states, after checking at its head, about findings its turn's already-answered block listed -- one entry per finding it found fixed, by the 12-character id the block shows it with. OPTIONAL: absent, null or empty states none, and a verdict is never refused for leaving it out. Refused (400) only when malformed (internal/domain/reviewpost.ValidateVerdictInput): an id that is not 12 lowercase hexadecimal characters, an outcome other than 'fixed', an id named twice, or more than 200 entries. The server never takes an identity from this field: each id is matched against the identities the turn was given (turns.review_given_findings, the reminded turn's for a reminder), and an id that names none of them, or two, is ignored and logged. A matched outcome is recorded in the verdict's finding history (review_verdict_findings.outcome); nothing that decides reads it yet: no status, standing, class, count or eligibility answer changes with it.
+   */
+  findingOutcomes?: PostedFindingOutcome[] | null;
+}
+/**
+ * One pass of an engine run, as the host states it. Client to platform only (manifest.json's directionOverrides): a value added to its enums is a MINOR change.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ReviewRunPass".
+ */
+export interface ReviewRunPass {
+  /**
+   * Which pass: the primary review, the diff-only fact-check of its findings, the architecture recap, the counter-review (deep path), the fact-check of what the counter-review added (deep path), and the synthesis that writes the verdict.
+   */
+  pass: 'primary' | 'fact_check' | 'architecture_recap' | 'counter_review' | 'additions_fact_check' | 'synthesis';
+  /**
+   * What the host states. The platform's reading adds 'not_run', a pass stated as run with no model call the relay recorded for it, which a host never posts.
+   */
+  status: 'ran' | 'skipped' | 'failed';
+  /**
+   * Why a pass was skipped or failed, one of a closed list the platform checks (no schema enum on this nullable string, as counterReview): light_path (the light path runs no such pass), budget (the cost ceiling was reached), no_input (it had nothing to work on), deadline (the attempt's deadline), model_error (the model's error) or invalid_output (output the engine could not read). Required for 'skipped' and 'failed', absent or null for 'ran'; an unknown value refuses the record.
+   */
+  reason?: string | null;
+  /**
+   * The model the host states the pass ran on; informational.
+   */
+  model?: string | null;
+  /**
+   * The SHA-256, in lowercase hexadecimal, of the fenced data the pass was given.
+   */
+  inputSha256?: string | null;
+  /**
+   * How many findings the pass was given to check: the fact-check runs' and the counter-review's denominator.
+   */
+  inputFindings?: number | null;
+  /**
+   * How many of those findings the pass removed (the fact-check runs and the counter-review); never more than inputFindings.
+   */
+  killed?: number | null;
+  /**
+   * How many findings the pass added: the counter-review only.
+   */
+  added?: number | null;
 }
 /**
  * 200 response body for GET /api/sessions/:id/review (§26.1's merge readout, §12.2 item 2) -- the code-review view's own read model: the PR this session reviews, its latest posted verdict (null if none has ever been posted), every finding ever posted for it (§26.1's own collapsed appendix), and a bounded verdict history (§26.1 item 5). Server-computed throughout; nothing here is ever re-derived client-side.
@@ -5739,7 +6186,7 @@ export interface ModelRouterLevelPick {
   fallback: string | null;
 }
 /**
- * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
+ * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409. In enforcing, a routed session's turns naming neither model nor effort run on the router's pick (technical plan §50.5). Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SetModelRouterModeRequest".

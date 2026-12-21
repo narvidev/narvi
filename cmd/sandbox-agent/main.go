@@ -1269,7 +1269,7 @@ func fetchProviderCredentials(ctx context.Context, cfg boot.Config, timeouts pla
 // does. The delivery answers 500 when it cannot record the credential it
 // would serve (technical plan §52.4, the served credential): retried, one
 // failed write does not leave a gen without its key. Shared by OpenCode's
-// spawn (fetchProviderCredentials) and pi's turns (fetchPiAPIKeys).
+// spawn (fetchProviderCredentials) and pi's turns (fetchPiCredentials).
 func fetchResolvedProviderCredentials(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (map[string]credentials.AuthValue, error) {
 	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.ProviderCredentialFetchTimeout)
 	if err != nil {

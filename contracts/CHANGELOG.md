@@ -38,6 +38,94 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 
 No MCP tool's schema changed: none embeds these definitions.
 
+## [1.67.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.5): `decided_in_shadow`, a value of the open
+  enum `TurnRouterRecord.reason`, listed in `manifest.json`'s `openEnums`:
+  the trigger read enforcing when the turn was dispatched, but its session
+  was considered while it did not (in shadow, or before the trigger last
+  turned to enforcing), so the turn ran what it would have run without the
+  router, `pickModel` recording what it would have picked. An enum value
+  added to an open enum: MINOR (row 11).
+- Added (technical plan §50.5): `personal_credential`, a value of the same
+  open enum: the trigger enforced the turn's session, but its pick's
+  provider resolved a person's own credential when the turn was dispatched
+  (one added after the decision), so the turn ran what it would have run
+  without the router, `pickModel` recording the pick. MINOR (row 11), in
+  this same MINOR.
+- Changed, descriptions only (PATCH, within this MINOR):
+  `SessionTurn.modelId` is the router's pick for a turn the router applied
+  it to (enforcing), the runtime's default left null;
+  `TurnRouterRecord.applied` is true only in enforcing, for a turn naming
+  neither model nor effort in a session considered while the trigger read
+  enforcing and unchanged since, the pick's provider not resolving a
+  person's own credential when the turn was dispatched;
+  `TurnRouterRecord.pickModel` is carried for `decided_in_shadow` and
+  `personal_credential` too; `SetModelRouterModeRequest` no longer refuses
+  `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
+  stops answering, no schema change).
+
+## [1.66.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.4, D-15): `ReviewEngineBundle`, what the
+  control plane gives one run of the review engine: the head commit, the
+  immediate `base`, the review `mode` and `depth`, the `models` its passes
+  run on (the review's own, never the model router's pick), the `budget`
+  checked before each optional pass, the `pullRequest` as its author wrote
+  it, the `request` that asked for the review, the `diff` and whether it
+  was truncated, the `stack` position, the findings `alreadyAnswered`
+  (with their rebuttal text, on both hosts), the learned
+  `falsePositivePatterns`, the recorded `archDecisions` and the
+  `conventions` read at the default branch's tip. Its parts are
+  `ReviewEngineBase`, `ReviewEngineModels`, `ReviewEngineModel`,
+  `ReviewEngineCounterReviewer`, `ReviewEngineBudget`,
+  `ReviewEnginePullRequest`, `ReviewEngineInvocation`, `ReviewEngineDiff`,
+  `ReviewEngineStack`, `ReviewEngineAnsweredFinding`,
+  `ReviewEngineFalsePositivePattern`, `ReviewEngineArchDecision`,
+  `ReviewEngineConventions`, `ReviewEngineBranch` and
+  `ReviewEngineConventionsFile`. `conventions.files` holds the root
+  `AGENTS.md` and `CLAUDE.md` of the default branch only, each with its
+  blob sha, bounded at 64 KiB and marked when truncated. The bundle
+  carries no credential of any kind. Nothing composes or serves one yet
+  (Steps 277, 281, 282); the size bounds its descriptions state are
+  enforced in Go.
+- Added: `PostReviewRunRecordRequest`, what one engine run returns: the
+  `verdict`, a `PostReviewVerdictRequest` whose bytes are today's
+  verdict payload unchanged, the `checkedOutCommit`, the `engineDigest`
+  (`sha256:` and 64 hex), the `promptHashes` and one `ReviewRunPass` per
+  pass (`pass`, `status`, and the pass's `reason`, `model`,
+  `inputSha256`, `inputFindings`, `killed` and `added` where they
+  apply). `pass` and `status` are closed enums; `reason` is a nullable
+  string the platform checks against a closed list, with no schema enum,
+  as `counterReview`. It carries no class: the server computes the class
+  at ingest. Nothing posts or reads one yet.
+- Eighteen `$defs` entries added, referenced by no existing schema: MINOR
+  (row 32), in this file because a schema file of their own would force a
+  MAJOR bump (row 38). The bundle's parts are reachable from the bundle
+  alone and grade platform-to-client; `PostReviewRunRecordRequest` and
+  `ReviewRunPass` grade client-to-platform, and the
+  `PostReviewVerdictRequest` it references keeps its own direction.
+
+### manifest.json
+
+- Changed: this surface's `directionOverrides` gains
+  `{"ReviewRunPass": "client-to-platform"}`. A host writes a run's passes
+  and this system reads them, but the name does not end in `Request`, so
+  `by-suffix` alone would grade it both ways (it is its own root and the
+  run record reaches it). It names a definition new in this change, so no
+  definition's grading moves.
+- Changed: `ReviewEngineBundle.mode`, `ReviewEngineAnsweredFinding.status`,
+  `ReviewEngineInvocation.trigger` and `ReviewEngineCounterReviewer.pin`
+  join `openEnums` in the change that creates them: each is known to grow
+  (a narrowed and a delta mode, a fixed status, a later trigger lane, a
+  later pinning rule), so a later value is a MINOR change. The engine
+  refuses to run on a mode it does not know and renders any other unknown
+  value as given. `depth` stays closed.
+
 ## [1.65.0]
 
 ### rest/v1/dtos.schema.json

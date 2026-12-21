@@ -134,7 +134,9 @@ func liveAdapter(t *testing.T, defaultModel string, key piruntime.APIKey) (*Adap
 		Timeouts:         piproc.TimeoutsFrom(platform.DefaultTimeouts()),
 		DefaultModel:     defaultModel,
 		SandboxID:        "sbx-live",
-		APIKeys:          func(context.Context) ([]piruntime.APIKey, error) { return []piruntime.APIKey{key}, nil },
+		Credentials: func(context.Context) (piruntime.Credentials, error) {
+			return piruntime.Credentials{APIKeys: []piruntime.APIKey{key}}, nil
+		},
 	})
 	t.Cleanup(a.Close)
 	return a, work

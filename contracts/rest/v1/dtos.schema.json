@@ -464,7 +464,7 @@
             "string",
             "null"
           ],
-          "description": "The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none."
+          "description": "The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none, unless the model router applied its pick to it (technical plan §50.5, enforcing; router.applied once it is dispatched): then the pick, the runtime's default left null."
         },
         "effort": {
           "type": [
@@ -2195,6 +2195,628 @@
         "turnId": {
           "type": "string",
           "format": "uuid"
+        }
+      }
+    },
+    "ReviewEngineBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.",
+      "required": [
+        "head",
+        "base",
+        "mode",
+        "depth",
+        "models",
+        "budget",
+        "pullRequest",
+        "request",
+        "diff",
+        "stack",
+        "alreadyAnswered",
+        "falsePositivePatterns",
+        "archDecisions",
+        "conventions"
+      ],
+      "properties": {
+        "head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The commit under review, 40 lowercase hexadecimal characters: the attempt's head (turns.review_head_sha), never resolved again by the host. A run record's checkedOutCommit must equal it."
+        },
+        "base": {
+          "$ref": "#/$defs/ReviewEngineBase"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "whole"
+          ],
+          "description": "What the attempt reviews: 'whole', the pull request's whole diff against its immediate base. An open enum: a later Step adds the modes of a narrowed and of a delta review, and an engine refuses to run on a mode it does not know."
+        },
+        "depth": {
+          "type": "string",
+          "enum": [
+            "light",
+            "deep"
+          ],
+          "description": "The depth triage chose on this bundle's diff (internal/domain/reviewtriage.ReviewDepth): which passes run, and which digest fields the verdict must carry."
+        },
+        "models": {
+          "$ref": "#/$defs/ReviewEngineModels"
+        },
+        "budget": {
+          "$ref": "#/$defs/ReviewEngineBudget"
+        },
+        "pullRequest": {
+          "$ref": "#/$defs/ReviewEnginePullRequest"
+        },
+        "request": {
+          "$ref": "#/$defs/ReviewEngineInvocation"
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewEngineDiff"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The diff the attempt reviews, as the control plane fetched it, pinned to the base commit and the head; null when the fetch failed, in which case triage has already routed the attempt deep. The host never fetches a diff of its own: triage and the already-answered findings' retirement were computed on this one."
+        },
+        "stack": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewEngineStack"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The stack the pull request belongs to, as context only, never as more diff to review; null when it belongs to none."
+        },
+        "alreadyAnswered": {
+          "type": "array",
+          "description": "The findings an earlier review of this pull request reported that are still open, rebutted or recorded as fixed, oldest first: the reviewer is told not to report them again unless the issue materially changed. Bounded at 200 entries.",
+          "items": {
+            "$ref": "#/$defs/ReviewEngineAnsweredFinding"
+          }
+        },
+        "falsePositivePatterns": {
+          "type": "array",
+          "description": "The repository's active learned false-positive patterns, an advisory the reviewer weighs. Bounded at 100 entries.",
+          "items": {
+            "$ref": "#/$defs/ReviewEngineFalsePositivePattern"
+          }
+        },
+        "archDecisions": {
+          "type": "array",
+          "description": "Architecture decisions earlier reviews of this repository recorded, selected for this pull request, in the order the reviewer is shown them. Bounded at 12 entries.",
+          "items": {
+            "$ref": "#/$defs/ReviewEngineArchDecision"
+          }
+        },
+        "conventions": {
+          "$ref": "#/$defs/ReviewEngineConventions"
+        }
+      }
+    },
+    "ReviewEngineBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The pull request's immediate base.",
+      "required": [
+        "ref",
+        "sha"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The base branch's name."
+        },
+        "sha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The commit the base branch resolved to when the diff was fetched, the diff's own base; null when that resolution failed and the diff was taken against the branch's name."
+        }
+      }
+    },
+    "ReviewEngineModels": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The models the review's passes run on: the review's own, never the model router's pick.",
+      "required": [
+        "primary",
+        "counterReviewer"
+      ],
+      "properties": {
+        "primary": {
+          "$ref": "#/$defs/ReviewEngineModel"
+        },
+        "counterReviewer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewEngineCounterReviewer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The counter-review's model on the deep path; null on the light path, which runs no counter-review."
+        }
+      }
+    },
+    "ReviewEngineModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A model and the effort it runs at.",
+      "required": [
+        "model",
+        "effort"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model's id, resolved by the composer (a light review's model is the session's default)."
+        },
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The reasoning effort, null for the model's default."
+        }
+      }
+    },
+    "ReviewEngineCounterReviewer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The counter-review's model and how it was chosen.",
+      "required": [
+        "model",
+        "pin"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The counter-reviewer's model id."
+        },
+        "pin": {
+          "type": "string",
+          "enum": [
+            "opposed",
+            "same_family"
+          ],
+          "description": "'opposed', a model of another family than the review's own; 'same_family', none was available, and the counter-review runs on the review's own model. An open enum."
+        }
+      }
+    },
+    "ReviewEngineBudget": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The cost ceiling the engine checks before each optional pass (technical plan §26.7).",
+      "required": [
+        "optionalPassUsd",
+        "safetyMarginPercent"
+      ],
+      "properties": {
+        "optionalPassUsd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The ceiling, in US dollars, of the attempt's spend past which an optional pass is skipped; 0 means no ceiling."
+        },
+        "safetyMarginPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The share of the ceiling, as a whole percentage, past which the next optional pass is skipped."
+        }
+      }
+    },
+    "ReviewEnginePullRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The pull request under review, as its author wrote it.",
+      "required": [
+        "repository",
+        "number",
+        "title",
+        "body"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The repository's full name, owner/name."
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": {
+          "type": "string",
+          "description": "Bounded at 1 KiB."
+        },
+        "body": {
+          "type": "string",
+          "description": "Bounded at 256 KiB."
+        }
+      }
+    },
+    "ReviewEngineInvocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What asked for the review.",
+      "required": [
+        "trigger",
+        "text"
+      ],
+      "properties": {
+        "trigger": {
+          "type": "string",
+          "enum": [
+            "mention",
+            "auto",
+            "label",
+            "button"
+          ],
+          "description": "'mention', a person mentioned the bot; 'auto', the automatic re-review; 'label', a person's request through the configured label; 'button', a person's request through the web's re-review. An open enum."
+        },
+        "text": {
+          "type": "string",
+          "description": "The request's text: the mention's or the person's words, or the platform's fixed text for its lane. Bounded at 256 KiB."
+        }
+      }
+    },
+    "ReviewEngineDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The pull request's diff against its immediate base.",
+      "required": [
+        "text",
+        "truncated"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The unified diff, bounded at 4 MiB (the fetch's own cap), cut at a line."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether the diff was cut short of the pull request's whole diff."
+        }
+      }
+    },
+    "ReviewEngineStack": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The pull request's place in its stack.",
+      "required": [
+        "position",
+        "size",
+        "ultimateBaseRef",
+        "ultimateBaseSha"
+      ],
+      "properties": {
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The pull request's 1-based position in the stack."
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many pull requests the stack holds."
+        },
+        "ultimateBaseRef": {
+          "type": "string",
+          "description": "The branch the bottom of the stack targets."
+        },
+        "ultimateBaseSha": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The commit that branch resolved to; null when unknown."
+        }
+      }
+    },
+    "ReviewEngineAnsweredFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A finding an earlier review of the pull request reported, as the reviewer is told about it.",
+      "required": [
+        "id",
+        "kind",
+        "filePath",
+        "description",
+        "status",
+        "rebuttal",
+        "retired"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$",
+          "description": "The first 12 characters of the finding's identity hash: what the reviewer names it by in the verdict's findingOutcomes. The full identities stay on the turn (turns.review_given_findings)."
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "description": "'general', or the sentinel kind the finding was reported under."
+        },
+        "filePath": {
+          "type": "string",
+          "description": "The file the finding names. Bounded at 1 KiB."
+        },
+        "description": {
+          "type": "string",
+          "description": "The finding as a reviewer wrote it. Bounded at 4 KiB."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "open",
+            "rebutted",
+            "fix_recorded",
+            "fixed"
+          ],
+          "description": "The finding's stored status. An open enum."
+        },
+        "rebuttal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A rebutted finding's rebuttal, as a maintainer wrote it in Narvi, on every host (owner's decision, 2026-12-21); null for any other status or a blank rebuttal. Bounded at 4 KiB."
+        },
+        "retired": {
+          "type": "boolean",
+          "description": "Whether the finding's file has left this bundle's diff, set only when the diff is complete (not truncated) and its changed paths settle it; a note to the reviewer, never a reason to leave the finding out."
+        }
+      }
+    },
+    "ReviewEngineFalsePositivePattern": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A learned false-positive pattern.",
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why findings of this shape were dismissed, as maintainers stated it. Bounded at 4 KiB."
+        }
+      }
+    },
+    "ReviewEngineArchDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "An architecture decision an earlier review of the repository recorded.",
+      "required": [
+        "pullRequest",
+        "decision",
+        "rejectedAlternative",
+        "conventionConformance"
+      ],
+      "properties": {
+        "pullRequest": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The pull request whose review recorded it."
+        },
+        "decision": {
+          "type": "string",
+          "description": "Bounded at 2000 bytes, as each field below."
+        },
+        "rejectedAlternative": {
+          "type": "string"
+        },
+        "conventionConformance": {
+          "type": "string"
+        }
+      }
+    },
+    "ReviewEngineConventions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The repository's conventions files the review applies, read at its default branch's tip, never at the pull request's head: a pull request that rewrites them is reviewed against the rules it would change (D-15). Always present: an attempt whose default branch cannot be read is not composed.",
+      "required": [
+        "defaultBranch",
+        "files"
+      ],
+      "properties": {
+        "defaultBranch": {
+          "$ref": "#/$defs/ReviewEngineBranch"
+        },
+        "files": {
+          "type": "array",
+          "description": "The root AGENTS.md and CLAUDE.md, those of the two that exist (owner's decision, 2026-12-21); nested ones are not read.",
+          "items": {
+            "$ref": "#/$defs/ReviewEngineConventionsFile"
+          }
+        }
+      }
+    },
+    "ReviewEngineBranch": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A branch and the commit it was read at.",
+      "required": [
+        "ref",
+        "sha"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "ReviewEngineConventionsFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One conventions file.",
+      "required": [
+        "path",
+        "blobSha",
+        "content",
+        "truncated"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file's path from the repository's root."
+        },
+        "blobSha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The file's git blob id: the version a step's manifest records for it."
+        },
+        "content": {
+          "type": "string",
+          "description": "The file's text, bounded at 64 KiB, cut at a line."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether the file was cut to its bound."
+        }
+      }
+    },
+    "PostReviewRunRecordRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet. It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable), and a key this schema does not list is ignored by the platform's decoder. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.",
+      "required": [
+        "verdict",
+        "checkedOutCommit",
+        "engineDigest",
+        "promptHashes",
+        "passes"
+      ],
+      "properties": {
+        "verdict": {
+          "$ref": "#/$defs/PostReviewVerdictRequest",
+          "description": "Today's verdict payload, byte for byte: the platform takes this member's raw bytes and parses them with the verdict endpoint's own decoder (internal/adapters/inbound/verdictwire.Decode), never through a re-encoding."
+        },
+        "checkedOutCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$",
+          "description": "The commit the run reviewed, 40 lowercase hexadecimal characters. Refused at ingest (409) unless it is the attempt's head."
+        },
+        "engineDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The digest of the engine that ran. Informational for the host; at ingest it is compared with the digest the attempt expects when one is known (409 on a mismatch), never trusted to name the attempt's engine."
+        },
+        "promptHashes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "description": "The hash of each prompt unit the run used, by the unit's name (lowercase letters, digits and hyphens, at most 64 entries, checked by the platform), in the format of evals/prompt-hashes.json."
+        },
+        "passes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Each pass the engine knows, at most once, the primary always: what the host states it did. A pass's reading at ingest rests on the relay's record of its calls, never on this list alone.",
+          "items": {
+            "$ref": "#/$defs/ReviewRunPass"
+          }
+        }
+      }
+    },
+    "ReviewRunPass": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One pass of an engine run, as the host states it. Client to platform only (manifest.json's directionOverrides): a value added to its enums is a MINOR change.",
+      "required": [
+        "pass",
+        "status"
+      ],
+      "properties": {
+        "pass": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "fact_check",
+            "architecture_recap",
+            "counter_review",
+            "additions_fact_check",
+            "synthesis"
+          ],
+          "description": "Which pass: the primary review, the diff-only fact-check of its findings, the architecture recap, the counter-review (deep path), the fact-check of what the counter-review added (deep path), and the synthesis that writes the verdict."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ran",
+            "skipped",
+            "failed"
+          ],
+          "description": "What the host states. The platform's reading adds 'not_run', a pass stated as run with no model call the relay recorded for it, which a host never posts."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why a pass was skipped or failed, one of a closed list the platform checks (no schema enum on this nullable string, as counterReview): light_path (the light path runs no such pass), budget (the cost ceiling was reached), no_input (it had nothing to work on), deadline (the attempt's deadline), model_error (the model's error) or invalid_output (output the engine could not read). Required for 'skipped' and 'failed', absent or null for 'ran'; an unknown value refuses the record."
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "description": "The model the host states the pass ran on; informational."
+        },
+        "inputSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The SHA-256, in lowercase hexadecimal, of the fenced data the pass was given."
+        },
+        "inputFindings": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many findings the pass was given to check: the fact-check runs' and the counter-review's denominator."
+        },
+        "killed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many of those findings the pass removed (the fact-check runs and the counter-review); never more than inputFindings."
+        },
+        "added": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "How many findings the pass added: the counter-review only."
         }
       }
     },
@@ -8879,13 +9501,13 @@
       "required": ["mode", "applied", "reason", "pickModel", "pickEffort", "parametersVersion", "ranModel"],
       "properties": {
         "mode": { "type": "string", "enum": ["shadow", "enforcing"], "description": "The trigger when the turn was dispatched. An open enum." },
-        "applied": { "type": "boolean", "description": "Whether the turn ran on the router's pick. Always false in shadow." },
+        "applied": { "type": "boolean", "description": "Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since, the pick's provider not resolving a person's own credential when the turn was dispatched. Always false in shadow." },
         "reason": {
           "type": "string",
-          "enum": ["session_pick", "explicit_choice", "session_not_routed"],
-          "description": "session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum."
+          "enum": ["session_pick", "explicit_choice", "session_not_routed", "decided_in_shadow", "personal_credential"],
+          "description": "session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked; personal_credential: the trigger enforced the session, but the pick's provider resolved a person's own credential when the turn was dispatched (one added after the decision), so the turn ran what it would have run without the router, since the router never moves spend onto a person's account, pickModel recording the pick. An open enum."
         },
-        "pickModel": { "type": ["string", "null"], "description": "For session_pick, the session's pick, \"provider/model\"; null otherwise, or while the session is not decided yet." },
+        "pickModel": { "type": ["string", "null"], "description": "For session_pick, decided_in_shadow and personal_credential, the session's pick, \"provider/model\"; null otherwise, or while the session is not decided yet." },
         "pickEffort": { "type": ["string", "null"], "description": "The pick's effort; null for the runtime's default level, or no pick." },
         "parametersVersion": { "type": ["string", "null"], "pattern": "^rp-[0-9a-f]{12}$", "description": "The version the session was decided under (ModelRouterVersion.version); null when no version was active." },
         "ranModel": { "type": ["string", "null"], "description": "The model the turn was dispatched with, its own or the runtime's default the control plane knows; null when the runtime picks its own." }
@@ -9073,7 +9695,7 @@
     "SetModelRouterModeRequest": {
       "type": "object",
       "additionalProperties": false,
-      "description": "PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 \"reason is required\", longer 400 \"reason must be at most 500 characters\", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.",
+      "description": "PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 \"reason is required\", longer 400 \"reason must be at most 500 characters\", one holding a NUL 400. The mode the trigger already has is refused 409. In enforcing, a routed session's turns naming neither model nor effort run on the router's pick (technical plan §50.5). Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.",
       "required": ["mode", "reason"],
       "properties": {
         "mode": { "type": "string", "enum": ["off", "shadow", "enforcing"], "description": "The mode to set." },

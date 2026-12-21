@@ -66,9 +66,9 @@ func TestFetchResolvedProviderCredentials_Retries(t *testing.T) {
 	}
 }
 
-// TestFetchPiAPIKeys_Retries pins pi's turn on the same retried fetch: a
-// first 500 still gives pi its key.
-func TestFetchPiAPIKeys_Retries(t *testing.T) {
+// TestFetchPiCredentials_Retries pins pi's turn on the same retried fetch:
+// a first 500 still gives pi its key.
+func TestFetchPiCredentials_Retries(t *testing.T) {
 	t.Parallel()
 
 	var attempts atomic.Int32
@@ -87,8 +87,8 @@ func TestFetchPiAPIKeys_Retries(t *testing.T) {
 	timeouts := testTimeouts()
 	timeouts.ProviderCredentialFetchMaxAttempts = 3
 
-	keys, err := fetchPiAPIKeys(context.Background(), cfg, timeouts)
-	if err != nil || len(keys) != 1 || keys[0].Key != "k" {
-		t.Fatalf("fetchPiAPIKeys = %v, %v; want the anthropic key after one retry", keys, err)
+	creds, err := fetchPiCredentials(context.Background(), cfg, timeouts)
+	if err != nil || len(creds.APIKeys) != 1 || creds.APIKeys[0].Key != "k" {
+		t.Fatalf("fetchPiCredentials = %+v, %v; want the anthropic key after one retry", creds, err)
 	}
 }

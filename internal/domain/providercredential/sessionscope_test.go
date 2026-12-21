@@ -67,38 +67,55 @@ func TestPersonalLinkOnly(t *testing.T) {
 	anthropic := map[Provider]bool{ProviderAnthropic: true}
 	tests := []struct {
 		name       string
-		model      string
+		provider   Provider
 		resolvable map[Provider]bool
 		personal   map[Provider]bool
-		want       Provider
 		wantRefuse bool
 	}{
-		{"only the creator's link carries the provider", "openai/gpt-5.4", anthropic, openai, ProviderOpenAI, true},
-		{"nothing resolves and the link carries it", "openai/gpt-5.4", nil, openai, ProviderOpenAI, true},
-		{"the deployment carries it too", "openai/gpt-5.4", openai, openai, "", false},
-		{"no link carries it either", "openai/gpt-5.4", anthropic, nil, "", false},
-		{"the link carries another provider", "anthropic/claude-opus-4-5", anthropic, openai, "", false},
-		{"a model naming no stored provider", "opencode/free-model", nil, openai, "", false},
-		{"no model shape", "gpt-5.4", nil, openai, "", false},
+		{"only the creator's link carries the provider", ProviderOpenAI, anthropic, openai, true},
+		{"nothing resolves and the link carries it", ProviderOpenAI, nil, openai, true},
+		{"the deployment carries it too", ProviderOpenAI, openai, openai, false},
+		{"no link carries it either", ProviderOpenAI, anthropic, nil, false},
+		{"the link carries another provider", ProviderAnthropic, anthropic, openai, false},
+		{"a model running on no stored provider", "", nil, openai, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, refuse := PersonalLinkOnly(tc.model, tc.resolvable, tc.personal)
-			if got != tc.want || refuse != tc.wantRefuse {
-				t.Errorf("PersonalLinkOnly(%q) = (%q, %v), want (%q, %v)", tc.model, got, refuse, tc.want, tc.wantRefuse)
+			if got := PersonalLinkOnly(tc.provider, tc.resolvable, tc.personal); got != tc.wantRefuse {
+				t.Errorf("PersonalLinkOnly(%q) = %v, want %v", tc.provider, got, tc.wantRefuse)
 			}
 		})
 	}
 }
 
-func TestPersonalLinkOnlyMessage_NamesTheRefusalFirst(t *testing.T) {
-	msg := PersonalLinkOnlyMessage("openai/gpt-5.4", ProviderOpenAI)
-	if !strings.HasPrefix(msg, string(RefusalPersonalLinkOnly)+": ") {
-		t.Errorf("message = %q, want it to start with %q", msg, string(RefusalPersonalLinkOnly)+": ")
+// TestPersonalLinkOnlyMessage: the refusal's name first, the model and the
+// link named, and a deployment credential offered only when one would let
+// the model run.
+func TestPersonalLinkOnlyMessage(t *testing.T) {
+	tests := []struct {
+		name     string
+		model    string
+		linkOnly bool
+		want     []string
+		never    string
+	}{
+		{"a deployment credential would run it", "openai/gpt-5.4", false, []string{"openai/gpt-5.4", "openai link", "deployment credential for openai"}, "choose another model."},
+		{"it runs on the link alone", "openai-codex/gpt-5.4", true, []string{"openai-codex/gpt-5.4", "openai link", "choose another model."}, "deployment credential"},
 	}
-	for _, want := range []string{"openai/gpt-5.4", "openai link", "deployment credential for openai"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("message = %q, want it to contain %q", msg, want)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := PersonalLinkOnlyMessage(tc.model, ProviderOpenAI, tc.linkOnly)
+			if !strings.HasPrefix(msg, string(RefusalPersonalLinkOnly)+": ") {
+				t.Errorf("message = %q, want it to start with %q", msg, string(RefusalPersonalLinkOnly)+": ")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(msg, want) {
+					t.Errorf("message = %q, want it to contain %q", msg, want)
+				}
+			}
+			if strings.Contains(msg, tc.never) {
+				t.Errorf("message = %q, want it never to contain %q", msg, tc.never)
+			}
+		})
 	}
 }

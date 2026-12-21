@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,9 +66,10 @@ type Config struct {
 	CapabilityRestricted bool
 	// SandboxID names the sandbox in a diagnostic.
 	SandboxID string
-	// APIKeys fetches the session's API-key credentials, before every
-	// turn; OAuth credentials never reach pi.
-	APIKeys func(ctx context.Context) ([]piruntime.APIKey, error)
+	// Credentials fetches the session's provider credentials, before every
+	// turn: its API keys, and the ChatGPT link's access token when the
+	// session's openai credential is the link.
+	Credentials func(ctx context.Context) (piruntime.Credentials, error)
 	// SubAgents bounds each turn's sub-agents, validated at the sandbox
 	// agent's boot; zero is piruntime.DefaultSubAgentBounds.
 	SubAgents piruntime.SubAgentBounds
@@ -116,17 +118,19 @@ type live struct {
 	p       process
 	mode    piruntime.Mode
 	session string
-	keys    string
+	// creds identifies the credentials it was started with
+	// (credentialsDigest).
+	creds string
 	// models identifies the models its models file declares (modelsDigest),
 	// "" for none.
 	models string
-	// apiKeys are the keys a primary was started with, and entries the
+	// credentials are what a primary was started with, and entries the
 	// models it declares, which its sub-agents are started with too.
-	apiKeys  []piruntime.APIKey
-	entries  []piruntime.ModelEntry
-	sub      *subAgent
-	events   chan queued
-	consumed chan struct{}
+	credentials piruntime.Credentials
+	entries     []piruntime.ModelEntry
+	sub         *subAgent
+	events      chan queued
+	consumed    chan struct{}
 	// dead is set once its stream ended or it breached; it is never
 	// reused.
 	dead atomic.Bool
@@ -380,11 +384,11 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	}
 	mode := a.modeFor(cmd)
 
-	keys, err := a.cfg.APIKeys(ctx)
+	creds, err := a.cfg.Credentials(ctx)
 	if err != nil {
-		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the session's API keys could not be fetched: %v", err))
+		return id, a.endEarly(ctx, ts, fmt.Sprintf("pi: the session's provider credentials could not be fetched: %v", err))
 	}
-	l, resolution, err := a.ensure(ctx, mode, id, keys, entries, models, named)
+	l, resolution, err := a.ensure(ctx, mode, id, creds, entries, models, named)
 	if err != nil {
 		a.log.Warn("pi: could not start pi for the turn", "messageId", cmd.MessageId, "error", err)
 		return id, a.endEarly(ctx, ts, "pi: the agent process could not start; see the sandbox log")
@@ -576,24 +580,30 @@ func (a *Adapter) shutdownTurn(ctx context.Context, ts *turnState, l *live) {
 	ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonShutdown, interruption: true})
 }
 
-// keysDigest identifies a set of API keys without holding them.
-func keysDigest(keys []piruntime.APIKey) string {
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
+// credentialsDigest identifies a set of credentials without holding them:
+// the API keys and the ChatGPT link's token with its expiry, all of what
+// pi reads at start.
+func credentialsDigest(c piruntime.Credentials) string {
+	parts := make([]string, 0, len(c.APIKeys)+1)
+	for _, k := range c.APIKeys {
 		parts = append(parts, k.Provider+"\x00"+k.Key)
 	}
 	slices.Sort(parts)
+	if c.ChatGPT != nil {
+		parts = append(parts, piruntime.ProviderOpenAICodex+"\x00"+c.ChatGPT.Access+"\x00"+strconv.FormatInt(c.ChatGPT.Expires, 10))
+	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
 	return hex.EncodeToString(sum[:])
 }
 
-// ensure returns a process in mode on session with keys, declaring
+// ensure returns a process in mode on session with creds, declaring
 // entries (models, their digest): the live one when it matches and still
 // runs, a new one otherwise, the previous one stopped, its exit confirmed,
-// first. A changed set of models restarts pi on the same session, as new
-// keys do, so the models file pi read at start is the turn's.
-func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session string, keys []piruntime.APIKey, entries []piruntime.ModelEntry, models string, named bool) (*live, Resolution, error) {
-	digest := keysDigest(keys)
+// first. Changed credentials restart pi on the same session, as a changed
+// set of models does, so the keys, the auth file and the models file pi
+// read at start are the turn's.
+func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session string, creds piruntime.Credentials, entries []piruntime.ModelEntry, models string, named bool) (*live, Resolution, error) {
+	digest := credentialsDigest(creds)
 	a.mu.Lock()
 	cur := a.cur
 	a.mu.Unlock()
@@ -604,18 +614,18 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 			alive = false
 		default:
 		}
-		if alive && cur.mode == mode && cur.session == session && cur.keys == digest && cur.models == models {
+		if alive && cur.mode == mode && cur.session == session && cur.creds == digest && cur.models == models {
 			return cur, Live, nil
 		}
 		a.log.Info("pi: replacing the agent process", "alive", alive,
-			"modeChanged", cur.mode != mode, "sessionChanged", cur.session != session, "keysChanged", cur.keys != digest,
+			"modeChanged", cur.mode != mode, "sessionChanged", cur.session != session, "credentialsChanged", cur.creds != digest,
 			"modelsChanged", cur.models != models)
 		a.retire(ctx, cur)
 	}
 
 	tools, _ := piruntime.ToolsFor(mode)
 	l := &live{
-		mode: mode, session: session, keys: digest, apiKeys: slices.Clone(keys),
+		mode: mode, session: session, creds: digest, credentials: piruntime.Credentials{APIKeys: slices.Clone(creds.APIKeys), ChatGPT: creds.ChatGPT},
 		models: models, entries: slices.Clone(entries),
 		events: make(chan queued, eventQueue), consumed: make(chan struct{}),
 	}
@@ -629,12 +639,13 @@ func (a *Adapter) ensure(ctx context.Context, mode piruntime.Mode, session strin
 			InstructionsPath: a.cfg.InstructionsPath,
 			Tools:            tools,
 		},
-		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: keys},
+		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: creds.APIKeys},
 		Pin:         a.cfg.Pin,
 		Slots:       a.cfg.Slots,
 		ToolsDir:    a.cfg.ToolsDir,
 		Ownership:   a.cfg.Ownership,
 		Models:      entries,
+		ChatGPT:     creds.ChatGPT,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },

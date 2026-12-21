@@ -50,7 +50,7 @@ test:
 # so is any of them that did not print its own PASS line, a SKIP
 # included. CI's checks job runs it on Linux; under a plain `go test`
 # those tests skip.
-TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone ./internal/sandboxagent/boot ./cmd/sandbox-agent
+TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone ./internal/sandboxagent/boot ./internal/sandboxagent/piproc ./cmd/sandbox-agent
 TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
 
 test-two-uids:
