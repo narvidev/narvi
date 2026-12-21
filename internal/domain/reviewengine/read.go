@@ -8,13 +8,20 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
-// RelayLedger is the relay's own count of the model calls each pass made,
-// each pass calling the relay under a sub-token the relay issued for it, so
-// a call's pass is the relay's record, never the host's. Read is false when
-// the ledger could not be read; nothing produces a read ledger yet, so no
-// record can be read until the relay keeps one.
+// RelayLedger is the relay's own record of an attempt's model calls, by
+// pass: each pass calls the relay under a sub-token the relay issued for
+// that pass alone, so a call counts for the pass whose sub-token it was made
+// under. That is the pass the host chose when it called, not proof of what
+// its process did with the answer: a pass's reading rests on the relay's
+// count, not on the host's statement alone. Read is false when the ledger
+// could not be read whole; nothing produces a read ledger yet, so no record
+// can be read until the relay keeps one.
 type RelayLedger struct {
-	Read  bool
+	Read bool
+	// Calls counts, for each pass, the calls made under its sub-token that
+	// the provider answered: a call the relay refused, the provider failed
+	// or left unanswered counts for none. A pass absent from the map made
+	// no such call.
 	Calls map[Pass]int
 }
 
@@ -33,7 +40,7 @@ type AttemptFacts struct {
 
 // PassReading is one pass as the reading concludes: what the host claimed,
 // what is read (the claim, or NotRun for a claimed run the relay recorded
-// no call for), and the relay's call count.
+// no answered call for), and the relay's count of answered calls.
 type PassReading struct {
 	Pass    Pass
 	Claimed Status
@@ -42,11 +49,14 @@ type PassReading struct {
 }
 
 // Reading is what ReadRunRecord concludes. Its three slots are the ones
-// the turn's sub-task trace fills today, under the same conditions, so the
-// caller sets VerdictInput.CounterReviewCorroborated and AdditionsTrace
+// the turn's sub-task trace fills today, set under the same conditions, so
+// the caller sets VerdictInput.CounterReviewCorroborated and AdditionsTrace
 // from them and stores FactCheckCorroborated on the verdict, and
 // reviewpost.BuildVerdict is unchanged: a counter-review read NotRun floors
-// the class through BuildVerdict's own substitution.
+// the class through BuildVerdict's own substitution. A pass reads ran on
+// one answered call under its sub-token, where the trace asks for a
+// sub-agent that completed: a host that states a pass ran after one
+// answered call and a failure is read as having run.
 type Reading struct {
 	Passes []PassReading
 	// CounterReviewCorroborated: on the deep path with counterReview done,
@@ -54,9 +64,11 @@ type Reading struct {
 	CounterReviewCorroborated bool
 	// AdditionsTrace: on the deep path with additionsFactCheck done,
 	// AdditionsTraceRunFound when additions_fact_check and counter_review
-	// both read ran (the trace's rule: a run over the additions follows a
-	// counter-review that ran), AdditionsTraceNoRunFound when not;
-	// AdditionsTraceUnread otherwise.
+	// both read ran, both passes relayed, AdditionsTraceNoRunFound when
+	// not; AdditionsTraceUnread otherwise. A count per pass carries no
+	// order: unlike the trace, which asks for a fact-check started after
+	// every counter-reviewer event, the reading cannot see a counter-review
+	// run again after the additions' fact-check.
 	AdditionsTrace reviewpost.AdditionsTrace
 	// FactCheckCorroborated: with factCheck done, whether fact_check reads
 	// ran; nil otherwise.
@@ -70,7 +82,7 @@ type Reading struct {
 // the record's structure and its agreement with the payload
 // (ValidateRunRecord, CheckAgreement: ErrRunRecordInvalid); the ledger must
 // have been read (ErrRelayUnread); then each pass is read, a claimed run
-// with no relayed call reading NotRun, and a primary read NotRun refuses the
+// with no answered relayed call reading NotRun, and a primary read NotRun refuses the
 // record (ErrPrimaryNotRelayed). A pass claimed skipped or failed keeps its
 // claim whatever the ledger says. in is the payload as
 // verdictwire.ToVerdictInput converted it; ValidateVerdictInput remains the
