@@ -895,7 +895,8 @@ func plainGit(t *testing.T, env []string, dir string, args ...string) string {
 // every ref with its object and symbolic target, the refs kept one file
 // each rather than in packed-refs, HEAD, the local configuration, the
 // status against the tracked branch, the index, the files in the work
-// tree and, when withReflog, the length of HEAD's reflog.
+// tree and, when withReflog, HEAD's reflog: each entry's old and new
+// objects and its message, everything but who wrote it and when.
 func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []string {
 	t.Helper()
 	var facts []string
@@ -946,7 +947,18 @@ func repositoryFacts(t *testing.T, env []string, dir string, withReflog bool) []
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatalf("read HEAD's reflog: %v", err)
 		}
-		facts = append(facts, fmt.Sprintf("reflog: %d entries", strings.Count(string(data), "\n")))
+		for _, entry := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+			if entry == "" {
+				continue
+			}
+			// "<old> <new> <name> <email> <time> <zone>\t<message>"
+			head, message, _ := strings.Cut(entry, "\t")
+			fields := strings.Fields(head)
+			if len(fields) < 2 {
+				t.Fatalf("HEAD's reflog entry %q has no old and new object", entry)
+			}
+			facts = append(facts, fmt.Sprintf("reflog: %s %s %s", fields[0], fields[1], message))
+		}
 	}
 	return facts
 }
@@ -978,7 +990,7 @@ func looseRefs(t *testing.T, gitDir string) []string {
 // the spec names a branch and no ref -- by fetching into the private store
 // and publishing into a repository the runtime initializes: the same
 // branches, tags, origin/HEAD, HEAD, local configuration (tracking
-// included), status, index, files and reflog length, and the same refs
+// included), status, index, files and HEAD's reflog, and the same refs
 // packed: origin's branches and tags in packed-refs, the checked-out
 // branch and origin/HEAD one file each. The private store keeps none of
 // origin's refs one file each either. The pull request and scoped rows
@@ -1054,6 +1066,22 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 			}
 			if len(storeLoose) != 0 {
 				t.Errorf("the private store keeps %v one file each, want origin's refs packed", storeLoose)
+			}
+			// What a cold boot leaves under the git-dir root: the private
+			// store and the agent git-dir, nothing of the probe of an
+			// unborn HEAD.
+			entries, err := os.ReadDir(layout.Root)
+			if err != nil {
+				t.Fatalf("read the git-dir root: %v", err)
+			}
+			var left []string
+			for _, entry := range entries {
+				if name := entry.Name(); name != tc.repo.Name && name != tc.repo.Name+".store" {
+					left = append(left, name)
+				}
+			}
+			if len(left) != 0 {
+				t.Errorf("the cold boot left %v under the git-dir root, want only the private store and the agent git-dir", left)
 			}
 		})
 	}
