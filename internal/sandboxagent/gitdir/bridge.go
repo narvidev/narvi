@@ -24,6 +24,9 @@ type Side struct {
 	store    *githarden.Store
 	runtime  *Runtime
 	workTree string
+	// legacyObjects makes a receive into the store report
+	// legacyObjectChecks rather than fail on them.
+	legacyObjects bool
 }
 
 // StoreSide is the private store, every process on it run as
@@ -31,6 +34,26 @@ type Side struct {
 func StoreSide(store githarden.Store) Side {
 	return Side{store: &store}
 }
+
+// StoreSideAcceptingLegacyObjects is StoreSide, except that a receive into
+// it reports the checks legacyObjectChecks names instead of failing on
+// them. It is for the store's seed: origin's history as the runtime's tree
+// holds it, which may carry objects an early git, or another tool, wrote.
+// As a sending side it is StoreSide.
+func StoreSideAcceptingLegacyObjects(store githarden.Store) Side {
+	return Side{store: &store, legacyObjects: true}
+}
+
+// legacyObjectChecks are the fsck checks, warnings by default, that
+// transfer.fsckObjects makes fatal and that objects written by an early
+// git or another tool can fail: a tree entry's mode padded with a zero, a
+// tree entry naming the null object, a NUL in a commit. Every other check
+// stays fatal on every receive into the store: each error-level one, the
+// .gitmodules checks among them, and each warning about a tree entry's
+// name (empty, holding a '/', '.', '..', '.git', or too long), a path no
+// checkout may write. An object the store holds is never checked again: a
+// later receive finds it there and does not move it.
+var legacyObjectChecks = []string{"zeroPaddedFilemode", "nullSha1", "nulInCommit"}
 
 // RuntimeSide is the runtime's work tree workTree, every process on it run
 // as rt.
@@ -76,8 +99,9 @@ var bridgeFetchFlags = []string{
 // following its symlinks with the runtime's rights. Reading (runtime to
 // store), the runtime's upload-pack resolves the runtime's tree, its
 // objects/info/alternates included, as the runtime; sandbox-agent's fetch
-// only receives bytes, checks every object (transfer.fsckObjects; index-
-// pack hashes each one), and writes the store under refs/narvi/ alone.
+// only receives bytes, checks every object (transfer.fsckObjects, less
+// legacyObjectChecks for StoreSideAcceptingLegacyObjects; index-pack
+// hashes each one), and writes the store under refs/narvi/ alone.
 //
 // Both ends allow the fd transport alone (githarden.EnvBridge). Both
 // processes are bounded by timeout and stopped with stopGrace when they
@@ -155,7 +179,13 @@ func (s Side) receiverSpec(refspecs []string) (supervisor.Spec, error) {
 	fetch = append(fetch, bridgeFetchFlags...)
 	fetch = append(append(fetch, bridgeURL, "--"), refspecs...)
 	if s.store != nil {
-		args := s.store.Args(append([]string{"-c", "transfer.fsckObjects=true"}, fetch...)...)
+		fsck := []string{"-c", "transfer.fsckObjects=true"}
+		if s.legacyObjects {
+			for _, check := range legacyObjectChecks {
+				fsck = append(fsck, "-c", "fetch.fsck."+check+"=warn")
+			}
+		}
+		args := s.store.Args(append(fsck, fetch...)...)
 		return supervisor.Spec{
 			Path: "git",
 			Args: args,

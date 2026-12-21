@@ -60,7 +60,8 @@
       "metrics": ["automerge_auth_dead_lettered_total"],
       "condition": "increase(automerge_auth_dead_lettered_total[5m]) > 0",
       "severity": "warning",
-      "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny's own identical reasoning immediately below: dead-lettering only happens once per scope, ever, after domain/automerge.MaxAuthFailures (5) consecutive classified failures are exhausted (internal/app/automerge/authguard.go) — there is no 'normal' rate of a credential or a repository's own access permanently failing, so any occurrence at all is worth a look. No runbook yet (this alert's own introduction, alongside the metric instrument it references) -- Runbook is left empty rather than pointed at an unrelated existing page."
+      "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny's own identical reasoning immediately below: dead-lettering only happens once per scope, ever, after domain/automerge.MaxAuthFailures (5) consecutive classified failures are exhausted (internal/app/automerge/authguard.go): there is no 'normal' rate of a credential or a repository's own access permanently failing, so any occurrence at all is worth a look.",
+      "runbook": "docs/runbooks/automerge-auth-dead-letter.md"
     },
     {
       "name": "TurnFalseFailureAny",
@@ -77,7 +78,44 @@
       "metrics": ["automation_dispatch_dropped_total"],
       "condition": "increase(automation_dispatch_dropped_total[10m]) > 0",
       "severity": "warning",
-      "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny/AutoMergeAuthDeadLetterAny's own identical reasoning: AutomationDispatchTotalBudget (5.25s at the shipped default, DefaultTimeouts, internal/platform/timeouts.go) is sized to comfortably cover the list call plus one matching automation's own full retry chain — see that field's own doc comment for the deliberate, documented limit this alert exists to make visible (more than a handful of matching automations on one delivery, or meaningful per-call execution latency, both of which this design accepts rather than solves inline; docs/DECISIONS.md D-08). There is no 'normal' rate of hitting either: any occurrence is worth a look, either at the delivery's own fan-out shape or at Postgres latency. No runbook yet (this alert's own introduction, alongside the metric instrument it references) -- Runbook is left empty rather than pointed at an unrelated existing page, mirroring AutoMergeAuthDeadLetterAny's own identical precedent."
+      "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny/AutoMergeAuthDeadLetterAny's own identical reasoning: AutomationDispatchTotalBudget (5.25s at the shipped default, DefaultTimeouts, internal/platform/timeouts.go) is sized to comfortably cover the list call plus one matching automation's own full retry chain; see that field's own doc comment for the deliberate, documented limit this alert exists to make visible (more than a handful of matching automations on one delivery, or meaningful per-call execution latency, both of which this design accepts rather than solves inline; docs/DECISIONS.md D-08). There is no 'normal' rate of hitting either: any occurrence is worth a look, either at the delivery's own fan-out shape or at Postgres latency.",
+      "runbook": "docs/runbooks/automation-dispatch-dropped.md"
+    },
+    {
+      "name": "ImageBuildFailureStreakAny",
+      "description": "An image-build fingerprint failed its first build ImageBuildStreakThreshold (3) times in a row or more (Step 26's streak alert, §19): no prebuilt image exists for it, so the sessions that would boot from one get none until a build succeeds. The counter's own description says it exists to be alerted on (\"alert on streaks\").",
+      "metrics": ["image_build_failure_streak"],
+      "condition": "increase(image_build_failure_streak[30m]) > 0",
+      "severity": "warning",
+      "thresholdDerivation": "Presence, not a rate: image_build_failure_streak moves only for an attempt that lands at or past domain/imagebuild.ImageBuildStreakThreshold (3, internal/domain/imagebuild/backoff.go) consecutive failures of its own fingerprint (internal/app/imagebuild/builder.go), so the streak itself is the threshold and any increase is a fingerprint failing repeatedly, never one transient failure. The 30m window is platform.Timeouts.ImageBuildBackoffMax (30 minutes, internal/platform/timeouts.go), the longest delay EvaluateBackoff ever puts between two attempts of one failing fingerprint: a fingerprint still failing at the backoff's ceiling lands an attempt, and so an increase, in every window, so the alert holds while the streak lasts instead of resolving between attempts. A fingerprint marked permanently failed is never retried and counts on image_build_permanently_failed instead.",
+      "runbook": "docs/runbooks/image-builds.md"
+    },
+    {
+      "name": "ActorLockConnLostAny",
+      "description": "A control-plane replica lost the one Postgres connection that holds every one of its session actors' advisory locks (§2, §5.1): every actor it hosted stopped, and each of their sessions answers 'elsewhere' everywhere until the lost backend lets its lock go, then rehydrates on its next command.",
+      "metrics": ["session_actor_lock_conn_lost"],
+      "condition": "increase(session_actor_lock_conn_lost[10m]) > 0",
+      "severity": "warning",
+      "thresholdDerivation": "Presence, not a rate: a replica holds its actors' locks on one dedicated connection outside the query pool (Step 216, internal/app/sessionactor/lockholder.go), and nothing in normal operation drops it -- a replica shutting down stops its actors without counting a loss -- so every loss is a network partition, a Postgres restart or failover, a statement on the connection that overran its bound, or a backend terminated from outside, each worth a look. Recovery is automatic within platform.Timeouts' ActorLockServerReapTime (25s at the shipped keepalive settings) once the server reaps the lost backend, which is why this warns rather than pages. The 10m window is chosen, as AutomationDispatchDroppedAny's is: long enough that a single loss is seen by an evaluation interval of a few minutes, short enough that the alert resolves once losses stop.",
+      "runbook": "docs/runbooks/control-plane.md"
+    },
+    {
+      "name": "DBPoolSaturated",
+      "description": "A replica's query pool stayed fully checked out while callers queued for a connection: every handler, worker claim and actor transaction on the replica waits behind it, and session hydrations end 'unavailable' once ActorHydrateTimeout passes (the shape of the wedge Step 216 fixed).",
+      "metrics": ["db_pool_empty_acquires", "db_pool_acquired_conns", "db_pool_max_conns"],
+      "condition": "increase(db_pool_empty_acquires[5m]) > 0 and max_over_time(db_pool_acquired_conns[5m]) >= db_pool_max_conns for 10m",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention: no Go constant governs how long a pool may stay full. db_pool_empty_acquires alone also moves while the pool is still growing toward its size (an acquire that waits for a new connection to open), so the condition reads it only while every connection was checked out in the same window (db_pool_acquired_conns at db_pool_max_conns, controlplane/dbbudget.go): acquires queueing on a full pool. A deploy's hydration burst or one slow query can fill the pool for seconds, so the condition must hold for 10m, two full 5m windows, before it fires: a pool full for that long is undersized for the replica's load (NARVI_DB_POOL_MAX_CONNS) or holding connections it should have released.",
+      "runbook": "docs/runbooks/control-plane.md"
+    },
+    {
+      "name": "PlatformSwitchUnreadableAny",
+      "description": "A gate could not read the platform switches turned off at runtime (technical plan §40.2's amendment) and refused as if every switch were off: ingress webhooks answer as unmounted, the MCP surface answers 503, the outbox holds deliveries and GitHub outbound stops, on every surface the failed read reached.",
+      "metrics": ["platform_switch_refused_total"],
+      "condition": "increase(platform_switch_refused_total{reason=\"unreadable\"}[5m]) > 0",
+      "severity": "warning",
+      "thresholdDerivation": "Presence, not a rate: internal/app/platformswitch.Reader reads platform_switch_off on every call, with no cache, and a read that fails reads every switch as off (domain/platformswitch.Effective), so any refusal with reason unreadable is a surface closed by a failed read rather than by an operator; there is no normal rate of it. Refusals with reason off are an operator's own act, recorded in the audit log (platform_switch.turned_off), and never alert. The 5m window is chosen, as OutboxDeadLetterAny's is: a read failure that persists keeps every gate refusing, so it keeps the alert firing.",
+      "runbook": "docs/runbooks/platform-switches.md"
     }
   ]
 }

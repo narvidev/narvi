@@ -1,8 +1,8 @@
 # On-call entry point
 
 Start here. This page tells you how to figure out what's broken, which of
-the eight existing runbooks to open, and what to do when none of them
-fit. It does not duplicate any runbook's own content — every link below
+the runbooks in [`docs/runbooks/`](runbooks/) to open, and what to do when
+none of them fit. It does not duplicate any runbook's own content: every link below
 goes to the single source of truth for that procedure.
 
 ## 1. Is the control plane even up?
@@ -17,15 +17,19 @@ about whether sessions are actually working.
 
 ## 2. What does the dashboard say?
 
-Two dashboards, both under `deploy/observability/`:
-[`sandbox-lifecycle.json`](../deploy/observability/dashboards/sandbox-lifecycle.json)
-(spawn/boot latency, watchdog health, orphan GC) and
-[`turns-and-delivery.json`](../deploy/observability/dashboards/turns-and-delivery.json)
-(turn false-failure rate, outbox delivery lag). If an alert paged you,
-its own name below tells you exactly which runbook to open — no need to
-read the dashboard first. If you're investigating a REPORTED symptom with
-no alert yet (a user says "my session is stuck", say), the dashboards are
-where to look for which of the five things below is actually happening.
+The dashboards are the files in
+[`deploy/observability/dashboards/`](../deploy/observability/dashboards/),
+each one's own `description` saying what it covers; this page names the
+directory rather than listing them, so it cannot fall behind it. Every
+instrument the code registers is read by a dashboard, an alert, an SLO or
+a runbook, or excused in
+[`deploy/observability/unread.json`](../deploy/observability/unread.json)
+with a reason (`internal/ops`'s `TestEveryInstrumentIsRead`). If an alert
+paged you, its own name below tells you exactly which runbook to open, with
+no need to read the dashboard first. If you're investigating a REPORTED
+symptom with no alert yet (a user says "my session is stuck", say), the
+dashboards are where to look for which failure below is actually
+happening.
 
 ## 3. Alert (or symptom) → runbook
 
@@ -100,7 +104,7 @@ value is actually a problem before a formal alert fires.
 
 ## 4. A cohort-rollout incident (repo refusing, or refusing to STOP)
 
-This is the one class of incident that is not one of the eight runbooks
+This is the one class of incident that is not one of the runbooks
 above, and it is not duplicated here either — the full operator
 procedure (enroll, arm/disarm cohort mode, roll back one repo or
 platform-wide, and — critically — how to verify a rollback actually took
@@ -128,8 +132,8 @@ just because one already-running turn is still going.
 
 ## 5. When none of the above fits
 
-The eight runbooks and §32.9 above cover every failure mode this system
-is currently known to have a real signal for. If your symptom genuinely
+The runbooks in `docs/runbooks/` and §32.9 above cover every failure mode
+this system is currently known to have a real signal for. If your symptom genuinely
 matches none of them:
 
 1. **Check the per-surface guide for the surface involved**

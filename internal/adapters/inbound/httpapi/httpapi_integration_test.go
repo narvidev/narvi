@@ -222,6 +222,12 @@ type testRig struct {
 	// immediately above.
 	positionResolver *findingposition.Resolver
 
+	// fileReader (§22.1.2) is review/verdict's code-host read of
+	// a finding's file at a head, behind a confirmed fix: nil by default,
+	// so no fix is ever confirmed (an unread fact never confirms). A test
+	// that confirms one sets a fake through newTestRig's mutate func.
+	fileReader appreviewverdict.FileContentReader
+
 	// guardCount (§33.6) is review/verdict's case recorder: a real one on
 	// this rig's pool by default, so every verdict a test posts records
 	// its floors as production does. A test that proves counting never
@@ -351,6 +357,10 @@ type testRig struct {
 	// providerCredentials' own identical "one store, shared" pattern.
 	sandboxSecrets  *narvipg.SandboxSecretStore
 	openCodeConfigs *narvipg.OpenCodeConfigStore
+
+	// agentConfigs (§27.2) backs the agent-config GET/PUT/DELETE route
+	// groups (agentconfig_integration_test.go).
+	agentConfigs *narvipg.AgentConfigStore
 
 	// chatGPTLinkAttempts/chatGPTDeviceFlow ("models: Codex via
 	// ChatGPT-account OAuth", §29.3) back this rig's own /api/me/
@@ -518,6 +528,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		providerCredentials:   narvipg.NewProviderCredentialStore(pool),
 		sandboxSecrets:        narvipg.NewSandboxSecretStore(pool),
 		openCodeConfigs:       narvipg.NewOpenCodeConfigStore(pool),
+		agentConfigs:          narvipg.NewAgentConfigStore(pool),
 		chatGPTLinkAttempts:   narvipg.NewChatGPTLinkAttemptStore(pool),
 		chatGPTDeviceFlow:     chatgptoauth.New(http.DefaultClient, "http://127.0.0.1:1", time.Second),
 		workflows:             narvipg.NewWorkflowStore(pool),
@@ -822,7 +833,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// review/verdict ("server-side verdict", §8.2/§5.2) is mounted
 	// the SAME way -- see reviewverdict.go's own doc comment.
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, platform.DefaultTimeouts(), false, rig.guardCount))
+		httpapi.PostReviewVerdict(rig.pool, rig.sandboxes, rig.sessions, rig.prSessions, rig.repoSettings, rig.reviewFindings, rig.sentinelFixes, rig.outbox, rig.reviewVerdicts, rig.turns, rig.events, rig.botHandle, rig.outbound, rig.githubSwitches, rig.diffFetcher, rig.positionResolver, rig.fileReader, platform.DefaultTimeouts(), false, rig.guardCount))
 	// workflow/step-outcome ("workflow execution engine", §25.6)
 	// is mounted the SAME way -- see workflowstepoutcome.go's own doc
 	// comment.
@@ -1191,6 +1202,20 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	})
 	router.Post("/sessions/{sessionID}/opencode-config",
 		httpapi.OpenCodeConfigDelivery(rig.sessions, rig.sandboxes, rig.openCodeConfigs))
+	// /api/environments/{environmentID}/agent-config, /api/agent-config
+	// (§27.2) -- mounted exactly as controlplane/serve.go does.
+	router.Route("/api/environments/{environmentID}/agent-config", func(r chi.Router) {
+		r.Use(auth.Middleware(rig.userSessions, rig.users))
+		r.Get("/", httpapi.GetEnvironmentAgentConfig(rig.agentConfigDeps()))
+		r.Put("/", httpapi.PutEnvironmentAgentConfig(rig.agentConfigDeps()))
+		r.Delete("/", httpapi.DeleteEnvironmentAgentConfig(rig.agentConfigDeps()))
+	})
+	router.Route("/api/agent-config", func(r chi.Router) {
+		r.Use(auth.Middleware(rig.userSessions, rig.users))
+		r.Get("/", httpapi.GetGlobalAgentConfig(rig.agentConfigDeps()))
+		r.Put("/", httpapi.PutGlobalAgentConfig(rig.agentConfigDeps()))
+		r.Delete("/", httpapi.DeleteGlobalAgentConfig(rig.agentConfigDeps()))
+	})
 	// /api/automations ("automations: triggers & extras", §8.4) --
 	// mounted exactly like cmd/control-plane/main.go's own wiring (see
 	// automations.go's own doc comment).

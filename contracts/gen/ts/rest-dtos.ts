@@ -1284,7 +1284,7 @@ export interface ReviewFinding {
   /**
    * Matches internal/domain/reviewpost.FindingStatus exactly. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   rebuttalText: string | null;
 }
 /**
@@ -1591,7 +1591,7 @@ export interface ReviewReadoutFinding {
   /**
    * The finding's stored lifecycle status (internal/domain/reviewpost.FindingStatus). An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   rebuttalText: string | null;
   /**
    * §22.1.1's own content-anchored position, re-resolved at read time against the diff at the latest verdict's own headSha. 0 means explicitly unanchored -- never a guessed line number; a client must render this distinctly from a real match, never silently as line 0.
@@ -1610,13 +1610,17 @@ export interface ReviewReadoutFinding {
    */
   additionCheck: string | null;
   /**
-   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight; 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives.
+   * Technical plan 26.1: what this finding holds, as the server's one predicate decides it (the same answer the verdict's class, the decision inbox, the Merge click and the auto-merge worker read): 'blocking' holds the pull request for its author; 'could_not_read' holds it for a person; 'optional' (a low finding rated under the severity rubric and never rated higher) and 'suggestion' (a coverage finding rated low and never rated higher) hold nothing; 'resolved' is a fix that reached the head or is in flight, or one a later whole review confirmed fixed (status 'fixed'); 'dismissed' is a finding a person rebutted (status 'rebutted'): in no count, as a resolved one, though nothing showed the defect gone. An open enum: a consumer shows a value it does not know as it arrives.
    */
   standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved' | 'dismissed';
   /**
    * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing.
    */
   couldNotRead?: FindingCouldNotRead | null;
+  /**
+   * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or the pull request's newest verdict posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
+   */
+  fixedHeadSha?: string | null;
 }
 /**
  * One prior verdict on this PR, summarized for the merge readout's own 'History' rail (§26.1 item 5) -- never the full ReviewReadoutVerdict shape, which only the latest verdict needs in full.
@@ -2136,7 +2140,7 @@ export interface ReviewAnalyticsFindingStatusCount {
   /**
    * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   count: number;
 }
 /**
@@ -2153,7 +2157,7 @@ export interface ReviewAnalyticsFindingSourceCount {
   /**
    * A reviewpost.FindingStatus. An open enum (manifest.json's openEnums): a later status is added without a MAJOR, and a consumer shows a value it does not know as it arrives.
    */
-  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded';
+  status: 'open' | 'rebutted' | 'fix_pending' | 'fix_open' | 'fix_merged' | 'fix_applied' | 'fix_recorded' | 'fixed';
   count: number;
 }
 /**
@@ -2695,6 +2699,75 @@ export interface ListSandboxSecretsResponse {
   sandboxSecrets: SandboxSecret[];
 }
 /**
+ * One agent configuration document (§27.2, migrations/000215_agent_configs.up.sql): the MCP servers a session's agent may call and extra instructions appended to its own, whatever runtime runs it. One at the global scope, at most one per environment. Returned by GET/PUT /api/agent-config (global, admin only) and GET/PUT /api/environments/{environmentID}/agent-config (maintainers and admins). document is returned in full, plaintext: it is configuration its editors read, never secret material.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentConfig".
+ */
+export interface AgentConfig {
+  /**
+   * The document's scope: one environment's, or the global one every session reads.
+   */
+  scope: 'environment' | 'global';
+  /**
+   * The environment's id for scope=environment; null for scope=global.
+   */
+  scopeTarget: string | null;
+  document: AgentConfigDocument;
+  createdAt: string;
+  updatedAt: string;
+}
+/**
+ * An agent configuration document's closed shape: mcpServers, instructions, or both, and no other key at any level; the server refuses anything else with a 400 naming where it is (internal/domain/agentconfig.Parse). Every value is literal: no runtime's substitution syntax applies to it. Bounds the server enforces: 256 KiB in all, 32 servers, 32 instructions.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentConfigDocument".
+ */
+export interface AgentConfigDocument {
+  /**
+   * The MCP servers an agent may call, by name: lowercase letters and digits joined by single - or _, at most 64 characters, two names differing only in - and _ refused as one.
+   */
+  mcpServers?: {
+    [k: string]: AgentConfigMCPServer;
+  };
+  /**
+   * Texts appended to the agent's instructions, in order. Each is non-blank, at most 64 KiB, and may hold line breaks and tabs.
+   */
+  instructions?: string[];
+}
+/**
+ * One MCP server: a command (a local program speaking MCP over stdin and stdout: command, with args and env) or a url (an MCP server over HTTP: url, with headers), never both and never neither. A command server takes no headers, a url server no args or env. Each value is one line of at most 4 KiB; a server takes at most 64 args, 64 env entries and 64 headers.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentConfigMCPServer".
+ */
+export interface AgentConfigMCPServer {
+  /**
+   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args.
+   */
+  command?: string;
+  /**
+   * The command's arguments.
+   */
+  args?: string[];
+  /**
+   * Added to the command's environment, by name (letters, digits and _, not starting with a digit).
+   */
+  env?: {
+    [k: string]: string;
+  };
+  /**
+   * A url server's endpoint: an absolute http or https URL carrying no credentials.
+   */
+  url?: string;
+  /**
+   * Sent with every request to a url server, by name (an HTTP token).
+   */
+  headers?: {
+    [k: string]: string;
+  };
+}
+/**
  * One opencode_configs row's own REST wire shape (§27.2, migrations/000091_opencode_configs.up.sql). Returned by GET/PUT /api/environments/{environmentID}/opencode-config and GET/PUT /api/opencode-config (global). UNLIKE SandboxSecret/ProviderCredential, document is returned in FULL, plaintext -- this is configuration a human reads and edits in Settings, not secret material (that table's own top migration comment); anything secret-shaped belongs in sandbox_secrets and is referenced from document via OpenCode's own {env:VAR} substitution.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
@@ -2731,6 +2804,15 @@ export interface PutOpenCodeConfigRequest {
   document: {
     [k: string]: unknown;
   };
+}
+/**
+ * PUT request body for /api/agent-config (global) and /api/environments/{environmentID}/agent-config: create-or-replace, as there is at most one document per scope. Gated by authz.ActionManageGlobalSecrets (global, admin only) and authz.ActionManageEnvSecrets (environment, maintainers and admins), the actions OpenCodeConfig's routes take, and refused to a request carrying an MCP grant: an agent-held credential never changes what every agent runs. Each write and its audit_log row (agent_config.set) commit together.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "PutAgentConfigRequest".
+ */
+export interface PutAgentConfigRequest {
+  document: AgentConfigDocument;
 }
 /**
  * One explicit (from step, outcome) -> to step routing rule (§25.10's 'Edges' entity; one workflow_edges row). Named WorkflowEdge rather than the plan's bare 'Edges'/'Edge': restdtos is a flat namespace and an unprefixed generated 'Edge' type would be needlessly generic -- AutomationReposElem's own entity-prefixed-helper precedent. onStatus is the ONLY thing an edge may condition on (§25.4): the closed 3-value step-outcome vocabulary, a DISTINCT axis from review's Shippable (which is never routed through it). With no explicit edge, 'ok' advances to the next step in order and 'needs_fix'/'blocked' escalate -- fail-conservative; a retry loop is always wired explicitly (internal/domain/workflow.NextStep owns these semantics).

@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.64.0]
+## [1.68.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -37,6 +37,66 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   A route added grades MINOR (row 41).
 
 No MCP tool's schema changed: none embeds these definitions.
+
+## [1.65.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §22.1.2, §21.2): `fixed` to the four finding-status
+  enums (`ReviewFinding`, `ReviewReadoutFinding`,
+  `ReviewAnalyticsFindingStatusCount` and `ReviewAnalyticsFindingSourceCount`,
+  each `/properties/status`, open since 1.55.0): a finding a later whole
+  review confirmed fixed, after the code under it changed since the head
+  where it was last raised. It no longer blocks, and lapses back to `open`
+  when a verdict restates it or when the pull request's newest verdict is
+  posted at a head where it was stated. An enum value added to an open enum:
+  MINOR (row 11).
+- Added: `ReviewReadoutFinding.fixedHeadSha`, optional string or null: the
+  head of the review that confirmed the finding fixed, present only while
+  its status is `fixed`. A response property added, not required: MINOR
+  (row 2).
+- Changed (description): `ReviewReadoutFinding.standing` says `resolved`
+  also covers a finding confirmed fixed. Row 35, PATCH.
+
+## [1.64.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §27.2): `AgentConfig`, one agent configuration
+  document, the MCP servers a session's agent may call and extra
+  instructions appended to its own, whatever runtime runs it: its `scope`
+  (`environment` or `global`), `scopeTarget` (the environment's id, null
+  for the global document), `document` and its times. The document is
+  returned in full: it is configuration its editors read, never secret
+  material.
+- Added: `AgentConfigDocument`, the document's closed shape: `mcpServers`
+  (by name, each an `AgentConfigMCPServer`), `instructions` (texts appended
+  in order), or both, and no other key. `AgentConfigMCPServer` is a command
+  (`command`, `args`, `env`) or a url (`url`, `headers`), never both. The
+  server refuses any other key at any level with a `400` naming where it
+  is, and enforces the bounds each description states. Every value is
+  literal.
+- Added: `PutAgentConfigRequest`, `{ document }`, the create-or-replace
+  body of both scopes' `PUT`.
+- Four `$defs` entries added, referenced by no existing schema: MINOR
+  (row 32). `AgentConfigDocument` and `AgentConfigMCPServer` are reachable
+  from a request and from a response, so a later change to either is
+  graded in both directions.
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET`, `PUT` and `DELETE /api/agent-config` (the global document,
+  admin only, `authz.ActionManageGlobalSecrets`) and `GET`, `PUT` and
+  `DELETE /api/environments/{environmentID}/agent-config` (one
+  environment's, maintainers and admins, `authz.ActionManageEnvSecrets`),
+  the actions the OpenCode configuration routes take. A `GET` with nothing
+  stored and a `DELETE` with nothing to delete answer `404`. Both writes
+  refuse a request carrying an MCP grant with a `403`, and each commits
+  with its audit row (`agent_config.set`, `agent_config.deleted`). Six
+  routes added: MINOR (row 41).
+
+No MCP tool's schema changed: no tool reads or writes an agent
+configuration.
 
 ## [1.63.0]
 

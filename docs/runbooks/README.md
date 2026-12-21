@@ -28,6 +28,11 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [mcp-client-cutoff.md](mcp-client-cutoff.md) | none (routine admin procedure, not a failure) | n/a |
 | [autonomy-freeze.md](autonomy-freeze.md) | none (an operator control, not a failure — see entry) | #20 (its freeze half) |
 | [guard-readout.md](guard-readout.md) | `GuardNeverEvaluated` | none (see entry) |
+| [control-plane.md](control-plane.md) | `ActorLockConnLostAny`, `DBPoolSaturated` | #1 (control-plane pod killed mid-turn) and #12 (rolling deploy), adjacent: both rehydrate actors |
+| [image-builds.md](image-builds.md) | `ImageBuildFailureStreakAny` | #13 to #16 (warm boot), adjacent: they boot with and without a prebuilt image |
+| [platform-switches.md](platform-switches.md) | `PlatformSwitchUnreadableAny` | none (see entry) |
+| [automerge-auth-dead-letter.md](automerge-auth-dead-letter.md) | `AutoMergeAuthDeadLetterAny` | none (see entry) |
+| [automation-dispatch-dropped.md](automation-dispatch-dropped.md) | `AutomationDispatchDroppedAny` | none (see entry) |
 
 ## Cross-references, not duplicated here
 
@@ -63,7 +68,10 @@ machine-verified" section for the general discipline this mirrors. A
 metric named INSIDE a fenced block that the code stops emitting fails
 that build, not just this documentation — a metric mentioned only in
 free-running prose elsewhere in this directory carries no such guarantee,
-same as any other unchecked sentence.
+same as any other unchecked sentence. A block also counts as a reader for
+`TestEveryInstrumentIsRead`: every instrument the code registers is named
+by a dashboard, an alert, an SLO or one of these blocks, or excused in
+`deploy/observability/unread.json`.
 
 ```json narvi-metrics
 {"metrics": ["session_rollout_refused_total"]}

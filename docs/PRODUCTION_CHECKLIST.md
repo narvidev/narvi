@@ -47,11 +47,14 @@ deployment is built from. Confirm on GitHub: the `checks` job (`go vet`,
 contracts-check`), the `test-integration` job (all four matrix groups)
 and the `test-integration-postgres-floor` job (item 13) all green for that
 SHA. `go test -race ./...` is where
-`internal/ops`'s own `TestNoMetricDrift` and `TestNoGuideDrift` run — a
-green `checks` job is simultaneously proof that every
-`deploy/observability/{dashboards,alerts}` entry names a metric the code
-actually emits, and that every `docs/guides/*.md` command maps to a real
-route or classifier-routing value, for THIS exact commit.
+`internal/ops`'s own `TestNoMetricDrift`, `TestEveryInstrumentIsRead` and
+`TestNoGuideDrift` run: a green `checks` job is simultaneously proof that
+every `deploy/observability/{dashboards,alerts}` entry names a metric the
+code actually emits, that every metric the code emits is read by a
+dashboard, an alert, an SLO or a runbook or excused in
+`deploy/observability/unread.json`, and that every `docs/guides/*.md`
+command maps to a real route or classifier-routing value, for THIS exact
+commit.
 
 ## 3. The control plane boots cleanly against production config
 
@@ -105,12 +108,13 @@ reach one even if it wanted to — see `platform.Config.OTLPEndpoint`'s own
 doc comment for why that is structural, not incidental) CAN point
 `SetupOTel` at a real OTLP/HTTP collector by setting that var, in which
 case both a `TracerProvider` and a `MeterProvider` export there instead of
-stdout. Either way, `deploy/observability/alerts/reliability.json`'s own
-schema stays deliberately backend-agnostic (`internal/ops/schema.go`'s
-`PanelType`/`Alert` doc comments, precisely because no backend is
-pinned) — the seven alert rules committed to this repo are correctly
-derived (see [`docs/SLOS.md`](SLOS.md)) and CI-checked against real
-metric names (`TestNoMetricDrift`), but **evaluating** each rule's own
+stdout. Either way, the alert files' own schema
+(`deploy/observability/alerts/`) stays deliberately backend-agnostic
+(`internal/ops/schema.go`'s `PanelType`/`Alert` doc comments, precisely
+because no backend is pinned): the alert rules committed to this repo are
+correctly derived (see [`docs/SLOS.md`](SLOS.md) and each rule's own
+`thresholdDerivation`) and CI-checked against real metric names
+(`TestNoMetricDrift`, `TestEveryInstrumentIsRead`), but **evaluating** each rule's own
 `condition` and paging someone is still the operator's own collector/
 alerting backend's job, never this codebase's (§33.5 keeps §1's refusal
 to pin a vendor).
@@ -119,12 +123,11 @@ to pin a vendor).
 this deployment's control plane at a real, reachable collector — an unset
 value here silently leaves this whole item unmet, exactly as before Step
 108, just no longer for lack of a code path; (2) the alerting backend
-that collector feeds lists all seven alert names from
-`deploy/observability/alerts/reliability.json` (`OutboxLagHigh`,
-`OutboxDeadLetterAny`, `OrphanReapRateHigh`, `BootDurationP95High`,
-`SpawnLatencyP95High`, `WatchdogFalseAlarmRateHigh`,
-`TurnFalseFailureAny`), each pointed at the correct routed on-call
-schedule (see [`docs/ONCALL.md`](ONCALL.md)).
+that collector feeds lists every alert of every file in
+`deploy/observability/alerts/` (each file's `alerts[].name`; this item
+names the directory rather than a count, which drifted), each pointed at
+the correct routed on-call schedule (see [`docs/ONCALL.md`](ONCALL.md))
+and its own `runbook`.
 
 ## 6. Uploads are either fully configured or deliberately out of launch scope
 

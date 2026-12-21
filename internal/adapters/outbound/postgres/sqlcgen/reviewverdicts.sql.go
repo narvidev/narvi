@@ -37,6 +37,43 @@ func (q *Queries) ExistsReviewVerdictForAttempt(ctx context.Context, attemptID p
 	return verdict_exists, err
 }
 
+const existsReviewVerdictRankingAtOrAbove = `-- name: ExistsReviewVerdictRankingAtOrAbove :one
+SELECT EXISTS(
+    SELECT 1 FROM review_verdicts rv
+    LEFT JOIN turns t ON t.id = rv.attempt_id
+    WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+      AND (COALESCE(t.created_at, rv.created_at), rv.created_at) >= ($3::timestamptz, now())
+) AS ranks_above
+`
+
+type ExistsReviewVerdictRankingAtOrAboveParams struct {
+	RepoFullName     string             `json:"repo_full_name"`
+	PrNumber         int32              `json:"pr_number"`
+	AttemptCreatedAt pgtype.Timestamptz `json:"attempt_created_at"`
+}
+
+// Technical plan §22.1.2: whether a verdict already recorded for the pull
+// request ranks at or above the one this transaction is about to insert,
+// for an attempt created at attempt_created_at, under
+// GetLatestReviewVerdict's ordering: the producing attempt's creation time
+// (COALESCE(t.created_at, rv.created_at)), then the post time, which for
+// the row about to be inserted is this transaction's now() (the column's
+// default). False means that row is the one GetLatestReviewVerdict will
+// return once it is inserted: the newest attempt's verdict. A tie on both
+// keys, which only the random id would break, counts as ranking above, so
+// it never reads as the newest. The verdict endpoint reads it in its
+// transaction, under the per-pull-request advisory lock every verdict post
+// takes first, so no other verdict of the pull request is recorded between
+// this read and the insert. Only the newest attempt's verdict confirms a
+// fix or ends one: an older attempt's late verdict judges code a newer
+// review already judged.
+func (q *Queries) ExistsReviewVerdictRankingAtOrAbove(ctx context.Context, arg ExistsReviewVerdictRankingAtOrAboveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, existsReviewVerdictRankingAtOrAbove, arg.RepoFullName, arg.PrNumber, arg.AttemptCreatedAt)
+	var ranks_above bool
+	err := row.Scan(&ranks_above)
+	return ranks_above, err
+}
+
 const getLatestFloorReviewPath = `-- name: GetLatestFloorReviewPath :one
 SELECT rv.review_path FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id

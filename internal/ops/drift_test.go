@@ -101,7 +101,11 @@ func TestAlertRunbooksExist(t *testing.T) {
 		t.Fatalf("LoadAlerts: %v", err)
 	}
 	for _, a := range alerts {
+		// Every alert names a runbook (technical plan §51.1): an alert that
+		// pages someone with nowhere to go is the same "looks maintained
+		// but isn't" hazard.
 		if a.Runbook == "" {
+			t.Errorf("alert %q names no runbook", a.Name)
 			continue
 		}
 		p := filepath.Join(root, a.Runbook)

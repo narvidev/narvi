@@ -1158,6 +1158,10 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// providerCredentialStore's own identical "one store, shared" pattern.
 	sandboxSecretStore := postgres.NewSandboxSecretStore(pool)
 	openCodeConfigStore := postgres.NewOpenCodeConfigStore(pool)
+	// agentConfigStore (§27.2): the agent configuration documents, MCP
+	// servers and instructions for any runtime, behind their own scoped
+	// management routes below.
+	agentConfigStore := postgres.NewAgentConfigStore(pool)
 	// cloudIdentityBindingStore/oidcSigningKeyStore ("cloud
 	// identity: OIDC issuer, bindings, minting", §27.3) back the binding
 	// management CRUD route groups, the signing-key rotation trigger, the
@@ -1691,7 +1695,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// mounted. guardCount records the floors each verdict evaluated
 	// (§33.6).
 	router.Post("/sessions/{sessionID}/review/verdict",
-		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, cfg.Timeouts, cfg.ShadowMode, guardCount))
+		httpapi.PostReviewVerdict(pool, sandboxStore, sessionStore, githubPRSessionStore, repoSettingsStore, reviewFindingStore, sentinelFixStore, outboxStore, reviewVerdictStore, turnStore, eventStore, cfg.GitHubBotHandle, cfg.GitHubOutbound, platformSwitches, sourceControl, findingRelocationResolver, sourceControl, cfg.Timeouts, cfg.ShadowMode, guardCount))
 
 	// workflow/step-outcome ("workflow execution engine", §25.6):
 	// the GENERIC step-outcome-posting tool -- deliberately mounted
@@ -3140,6 +3144,25 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Get("/", httpapi.GetGlobalOpenCodeConfig(openCodeConfigStore))
 		r.Put("/", httpapi.PutGlobalOpenCodeConfig(openCodeConfigStore))
 		r.Delete("/", httpapi.DeleteGlobalOpenCodeConfigHandler(openCodeConfigStore))
+	})
+
+	// /api/agent-config, /api/environments/{environmentID}/agent-config
+	// (§27.2): the agent configuration documents, MCP servers and
+	// instructions for any runtime, with the scopes and actions of the
+	// OpenCode configuration routes above; every write is audited in its
+	// own transaction (httpapi/agentconfig.go).
+	agentConfigDeps := httpapi.AgentConfigDeps{Pool: pool, Configs: agentConfigStore, AuditLog: auditLogStore}
+	router.Route("/api/environments/{environmentID}/agent-config", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.GetEnvironmentAgentConfig(agentConfigDeps))
+		r.Put("/", httpapi.PutEnvironmentAgentConfig(agentConfigDeps))
+		r.Delete("/", httpapi.DeleteEnvironmentAgentConfig(agentConfigDeps))
+	})
+	router.Route("/api/agent-config", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Get("/", httpapi.GetGlobalAgentConfig(agentConfigDeps))
+		r.Put("/", httpapi.PutGlobalAgentConfig(agentConfigDeps))
+		r.Delete("/", httpapi.DeleteGlobalAgentConfig(agentConfigDeps))
 	})
 
 	// /api/automations ("automations: triggers & extras", §8.4):

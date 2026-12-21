@@ -75,6 +75,7 @@ func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 		string(reviewpost.FindingStatusFixMerged),
 		string(reviewpost.FindingStatusFixApplied),
 		string(reviewpost.FindingStatusFixRecorded),
+		string(reviewpost.FindingStatusFixed),
 	}
 	statusDefs := []string{"ReviewFinding", "ReviewReadoutFinding", "ReviewAnalyticsFindingStatusCount", "ReviewAnalyticsFindingSourceCount"}
 	for _, def := range statusDefs {
