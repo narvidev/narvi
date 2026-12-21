@@ -51,6 +51,7 @@ GET /api/me/mcp-authorizations
 GET /api/members
 GET /api/members/{userID}/mcp-authorizations
 GET /api/model-router
+GET /api/model-router/readout
 GET /api/models
 GET /api/models/added
 GET /api/opencode-config
@@ -191,6 +192,7 @@ PUT /api/environments/{environmentID}/opencode-config
 PUT /api/environments/{environmentID}/provider-credentials/{credentialID}
 PUT /api/environments/{environmentID}/sandbox-secrets/{secretID}
 PUT /api/model-router/mode
+PUT /api/model-router/sessions/{sessionID}/label
 PUT /api/models/added/{addedModelID}
 PUT /api/opencode-config
 PUT /api/provider-credentials/{credentialID}

@@ -9513,7 +9513,7 @@
       "type": "object",
       "additionalProperties": false,
       "description": "What the model router decided for a session (technical plan §50.3 to §50.5), considered once at its first turn.",
-      "required": ["mode", "reason", "level", "pickModel", "pickEffort", "source", "parametersVersion", "calibrated", "late"],
+      "required": ["mode", "reason", "level", "pickModel", "pickEffort", "source", "parametersVersion", "calibrated", "late", "rated", "label"],
       "properties": {
         "mode": { "type": "string", "enum": ["shadow", "enforcing"], "description": "The trigger when the session was considered. An open enum." },
         "reason": {
@@ -9538,7 +9538,13 @@
           "anyOf": [{ "$ref": "#/$defs/ModelRouterCalibration" }, { "type": "null" }],
           "description": "The calibrated distribution the level was read from; null when the rating was not usable."
         },
-        "late": { "type": "boolean", "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied." }
+        "late": { "type": "boolean", "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied." },
+        "rated": { "type": "boolean", "description": "Whether the session's rater stated a distribution the router can read, on time or late: only such a session can be labelled (PUT /api/model-router/sessions/{sessionID}/label, technical plan §50.6)." },
+        "label": {
+          "type": ["string", "null"],
+          "enum": ["XS", "S", "M", "L", "XL", null],
+          "description": "An administrator's calibration label, the level the session's work truly was, read by the readout's suggested factors; null while unlabelled. It changes no decision and no turn."
+        }
       }
     },
     "ModelRouter": {
@@ -9706,6 +9712,185 @@
       "properties": {
         "parameters": { "$ref": "#/$defs/ModelRouterParameters" },
         "note": { "type": ["string", "null"], "description": "Optional: what the version is for, 1 to 500 characters after trimming, no NUL. Absent, null or blank for none. Not part of the content its name is derived from." }
+      }
+    },
+    "LabelModelRouterSessionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "PUT /api/model-router/sessions/{sessionID}/label's request body (technical plan §50.6; admin only, authz.ActionManageModelRouter, from an interactive session, never through an agent-held credential): an administrator's calibration label on a session the router rated, the level its work truly was. A key the schema does not name, or a level that is none of XS to XL, is refused 400; a session that does not exist 404; one the router never considered, or whose rater stated no distribution the router can read (not routed, failed, or not a distribution), 409. Answers 200 with the session's SessionRoutingDecision; the label and its model_router.session_labelled audit row (resource session/<id>, the level before and after) commit together. Setting the label the session already has answers 200 and writes nothing. The label changes no decision, no pick and no turn.",
+      "required": ["level"],
+      "properties": {
+        "level": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"], "description": "The level the session's work truly was." }
+      }
+    },
+    "ModelRouterReadout": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/model-router/readout's response body (technical plan §50.6): what the model router recorded under one version, since an instant when one is asked, counted, and, when another version is named, that version replayed over the same sessions. Readable by every role that reads the analytics (authz.ActionViewAnalytics). It carries no content: no prompt, no answer's text, no rater instruction and no session's id, only counts, models, levels and numbers. Query: parameters, a version's id (the active one when absent: 404 when none is active), compare, another version's id, and since, an RFC 3339 instant; a malformed one is refused 400 and a version that does not exist 404.",
+      "required": ["version", "since", "sessions", "ratedByLevel", "ratings", "picks", "turns", "labels", "suggestion", "compare", "estimatedPickCost"],
+      "properties": {
+        "version": { "$ref": "#/$defs/ModelRouterReadoutVersion" },
+        "since": { "type": ["string", "null"], "format": "date-time", "description": "The instant the counts start from, as asked; null for every session ever considered under the version." },
+        "sessions": { "$ref": "#/$defs/ModelRouterReadoutSessions" },
+        "ratedByLevel": { "$ref": "#/$defs/ModelRouterLevelCounts", "description": "The sessions a usable rating decided (reason rated), by level." },
+        "ratings": { "$ref": "#/$defs/ModelRouterReadoutRatings" },
+        "picks": { "type": "array", "items": { "$ref": "#/$defs/ModelRouterReadoutPickCount" }, "description": "The routed sessions' picks, by model, effort and source, the most frequent first." },
+        "turns": { "$ref": "#/$defs/ModelRouterReadoutTurns" },
+        "labels": { "$ref": "#/$defs/ModelRouterReadoutLabels" },
+        "suggestion": { "$ref": "#/$defs/ModelRouterReadoutSuggestion" },
+        "compare": {
+          "anyOf": [{ "$ref": "#/$defs/ModelRouterReadoutReplay" }, { "type": "null" }],
+          "description": "The version named by compare, replayed over this version's routed sessions; null when none is named."
+        },
+        "estimatedPickCost": { "$ref": "#/$defs/ModelRouterReadoutCost" }
+      }
+    },
+    "ModelRouterReadoutVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A version the readout reads.",
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "type": "string", "format": "uuid" },
+        "version": { "type": "string", "pattern": "^rp-[0-9a-f]{12}$", "description": "Its name, the stamp a bench run carries." }
+      }
+    },
+    "ModelRouterReadoutSessions": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The sessions the router considered under the version.",
+      "required": ["total", "undecided", "byReason"],
+      "properties": {
+        "total": { "type": "integer", "minimum": 0 },
+        "undecided": { "type": "integer", "minimum": 0, "description": "Those whose rating is in flight." },
+        "byReason": { "type": "array", "items": { "$ref": "#/$defs/ModelRouterReadoutReasonCount" }, "description": "The decided ones, by reason, in SessionRoutingDecision.reason's order; a reason no session has is left out." }
+      }
+    },
+    "ModelRouterReadoutReasonCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "count"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": ["review", "child_session", "explicit_choice", "runtime_not_routed", "no_parameters", "personal_credential", "rated", "rating_late", "rating_failed", "rating_invalid", "uncalibrated"],
+          "description": "As SessionRoutingDecision.reason. An open enum."
+        },
+        "count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ModelRouterLevelCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A count per level.",
+      "required": ["XS", "S", "M", "L", "XL"],
+      "properties": {
+        "XS": { "type": "integer", "minimum": 0 },
+        "S": { "type": "integer", "minimum": 0 },
+        "M": { "type": "integer", "minimum": 0 },
+        "L": { "type": "integer", "minimum": 0 },
+        "XL": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ModelRouterReadoutRatings": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The rating calls of the version's sessions. Their cost is the deployment's, never a session's spend.",
+      "required": ["answered", "failed", "answeredLate", "costUsd", "unpricedCalls", "latencyMedianMs", "latencyP95Ms"],
+      "properties": {
+        "answered": { "type": "integer", "minimum": 0, "description": "Calls that returned a body." },
+        "failed": { "type": "integer", "minimum": 0, "description": "Calls that failed." },
+        "answeredLate": { "type": "integer", "minimum": 0, "description": "Answers that came after the decision's deadline, recorded and never applied." },
+        "costUsd": { "type": "number", "minimum": 0, "description": "The priced calls' total, in USD." },
+        "unpricedCalls": { "type": "integer", "minimum": 0, "description": "Calls that ended with no price, not in costUsd." },
+        "latencyMedianMs": { "type": ["integer", "null"], "description": "The ended calls' median latency, by nearest rank; null when none ended." },
+        "latencyP95Ms": { "type": ["integer", "null"], "description": "Their 95th-percentile latency, by nearest rank; null when none ended." }
+      }
+    },
+    "ModelRouterReadoutPickCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort", "source", "count"],
+      "properties": {
+        "model": { "type": ["string", "null"], "description": "\"provider/model\"; null when the default the turn would have run is the runtime's own choice." },
+        "effort": { "type": ["string", "null"], "description": "null for the runtime's default level." },
+        "source": { "type": "string", "enum": ["level", "fallback", "default"], "description": "As SessionRoutingDecision.source. An open enum." },
+        "count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ModelRouterReadoutTurns": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The turns of the version's sessions that recorded the session's pick (TurnRouterRecord.pickModel): how many, and how many ran the pick's model. In shadow, the share whose pick is what they would have run anyway; in enforcing, the share that ran it.",
+      "required": ["withPick", "ranPick"],
+      "properties": {
+        "withPick": { "type": "integer", "minimum": 0 },
+        "ranPick": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ModelRouterReadoutLabels": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The version's sessions an administrator labelled.",
+      "required": ["count", "byLevel"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 0 },
+        "byLevel": { "type": "array", "items": { "$ref": "#/$defs/ModelRouterReadoutLabelCell" }, "description": "The level each labelled session was decided at against its label, a cell no session falls in left out, in level order." }
+      }
+    },
+    "ModelRouterReadoutLabelCell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "label", "count"],
+      "properties": {
+        "level": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"], "description": "The level the session was decided at." },
+        "label": { "type": "string", "enum": ["XS", "S", "M", "L", "XL"], "description": "The level it was labelled with." },
+        "count": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ModelRouterReadoutSuggestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Calibration factors suggested from the labelled sessions rated by the version's rater (the same model, instruction and input cap), whichever version they were considered under, since the readout's instant: each level's labelled share over its mean stated probability. A level with no label keeps 1. An administrator saves them as a new version from the active one (POST /api/model-router/parameters, its calibration replaced). Fewer labels are never refused; about 80 is a useful start.",
+      "required": ["raterModel", "labels", "labelsByLevel", "factors"],
+      "properties": {
+        "raterModel": { "type": "string", "description": "The rater the labelled sessions were rated by." },
+        "labels": { "type": "integer", "minimum": 0, "description": "The labelled sessions counted." },
+        "labelsByLevel": { "$ref": "#/$defs/ModelRouterLevelCounts", "description": "Of them, how many were labelled at each level." },
+        "factors": {
+          "anyOf": [{ "$ref": "#/$defs/ModelRouterCalibration" }, { "type": "null" }],
+          "description": "The suggested factors, a calibration a version may save; null when no labelled session was counted."
+        }
+      }
+    },
+    "ModelRouterReadoutReplay": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Another version replayed over the readout version's routed sessions (technical plan §50.6): each decided again from its rating as it was when it was decided (late and failed again, otherwise the distribution its rater stated), with what can be picked now at this binary's pin and the model a turn would run now without the router, reading no session's credentials. Two versions whose raters differ are not comparable, and nothing is replayed.",
+      "required": ["version", "comparable", "notComparable", "sessions", "levels", "picks", "levelDiffers", "pickDiffers"],
+      "properties": {
+        "version": { "$ref": "#/$defs/ModelRouterReadoutVersion" },
+        "comparable": { "type": "boolean" },
+        "notComparable": {
+          "type": ["string", "null"],
+          "enum": ["rater_model", "instruction", "input_cap", null],
+          "description": "Why the two raters' answers cannot be compared: another rater model, another instruction, or another input cap; null when they can. An open enum."
+        },
+        "sessions": { "type": "integer", "minimum": 0, "description": "The sessions decided again; 0 when not comparable." },
+        "levels": { "$ref": "#/$defs/ModelRouterLevelCounts", "description": "Their levels under the replayed version." },
+        "picks": { "type": "array", "items": { "$ref": "#/$defs/ModelRouterReadoutPickCount" }, "description": "Their picks under it, the most frequent first." },
+        "levelDiffers": { "type": "integer", "minimum": 0, "description": "Those decided at another level than they were." },
+        "pickDiffers": { "type": "integer", "minimum": 0, "description": "Those decided with another model or effort than they were." }
+      }
+    },
+    "ModelRouterReadoutCost": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the picks would have cost at their prices. Not measured until a turn's tokens are recorded on the turn (technical plan §46.4).",
+      "required": ["status", "usd"],
+      "properties": {
+        "status": { "type": "string", "enum": ["not_measured"], "description": "not_measured: no turn's tokens are recorded to price. An open enum." },
+        "usd": { "type": ["number", "null"], "description": "Null while not measured." }
       }
     },
     "DecisionInboxHeldWorkflowAdvance": {

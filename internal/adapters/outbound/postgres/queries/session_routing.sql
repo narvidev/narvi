@@ -87,3 +87,74 @@ SET reason = sqlc.arg('reason'),
     default_cause = sqlc.narg('default_cause')
 WHERE session_id = sqlc.arg('session_id') AND decided_at IS NULL
 RETURNING *;
+
+-- name: LockSessionRoutingForLabel :one
+-- The session's stated distribution and label, its row locked until the
+-- transaction ends, so a label and its audit row read the label they
+-- replace (PUT /api/model-router/sessions/{sessionID}/label).
+-- pgx.ErrNoRows when the router never considered the session.
+SELECT raw_distribution, label_level
+FROM session_routing
+WHERE session_id = sqlc.arg('session_id')
+FOR UPDATE;
+
+-- name: LabelSessionRouting :exec
+-- Sets an administrator's calibration label on the session (technical
+-- plan §50.6, migrations/000218). The label changes no decision and no
+-- turn.
+UPDATE session_routing
+SET label_level = sqlc.arg('label_level')::text,
+    labelled_at = now(),
+    labelled_by = sqlc.arg('labelled_by')
+WHERE session_id = sqlc.arg('session_id');
+
+-- name: ListSessionRoutingReadout :many
+-- Every session the router considered under one version, since an instant
+-- when one is given, as the readout counts it (GET
+-- /api/model-router/readout): never a prompt, an answer's text or a
+-- session's id.
+SELECT
+    reason,
+    answer,
+    late,
+    latency_ms,
+    cost_usd,
+    raw_distribution,
+    level,
+    pick_model,
+    pick_effort,
+    pick_source,
+    label_level
+FROM session_routing
+WHERE parameters_id = sqlc.arg('parameters_id')
+  AND (sqlc.narg('since')::timestamptz IS NULL OR considered_at >= sqlc.narg('since')::timestamptz)
+ORDER BY considered_at, session_id;
+
+-- name: ListLabelledSessionRatings :many
+-- Every labelled session whose rater stated a distribution, since an
+-- instant when one is given, with the rater of the version it was
+-- considered under: the suggested factors keep those of one rater
+-- (modelrouter.SuggestFactors).
+SELECT
+    r.raw_distribution,
+    r.label_level,
+    (v.content -> 'rater')::jsonb AS rater
+FROM session_routing r
+JOIN model_router_parameters v ON v.id = r.parameters_id
+WHERE r.label_level IS NOT NULL
+  AND r.raw_distribution IS NOT NULL
+  AND (sqlc.narg('since')::timestamptz IS NULL OR r.considered_at >= sqlc.narg('since')::timestamptz)
+ORDER BY r.considered_at, r.session_id;
+
+-- name: CountSessionRoutingTurnPicks :one
+-- Of the turns of the sessions considered under one version (since an
+-- instant when one is given) that recorded the session's pick, how many
+-- and how many ran the pick's model.
+SELECT
+    count(*)::bigint AS with_pick,
+    (count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model))::bigint AS ran_pick
+FROM session_routing r
+JOIN turns t ON t.session_id = r.session_id
+WHERE r.parameters_id = sqlc.arg('parameters_id')
+  AND (sqlc.narg('since')::timestamptz IS NULL OR r.considered_at >= sqlc.narg('since')::timestamptz)
+  AND t.router_pick_model IS NOT NULL;

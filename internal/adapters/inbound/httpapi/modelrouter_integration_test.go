@@ -29,7 +29,7 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 )
 
-// modelRouterDeps is the rig's wiring of the four routes, as
+// modelRouterDeps is the rig's wiring of the model router's routes, as
 // controlplane/serve.go wires them: the rater runs on the one provider the
 // control plane's model port runs.
 func (r testRig) modelRouterDeps() httpapi.ModelRouterDeps {
@@ -40,8 +40,15 @@ func (r testRig) modelRouterDeps() httpapi.ModelRouterDeps {
 		Added:          narvipg.NewAddedModelStore(r.pool),
 		Resolver:       modelcatalog.NewResolver(thisPin(), platform.DefaultTimeouts().AddedModelProbeMaxInconclusive),
 		RaterProviders: []string{"anthropic"},
+		Routing:        narvipg.NewSessionRoutingStore(r.pool),
+		Sessions:       r.sessions,
+		PiDefaultModel: routerDefaultModel,
 	}
 }
+
+// routerDefaultModel is the model a turn naming none runs on pi in the
+// rig, a replay's default.
+const routerDefaultModel = "anthropic/claude-default-1"
 
 // routerParams is a version every check accepts once seedServeTestModels
 // ran: XS on a priced generated model with an active added model as its

@@ -14544,6 +14544,21 @@ Words used in this section:
   a calibration label's columns come with the readout. `Session.routing` and `SessionTurn.router`
   serve the records (contracts 1.62.0).
 
+- **As shipped (the Step's fifth pull request):** `PUT /api/model-router/sessions/{sessionID}/label`
+  takes `{level}` under the trigger's action, from an interactive session, and writes the label
+  (`session_routing.label_level`, `labelled_at`, `labelled_by`, migration 000218) and its
+  `model_router.session_labelled` audit row (resource `session/<id>`) in one transaction; a session
+  can be labelled when its rater stated a distribution the router can read, on time or late, and
+  answers 409 otherwise; the label it already has writes nothing; `Session.routing` serves the label
+  and whether the session can be labelled. The readout is read in one read-only transaction, reads the
+  active version when none is named, and counts by nearest rank. "One rater" is the same model,
+  instruction and input cap. The replay decides each routed session again from its rating as it was
+  decided (a late one late, a failed one failed) with what can be picked now and the model a turn
+  would run now, reading no session's credentials, and counts the sessions whose level and whose
+  pick differ. "Use these factors" is `POST /api/model-router/parameters` with the active version's
+  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  session runs reads the label or the readout (contracts 1.68.0).
+
 ### 50.7 What a person sees
 
 - Settings, Models, gains a model router card: the three-state trigger, with a reason and a

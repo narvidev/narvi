@@ -2629,6 +2629,9 @@ type SessionRouting struct {
 	PickSource             *string            `json:"pick_source"`
 	DefaultCause           *string            `json:"default_cause"`
 	ModeGeneration         int64              `json:"mode_generation"`
+	LabelLevel             *string            `json:"label_level"`
+	LabelledAt             pgtype.Timestamptz `json:"labelled_at"`
+	LabelledBy             pgtype.UUID        `json:"labelled_by"`
 }
 
 type SessionTimer struct {

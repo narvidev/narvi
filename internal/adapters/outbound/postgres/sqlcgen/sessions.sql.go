@@ -719,6 +719,8 @@ SELECT s.id, s.title, s.status, s.failure_reason, s.archived, s.spawn_source, s.
     r.pick_source AS routing_pick_source,
     r.calibrated_distribution AS routing_calibrated,
     r.late AS routing_late,
+    r.raw_distribution AS routing_raw,
+    r.label_level AS routing_label,
     v.version AS routing_parameters_version
 FROM sessions s
 LEFT JOIN users u ON u.id = s.created_by
@@ -738,6 +740,8 @@ type GetSessionWithCreatorRow struct {
 	RoutingPickSource        *string `json:"routing_pick_source"`
 	RoutingCalibrated        []byte  `json:"routing_calibrated"`
 	RoutingLate              *bool   `json:"routing_late"`
+	RoutingRaw               []byte  `json:"routing_raw"`
+	RoutingLabel             *string `json:"routing_label"`
 	RoutingParametersVersion *string `json:"routing_parameters_version"`
 }
 
@@ -751,8 +755,9 @@ type GetSessionWithCreatorRow struct {
 // flag.
 //
 // The model router's record of the session (technical plan §50.6,
-// migrations/000214) comes in the same statement: NULL columns when the
-// router never considered it.
+// migrations/000214, its label 000218) comes in the same statement: NULL
+// columns when the router never considered it. The stated distribution is
+// read to say whether the session can be labelled, and is not served.
 func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (GetSessionWithCreatorRow, error) {
 	row := q.db.QueryRow(ctx, getSessionWithCreator, id)
 	var i GetSessionWithCreatorRow
@@ -793,6 +798,8 @@ func (q *Queries) GetSessionWithCreator(ctx context.Context, id pgtype.UUID) (Ge
 		&i.RoutingPickSource,
 		&i.RoutingCalibrated,
 		&i.RoutingLate,
+		&i.RoutingRaw,
+		&i.RoutingLabel,
 		&i.RoutingParametersVersion,
 	)
 	return i, err

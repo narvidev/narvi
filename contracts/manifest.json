@@ -1,5 +1,5 @@
 {
-  "version": "1.67.0",
+  "version": "1.68.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -45,6 +45,10 @@
     "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/mode",
     "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/reason",
     "rest/v1/dtos.schema.json#/$defs/SessionRoutingDecision/properties/source",
+    "rest/v1/dtos.schema.json#/$defs/ModelRouterReadoutReasonCount/properties/reason",
+    "rest/v1/dtos.schema.json#/$defs/ModelRouterReadoutPickCount/properties/source",
+    "rest/v1/dtos.schema.json#/$defs/ModelRouterReadoutReplay/properties/notComparable",
+    "rest/v1/dtos.schema.json#/$defs/ModelRouterReadoutCost/properties/status",
     "rest/v1/dtos.schema.json#/$defs/PlatformSwitch/properties/impliedOffBy",
     "rest/v1/dtos.schema.json#/$defs/Session/properties/status",
     "rest/v1/dtos.schema.json#/$defs/Plan/properties/status",

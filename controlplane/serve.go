@@ -2331,6 +2331,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// /api/model-router[/mode|/parameters[/{versionID}/activate]]
 	// (technical plan §50.1, §50.2): the model router's trigger and its
 	// parameter versions -- see httpapi/modelrouter.go's own doc comment.
+	// /api/model-router/readout and
+	// /api/model-router/sessions/{sessionID}/label (§50.6): its readout,
+	// read-only, and an administrator's calibration label on a rated
+	// session, which changes no decision and no turn -- see
+	// httpapi/modelrouterreadout.go's own doc comment.
 	// Gated like /api/platform-switches above, behind the cookie-only
 	// auth.Middleware, each handler rendering its own verdict: every role
 	// that reads the analytics reads it (authz.ActionViewAnalytics); every
@@ -2347,6 +2352,9 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		Added:          postgres.NewAddedModelStore(pool),
 		Resolver:       sessionStore.ModelResolver(),
 		RaterProviders: []string{llm.ProviderAnthropic},
+		Routing:        postgres.NewSessionRoutingStore(pool),
+		Sessions:       sessionStore,
+		PiDefaultModel: sessionStore.RuntimeOffer().EffectiveModel(agentruntime.Pi, ""),
 	}
 	router.Route("/api/model-router", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
@@ -2354,6 +2362,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Put("/mode", httpapi.PutModelRouterMode(modelRouterDeps))
 		r.Post("/parameters", httpapi.CreateModelRouterVersion(modelRouterDeps))
 		r.Post("/parameters/{versionID}/activate", httpapi.ActivateModelRouterVersion(modelRouterDeps))
+		r.Get("/readout", httpapi.GetModelRouterReadout(modelRouterDeps))
+		r.Put("/sessions/{sessionID}/label", httpapi.LabelModelRouterSession(modelRouterDeps))
 	})
 
 	// /api/admin/shadow-compare ("shadow-comparison tooling for

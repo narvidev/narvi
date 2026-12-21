@@ -10,6 +10,48 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.68.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.6): `ModelRouterReadout`, the body `GET
+  /api/model-router/readout` answers: for one version, the sessions the
+  model router considered by reason, the rated ones by level, the rating
+  calls' outcomes, cost and latency, the picks, the turns that ran their
+  session's pick, the labels against the levels, the calibration factors
+  suggested from the labelled sessions of the version's rater, another
+  version replayed over the same sessions (or why it cannot be), and the
+  picks' estimated cost, `not_measured` until a turn's tokens are
+  recorded. It carries no content. Its parts are
+  `ModelRouterReadoutVersion`, `ModelRouterReadoutSessions`,
+  `ModelRouterReadoutReasonCount`, `ModelRouterLevelCounts`,
+  `ModelRouterReadoutRatings`, `ModelRouterReadoutPickCount`,
+  `ModelRouterReadoutTurns`, `ModelRouterReadoutLabels`,
+  `ModelRouterReadoutLabelCell`, `ModelRouterReadoutSuggestion`,
+  `ModelRouterReadoutReplay` and `ModelRouterReadoutCost`. `$defs`
+  entries added, referenced by no existing schema: MINOR (row 32).
+  `ModelRouterReadoutReasonCount.reason`,
+  `ModelRouterReadoutPickCount.source`,
+  `ModelRouterReadoutReplay.notComparable` and
+  `ModelRouterReadoutCost.status` are open enums, listed in
+  `manifest.json`'s `openEnums`.
+- Added (technical plan §50.6): `LabelModelRouterSessionRequest`, the body
+  of `PUT /api/model-router/sessions/{sessionID}/label`, an
+  administrator's calibration label on a rated session (`level`, XS to
+  XL). A `$defs` entry added: MINOR (row 32).
+- Added (technical plan §50.6): `SessionRoutingDecision.rated`, whether
+  the session's rater stated a distribution the router can read, so it
+  can be labelled, and `SessionRoutingDecision.label`, the administrator's
+  label, null while unlabelled. Two properties added to a response, always
+  present: MINOR (row 3, platform to client). The MCP twin of get session
+  carries them (`tools.golden.json` regenerated).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/readout` and `PUT
+  /api/model-router/sessions/{sessionID}/label`. Routes added: MINOR
+  (row 41).
+
 ## [1.67.0]
 
 ### rest/v1/dtos.schema.json

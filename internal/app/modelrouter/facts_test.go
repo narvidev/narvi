@@ -157,3 +157,38 @@ func TestCandidates(t *testing.T) {
 		t.Fatal("Candidates with a failing read = nil error, want the read's error")
 	}
 }
+
+func TestReplayCandidates(t *testing.T) {
+	resolver := modelcatalog.NewResolver(pin, 3)
+	rows := fakeAdded{rows: map[string]addedmodel.Stored{
+		"anthropic/claude-next-1": added("anthropic", "claude-next-1", passedAt("medium", "high")),
+		"anthropic/claude-wait-1": added("anthropic", "claude-wait-1"),
+	}}
+	for _, tc := range []struct {
+		name          string
+		model         string
+		wantEligible  bool
+		wantDefault   string
+		wantEffortsOK bool
+	}{
+		{name: "a priced generated model, with no credential read", model: "anthropic/claude-fable-5", wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "an unpriced generated model", model: "google/gemma-4-26b-a4b-it", wantDefault: "high", wantEffortsOK: true},
+		{name: "an active added model", model: "anthropic/claude-next-1", wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "an added model awaiting its probe", model: "anthropic/claude-wait-1", wantDefault: "medium"},
+		{name: "a model found nowhere", model: "anthropic/no-such-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, rows, []string{tc.model})
+			if err != nil {
+				t.Fatalf("ReplayCandidates: %v", err)
+			}
+			c, ok := got[tc.model]
+			if !ok || c.Eligible != tc.wantEligible || c.DefaultEffort != tc.wantDefault || (len(c.Efforts) > 0) != tc.wantEffortsOK {
+				t.Fatalf("ReplayCandidates(%s) = %+v (present %v), want eligible %v, default %q, efforts %v", tc.model, c, ok, tc.wantEligible, tc.wantDefault, tc.wantEffortsOK)
+			}
+		})
+	}
+	if _, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, fakeAdded{err: errors.New("boom")}, []string{"anthropic/claude-next-1"}); err == nil {
+		t.Fatal("ReplayCandidates with a failing read = nil error, want the read's error")
+	}
+}

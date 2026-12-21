@@ -11,6 +11,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countSessionRoutingTurnPicks = `-- name: CountSessionRoutingTurnPicks :one
+SELECT
+    count(*)::bigint AS with_pick,
+    (count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model))::bigint AS ran_pick
+FROM session_routing r
+JOIN turns t ON t.session_id = r.session_id
+WHERE r.parameters_id = $1
+  AND ($2::timestamptz IS NULL OR r.considered_at >= $2::timestamptz)
+  AND t.router_pick_model IS NOT NULL
+`
+
+type CountSessionRoutingTurnPicksParams struct {
+	ParametersID pgtype.UUID        `json:"parameters_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+}
+
+type CountSessionRoutingTurnPicksRow struct {
+	WithPick int64 `json:"with_pick"`
+	RanPick  int64 `json:"ran_pick"`
+}
+
+// Of the turns of the sessions considered under one version (since an
+// instant when one is given) that recorded the session's pick, how many
+// and how many ran the pick's model.
+func (q *Queries) CountSessionRoutingTurnPicks(ctx context.Context, arg CountSessionRoutingTurnPicksParams) (CountSessionRoutingTurnPicksRow, error) {
+	row := q.db.QueryRow(ctx, countSessionRoutingTurnPicks, arg.ParametersID, arg.Since)
+	var i CountSessionRoutingTurnPicksRow
+	err := row.Scan(&i.WithPick, &i.RanPick)
+	return i, err
+}
+
 const decideSessionRouting = `-- name: DecideSessionRouting :one
 UPDATE session_routing
 SET reason = $1,
@@ -22,7 +53,7 @@ SET reason = $1,
     pick_source = $6,
     default_cause = $7
 WHERE session_id = $8 AND decided_at IS NULL
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation, label_level, labelled_at, labelled_by
 `
 
 type DecideSessionRoutingParams struct {
@@ -73,6 +104,9 @@ func (q *Queries) DecideSessionRouting(ctx context.Context, arg DecideSessionRou
 		&i.PickSource,
 		&i.DefaultCause,
 		&i.ModeGeneration,
+		&i.LabelLevel,
+		&i.LabelledAt,
+		&i.LabelledBy,
 	)
 	return i, err
 }
@@ -80,7 +114,7 @@ func (q *Queries) DecideSessionRouting(ctx context.Context, arg DecideSessionRou
 const getSessionRouting = `-- name: GetSessionRouting :one
 
 SELECT
-    r.session_id, r.mode, r.parameters_id, r.considered_at, r.reason, r.rater_model, r.rating_started_at, r.answered_at, r.answer, r.latency_ms, r.cost_usd, r.raw_distribution, r.late, r.ready_at, r.decided_at, r.level, r.calibrated_distribution, r.pick_model, r.pick_effort, r.pick_source, r.default_cause, r.mode_generation,
+    r.session_id, r.mode, r.parameters_id, r.considered_at, r.reason, r.rater_model, r.rating_started_at, r.answered_at, r.answer, r.latency_ms, r.cost_usd, r.raw_distribution, r.late, r.ready_at, r.decided_at, r.level, r.calibrated_distribution, r.pick_model, r.pick_effort, r.pick_source, r.default_cause, r.mode_generation, r.label_level, r.labelled_at, r.labelled_by,
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
         AND r.rating_started_at < now() - make_interval(secs => $1::float8))::boolean AS overdue,
     COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
@@ -148,6 +182,9 @@ func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingPa
 		&i.SessionRouting.PickSource,
 		&i.SessionRouting.DefaultCause,
 		&i.SessionRouting.ModeGeneration,
+		&i.SessionRouting.LabelLevel,
+		&i.SessionRouting.LabelledAt,
+		&i.SessionRouting.LabelledBy,
 		&i.Overdue,
 		&i.UntilOverdueUs,
 		&i.PastGrace,
@@ -169,7 +206,7 @@ VALUES (
     CASE WHEN $5::text IS NULL THEN now() ELSE NULL END
 )
 ON CONFLICT (session_id) DO NOTHING
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation, label_level, labelled_at, labelled_by
 `
 
 type InsertSessionRoutingParams struct {
@@ -219,7 +256,172 @@ func (q *Queries) InsertSessionRouting(ctx context.Context, arg InsertSessionRou
 		&i.PickSource,
 		&i.DefaultCause,
 		&i.ModeGeneration,
+		&i.LabelLevel,
+		&i.LabelledAt,
+		&i.LabelledBy,
 	)
+	return i, err
+}
+
+const labelSessionRouting = `-- name: LabelSessionRouting :exec
+UPDATE session_routing
+SET label_level = $1::text,
+    labelled_at = now(),
+    labelled_by = $2
+WHERE session_id = $3
+`
+
+type LabelSessionRoutingParams struct {
+	LabelLevel string      `json:"label_level"`
+	LabelledBy pgtype.UUID `json:"labelled_by"`
+	SessionID  pgtype.UUID `json:"session_id"`
+}
+
+// Sets an administrator's calibration label on the session (technical
+// plan §50.6, migrations/000218). The label changes no decision and no
+// turn.
+func (q *Queries) LabelSessionRouting(ctx context.Context, arg LabelSessionRoutingParams) error {
+	_, err := q.db.Exec(ctx, labelSessionRouting, arg.LabelLevel, arg.LabelledBy, arg.SessionID)
+	return err
+}
+
+const listLabelledSessionRatings = `-- name: ListLabelledSessionRatings :many
+SELECT
+    r.raw_distribution,
+    r.label_level,
+    (v.content -> 'rater')::jsonb AS rater
+FROM session_routing r
+JOIN model_router_parameters v ON v.id = r.parameters_id
+WHERE r.label_level IS NOT NULL
+  AND r.raw_distribution IS NOT NULL
+  AND ($1::timestamptz IS NULL OR r.considered_at >= $1::timestamptz)
+ORDER BY r.considered_at, r.session_id
+`
+
+type ListLabelledSessionRatingsRow struct {
+	RawDistribution []byte  `json:"raw_distribution"`
+	LabelLevel      *string `json:"label_level"`
+	Rater           []byte  `json:"rater"`
+}
+
+// Every labelled session whose rater stated a distribution, since an
+// instant when one is given, with the rater of the version it was
+// considered under: the suggested factors keep those of one rater
+// (modelrouter.SuggestFactors).
+func (q *Queries) ListLabelledSessionRatings(ctx context.Context, since pgtype.Timestamptz) ([]ListLabelledSessionRatingsRow, error) {
+	rows, err := q.db.Query(ctx, listLabelledSessionRatings, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabelledSessionRatingsRow
+	for rows.Next() {
+		var i ListLabelledSessionRatingsRow
+		if err := rows.Scan(&i.RawDistribution, &i.LabelLevel, &i.Rater); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSessionRoutingReadout = `-- name: ListSessionRoutingReadout :many
+SELECT
+    reason,
+    answer,
+    late,
+    latency_ms,
+    cost_usd,
+    raw_distribution,
+    level,
+    pick_model,
+    pick_effort,
+    pick_source,
+    label_level
+FROM session_routing
+WHERE parameters_id = $1
+  AND ($2::timestamptz IS NULL OR considered_at >= $2::timestamptz)
+ORDER BY considered_at, session_id
+`
+
+type ListSessionRoutingReadoutParams struct {
+	ParametersID pgtype.UUID        `json:"parameters_id"`
+	Since        pgtype.Timestamptz `json:"since"`
+}
+
+type ListSessionRoutingReadoutRow struct {
+	Reason          *string        `json:"reason"`
+	Answer          *string        `json:"answer"`
+	Late            bool           `json:"late"`
+	LatencyMs       *int64         `json:"latency_ms"`
+	CostUsd         pgtype.Numeric `json:"cost_usd"`
+	RawDistribution []byte         `json:"raw_distribution"`
+	Level           *string        `json:"level"`
+	PickModel       *string        `json:"pick_model"`
+	PickEffort      *string        `json:"pick_effort"`
+	PickSource      *string        `json:"pick_source"`
+	LabelLevel      *string        `json:"label_level"`
+}
+
+// Every session the router considered under one version, since an instant
+// when one is given, as the readout counts it (GET
+// /api/model-router/readout): never a prompt, an answer's text or a
+// session's id.
+func (q *Queries) ListSessionRoutingReadout(ctx context.Context, arg ListSessionRoutingReadoutParams) ([]ListSessionRoutingReadoutRow, error) {
+	rows, err := q.db.Query(ctx, listSessionRoutingReadout, arg.ParametersID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSessionRoutingReadoutRow
+	for rows.Next() {
+		var i ListSessionRoutingReadoutRow
+		if err := rows.Scan(
+			&i.Reason,
+			&i.Answer,
+			&i.Late,
+			&i.LatencyMs,
+			&i.CostUsd,
+			&i.RawDistribution,
+			&i.Level,
+			&i.PickModel,
+			&i.PickEffort,
+			&i.PickSource,
+			&i.LabelLevel,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSessionRoutingForLabel = `-- name: LockSessionRoutingForLabel :one
+SELECT raw_distribution, label_level
+FROM session_routing
+WHERE session_id = $1
+FOR UPDATE
+`
+
+type LockSessionRoutingForLabelRow struct {
+	RawDistribution []byte  `json:"raw_distribution"`
+	LabelLevel      *string `json:"label_level"`
+}
+
+// The session's stated distribution and label, its row locked until the
+// transaction ends, so a label and its audit row read the label they
+// replace (PUT /api/model-router/sessions/{sessionID}/label).
+// pgx.ErrNoRows when the router never considered the session.
+func (q *Queries) LockSessionRoutingForLabel(ctx context.Context, sessionID pgtype.UUID) (LockSessionRoutingForLabelRow, error) {
+	row := q.db.QueryRow(ctx, lockSessionRoutingForLabel, sessionID)
+	var i LockSessionRoutingForLabelRow
+	err := row.Scan(&i.RawDistribution, &i.LabelLevel)
 	return i, err
 }
 
@@ -232,7 +434,7 @@ SET answered_at = now(),
     raw_distribution = $4,
     late = (ready_at IS NOT NULL AND now() >= ready_at + make_interval(secs => $5::float8))
 WHERE session_id = $6 AND answered_at IS NULL
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation, label_level, labelled_at, labelled_by
 `
 
 type RecordSessionRoutingAnswerParams struct {
@@ -282,6 +484,9 @@ func (q *Queries) RecordSessionRoutingAnswer(ctx context.Context, arg RecordSess
 		&i.PickSource,
 		&i.DefaultCause,
 		&i.ModeGeneration,
+		&i.LabelLevel,
+		&i.LabelledAt,
+		&i.LabelledBy,
 	)
 	return i, err
 }
