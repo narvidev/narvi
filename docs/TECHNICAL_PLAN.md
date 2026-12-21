@@ -296,6 +296,13 @@ type AgentRuntime interface {
   SLO or runbook reads is excused in writing or fails the build, and the traces this section names
   are the request spans of §51.4 and Step 292's turn spans; §51 specifies both.
 
+  As shipped (Step 320, pull request 1): `internal/ops`' `TestEveryInstrumentIsRead` fails the build
+  on an instrument no alert, dashboard panel, SLO or runbook `narvi-metrics` block names and
+  `deploy/observability/unread.json` does not excuse, on a reader naming an instrument the code does
+  not register, on a stale excuse, and on an alert whose condition and metrics list disagree. The
+  three instruments this section names are read by the `control-plane` dashboard, and lock-connection
+  losses alert (`ActorLockConnLostAny`).
+
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
 `provider hard cap (2h) > supervisor turn cap > CP turn_deadline > OpenCode SSE inactivity timeout`, each with explicit margin. Also: `providerHTTPClientTimeout > provider worst cold start`; `first_connect_budget > image pull + boot p99`. No timeout literal anywhere else in the codebase.
@@ -1872,7 +1879,7 @@ reaches an attempt told the finding is open. The reads are made before the verdi
 inside it, the decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's
 status and baselines are those it was judged for, and each write is guarded on them, so a rebuttal
 landing in between changes nothing it did not decide. The confirming head is recorded
-(`review_findings.fixed_head_sha`, migration `000215`, whose down sets every `fixed` finding back to
+(`review_findings.fixed_head_sha`, migration `000216`, whose down sets every `fixed` finding back to
 `open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
 lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
 the newest verdict posted at a head where any verdict stated it, judged over the whole history,
@@ -1885,7 +1892,7 @@ cleared. The comment lists the findings a
 verdict confirmed ("Confirmed fixed by this review", their text only where a live verdict reported
 them, §30.8) and counts the outcomes it stated for findings it was not given; the review readout
 serves `fixedHeadSha`, and the Code review view's status chip reads "fixed at" its short form
-(mockups decision 81). The four finding-status enums gain `fixed` (contracts 1.64.0). The decisions
+(mockups decision 81). The four finding-status enums gain `fixed` (contracts 1.65.0). The decisions
 are recorded in `docs/DECISIONS.md`.
 
 ### 22.2 Repo-scoped learned patterns
@@ -4149,6 +4156,44 @@ documented slots rather than inventing a merge:
   design); the management surface above is the gate, and it is role-checked server-side like
   every other state change (§13.3).
 
+**The agent configuration document, for any runtime (Step 272, docs/DECISIONS.md "The configuration
+documents on pi").** pi replaces OpenCode, and of everything an OpenCode document configures two
+things are functions a session uses rather than settings of OpenCode itself: MCP servers and extra
+instructions. They move to a Narvi-owned document every runtime reads, beside the one above until
+OpenCode's removal takes `opencode_configs`, its routes and its Settings editor (a MAJOR contract
+change, Step 272's PR 9):
+
+- **Storage**: `agent_configs` (migration 000215), the scopes, the `scope_target_id` convention and
+  the partial unique indexes of `opencode_configs`: one global document, at most one per
+  environment. Plaintext JSONB, returned in full, as above.
+- **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
+  `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
+  joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
+  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
+  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
+  checks every level before a write and refuses anything else with a `400` naming where; two
+  CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
+  instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
+  value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
+  A credential, a header's or an environment variable's value, may instead name a sandbox secret
+  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
+  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+- **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
+  `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
+  `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
+  `agent_config.deleted`, naming the scope, the server names and the instruction count, never a
+  value) commit together, and a write is refused to a request carrying an MCP grant: an
+  agent-held credential never changes what every agent runs. Settings -> Environments edits both
+  scopes.
+- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
+  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
+  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
+  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
+  agent. The trust note above holds unchanged: a configured server is code an organization's
+  administrator or maintainer chose to run in its sandboxes.
+
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
 The pattern is the one GitHub Actions standardized for CI↔cloud federation, applied to sandboxes:
@@ -5770,15 +5815,16 @@ layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
 the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-a boot or checkout fetch, the generated manifest and config) is written as sandbox-agent, so the
-runtime keeps working access only because sandbox-agent, as root, re-owns the tree to the runtime's
-uid (`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository right after a fetch of sandbox-agent's wrote into it and before
-the runtime's own git runs there (a warm boot's sync, a pull request checkout), per repository just
-before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and over
-the whole workspace after boot, before the first prompt. Every local git command sandbox-agent runs
-in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it writes
-nothing the runtime could not. The later passes run while `services.yml` processes
+the generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
+only because sandbox-agent, as root, re-owns the tree to the runtime's uid
+(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
+cloned repository, per repository just before its hooks run or its `services.yml` commands start
+(both run as the runtime, §6.4), and over the whole workspace after boot, before the first prompt.
+Every local git command sandbox-agent runs in a repository runs as the runtime, on the runtime's own
+`.git` (`gitdir.Runtime`), so it writes nothing the runtime could not; a boot or checkout fetch runs
+on sandbox-agent's private repository (`gitdir.EnsureStore`) and reaches the runtime's tree through
+a publish whose receiving end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either.
+The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
 `filepath.WalkDir` with `Lchown` resolves every parent component again at each call (`Lchown`
@@ -7640,6 +7686,19 @@ and aggregated by nobody, which is precisely why §10-P6's exit criterion is unm
 under `deploy/observability/alerts/` are correctly derived and CI-checked against real instrument
 names, and they page no one.
 
+**As shipped (Steps 111 and 112, #211 and #212; recorded by Step 320, §51.1).** The paragraph above
+is the state before them. `platform.SetupOTel` takes an endpoint, `NARVI_OTLP_ENDPOINT`
+(`platform.Config.OTLPEndpoint`, validated at load): unset, it builds the stdout exporters exactly
+as before; set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
+`otlpmetrichttp`, both in `go.mod`) to the operator's collector, its shutdown flush bounded by
+`OTelShutdownTimeout`. sandbox-agent's own call passes no endpoint and never reaches a collector.
+The four histograms the sandbox measured are no longer recorded there: the agent sends each
+already-measured duration in a best-effort `boot_timing` event, and the control plane records it
+(`recordBootTiming`), gated on the event's insert so a reconnect replay counts once. What stays the
+operator's is pointing the endpoint at a collector and wiring its alerting backend to every rule in
+`deploy/observability/alerts/` (`docs/PRODUCTION_CHECKLIST.md` item 5). No span is started yet: the
+request spans are §51.4's.
+
 ### 33.1 The instruments are split across two processes, and only one of them is easy
 
 The control plane registers eleven files' worth of instruments and is a long-lived single process:
@@ -7745,9 +7804,10 @@ for §33.3's cardinality reason, and nothing about a skill leaves the sandbox th
 ### 33.6 Every guard is registered and counted
 
 A guard is anything that refuses or holds an action: a verdict floor (§26.1), a merge criterion
-(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32). Some already count their
-refusals (`autonomy_freeze_skip_total`, `session_guard_refused_total`,
-`session_rollout_refused_total`); the floors and the criteria left a log line at most. A guard that
+(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32, and the platform switches
+of §40.2's amendment). Some already count their refusals (`autonomy_freeze_skip_total`,
+`session_guard_refused_total`, `session_rollout_refused_total`, `platform_switch_refused_total`); the
+floors and the criteria left a log line at most. A guard that
 never fires protects nothing anyone can see, and one whose path the code stopped taking is never
 evaluated while its tests stay green. Three rules close that.
 
@@ -7810,6 +7870,14 @@ being one case; then the session bounds, once per session: an admission's in the
 transaction and a refusal's where every refusal path records it, which outlives a refusing
 transaction rolled back, each in a savepoint, so a recording that fails rolls back alone and the
 guard answers and writes as it would without it; then the readout files.
+
+The platform switches joined the registry with Step 320 (§51.1): seven switch-family guards,
+`switch.ingress_slack` to `switch.mcp_dcr`, each naming its `platformswitch.Switch`, the sites that
+read it as its hosts, `platform_switch_refused_total` as its event counter and `appear` as its
+readout. Every production call of the switch reader's `On` and `RefuseClient`, which count a
+refusal, is a registered counting site, and `ScanGuardRegistry` fails a switch the domain declares
+with no entry. A refusal for a failed read (`reason="unreadable"`) alerts on its own,
+`PlatformSwitchUnreadableAny`; an operator's off never does.
 
 ## 34. Extension & licensing boundaries
 
@@ -12912,6 +12980,21 @@ migration, writes nothing and exits 0 whatever it finds. The operator runs it be
 default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
 met at use, where the gate and the entries refuse the same references and name them.
 
+**Amendment (2026-12-20, Step 272's pull request 7a, docs/DECISIONS.md): a linked ChatGPT
+account's models join pi's catalogue.** pi-ai's provider for the models a ChatGPT account serves,
+`openai-codex`, joins the generated catalogue beside the three, its API recorded. pi's declaration
+accepts it with the OAuth kind alone, read from the session's `openai` credential: a declaration
+may map a model provider outside Narvi's credential table to the table provider whose credential
+it runs on (`Capabilities.CredentialOf`), and `agentruntime.CredentialProvider` is the provider
+the dispatch gate and the automation launch check read the resolved kind for. So `openai-codex`
+runs on the ChatGPT link (§29.4) and is refused `credential_kind` on an API key, and a linked
+user's `openai/<id>`, still refused, names `openai-codex/<id>` where the catalogue lists it; a
+model id is never rewritten. The token reaches pi in the pull request after (§29.6 is amended
+there); until then pi's declaration marks `openai-codex` not delivered
+(`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
+naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
+and every entry that runs the check.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -14526,6 +14609,24 @@ code does not register, never an instrument nothing reads: that direction is whe
   ten); they name the directories instead. §33's opening and Phase 10's say in the present tense
   that nothing exports; they gain the as-shipped record of Steps 111 and 112.
 
+As shipped (pull request 1, #573): `internal/ops/readers.go` collects every reader (dashboard panels,
+alerts, the runbooks' and `docs/SLOS.md`'s `narvi-metrics` blocks) and `TestEveryInstrumentIsRead`
+fails on an instrument none names and no excuse covers, on a reader naming an unregistered
+instrument, on an excuse for an instrument read or gone, and on an alert whose condition reads an
+instrument its metrics list omits or lists one its condition never reads. An excuse is
+`{"metric", "reason"}` in `deploy/observability/unread.json`, its reason held to the rules the
+route exemptions' reasons follow. Of the three left to the Step, `mcp_session_waits_active` and
+`uploads_abandoned` got a panel on the `control-plane` dashboard and `contract_drift_detected` the
+one excuse: a fact about a user's repository with no attribute, acted on from the WARN line that
+names it. The alerts are all `warning`: `ImageBuildFailureStreakAny` on any increase over
+`ImageBuildBackoffMax` (30 minutes), `ActorLockConnLostAny` on any loss over 10 minutes,
+`DBPoolSaturated` on acquires waiting while the pool is full for 10 minutes, and
+`PlatformSwitchUnreadableAny` on any `unreadable` refusal over 5 minutes, each with a runbook
+(`image-builds.md`, `control-plane.md`, `platform-switches.md`), as `AutoMergeAuthDeadLetterAny`
+and `AutomationDispatchDroppedAny` now have (`automerge-auth-dead-letter.md`,
+`automation-dispatch-dropped.md`). No collector was run: every expression was checked offline by
+the repository's own tests.
+
 ### 51.2 Every sensitive write is audited
 
 §13.3 writes `audit_log` in the transaction of every authorized state change. These writes write
@@ -15061,8 +15162,20 @@ no manifest says why: on OpenCode (`not_declared`), `missing`, or recorded befor
 administrator's "Measure influence" opens a dialog with the candidates, the level, the expected cost and
 the ceiling, the model and the credential named, the number of times the stored request is sent to the
 provider, and, above 3 steps since a unit entered, the estimand's warning; results show as chips with
-the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 81 draws
-them (Step 323), the next free number when this section was written.
+the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 82 draws
+them (Step 323; decision 81 went to Step 238's drawing).
+
+**As drawn (Step 323).** The entry opens under the step's line in the Summary and its footer in the
+Timeline, and fills the screen at a phone width. Its decision comes first; its units are grouped
+guidance first, then files and requests, pi's own sections and declarations and the history folded. A
+turn's first step is a full listing that also holds what earlier turns left (each turn's lane starts a
+new listing, `internal/adapters/outbound/pi/trace.go`), so in a turn after the first a unit already
+there reads "by step 1", and its steps since entry are a floor: the launch dialog warns for such a unit
+as for one above 3 steps, since the replay keeps a history it may have shaped. The results show on the
+entry for every reader of the session, and the units' presence is a second page under Analytics,
+"Context units", grouping the origins the route lists into guidance, files and pi's own. A pi step the
+route does not list reads "before tracing, or its record lost", the two being indistinguishable from the
+route.
 
 ### 52.9 Invariants
 

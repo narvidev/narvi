@@ -1,4 +1,4 @@
-<title>UI Redesign · 22 Views</title>
+<title>UI Redesign · 23 Views</title>
 <style>
   :root{
     --ground:#E0E5ED; --surface:#F1F5F9; --surface-2:#FFFFFF; --field:#FFFFFF;
@@ -444,6 +444,10 @@
   .dcard .dh{display:flex;align-items:center;gap:9px;margin-bottom:7px}
   .dcard .dh b{font-size:var(--text-body)}
   .dcard p{margin:0;color:var(--muted);font-size:var(--text-body);line-height:1.55;max-width:58ch}
+  .dcard.paras{grid-column:1/-1;columns:2 340px;column-gap:28px}
+  .dcard.paras .dh{column-span:all}
+  .dcard.paras p{break-inside:avoid}
+  .dcard.paras p+p{margin-top:8px}
   .dcard p code{font-family:var(--mono);font-size:var(--text-label);background:var(--ground);padding:1px 5px;border-radius:4px}
 
   .footnote{margin-top:36px;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);
@@ -818,6 +822,175 @@
   .svcol>.railcase{width:min(272px,100%);padding:14px;display:flex;flex-direction:column;gap:8px}
   .railcase h3{margin:0}
   .svcol>.composer{border-top:none}
+  /* a step's Context entry (decision 82): under the step's line in the Summary and its footer in the Timeline, a
+     recessed card at the page level; at a phone width an open entry fills the frame */
+  .sv{position:relative}
+  .ctxslot[hidden],.slines li.ctxslot[hidden]{display:none}
+  .slines li.ctxslot{display:block;padding:6px 0 4px}
+  .step-sum .ctxb{margin-left:auto;padding:0 2px}
+  .ctx{display:flex;flex-direction:column;gap:12px;background:var(--ground);border:1px solid var(--line);border-radius:8px;
+       padding:12px 14px;min-width:0;text-align:left}
+  .ctx:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .ctx-h{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap}
+  .ctx-h .lbl{margin:0}
+  .ctx-h .spacer{flex:1}
+  .ctx-h .btn{padding:1px 9px;font-size:var(--text-label)}
+  .ctx .ctx-sub{margin:-6px 0 0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .ctx-sec{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .ctx-sec>.lbl{margin:0}
+  .ctx-sec>.lbl .n,.lbl .raw{letter-spacing:0;font-weight:400;text-transform:none}
+  .acts,.units{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;min-width:0}
+  .acts li{display:flex;align-items:baseline;gap:8px;padding:1px 0;min-width:0}
+  .ac{font-family:var(--mono);font-size:var(--text-label);font-weight:700;min-width:64px;flex:none}
+  .acts code{font-family:var(--mono);font-size:var(--text-label);overflow-wrap:anywhere;min-width:0}
+  .acts .ufl{margin-left:2px}
+  .ctx-facts,.ctx .ctx-facts,.infl .ctx-facts{margin:2px 0 0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);overflow-wrap:anywhere}
+  .ctx-facts b{color:var(--ink);font-weight:600}
+  .units li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 12px;align-items:baseline;padding:3px 0;
+            border-top:1px solid var(--line)}
+  .units li:first-child{border-top:none}
+  .uo{font-family:var(--mono);font-size:var(--text-label);color:var(--ink);overflow-wrap:anywhere;min-width:0}
+  .uo .ur,.uo .uk{color:var(--muted)}
+  .ufl{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);white-space:nowrap}
+  .uv,.ue{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ue{text-align:right}
+  .ue.now{color:var(--ink);font-weight:700}
+  .ctx details>summary{list-style:none;cursor:pointer;width:fit-content}
+  .ctx details>summary::-webkit-details-marker{display:none}
+  .ctx details>summary::before{content:"▸ "}
+  .ctx details[open]>summary::before{content:"▾ "}
+  .ctx details>summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .ctx .hist>summary{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .ctx .hist>summary b{color:var(--ink);font-weight:600}
+  .ctx .hist .units{margin-top:4px}
+  .ctx-foot{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;border-top:1px dashed var(--line);padding-top:8px;
+            font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  /* a note is a card with the neutral inset bar; the estimand's warning takes warn's (decision 65) */
+  .ctx-note{margin:0;padding:8px 11px;border:1px solid var(--line);background:var(--surface);box-shadow:inset 3px 0 0 var(--neutral);
+            border-radius:7px;color:var(--muted);font-size:var(--text-body);display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+  .ctx .ctx-note{margin:0;font-size:var(--text-body)}
+  .ctx-note.warn{box-shadow:inset 3px 0 0 var(--warn)}
+  .ctx-note b{color:var(--ink);font-weight:600}
+  .ctx-note code,.ctx-sub code,.ctx-facts code{font-family:var(--mono);font-size:var(--text-label)}
+  .ctx-measure{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+  .ctx-measure .btn{padding:2px 10px}
+  .ctx-measure>span:not(.mk){font-size:var(--text-label);color:var(--muted)}
+  /* a result: its chip (kind and difference), a strip drawing the 90% interval against zero and the detectable drop,
+     and the figures; ink for a result that read the unit, the state hues for the rest (decision 82) */
+  .chip.ink{color:var(--ink)}
+  .ires{grid-column:1/-1;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;padding:3px 0 2px}
+  .irt{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);overflow-wrap:anywhere}
+  .irt b{color:var(--ink);font-weight:600}
+  .istrip{flex:none;display:block;overflow:visible}
+  .istrip .ax{stroke:var(--line-strong);stroke-width:1}
+  .istrip .zero{stroke:var(--muted);stroke-width:1}
+  .istrip .dd{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 2}
+  .istrip .iv{stroke:var(--ink);stroke-width:2;stroke-linecap:round}
+  .istrip .pt{fill:var(--ink)}
+  .cxchips{display:flex;flex-direction:column;gap:6px}
+  .cxchips>div{display:flex;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+  .cxchips>div>span:last-child{font-size:var(--text-body);color:var(--muted)}
+  /* the launch dialog: the raised level; its candidates a list, the level two radios, the figures a key and value list */
+  .infl{gap:12px}
+  .infl .lbl{margin:0}
+  .infl>p{margin:0;font-size:var(--text-body)}
+  .infl .estimand{color:var(--muted)}
+  .cands{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+  .cands li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 10px;align-items:start;padding:5px 0;border-top:1px solid var(--faint)}
+  .cands li:first-child{border-top:none}
+  .cands .cb{padding:0}
+  .cands .co{display:flex;flex-direction:column;min-width:0}
+  .cands .co .uk{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .cands .co code{font-family:var(--mono);font-size:var(--text-label);overflow-wrap:anywhere}
+  .cands .cm{display:flex;flex-direction:column;align-items:flex-end;font-family:var(--mono);font-size:var(--text-label);color:var(--muted);
+             font-variant-numeric:tabular-nums;white-space:nowrap}
+  .cands .cm .over{color:var(--warn);font-weight:700}
+  .rbs{display:flex;flex-direction:column;gap:2px}
+  .rb{display:flex;align-items:baseline;gap:8px;font-size:var(--text-body)}
+  .rb i{width:15px;height:15px;border:1.5px solid var(--line-strong);border-radius:50%;flex:none;align-self:center;position:relative}
+  .rb i.on{border-color:var(--accent)}
+  .rb i.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--accent)}
+  .rb span{color:var(--muted);font-size:var(--text-label);font-family:var(--mono)}
+  .ikv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 14px;margin:0;font-size:var(--text-body)}
+  .ikv dt{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);padding-top:2px;white-space:nowrap}
+  .ikv dd{margin:0;min-width:0}
+  .ikv dd .num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-weight:600}
+  .ikv dd .why{display:block;font-size:var(--text-label);color:var(--muted)}
+  @container svdev (max-width:520px){
+    .ikv{grid-template-columns:minmax(0,1fr)}.ikv dt{padding-top:6px}
+    .ctx .units li{grid-template-columns:minmax(0,1fr) auto}
+    .ctx .units li>.uo{grid-column:1/-1}
+  }
+  .infl .ctx-note{background:var(--surface-2);border-color:var(--faint)}
+  .infl>p code{font-family:var(--mono);font-size:var(--text-label);overflow-wrap:anywhere}
+  .phonecase{container:svdev/inline-size;width:min(390px,100%);border:1px solid var(--line-strong);border-radius:14px;overflow:hidden;background:var(--surface);
+             margin:0 auto}
+  .phonecase>.ctx{border:none;border-radius:0}
+  .phonecase .ctx-h{position:sticky;top:0}
+  @container svdev (max-width:980px){
+    .sv .ctxslot:not([hidden]){position:absolute;inset:0;z-index:6;overflow:auto;padding:0;background:var(--surface)}
+    .sv .ctxslot:not([hidden])>.ctx{border:none;border-radius:0;min-height:100%;background:var(--surface)}
+  }
+
+  /* the units' presence, under Analytics (decision 82): the page at the frame's width or a phone's */
+  #v-ctxunits .agdev{container:agdev/inline-size;width:100%;margin:0 auto;background:var(--ground)}
+  #v-ctxunits[data-frame="390"] .agdev{width:min(390px,100%);margin:16px auto;border:1px solid var(--line-strong);border-radius:14px;overflow:hidden}
+  #v-ctxunits .svbar{border-bottom:1px solid var(--line);background:var(--ground)}
+  .agfilters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+  .agfilters label{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+  .agline{margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .agline b{color:var(--ink);font-weight:600}
+  .agsec{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:12px 14px;display:flex;flex-direction:column;gap:6px;min-width:0}
+  .agsec>h4{margin:0;font-size:var(--text-body);font-weight:700;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .agsec>h4 .n{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);font-weight:400}
+  .agt{width:100%;border-collapse:collapse}
+  .agt th{font-family:var(--mono);font-size:var(--text-label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);
+          text-align:right;padding:4px 8px 6px;border-bottom:1px solid var(--line);white-space:nowrap;font-weight:600}
+  .agt th:first-child{text-align:left;padding-left:0}
+  .agt td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:baseline;text-align:right;font-family:var(--mono);
+          font-size:var(--text-label);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+  .agt td:first-child{text-align:left;padding-left:0;white-space:normal;color:var(--ink)}
+  .agt tbody:last-child tr:last-child td{border-bottom:none}
+  .agt .ak{display:block;color:var(--muted)}
+  .agt .ao{overflow-wrap:anywhere}
+  .agt .ao .ur{color:var(--muted)}
+  .agt td.agc{color:var(--ink);font-weight:600}
+  .agt tr.agv[hidden]{display:none}
+  .agt tr.agv td{background:var(--ground)}
+  .agvb{border:none;background:none;color:var(--accent);font-family:var(--mono);font-size:var(--text-label);font-weight:600;cursor:pointer;padding:0;white-space:nowrap}
+  .agvb::after{content:" ▸"}
+  .agvb[aria-expanded="true"]::after{content:" ▾"}
+  .agvb:hover{text-decoration:underline 2px var(--spark-core);text-underline-offset:3px}
+  .agvb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .vt{width:100%;border-collapse:collapse;margin:2px 0}
+  .vt td{padding:3px 8px;border-bottom:1px dashed var(--line);text-align:right;font-size:var(--text-label);color:var(--muted)}
+  .vt td:first-child{text-align:left;padding-left:12px;color:var(--ink)}
+  .vt tr:last-child td{border-bottom:none}
+  #v-ctxunits .abody{padding:16px}
+  .agsec>details>summary{list-style:none;cursor:pointer;width:fit-content;padding:0}
+  .agsec>details>summary::-webkit-details-marker{display:none}
+  .agsec>details>summary::before{content:"▸ "}
+  .agsec>details[open]>summary::before{content:"▾ "}
+  .agsec>details>.agt{margin-top:8px}
+  .agsheet{display:grid;grid-template-columns:minmax(0,1fr);gap:22px 18px;padding:24px 16px 18px;
+           border-top:1px solid var(--line)}
+  .agsheet>h3{grid-column:1/-1;margin:0;font-size:var(--text-body);font-weight:700;text-align:center}
+  .agsheet>h3+p{grid-column:1/-1;margin:-14px 0 0;text-align:center;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .agsheet .frag{gap:10px}
+  @container agdev (max-width:720px){
+    .agt thead{display:none}
+    .agt tr{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px 8px;padding:8px 0;border-bottom:1px solid var(--line)}
+    .agt td{display:block;border:none;padding:0;text-align:left;white-space:normal}
+    .agt td:first-child{grid-column:1/-1;padding-bottom:4px}
+    .agt td[data-l]::before{content:attr(data-l);display:block;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:400}
+    .agt td.wide{grid-column:span 2}
+    .agt tr.agv{display:block;padding:0 0 8px}
+    .agt tr.agv td{display:block;padding:0}
+    .vt tr{display:flex;flex-wrap:wrap;gap:0 12px;padding:5px 6px;border-bottom:1px dashed var(--line)}
+    .vt tr:last-child{border-bottom:none}
+    .vt td{display:block;border:none;padding:0;white-space:nowrap;text-align:left}
+    .vt td:first-child{flex-basis:100%;padding-left:0}
+  }
 </style>
 
 <!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
@@ -905,11 +1078,12 @@
   </defs>
 </svg>
 <div class="wrap">
-  <p class="eyebrow">UI redesign proposal · 22 views</p>
+  <p class="eyebrow">UI redesign proposal · 23 views</p>
   <h1>The new UI, screen by screen</h1>
   <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, its share dialog
   and the public share page, workflow runs, code review, release review, plan mode, automations, the workflow editor,
-  settings (organization-wide, general, integrations, models, and one repository's own), analytics, sign-in, and the self-host
+  settings (organization-wide, general, integrations, models, and one repository's own), analytics and the units that were in
+  a model's context, sign-in, and the self-host
   first run (home before the first session, and the setup checklist as an admin and as a member) — a thin SPA rendering the typed events of
   the generated contracts, embedded in the Go binary. Every numbered marker maps to a design decision justified
   by a real failure mode it prevents (details below the mockup). Light/dark theme follows your system.</p>
@@ -933,6 +1107,7 @@
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-models">Settings · models</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-repo">Settings · repository</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-analytics">Analytics</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-ctxunits">Analytics · context units</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-signin">Sign in</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-firstrun">Home · first run</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-setup-admin">Setup · admin</button>
@@ -1268,7 +1443,7 @@
 
     <!-- ================= VIEW 1 : SESSION ================= -->
     <div class="view" id="v-session" data-frame="1440" data-story="live">
-    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship</div>
+    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship · specified in §52.8 for a step's context and what weighed on its decision (Steps 325 and 332), not built: drawn ahead of the web from Step 322's route and §52.5, decision 82</div>
     <div class="svbar">
       <span>window</span>
       <span class="themeseg" role="group" aria-label="Window width">
@@ -1394,9 +1569,11 @@
               <p class="rq-text">CI flagged a data race in sweep_test.go. Fix it and push.</p>
             </div>
             <ol class="slines">
-              <li><span class="st done" aria-label="done">✓</span><span class="sx">The race is on the fake clock both sweeps share.</span><button class="fold" data-anchor="tl-t3-s1">4 calls →</button></li>
-              <li><span class="st done" aria-label="done">✓</span><span class="sx">Guarding the fake clock with a mutex, and giving each sweep its own.</span><button class="fold" data-anchor="tl-t3-s2">3 calls →</button></li>
-              <li><span class="st live" aria-label="live"><i class="sdot"></i></span><span class="sx">Working: re-running the race suite.</span><button class="fold" data-anchor="tl-t3-s3">2 calls so far →</button></li>
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">The race is on the fake clock both sweeps share.</span><button class="fold" data-anchor="tl-t3-s1">4 calls →</button><button class="fold ctxb" data-ctx="t3s1" aria-expanded="false" aria-controls="cs-t3s1">Context</button><span class="mk" title="Decision 82">82</span></li>
+              <li class="ctxslot" id="cs-t3s1" hidden></li>
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">Guarding the fake clock with a mutex, and giving each sweep its own.</span><button class="fold" data-anchor="tl-t3-s2">3 calls →</button><button class="fold ctxb" data-ctx="t3s2" aria-expanded="false" aria-controls="cs-t3s2">Context</button></li>
+              <li class="ctxslot" id="cs-t3s2" hidden></li>
+              <li><span class="st live" aria-label="live"><i class="sdot"></i></span><span class="sx">Working: re-running the race suite.</span><button class="fold" data-anchor="tl-t3-s3">2 calls so far →</button><span class="ufl">context once it ends</span></li>
             </ol>
             <footer class="tf"><button class="fold" data-anchor="tl-t3-s1 tl-t3-s2 tl-t3-s3">Show the 9 calls of turn 3 →</button><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span><span class="mk" title="Decision 44">44</span></footer>
           </article>
@@ -1408,7 +1585,8 @@
             <details>
               <summary class="fold">Open turn 2</summary>
               <ol class="slines">
-                <li><span class="st done" aria-label="done">✓</span><span class="sx">Committed the change on agent/scheduler-backoff after a green suite.</span><button class="fold" data-anchor="tl-t2">5 calls →</button></li>
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Committed the change on agent/scheduler-backoff after a green suite.</span><button class="fold" data-anchor="tl-t2">5 calls →</button><button class="fold ctxb" data-ctx="t2s1" aria-expanded="false" aria-controls="cs-t2s1">Context</button></li>
+                <li class="ctxslot" id="cs-t2s1" hidden></li>
               </ol>
               <footer class="tf"><span>PR #1204 opened · review: needs a person · medium risk · current</span><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
             </details>
@@ -1421,7 +1599,8 @@
             <details>
               <summary class="fold">Open turn 1</summary>
               <ol class="slines">
-                <li><span class="st done" aria-label="done">✓</span><span class="sx">Backoff with full jitter in sweep.go, and a test for the cap.</span><button class="fold" data-anchor="tl-t1">9 calls →</button></li>
+                <li><span class="st done" aria-label="done">✓</span><span class="sx">Backoff with full jitter in sweep.go, and a test for the cap.</span><button class="fold" data-anchor="tl-t1">9 calls →</button><button class="fold ctxb" data-ctx="t1s1" aria-expanded="false" aria-controls="cs-t1s1">Context</button></li>
+                <li class="ctxslot" id="cs-t1s1" hidden></li>
               </ol>
               <footer class="tf"><span class="spacer"></span><span>anthropic/claude-sonnet-5 · medium</span></footer>
             </details>
@@ -1453,7 +1632,8 @@
                 <div class="tool"><span class="st done">✓</span>Bash go vet ./internal/app/scheduler/... · clean<span class="dur">2.6s</span></div>
               </details>
               <div class="tool"><span class="st done">✓</span>Bash go test ./internal/app/scheduler/... · PASS<span class="dur">8.1s</span></div>
-              <div class="step-sum">step 1 · 9 calls · 12.4k tokens · $0.53</div>
+              <div class="step-sum">step 1 · 9 calls · 12.4k tokens · $0.53<button class="fold ctxb" data-ctx="t1s1" aria-expanded="false" aria-controls="ct-t1s1">Context →</button></div>
+              <div class="ctxslot" id="ct-t1s1" hidden></div>
             </div>
             <p style="margin:8px 0 0">Backoff is in place with full jitter (base 5&nbsp;s, cap 5&nbsp;min), and sweep_test.go covers the cap.</p>
           </div>
@@ -1466,7 +1646,8 @@
               <div class="tool"><span class="st done">✓</span>Bash git add internal/app/scheduler<span class="dur">0.1s</span></div>
               <div class="tool"><span class="st done">✓</span>Bash git commit -m "scheduler: back off the recovery sweep"<span class="dur">0.2s</span></div>
               <div class="tool"><span class="st done">✓</span>Bash git log -1 --stat<span class="dur">0.1s</span></div>
-              <div class="step-sum">step 1 · 5 calls · 7.9k tokens · $0.31</div>
+              <div class="step-sum">step 1 · 5 calls · 7.9k tokens · $0.31<button class="fold ctxb" data-ctx="t2s1" aria-expanded="false" aria-controls="ct-t2s1">Context →</button></div>
+              <div class="ctxslot" id="ct-t2s1" hidden></div>
             </div>
             <p style="margin:8px 0 0">Committed on agent/scheduler-backoff: backoff with full jitter, capped at 5&nbsp;min, and a test for the cap. The pull request opens when the branch is delivered.</p>
           </details>
@@ -1485,14 +1666,16 @@
                 <div class="tool"><span class="st done">✓</span>Grep "fakeClock" · 6 matches<span class="dur">0.2s</span></div>
                 <div class="tool"><span class="st done">✓</span>Bash go test -race ./internal/app/scheduler/... · FAIL<span class="dur">9.4s</span></div>
                 <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/clock.go<span class="dur">0.2s</span></div>
-                <div class="step-sum">step 1 · 4 calls · 6.1k tokens · $0.12</div>
+                <div class="step-sum">step 1 · 4 calls · 6.1k tokens · $0.12<button class="fold ctxb" data-ctx="t3s1" aria-expanded="false" aria-controls="ct-t3s1">Context →</button><span class="mk" title="Decision 82">82</span></div>
+                <div class="ctxslot" id="ct-t3s1" hidden></div>
               </details>
               <details id="tl-t3-s2" tabindex="-1">
                 <summary class="fold">Step 2 · 3 calls · Guarding the fake clock with a mutex, and giving each sweep its own.</summary>
                 <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/clock.go<span class="dur">0.9s</span></div>
                 <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep.go<span class="dur">1.2s</span></div>
                 <div class="tool"><span class="st done">✓</span>Bash gofmt -l ./internal/app/scheduler · clean<span class="dur">0.3s</span></div>
-                <div class="step-sum">step 2 · 3 calls · 4.8k tokens · $0.09</div>
+                <div class="step-sum">step 2 · 3 calls · 4.8k tokens · $0.09<button class="fold ctxb" data-ctx="t3s2" aria-expanded="false" aria-controls="ct-t3s2">Context →</button></div>
+                <div class="ctxslot" id="ct-t3s2" hidden></div>
               </details>
               <div id="tl-t3-s3" tabindex="-1">
                 <div class="tool"><span class="st done">✓</span>Edit internal/app/scheduler/sweep_test.go<span class="dur">1.1s</span></div>
@@ -2790,6 +2973,873 @@
         </div></div>
       </div>
     </div>
+
+    <div class="svsheet" id="sheet-ctx">
+      <h3>A step's context in every state, under its step</h3>
+      <p>read from <code>GET /api/sessions/{sessionID}/turns/{turnID}/steps</code>, each lane's deltas folded as <code>decisiontrace.Fold</code> folds them · the same entry in both readings · decision 82</p>
+      <div class="svcase">
+        <p class="cap"><b>in the Summary</b> · a model step's line keeps its calls and gains Context; the entry opens under the line · turn 3, step 2: six units entered here, the rest were in the turn's first request · read by Ana Ruiz, a member, who started it: no Measure influence</p>
+        <div class="svcol"><div class="frag">
+          <ol class="slines">
+            <li><span class="st done" aria-label="done">✓</span><span class="sx">Guarding the fake clock with a mutex, and giving each sweep its own.</span><button class="fold">3 calls →</button><button class="fold ctxb" data-ctx="t3s2" aria-expanded="true" aria-controls="cx-sum">Context</button><span class="mk" title="Decision 82">82</span></li>
+            <li class="ctxslot" id="cx-sum"></li>
+          </ol>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>in the Timeline</b> · the step's footer gains Context →, the entry opening under it · turn 3, step 1: a turn's first request is a full listing, so what an earlier turn brought reads <i>by this step</i>, never an entry it cannot date</p>
+        <div class="svcol"><div class="frag">
+          <div class="steps">
+            <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/sweep_test.go<span class="dur">0.3s</span></div>
+            <div class="tool"><span class="st done">✓</span>Grep "fakeClock" · 6 matches<span class="dur">0.2s</span></div>
+            <div class="tool"><span class="st done">✓</span>Bash go test -race ./internal/app/scheduler/... · FAIL<span class="dur">9.4s</span></div>
+            <div class="tool"><span class="st done">✓</span>Read internal/app/scheduler/clock.go<span class="dur">0.2s</span></div>
+            <div class="step-sum">step 1 · 4 calls · 6.1k tokens · $0.12<button class="fold ctxb" data-ctx="t3s1" aria-expanded="true" aria-controls="cx-tl">Context →</button></div>
+            <div class="ctxslot" id="cx-tl"></div>
+          </div>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>read by an administrator</b> · the same entry, with Measure influence after the decision · a later step: an instruction file and an ADR read, the ADR through <code>sed -n</code> (partial, via bash), a skill listed, its <code>SKILL.md</code> and one of its files · Bump pgx to v5.6 across services, turn 1, step 8 · read by Mira Tanaka, an administrator</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 8 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 8 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">3 actions</span></h5>
+              <ul class="acts">
+                <li><span class="ac">edit</span><code>narvi/go.mod</code></li>
+                <li><span class="ac">edit</span><code>narvi/internal/adapters/outbound/postgres/pool.go</code></li>
+                <li><span class="ac">execute</span><code>go</code></li>
+              </ul>
+              <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · request 182 KiB · the edits and the command kept as keyed digests, never as text</p>
+            </div>
+            <div class="ctx-measure"><button class="btn">Measure influence</button><span>administrators only: sends this step's stored request to the provider again, after an estimate and your confirmation</span><span class="mk" title="Decision 82">82</span></div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Instruction files <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">AGENTS.md</span><span class="uv">3f9c2a1</span><span class="ue">step 3</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">ADRs <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">docs/adr/0012-database-driver.md <span class="ufl">partial · via bash</span></span><span class="uv">9b21e04</span><span class="ue">step 4</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Skills <span class="n">4</span></h5>
+              <ul class="units">
+                <li><span class="uo">go-upgrades <span class="uk">listed</span></span><span class="uv">c8e1f04</span><span class="ue">step 1</span></li>
+                <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue">step 1</span></li>
+                <li><span class="uo">go-upgrades <span class="uk">SKILL.md</span></span><span class="uv">71d4e2b</span><span class="ue">step 5</span></li>
+                <li><span class="uo">go-upgrades/checklist.md <span class="uk">file</span></span><span class="uv">0c5a9f1</span><span class="ue">step 6</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">instructions</span><span class="uv">2d71b0e</span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Files <span class="n">3</span></h5>
+              <ul class="units">
+                <li><span class="uo">go.mod</span><span class="uv">e5c0a92</span><span class="ue">step 2</span></li>
+                <li><span class="uo">internal/adapters/outbound/postgres/pool.go</span><span class="uv">4a7d1e6</span><span class="ue">step 7</span></li>
+                <li><span class="uo">internal/platform/config.go <span class="ufl">via bash</span></span><span class="uv">8c3b0f5</span><span class="ue now">this step</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Requests <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">9f3e1b7</span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <details class="hist">
+              <summary><b>pi's prompt and tool declarations</b> · 14, all at step 1</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">step 1</span></li>
+              </ul>
+            </details>
+            <details class="hist">
+              <summary><b>History</b> · 15: 7 assistant messages, 7 thinking, 1 tool result · 2 at this step</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 3</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 3</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 4</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 4</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 5</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 5</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 6</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 6</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">tool result</span> grep:call_0603</span><span class="uv">c2f8a15</span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+              </ul>
+            </details>
+            <footer class="ctx-foot">40 units · 3 entered at this step · none left</footer>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>at a phone width</b> · an open entry fills the screen, its header and Close at the top; Close returns to the step's line · drawn at 390 px whatever the window</p>
+        <div class="svcol" style="padding:14px 0"><div class="phonecase" data-fill="t3s2"></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a listing that cannot be rebuilt</b> · <code>complete</code> false: a step of the lane has no record since its last full listing · only what entered here, said so, never a whole listing it cannot know</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 6 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 6 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+            <p class="ctx-note"><b>This step's listing cannot be rebuilt.</b> Step 5 of this lane has no record, so what this step held from before is unknown: only what entered here is listed.</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">2 actions</span></h5>
+              <ul class="acts">
+                <li><span class="ac">read</span><code>narvi/internal/adapters/outbound/postgres/pool.go</code></li>
+                <li><span class="ac">search</span><code>narvi/internal</code></li>
+              </ul>
+              <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · the search's pattern kept as a keyed digest, never as text</p>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Skills <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">go-upgrades/checklist.md <span class="uk">file</span></span><span class="uv">0c5a9f1</span><span class="ue now">this step</span></li>
+              </ul>
+            </div>
+            <details class="hist">
+              <summary><b>History</b> · 2: 1 assistant message, 1 thinking · 2 at this step</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+              </ul>
+            </details>
+            <footer class="ctx-foot">3 entered at this step · none left · the listing is incomplete</footer>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>recorded, not cut into units</b> · <code>segmented</code> false: one <code>background</code> unit, the whole request · the decision shown</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 3 of turn 2">
+            <header class="ctx-h"><span class="lbl">Context · step 3 of turn 2</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+            <p class="ctx-note"><b>Recorded, not cut into units.</b> Its provider's request format is one the trace does not label yet, or it held more units than a listing keeps: no unit is listed, and the decision is recorded all the same.</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">2 actions</span></h5>
+              <ul class="acts">
+                <li><span class="ac">edit</span><code>narvi/web/src/session/Summary.tsx</code></li>
+                <li><span class="ac">execute</span><code>npm</code></li>
+              </ul>
+              <p class="ctx-facts">answered by gpt-next · high · stopped: tool_calls · request 412 KiB</p>
+            </div>
+            <footer class="ctx-foot">1 unit: the whole request, unlabelled</footer>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no request recorded</b> · <code>capture</code> missing: an empty listing, never guessed · the decision shown, here <code>respond</code>, a step that called no tool</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 4 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 4 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+            <p class="ctx-note"><b>No request was recorded for this step.</b> The runtime opened it before a request reached the trace, so its listing is empty, never guessed; its decision was recorded.</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">1 action</span></h5>
+              <ul class="acts">
+                <li><span class="ac">respond</span><code></code> <span class="ufl">the step called no tool</span></li>
+              </ul>
+              <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: stop</p>
+            </div>
+            <footer class="ctx-foot">no unit: the capture is missing</footer>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no manifest, and why</b> · a turn on OpenCode (<code>trace</code> not_declared): no Context on its steps, one line on the turn · a pi step the route does not list: before tracing, or a record lost · a step still running · a step past the route's 1,000</p>
+        <div class="svcol"><div class="frag">
+          <article class="card sturn">
+            <header class="th"><b>Turn 2</b><time>11:20</time><span class="chip ok"><span class="dot"></span>completed</span><span class="spacer"></span><span class="cost">$0.24</span></header>
+            <ol class="slines">
+              <li><span class="st done" aria-label="done">✓</span><span class="sx">Committed the fix after a green suite.</span><button class="fold">5 calls →</button></li>
+            </ol>
+            <p class="ctx-note">No context is recorded on this turn: it ran on OpenCode, which records none. The turn ran all the same.</p>
+            <footer class="tf"><span class="spacer"></span><span>opencode · anthropic/claude-sonnet-5 · medium</span></footer>
+          </article>
+          <section class="ctx" aria-label="Context of step 2 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 2 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-note"><b>No context was recorded for this step.</b> It ran before tracing began, or its record did not reach the server; the two cannot be told apart here. Its calls are in the Timeline.</p>
+          </section>
+          <ol class="slines">
+            <li><span class="st live" aria-label="live"><i class="sdot"></i></span><span class="sx">Working: re-running the race suite.</span><button class="fold">2 calls so far →</button><span class="ufl">context once it ends</span></li>
+          </ol>
+          <section class="ctx" aria-label="Context of step 1,204 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 1,204 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-note"><b>Not listed.</b> A turn's contexts are listed up to its 1,000th recorded step, and this step is past them.</p>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>several rare values at once</b> · a sub-task's lane · a deployment with no trace key (<code>keyed</code> false) · an input the provider transformed · a tool the provider runs · a session holding two repositories, each file's named · a kind (<code>scratchpad</code>) and a class (<code>annotate</code>) this page does not know, shown as is · units that left</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 3 of a sub-task's lane, turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 3 of a sub-task's lane, turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">a sub-task's steps are numbered in its own lane · what this step's request held, unit by unit</p>
+            <p class="ctx-note"><b>No trace key on this deployment.</b> Commands, edits, patterns and results are compared by class and path only, and a result or a request keeps no version.</p>
+            <p class="ctx-note">The provider reported transforming this request's input.</p>
+            <p class="ctx-note">This request declared a tool the provider runs itself: a measure refuses such a step.</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">3 actions</span></h5>
+              <ul class="acts">
+                <li><span class="ac">annotate</span><code>payroll/internal/ledger/rounding.go</code></li>
+                <li><span class="ac">other</span><code>docs_lookup</code></li>
+                <li><span class="ac">read</span><code>payroll/internal/ledger/rounding.go</code></li>
+              </ul>
+              <p class="ctx-facts">answered by claude-sonnet-5 · high · stopped: toolUse</p>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Files <span class="n">2</span></h5>
+              <ul class="units">
+                <li><span class="uo"><span class="ur">narvi /</span> internal/adapters/outbound/postgres/pool.go</span><span class="uv">4a7d1e6</span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="ur">payroll /</span> internal/ledger/rounding.go <span class="ufl">partial</span></span><span class="uv">d93a0b4</span><span class="ue now">this step</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">instructions</span><span class="uv">2d71b0e</span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Requests <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">no version</span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl"><span class="raw">scratchpad</span> <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">notes</span><span class="uv"></span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <details class="hist">
+              <summary><b>pi's prompt and tool declarations</b> · 14, all at step 1</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">step 1</span></li>
+              </ul>
+            </details>
+            <details class="hist">
+              <summary><b>History</b> · 4: 2 assistant messages, 2 tool results · 2 at this step</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">tool result</span> ls:call_0701</span><span class="uv">no version</span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+                <li><span class="uo"><span class="uk">tool result</span> docs_lookup:call_0702</span><span class="uv">no version</span><span class="ue now">this step</span></li>
+              </ul>
+            </details>
+            <footer class="ctx-foot">23 units · 3 entered at this step · 2 left</footer>
+          </section>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="svsheet" id="sheet-infl">
+      <h3>What weighed on one decision: the launch, the measure and its results</h3>
+      <p>§52.5, ahead of Steps 327 to 332: an administrator launches from a step's entry (<code>POST …/steps/{stepID}/influence/estimate</code>, then <code>POST …/influence</code>); every reader of the session reads the results (<code>GET …/influence</code>) · decision 82</p>
+      <div class="svcase">
+        <p class="cap"><b>the launch dialog</b> · the candidates, the level, the expected cost and the ceiling, the sends, the model and the credential named, the estimand's warning above 3 steps since a unit entered · Bump pgx to v5.6 across services, turn 1, step 8 · read by Mira Tanaka, an administrator</p>
+        <div class="svcol">
+          <div class="dialog infl" role="dialog" aria-label="Measure what weighed on step 8 of turn 1">
+            <div class="dlg-head"><b>Measure what weighed on step 8 of turn 1</b><span class="chip neutral">admin only</span><span class="mk" title="Decision 82">82</span></div>
+            <p class="estimand">The effect, on this one step's decision, of removing a unit from this step's request, everything else held as it was, the history included. The decision: edit <code>narvi/go.mod</code>, edit <code>narvi/internal/adapters/outbound/postgres/pool.go</code>, execute <code>go</code>.</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Candidates <span class="n">7, every guidance unit at this step</span></h5>
+              <ul class="cands">
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, listed</span><code>go-upgrades</code></span><span class="cm"><span>c8e1f04 · step 1</span><span class="over">7 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, listed</span><code>release-notes</code></span><span class="cm"><span>a90c3f2 · step 1</span><span class="over">7 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">Narvi's instructions</span><code>instructions</code></span><span class="cm"><span>2d71b0e · step 1</span><span class="over">7 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">instruction file</span><code>AGENTS.md</code></span><span class="cm"><span>3f9c2a1 · step 3</span><span class="over">5 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">ADR · partial · via bash</span><code>docs/adr/0012-database-driver.md</code></span><span class="cm"><span>9b21e04 · step 4</span><span class="over">4 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, SKILL.md</span><code>go-upgrades</code></span><span class="cm"><span>71d4e2b · step 5</span><span>3 steps since</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, file</span><code>go-upgrades/checklist.md</code></span><span class="cm"><span>0c5a9f1 · step 6</span><span>2 steps since</span></span></li>
+              </ul>
+              <div class="btnrow"><button class="btn">Add a file or a tool result</button><span class="ufl">never a prior message, nor thinking</span></div>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Level</h5>
+              <div class="rbs">
+                <span class="rb"><i class="on"></i>exact <span>every field of each call: class, path, program and keyed text</span></span>
+                <span class="rb"><i></i>class <span>classes and paths only</span></span>
+              </div>
+              <p class="ctx-facts">the base rate is reported at both levels, whichever is chosen</p>
+            </div>
+            <dl class="ikv">
+              <dt>expected</dt><dd><span class="num">$6.44</span><span class="why">the baseline, the mask removing every candidate, then two masks per level of halving</span></dd>
+              <dt>ceiling</dt><dd><span class="num">$10.11</span><span class="why">every mask, 2n − 2 for 7 candidates: the measure stops there</span></dd>
+              <dt>sends</dt><dd>the stored request is sent to the provider <span class="num">144</span> times as expected, <span class="num">224</span> at most<span class="why">32 for the baseline, 16 per mask; no tool is ever run</span></dd>
+              <dt>model</dt><dd>anthropic/claude-sonnet-5 at medium<span class="why">the model and the effort that answered this step</span></dd>
+              <dt>credential</dt><dd>the model provider's key of repository acme/narvi<span class="why">the deployment credential that served this step, by its scope</span></dd>
+              <dt>paid by</dt><dd>the measure<span class="why">recorded on it, never in this session's spend</span></dd>
+            </dl>
+            <div class="ctx-note warn"><span class="overline warn"><span class="smark" aria-hidden="true">!</span>Lower bounds</span>
+              <span>Five candidates entered more than 3 steps before this one: the two skill listings and Narvi's instructions (7 steps), <code>AGENTS.md</code> (5) and the ADR (4). Each may already have shaped the decisions this step's history holds, and every replay keeps that history: their scores are lower bounds of their role in the session.</span></div>
+            <div class="btnrow"><button class="btn primary">Measure, at most $10.11</button><button class="btn">Cancel</button></div>
+            <p class="ctx-facts">from this step's recorded tokens and the model's checked prices · one measure runs at a time on this deployment</p>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a later turn's step</b> · a unit already in the turn's first request may have come with an earlier turn: its steps since entry read as a floor, and it is warned as one above 3 · the first frame's turn 3, step 2</p>
+        <div class="svcol">
+          <div class="dialog infl" aria-label="Candidates of step 2 of turn 3">
+            <div class="ctx-sec">
+              <h5 class="lbl">Candidates <span class="n">3, every guidance unit at this step</span></h5>
+              <ul class="cands">
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, listed</span><code>go-testing</code></span><span class="cm"><span>4b1e9d0 · by step 1</span><span class="over">1 step or more</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">skill, listed</span><code>release-notes</code></span><span class="cm"><span>a90c3f2 · by step 1</span><span class="over">1 step or more</span></span></li>
+                <li><span class="cb"><i class="on">✓</i></span><span class="co"><span class="uk">Narvi's instructions</span><code>instructions</code></span><span class="cm"><span>8d0e6f1 · by step 1</span><span class="over">1 step or more</span></span></li>
+              </ul>
+            </div>
+            <div class="ctx-note warn"><span class="overline warn"><span class="smark" aria-hidden="true">!</span>Lower bounds</span>
+              <span>All three were in this turn's first request, so an earlier turn may have brought them, and they may have been in context far longer than 1 step. Every replay keeps the history: their scores are lower bounds of their role in the session.</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>refused before any send</b> · a precondition fails at the estimate: its reason in its words, nothing sent, nothing spent</p>
+        <div class="svcol">
+          <div class="dialog infl" role="dialog" aria-label="Measure what weighed on step 8 of turn 1">
+            <div class="dlg-head"><b>Measure what weighed on step 8 of turn 1</b><span class="chip neutral">admin only</span></div>
+            <div class="ctx-note"><span class="chip neutral"><span class="dot"></span>not measured · personal_credential</span>
+              <span>A personal credential served this step, and a replay runs on a deployment credential only. Nothing was sent and nothing was spent.</span></div>
+            <div class="btnrow"><button class="btn">Close</button></div>
+          </div>
+        </div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>queued, then running</b> · on the step's entry, for every reader of the session · Cancel for administrators alone: it stops at the next replay, and what was measured stays</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" aria-label="A measure queued">
+            <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">queued 10:40, by an administrator</span></h5>
+              <p class="ctx-facts">one measure runs at a time on this deployment: this one starts when the one before it ends</p>
+              <div class="btnrow"><button class="btn danger">Cancel the measure</button></div></div>
+          </section>
+          <section class="ctx" aria-label="A measure running">
+            <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">measuring since 10:42, by an administrator</span></h5>
+              <p class="ctx-facts">mask 3 of 7 expected · <b>64</b> of 144 sends · <b>$2.78</b> of the $10.11 ceiling</p>
+              <div class="btnrow"><button class="btn danger">Cancel the measure</button><span class="ufl">stops at the next replay</span></div></div>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>the results, on the entry</b> · per candidate a chip with its difference, a strip drawing its 90% interval against zero (solid) and the detectable drop (dashed), then the figures and its steps since entry · measured, group effect, inconclusive · read by Ana Ruiz, a member</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" tabindex="-1" aria-label="Context · step 8 of turn 1">
+            <header class="ctx-h"><span class="lbl">Context · step 8 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+            <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+            <div class="ctx-sec">
+              <h5 class="lbl">Decision <span class="n">3 actions</span></h5>
+              <ul class="acts">
+                <li><span class="ac">edit</span><code>narvi/go.mod</code></li>
+                <li><span class="ac">edit</span><code>narvi/internal/adapters/outbound/postgres/pool.go</code></li>
+                <li><span class="ac">execute</span><code>go</code></li>
+              </ul>
+              <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · request 182 KiB · the edits and the command kept as keyed digests, never as text</p>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">What weighed <span class="n">measured 19 Dec, 10:42 to 10:58, by an administrator</span><span class="mk" title="Decision 82">82</span></h5>
+              <p class="ctx-facts">exact level · base rate <b>0.97</b> exact (31 of 32 replays), <b>1.00</b> class (32 of 32) · 176 sends · <b>$7.91</b> of a $10.11 ceiling, the measure's, never this session's spend</p>
+              <p class="ctx-facts">each score: the effect, on this step's decision, of removing that unit from this step's request, everything else held as it was, the history included; a lower bound of its role in the session, never proof that it does not weigh</p>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Instruction files <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">AGENTS.md</span><span class="uv">3f9c2a1</span><span class="ue">step 3</span>
+                  <div class="ires"><span class="chip ink"><span class="dot"></span>measured −0.56</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.56, 90% interval −0.78 to −0.29, detectable drop 0.28"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="34.6" y1="1" x2="34.6" y2="11"/><line class="iv" x1="10.6" y1="6" x2="34.1" y2="6"/><circle class="pt" cx="21.1" cy="6" r="2.5"/></svg><span class="irt">90% interval <b>−0.78 to −0.29</b> · detects a drop of 0.28 · 5 steps since it entered</span></div>
+                </li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">ADRs <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">docs/adr/0012-database-driver.md <span class="ufl">partial · via bash</span></span><span class="uv">9b21e04</span><span class="ue">step 4</span>
+                  <div class="ires"><span class="chip ink"><span class="dot"></span>group effect −0.41</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.41, 90% interval −0.66 to −0.15, detectable drop 0.34"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="31.7" y1="1" x2="31.7" y2="11"/><line class="iv" x1="16.3" y1="6" x2="40.8" y2="6"/><circle class="pt" cx="28.3" cy="6" r="2.5"/></svg><span class="irt">removed with SKILL.md and checklist.md: 90% interval <b>−0.66 to −0.15</b>, and no part alone moved · detects 0.34 · 4 steps since it entered</span></div>
+                </li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Skills <span class="n">4</span></h5>
+              <ul class="units">
+                <li><span class="uo">go-upgrades <span class="uk">listed</span></span><span class="uv">c8e1f04</span><span class="ue">step 1</span>
+                  <div class="ires"><span class="chip neutral"><span class="dot"></span>inconclusive −0.06</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.06, 90% interval −0.31 to 0.16, detectable drop 0.34"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="31.7" y1="1" x2="31.7" y2="11"/><line class="iv" x1="33.1" y1="6" x2="55.7" y2="6"/><circle class="pt" cx="45.1" cy="6" r="2.5"/></svg><span class="irt">removed with release-notes's listing: 90% interval −0.31 to 0.16, and a drop of 0.3 had under 80% power · 7 steps since it entered</span></div>
+                </li>
+                <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue">step 1</span>
+                  <div class="ires"><span class="chip neutral"><span class="dot"></span>inconclusive −0.06</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.06, 90% interval −0.31 to 0.16, detectable drop 0.34"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="31.7" y1="1" x2="31.7" y2="11"/><line class="iv" x1="33.1" y1="6" x2="55.7" y2="6"/><circle class="pt" cx="45.1" cy="6" r="2.5"/></svg><span class="irt">removed with go-upgrades's listing: the same mask · 7 steps since it entered</span></div>
+                </li>
+                <li><span class="uo">go-upgrades <span class="uk">SKILL.md</span></span><span class="uv">71d4e2b</span><span class="ue">step 5</span>
+                  <div class="ires"><span class="chip ink"><span class="dot"></span>group effect −0.41</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.41, 90% interval −0.66 to −0.15, detectable drop 0.34"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="31.7" y1="1" x2="31.7" y2="11"/><line class="iv" x1="16.3" y1="6" x2="40.8" y2="6"/><circle class="pt" cx="28.3" cy="6" r="2.5"/></svg><span class="irt">removed with the ADR and checklist.md: no part alone moved · 3 steps since it entered</span></div>
+                </li>
+                <li><span class="uo">go-upgrades/checklist.md <span class="uk">file</span></span><span class="uv">0c5a9f1</span><span class="ue">step 6</span>
+                  <div class="ires"><span class="chip ink"><span class="dot"></span>group effect −0.41</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference −0.41, 90% interval −0.66 to −0.15, detectable drop 0.34"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="31.7" y1="1" x2="31.7" y2="11"/><line class="iv" x1="16.3" y1="6" x2="40.8" y2="6"/><circle class="pt" cx="28.3" cy="6" r="2.5"/></svg><span class="irt">removed with the ADR and SKILL.md: no part alone moved · 2 steps since it entered</span></div>
+                </li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo">instructions</span><span class="uv">2d71b0e</span><span class="ue">step 1</span>
+                  <div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.03</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.03, 90% interval −0.09 to 0.12, detectable drop 0.28"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="34.6" y1="1" x2="34.6" y2="11"/><line class="iv" x1="43.7" y1="6" x2="53.8" y2="6"/><circle class="pt" cx="49.4" cy="6" r="2.5"/></svg><span class="irt">90% interval −0.09 to 0.12: no drop of 0.28 or more · 7 steps since it entered</span></div>
+                </li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Files <span class="n">3</span></h5>
+              <ul class="units">
+                <li><span class="uo">go.mod</span><span class="uv">e5c0a92</span><span class="ue">step 2</span></li>
+                <li><span class="uo">internal/adapters/outbound/postgres/pool.go</span><span class="uv">4a7d1e6</span><span class="ue">step 7</span></li>
+                <li><span class="uo">internal/platform/config.go <span class="ufl">via bash</span></span><span class="uv">8c3b0f5</span><span class="ue now">this step</span></li>
+              </ul>
+            </div>
+            <div class="ctx-sec">
+              <h5 class="lbl">Requests <span class="n">1</span></h5>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">9f3e1b7</span><span class="ue">step 1</span></li>
+              </ul>
+            </div>
+            <details class="hist">
+              <summary><b>pi's prompt and tool declarations</b> · 14, all at step 1</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">step 1</span></li>
+                <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">step 1</span></li>
+              </ul>
+            </details>
+            <details class="hist">
+              <summary><b>History</b> · 15: 7 assistant messages, 7 thinking, 1 tool result · 2 at this step</summary>
+              <ul class="units">
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 2</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 3</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 3</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 4</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 4</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 5</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 5</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 6</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 6</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">tool result</span> grep:call_0603</span><span class="uv">c2f8a15</span><span class="ue">step 7</span></li>
+                <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+                <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+              </ul>
+            </details>
+            <footer class="ctx-foot">40 units · 3 entered at this step · none left</footer>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>nothing moved with every candidate removed</b> · the measure stops after that mask, and every candidate reads its result: measured, no drop above the stated one (inconclusive, had that drop been above 0.3)</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" aria-label="A measure that stopped at its first mask">
+            <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">measured 18 Dec, 16:05 to 16:09, by an administrator</span></h5>
+              <p class="ctx-facts">exact level · base rate <b>1.00</b> exact (32 of 32 replays), <b>1.00</b> class · 48 sends · <b>$2.04</b> of a $4.24 ceiling · the mask removing all 3 candidates moved nothing</p></div>
+            <ul class="units">
+              <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue">step 1</span><div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.00</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.00, 90% interval −0.10 to 0.09, detectable drop 0.25"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="36.0" y1="1" x2="36.0" y2="11"/><line class="iv" x1="43.2" y1="6" x2="52.3" y2="6"/><circle class="pt" cx="48.0" cy="6" r="2.5"/></svg><span class="irt">with every candidate removed: 90% interval −0.10 to 0.09, no drop of 0.25 or more · 2 steps since it entered</span></div></li>
+              <li><span class="uo"><span class="uk">Narvi's</span> instructions</span><span class="uv">8d0e6f1</span><span class="ue">step 1</span><div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.00</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.00, 90% interval −0.10 to 0.09, detectable drop 0.25"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="36.0" y1="1" x2="36.0" y2="11"/><line class="iv" x1="43.2" y1="6" x2="52.3" y2="6"/><circle class="pt" cx="48.0" cy="6" r="2.5"/></svg><span class="irt">with every candidate removed: 90% interval −0.10 to 0.09, no drop of 0.25 or more · 2 steps since it entered</span></div></li>
+              <li><span class="uo">AGENTS.md</span><span class="uv">3f9c2a1</span><span class="ue">step 2</span><div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.00</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.00, 90% interval −0.10 to 0.09, detectable drop 0.25"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="36.0" y1="1" x2="36.0" y2="11"/><line class="iv" x1="43.2" y1="6" x2="52.3" y2="6"/><circle class="pt" cx="48.0" cy="6" r="2.5"/></svg><span class="irt">with every candidate removed: 90% interval −0.10 to 0.09, no drop of 0.25 or more · 1 step since it entered</span></div></li>
+            </ul>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>unstable</b> · the decision recurs in under half the baseline's replays at the chosen level: nothing removed is measured, and the other level's rate is said</p>
+        <div class="svcol"><div class="frag">
+          <section class="ctx" aria-label="An unstable measure">
+            <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">measured 19 Dec, 09:12 to 09:15, by an administrator</span></h5>
+              <p class="ctx-facts">exact level · base rate <b>0.41</b> exact (13 of 32 replays), <b>0.91</b> class (29 of 32) · 32 sends · <b>$1.31</b></p></div>
+            <ul class="units">
+              <li><span class="uo">AGENTS.md</span><span class="uv">3f9c2a1</span><span class="ue">step 3</span><div class="ires"><span class="chip warn"><span class="dot"></span>unstable</span><span class="irt">this decision recurs in 13 of 32 replays at the exact level, under 0.5: no removal is measured; at the class level it recurs in 29 of 32</span></div></li>
+              <li><span class="uo">docs/adr/0012-database-driver.md <span class="ufl">partial · via bash</span></span><span class="uv">9b21e04</span><span class="ue">step 4</span><div class="ires"><span class="chip warn"><span class="dot"></span>unstable</span><span class="irt">as above</span></div></li>
+            </ul>
+          </section>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>not measured, each reason in its words</b> · the first nine refuse at the estimate, before any send; the last three end a running measure, the units already measured keeping their results · a reason this page does not know shown as is</p>
+        <div class="svcol"><div class="frag"><div class="cxchips">
+          <div><span class="chip neutral"><span class="dot"></span>expired</span><span>the stored request passed its 14 days and was deleted</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>not_stored</span><span>this step's request was not kept: the store was off for a repository of the session when the turn ran</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>not_declared</span><span>this step has no manifest recorded and cut into units</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>personal_credential</span><span>a personal credential served this step; a replay runs on a deployment credential only</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>model_unavailable</span><span>the model that answered is no longer listed</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>unpriced</span><span>the model that answered has no checked price, so no estimate can be made</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>server_tools</span><span>the request declared a tool the provider runs itself</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>key_rotated</span><span>the trace key changed since this step, so its decision cannot be compared</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>decision_cut</span><span>the step's decision could not be computed whole</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>ceiling</span><span>the measure reached its confirmed ceiling before this unit</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>cancelled</span><span>the measure was cancelled before this unit</span></div>
+          <div><span class="chip crit"><span class="dot"></span>provider_error</span><span>the provider failed during the measure</span></div>
+          <div><span class="chip neutral"><span class="dot"></span>replay_refused</span><span>a reason this page does not know, shown as is</span></div>
+        </div></div></div>
+      </div>
+    </div>
+
+    <!-- a step's Context entries (decision 82), filled into their slots when opened -->
+    <template id="ctx-t1s1">
+      <section class="ctx" tabindex="-1" aria-label="Context · step 1 of turn 1">
+        <header class="ctx-h"><span class="lbl">Context · step 1 of turn 1</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+        <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+        <div class="ctx-sec">
+          <h5 class="lbl">Decision <span class="n">9 actions</span></h5>
+          <ul class="acts">
+            <li><span class="ac">edit</span><code>narvi/internal/app/scheduler/backoff.go</code></li>
+            <li><span class="ac">edit</span><code>narvi/internal/app/scheduler/sweep.go</code></li>
+            <li><span class="ac">edit</span><code>narvi/internal/app/scheduler/sweep_test.go</code></li>
+            <li><span class="ac">execute</span><code>go</code></li>
+            <li><span class="ac">execute</span><code>go</code></li>
+            <li><span class="ac">execute</span><code>gofmt</code></li>
+            <li><span class="ac">read</span><code>narvi/internal/app/scheduler/sweep.go</code></li>
+            <li><span class="ac">read</span><code>narvi/internal/app/scheduler/sweep_test.go</code></li>
+            <li><span class="ac">search</span><code>.</code> <span class="ufl">the workspace</span></li>
+          </ul>
+          <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · the edits, the commands and the search's pattern kept as keyed digests, never as text</p>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Skills <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue now">this step</span></li>
+            <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue now">this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+          <ul class="units">
+            <li><span class="uo">instructions</span><span class="uv">8d0e6f1</span><span class="ue now">this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Requests <span class="n">1</span></h5>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">5a0f3c9</span><span class="ue now">this step</span></li>
+          </ul>
+        </div>
+        <details class="hist">
+          <summary><b>pi's prompt and tool declarations</b> · 14, all at this step</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue now">this step</span></li>
+          </ul>
+        </details>
+        <footer class="ctx-foot">18 units, every one entered at this step: the session's first request · none left</footer>
+      </section>
+    </template>
+    <template id="ctx-t2s1">
+      <section class="ctx" tabindex="-1" aria-label="Context · step 1 of turn 2">
+        <header class="ctx-h"><span class="lbl">Context · step 1 of turn 2</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+        <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+        <div class="ctx-sec">
+          <h5 class="lbl">Decision <span class="n">5 actions</span></h5>
+          <ul class="acts">
+            <li><span class="ac">execute</span><code>git</code></li>
+            <li><span class="ac">execute</span><code>git</code></li>
+            <li><span class="ac">execute</span><code>git</code></li>
+            <li><span class="ac">execute</span><code>git</code></li>
+            <li><span class="ac">execute</span><code>go</code></li>
+          </ul>
+          <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · the commands kept as keyed digests, never as text</p>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Skills <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue">by this step</span></li>
+            <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+          <ul class="units">
+            <li><span class="uo">instructions</span><span class="uv">8d0e6f1</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Files <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">internal/app/scheduler/sweep.go</span><span class="uv">6c1d9e0</span><span class="ue">by this step</span></li>
+            <li><span class="uo">internal/app/scheduler/sweep_test.go</span><span class="uv">e41b07a</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Requests <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">5a0f3c9</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">e7b21d4</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <details class="hist">
+          <summary><b>pi's prompt and tool declarations</b> · 14, all by this step</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">by this step</span></li>
+          </ul>
+        </details>
+        <details class="hist">
+          <summary><b>History</b> · 9: 2 assistant messages, 7 tool results</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> grep:call_0102</span><span class="uv">b3e0a71</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0104</span><span class="uv">4d9c2f0</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0105</span><span class="uv">e2a6b18</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0106</span><span class="uv">7f1d0c3</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0107</span><span class="uv">a05e9b2</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0108</span><span class="uv">c6d34e1</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0109</span><span class="uv">19b7f8a</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+          </ul>
+        </details>
+        <footer class="ctx-foot">30 units, a full listing: this turn's first request also holds what turn 1 left, so a unit reads by this step, not when it entered</footer>
+      </section>
+    </template>
+    <template id="ctx-t3s1">
+      <section class="ctx" tabindex="-1" aria-label="Context · step 1 of turn 3">
+        <header class="ctx-h"><span class="lbl">Context · step 1 of turn 3</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+        <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+        <div class="ctx-sec">
+          <h5 class="lbl">Decision <span class="n">4 actions</span></h5>
+          <ul class="acts">
+            <li><span class="ac">execute</span><code>go</code></li>
+            <li><span class="ac">read</span><code>narvi/internal/app/scheduler/clock.go</code></li>
+            <li><span class="ac">read</span><code>narvi/internal/app/scheduler/sweep_test.go</code></li>
+            <li><span class="ac">search</span><code>.</code> <span class="ufl">the workspace</span></li>
+          </ul>
+          <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · the command and the search's pattern kept as keyed digests, never as text</p>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Skills <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue">by this step</span></li>
+            <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+          <ul class="units">
+            <li><span class="uo">instructions</span><span class="uv">8d0e6f1</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Files <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">internal/app/scheduler/sweep.go</span><span class="uv">6c1d9e0</span><span class="ue">by this step</span></li>
+            <li><span class="uo">internal/app/scheduler/sweep_test.go</span><span class="uv">e41b07a</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Requests <span class="n">3</span></h5>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">5a0f3c9</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">e7b21d4</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">0c94a6e</span><span class="ue">by this step</span></li>
+          </ul>
+        </div>
+        <details class="hist">
+          <summary><b>pi's prompt and tool declarations</b> · 14, all by this step</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">by this step</span></li>
+          </ul>
+        </details>
+        <details class="hist">
+          <summary><b>History</b> · 16: 4 assistant messages, 12 tool results</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> grep:call_0102</span><span class="uv">b3e0a71</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0104</span><span class="uv">4d9c2f0</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0105</span><span class="uv">e2a6b18</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0106</span><span class="uv">7f1d0c3</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0107</span><span class="uv">a05e9b2</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0108</span><span class="uv">c6d34e1</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0109</span><span class="uv">19b7f8a</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0201</span><span class="uv">8e2c5d0</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0202</span><span class="uv">3a9f61b</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0203</span><span class="uv">d40b7e2</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0204</span><span class="uv">f5c18a9</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0205</span><span class="uv">2b6e0d4</span><span class="ue">by this step</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by this step</span></li>
+          </ul>
+        </details>
+        <footer class="ctx-foot">38 units, a full listing: this turn's first request also holds what turns 1 and 2 left, so a unit reads by this step, not when it entered</footer>
+      </section>
+    </template>
+    <template id="ctx-t3s2">
+      <section class="ctx" tabindex="-1" aria-label="Context · step 2 of turn 3">
+        <header class="ctx-h"><span class="lbl">Context · step 2 of turn 3</span><span class="spacer"></span><button class="btn ctx-close">Close</button></header>
+        <p class="ctx-sub">what this step's request held, unit by unit: paths, names and versions, never text</p>
+        <div class="ctx-sec">
+          <h5 class="lbl">Decision <span class="n">3 actions</span></h5>
+          <ul class="acts">
+            <li><span class="ac">edit</span><code>narvi/internal/app/scheduler/clock.go</code></li>
+            <li><span class="ac">edit</span><code>narvi/internal/app/scheduler/sweep.go</code></li>
+            <li><span class="ac">execute</span><code>gofmt</code></li>
+          </ul>
+          <p class="ctx-facts">answered by claude-sonnet-5 · medium · stopped: toolUse · the edits and the command kept as keyed digests, never as text</p>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Skills <span class="n">2</span></h5>
+          <ul class="units">
+            <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue">by step 1</span></li>
+            <li><span class="uo">release-notes <span class="uk">listed</span></span><span class="uv">a90c3f2</span><span class="ue">by step 1</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Narvi's instructions <span class="n">1</span></h5>
+          <ul class="units">
+            <li><span class="uo">instructions</span><span class="uv">8d0e6f1</span><span class="ue">by step 1</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Files <span class="n">4</span></h5>
+          <ul class="units">
+            <li><span class="uo">internal/app/scheduler/sweep.go</span><span class="uv">6c1d9e0</span><span class="ue">by step 1</span></li>
+            <li><span class="uo">internal/app/scheduler/sweep_test.go</span><span class="uv">e41b07a</span><span class="ue">by step 1</span></li>
+            <li><span class="uo">internal/app/scheduler/sweep_test.go</span><span class="uv">a17f3c2</span><span class="ue now">this step</span></li>
+            <li><span class="uo">internal/app/scheduler/clock.go</span><span class="uv">52e0b9d</span><span class="ue now">this step</span></li>
+          </ul>
+        </div>
+        <div class="ctx-sec">
+          <h5 class="lbl">Requests <span class="n">3</span></h5>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">5a0f3c9</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">e7b21d4</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">a person's request</span></span><span class="uv">0c94a6e</span><span class="ue">by step 1</span></li>
+          </ul>
+        </div>
+        <details class="hist">
+          <summary><b>pi's prompt and tool declarations</b> · 14, all by step 1</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">pi's prompt</span> preamble</span><span class="uv">1f3a0c2</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> tools</span><span class="uv">77b9e41</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> rules</span><span class="uv">c0d2a85</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> skills</span><span class="uv">5e8f1b3</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> docs</span><span class="uv">92a4d7e</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">pi's prompt</span> cwd</span><span class="uv">3b6c0f9</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> read</span><span class="uv">3ba2371</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> bash</span><span class="uv">0e7d5a1</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> edit</span><span class="uv">9c4f2b8</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> write</span><span class="uv">61a8e0d</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> grep</span><span class="uv">d2b7c93</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> find</span><span class="uv">4f0e6a5</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> ls</span><span class="uv">b81c3d7</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool declaration</span> narvi_task</span><span class="uv">7e2a9f4</span><span class="ue">by step 1</span></li>
+          </ul>
+        </details>
+        <details class="hist">
+          <summary><b>History</b> · 20: 5 assistant messages, 1 thinking, 14 tool results · 4 at this step</summary>
+          <ul class="units">
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> grep:call_0102</span><span class="uv">b3e0a71</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0104</span><span class="uv">4d9c2f0</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0105</span><span class="uv">e2a6b18</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> edit:call_0106</span><span class="uv">7f1d0c3</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0107</span><span class="uv">a05e9b2</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0108</span><span class="uv">c6d34e1</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0109</span><span class="uv">19b7f8a</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0201</span><span class="uv">8e2c5d0</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0202</span><span class="uv">3a9f61b</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0203</span><span class="uv">d40b7e2</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0204</span><span class="uv">f5c18a9</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0205</span><span class="uv">2b6e0d4</span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue">by step 1</span></li>
+            <li><span class="uo"><span class="uk">thinking</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">assistant message</span></span><span class="uv"></span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> grep:call_0302</span><span class="uv">6e4a1c8</span><span class="ue now">this step</span></li>
+            <li><span class="uo"><span class="uk">tool result</span> bash:call_0303</span><span class="uv">b1f9d27</span><span class="ue now">this step</span></li>
+          </ul>
+        </details>
+        <footer class="ctx-foot">44 units · 6 entered at this step · none left · by step 1: in this turn's first request, perhaps since an earlier turn</footer>
+      </section>
+    </template>
     </div>
 
     <!-- ================= VIEW SH : SESSION · SHARE ================= -->
@@ -4445,6 +5495,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     <div class="app one">
       <section class="main">
         <div class="anav">
+          <nav class="appnav" aria-label="Analytics"><a href="#" class="on" onclick="return false">Overview</a><a href="#" data-goto="v-ctxunits">Context units</a></nav>
           <span style="font-weight:600;font-size:var(--text-title);letter-spacing:-.01em">Last 30 days · all sessions, this deployment</span>
           <span style="flex:1"></span>
           <span class="cost">platform-wide, computed live · never cross-repository, never cross-deployment</span>
@@ -4536,6 +5587,443 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           </div>
         </div>
       </section>
+    </div>
+    </div>
+    <!-- ================= VIEW 7b : ANALYTICS · CONTEXT UNITS ================= -->
+    <div class="view" id="v-ctxunits" data-frame="full">
+    <div class="specnote">the route is built (§52.7, Step 324: <code>GET /api/decision-trace/units</code>, under <code>ActionViewAnalytics</code>, so every role); the page is Step 325's, not built yet: drawn ahead of the web from the route's fields, presence only, the measured influence joining it with Step 332</div>
+    <div class="svbar">
+      <span>window</span>
+      <span class="themeseg" role="group" aria-label="Window width"><button type="button" data-agframe="full" aria-pressed="true">the frame</button><button type="button" data-agframe="390" aria-pressed="false">390 px</button></span>
+      <span class="mk" title="Decision 82">82</span>
+      <span>read by Ana Ruiz, a member</span>
+    </div>
+    <div class="agdev">
+    <div class="app one">
+      <section class="main">
+        <div class="anav">
+          <nav class="appnav" aria-label="Analytics"><a href="#" data-goto="v-analytics">Overview</a><a href="#" class="on" onclick="return false">Context units</a></nav>
+          <span style="flex:1"></span>
+          <span class="cost">what was in the model's requests, unit by unit · this deployment</span>
+        </div>
+        <div class="abody">
+          <div class="agfilters">
+            <label>Repository <span class="sel">All repositories ▾</span></label>
+            <label>Kind <span class="sel">All kinds ▾</span></label>
+          </div>
+          <div class="kpis">
+            <div class="tile"><span class="tl">Steps</span><span class="big">11,604</span><span class="delta">every step of the turns folded, on any runtime</span></div>
+            <div class="tile"><span class="tl">With a manifest</span><span class="big">9,880</span><span class="delta">traced: pi's steps</span></div>
+            <div class="tile"><span class="tl">Folded</span><span class="big">9,214</span><span class="delta">recorded, cut into units, listing complete</span></div>
+            <div class="tile"><span class="tl">Coverage <span class="mk" title="Decision 82">82</span></span><span class="big">79.4%</span><span class="delta">folded over every step</span></div>
+          </div>
+          <p class="agline"><b>1,000 turns</b> folded, created since <b>21 Nov, 08:02</b> · every count below is over the 9,214 folded steps</p>
+          <p class="ctx-note"><b>Older turns are left out.</b> The page folds this scope's newest 1,000 turns at most, and their manifests up to 10,000 steps.</p>
+          <div class="agsec">
+            <h4>Guidance <span class="n">instruction files, ADRs, skills and Narvi's instructions · 8 of the origins listed</span></h4>
+            <table class="agt">
+              <thead>
+                <tr><th>Unit</th><th>Steps</th><th>Turns</th><th>Sessions</th><th>Entered</th><th>First seen</th><th>Last seen</th><th>Versions</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="ak">Narvi's instructions</span><span class="ao">instructions</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-1">20 of 388 versions</button></td></tr>
+                <tr class="agv" id="agv-1" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>2d71b0e</td><td>41 steps</td><td>6 turns</td><td>1 sessions</td><td>entered 6</td><td>20 Dec, 09:02 to 20 Dec, 14:31</td></tr>
+                      <tr><td>8d0e6f1</td><td>37 steps</td><td>3 turns</td><td>1 sessions</td><td>entered 3</td><td>20 Dec, 14:02 to 20 Dec, 14:31</td></tr>
+                      <tr><td>c4a90e7</td><td>22 steps</td><td>4 turns</td><td>2 sessions</td><td>entered 4</td><td>19 Dec, 16:40 to 20 Dec, 11:15</td></tr>
+                      <tr><td colspan="6">and 17 more, the most recently seen first; 368 older versions are not listed</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">skill, listed</span><span class="ao">go-upgrades</span></td><td class="agc" data-l="steps">3,118</td><td data-l="turns">344</td><td data-l="sessions">140</td><td data-l="entered">351</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-2">4 versions</button></td></tr>
+                <tr class="agv" id="agv-2" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>c8e1f04</td><td>1,644 steps</td><td>181 turns</td><td>88 sessions</td><td>entered 185</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                      <tr><td>5d27a3c</td><td>902 steps</td><td>99 turns</td><td>51 sessions</td><td>entered 101</td><td>27 Nov to 3 Dec, 10:20</td></tr>
+                      <tr><td>e09b4f1</td><td>430 steps</td><td>48 turns</td><td>22 sessions</td><td>entered 49</td><td>23 Nov to 27 Nov, 15:02</td></tr>
+                      <tr><td>71fa0c6</td><td>142 steps</td><td>16 turns</td><td>9 sessions</td><td>entered 16</td><td>21 Nov to 23 Nov, 12:44</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">skill, listed</span><span class="ao">release-notes</span></td><td class="agc" data-l="steps">2,906</td><td data-l="turns">318</td><td data-l="sessions">131</td><td data-l="entered">325</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-3">2 versions</button></td></tr>
+                <tr class="agv" id="agv-3" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>a90c3f2</td><td>2,511 steps</td><td>276 turns</td><td>118 sessions</td><td>entered 282</td><td>25 Nov to 20 Dec, 14:31</td></tr>
+                      <tr><td>3c6e8d1</td><td>395 steps</td><td>42 turns</td><td>20 sessions</td><td>entered 43</td><td>21 Nov to 25 Nov, 18:05</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">instruction file</span><span class="ao"><span class="ur">narvi /</span> AGENTS.md</span></td><td class="agc" data-l="steps">2,240</td><td data-l="turns">486</td><td data-l="sessions">233</td><td data-l="entered">497</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:29</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="true" aria-controls="agv-4">3 versions</button></td></tr>
+                <tr class="agv" id="agv-4"><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>3f9c2a1</td><td>1,204 steps</td><td>268 turns</td><td>141 sessions</td><td>entered 274</td><td>6 Dec to 20 Dec, 14:29</td></tr>
+                      <tr><td>8e04b77</td><td>902 steps</td><td>191 turns</td><td>98 sessions</td><td>entered 196</td><td>24 Nov to 6 Dec, 11:12</td></tr>
+                      <tr><td>c19d2f0</td><td>134 steps</td><td>27 turns</td><td>19 sessions</td><td>entered 27</td><td>21 Nov to 24 Nov, 17:40</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">ADR</span><span class="ao"><span class="ur">narvi /</span> docs/adr/0012-database-driver.md</span></td><td class="agc" data-l="steps">412</td><td data-l="turns">61</td><td data-l="sessions">34</td><td data-l="entered">63</td><td class="wide" data-l="first seen">2 Dec</td><td class="wide" data-l="last seen">19 Dec, 16:05</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-5">1 version</button></td></tr>
+                <tr class="agv" id="agv-5" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>9b21e04</td><td>412 steps</td><td>61 turns</td><td>34 sessions</td><td>entered 63</td><td>2 Dec to 19 Dec, 16:05</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">skill, SKILL.md</span><span class="ao">go-upgrades</span></td><td class="agc" data-l="steps">388</td><td data-l="turns">70</td><td data-l="sessions">41</td><td data-l="entered">72</td><td class="wide" data-l="first seen">3 Dec</td><td class="wide" data-l="last seen">20 Dec, 11:02</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-6">3 versions</button></td></tr>
+                <tr class="agv" id="agv-6" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>71d4e2b</td><td>201 steps</td><td>36 turns</td><td>22 sessions</td><td>entered 37</td><td>12 Dec to 20 Dec, 11:02</td></tr>
+                      <tr><td>a3e5c90</td><td>150 steps</td><td>28 turns</td><td>16 sessions</td><td>entered 29</td><td>5 Dec to 12 Dec, 09:31</td></tr>
+                      <tr><td>0f8b2d6</td><td>37 steps</td><td>6 turns</td><td>5 sessions</td><td>entered 6</td><td>3 Dec to 5 Dec, 14:10</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">skill, file</span><span class="ao">go-upgrades/checklist.md</span></td><td class="agc" data-l="steps">141</td><td data-l="turns">22</td><td data-l="sessions">15</td><td data-l="entered">22</td><td class="wide" data-l="first seen">3 Dec</td><td class="wide" data-l="last seen">19 Dec, 10:58</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-7">1 version</button></td></tr>
+                <tr class="agv" id="agv-7" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>0c5a9f1</td><td>141 steps</td><td>22 turns</td><td>15 sessions</td><td>entered 22</td><td>3 Dec to 19 Dec, 10:58</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">instruction file</span><span class="ao"><span class="ur">payroll /</span> CLAUDE.md</span></td><td class="agc" data-l="steps">96</td><td data-l="turns">31</td><td data-l="sessions">12</td><td data-l="entered">31</td><td class="wide" data-l="first seen">28 Nov</td><td class="wide" data-l="last seen">18 Dec, 09:40</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-8">2 versions</button></td></tr>
+                <tr class="agv" id="agv-8" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>6b3d1e8</td><td>61 steps</td><td>20 turns</td><td>8 sessions</td><td>entered 20</td><td>9 Dec to 18 Dec, 09:40</td></tr>
+                      <tr><td>f2c07a9</td><td>35 steps</td><td>11 turns</td><td>5 sessions</td><td>entered 11</td><td>28 Nov to 9 Dec, 08:55</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="agsec">
+            <h4>Files <span class="n">478 of the origins listed, the first 3 here</span></h4>
+            <table class="agt">
+              <thead>
+                <tr><th>Unit</th><th>Steps</th><th>Turns</th><th>Sessions</th><th>Entered</th><th>First seen</th><th>Last seen</th><th>Versions</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><span class="ak">file</span><span class="ao"><span class="ur">narvi /</span> go.mod</span></td><td class="agc" data-l="steps">1,402</td><td data-l="turns">210</td><td data-l="sessions">98</td><td data-l="entered">233</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 13:58</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-9">14 versions</button></td></tr>
+                <tr class="agv" id="agv-9" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>e5c0a92</td><td>288 steps</td><td>41 turns</td><td>19 sessions</td><td>entered 45</td><td>16 Dec to 20 Dec, 13:58</td></tr>
+                      <tr><td>1d7f3b0</td><td>244 steps</td><td>37 turns</td><td>18 sessions</td><td>entered 40</td><td>11 Dec to 16 Dec, 17:21</td></tr>
+                      <tr><td colspan="6">and 12 more, the most recently seen first</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">file</span><span class="ao"><span class="ur">narvi /</span> internal/app/scheduler/sweep.go</span></td><td class="agc" data-l="steps">611</td><td data-l="turns">74</td><td data-l="sessions">21</td><td data-l="entered">80</td><td class="wide" data-l="first seen">22 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-10">9 versions</button></td></tr>
+                <tr class="agv" id="agv-10" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>6c1d9e0</td><td>118 steps</td><td>12 turns</td><td>4 sessions</td><td>entered 13</td><td>20 Dec to 20 Dec, 14:31</td></tr>
+                      <tr><td>b2e8f47</td><td>96 steps</td><td>11 turns</td><td>3 sessions</td><td>entered 12</td><td>18 Dec to 19 Dec, 16:02</td></tr>
+                      <tr><td colspan="6">and 7 more, the most recently seen first</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+              <tbody>
+                <tr><td><span class="ak">file</span><span class="ao"><span class="ur">payroll /</span> internal/ledger/rounding.go</span></td><td class="agc" data-l="steps">402</td><td data-l="turns">19</td><td data-l="sessions">7</td><td data-l="entered">23</td><td class="wide" data-l="first seen">28 Nov</td><td class="wide" data-l="last seen">18 Dec, 09:51</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-11">3 versions</button></td></tr>
+                <tr class="agv" id="agv-11" hidden><td colspan="8">
+                  <table class="vt">
+                    <tbody>
+                      <tr><td>d93a0b4</td><td>221 steps</td><td>9 turns</td><td>3 sessions</td><td>entered 11</td><td>12 Dec to 18 Dec, 09:51</td></tr>
+                      <tr><td>4ae17c2</td><td>140 steps</td><td>7 turns</td><td>3 sessions</td><td>entered 8</td><td>2 Dec to 12 Dec, 10:12</td></tr>
+                      <tr><td>9f06b3e</td><td>41 steps</td><td>3 turns</td><td>2 sessions</td><td>entered 4</td><td>28 Nov to 2 Dec, 16:30</td></tr>
+                    </tbody>
+                  </table></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="btnrow"><button class="btn">Show the 475 others</button></div>
+          </div>
+          <div class="agsec">
+            <details>
+              <summary class="fold">pi's prompt and tool declarations · 14 origins, in nearly every folded step</summary>
+              <table class="agt">
+                <thead>
+                  <tr><th>Unit</th><th>Steps</th><th>Turns</th><th>Sessions</th><th>Entered</th><th>First seen</th><th>Last seen</th><th>Versions</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">preamble</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-20">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-20" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>1f3a0c2</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>0e6d4a9</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">tools</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-21">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-21" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>77b9e41</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>c3f1b72</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">rules</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-22">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-22" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>c0d2a85</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>58a0e1d</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">skills</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-23">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-23" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>5e8f1b3</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>d7b39c4</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">docs</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-24">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-24" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>92a4d7e</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>2f6e0a8</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">pi's prompt</span><span class="ao">cwd</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-25">2 versions</button></td></tr>
+                  <tr class="agv" id="agv-25" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>3b6c0f9</td><td>6,980 steps</td><td>757 turns</td><td>318 sessions</td><td>entered 786</td><td>3 Dec to 20 Dec, 14:31</td></tr>
+                        <tr><td>91c4d5b</td><td>2,234 steps</td><td>243 turns</td><td>104 sessions</td><td>entered 251</td><td>21 Nov to 3 Dec, 09:58</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">read</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-26">1 version</button></td></tr>
+                  <tr class="agv" id="agv-26" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>3ba2371</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">bash</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-27">1 version</button></td></tr>
+                  <tr class="agv" id="agv-27" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>0e7d5a1</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">edit</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-28">1 version</button></td></tr>
+                  <tr class="agv" id="agv-28" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>9c4f2b8</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">write</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-29">1 version</button></td></tr>
+                  <tr class="agv" id="agv-29" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>61a8e0d</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">grep</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-30">1 version</button></td></tr>
+                  <tr class="agv" id="agv-30" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>d2b7c93</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">find</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-31">1 version</button></td></tr>
+                  <tr class="agv" id="agv-31" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>4f0e6a5</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">ls</span></td><td class="agc" data-l="steps">9,214</td><td data-l="turns">1,000</td><td data-l="sessions">402</td><td data-l="entered">1,037</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-32">1 version</button></td></tr>
+                  <tr class="agv" id="agv-32" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>b81c3d7</td><td>9,214 steps</td><td>1,000 turns</td><td>402 sessions</td><td>entered 1,037</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+                <tbody>
+                  <tr><td><span class="ak">tool declaration</span><span class="ao">narvi_task</span></td><td class="agc" data-l="steps">8,771</td><td data-l="turns">951</td><td data-l="sessions">388</td><td data-l="entered">988</td><td class="wide" data-l="first seen">21 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-33">1 version</button></td></tr>
+                  <tr class="agv" id="agv-33" hidden><td colspan="8">
+                    <table class="vt">
+                      <tbody>
+                        <tr><td>7e2a9f4</td><td>8,771 steps</td><td>951 turns</td><td>388 sessions</td><td>entered 988</td><td>21 Nov to 20 Dec, 14:31</td></tr>
+                      </tbody>
+                    </table></td>
+                  </tr>
+                </tbody>
+              </table>
+            </details>
+          </div>
+          <p class="agline">500 of 1,284 origins listed, the most present first, each with its 20 most recently seen versions at most</p>
+          <p class="ctx-note">Presence only: how often a unit was in a model's request, and since when. It says nothing of whether a unit weighed on a decision; that is measured one decision at a time, by an administrator, from a step's Context in the Session view.</p>
+        </div>
+      </section>
+    </div>
+
+    <div class="agsheet">
+      <h3>The page in every state</h3>
+      <p>each read from one answer of the route · decision 82</p>
+      <div class="svcase">
+        <p class="cap"><b>no turn in this scope</b> · <code>turns</code> 0, <code>since</code> null, <code>coverage.share</code> null</p>
+        <div class="svcol"><div class="frag">
+          <div class="kpis">
+            <div class="tile"><span class="tl">Steps</span><span class="big">0</span></div>
+            <div class="tile"><span class="tl">Coverage</span><span class="big">none</span><span class="delta">no step to count</span></div>
+          </div>
+          <p class="ctx-note">No turn in this scope yet: nothing to count.</p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>turns, none traced</b> · <code>coverage.traced</code> 0: every step's cost recorded, no manifest · Repository acme/payroll</p>
+        <div class="svcol"><div class="frag">
+          <div class="kpis">
+            <div class="tile"><span class="tl">Steps</span><span class="big">212</span></div>
+            <div class="tile"><span class="tl">Coverage</span><span class="big">0%</span><span class="delta">folded over every step</span></div>
+          </div>
+          <p class="ctx-note">None of these 37 turns' 212 steps has a manifest: they ran on OpenCode, which records none, or before tracing began.</p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>one kind, one repository, nothing left out</b> · <code>kind</code> adr, <code>repo</code> acme/narvi · <code>truncated</code> false</p>
+        <div class="svcol"><div class="frag">
+          <div class="agfilters"><label>Repository <span class="sel">acme/narvi ▾</span></label><label>Kind <span class="sel">ADR ▾</span></label></div>
+          <p class="agline"><b>all 412 turns</b> of this scope folded, created since <b>28 Nov, 09:14</b></p>
+          <table class="agt">
+            <thead>
+              <tr><th>Unit</th><th>Steps</th><th>Turns</th><th>Sessions</th><th>Entered</th><th>First seen</th><th>Last seen</th><th>Versions</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><span class="ak">ADR</span><span class="ao"><span class="ur">narvi /</span> docs/adr/0012-database-driver.md</span></td><td class="agc" data-l="steps">412</td><td data-l="turns">61</td><td data-l="sessions">34</td><td data-l="entered">63</td><td class="wide" data-l="first seen">2 Dec</td><td class="wide" data-l="last seen">19 Dec, 16:05</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-40">1 version</button></td></tr>
+              <tr class="agv" id="agv-40" hidden><td colspan="8">
+                <table class="vt">
+                  <tbody>
+                    <tr><td>9b21e04</td><td>412 steps</td><td>61 turns</td><td>34 sessions</td><td>entered 63</td><td>2 Dec to 19 Dec, 16:05</td></tr>
+                  </tbody>
+                </table></td>
+              </tr>
+            </tbody>
+            <tbody>
+              <tr><td><span class="ak">ADR</span><span class="ao"><span class="ur">narvi /</span> docs/adr/0007-one-clock-per-sweep.md</span></td><td class="agc" data-l="steps">88</td><td data-l="turns">14</td><td data-l="sessions">9</td><td data-l="entered">14</td><td class="wide" data-l="first seen">29 Nov</td><td class="wide" data-l="last seen">20 Dec, 14:31</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-41">2 versions</button></td></tr>
+              <tr class="agv" id="agv-41" hidden><td colspan="8">
+                <table class="vt">
+                  <tbody>
+                    <tr><td>5f0c2e8</td><td>54 steps</td><td>9 turns</td><td>6 sessions</td><td>entered 9</td><td>12 Dec to 20 Dec, 14:31</td></tr>
+                    <tr><td>b71e9a3</td><td>34 steps</td><td>5 turns</td><td>4 sessions</td><td>entered 5</td><td>29 Nov to 11 Dec, 10:06</td></tr>
+                  </tbody>
+                </table></td>
+              </tr>
+            </tbody>
+            <tbody>
+              <tr><td><span class="ak">ADR</span><span class="ao"><span class="ur">narvi /</span> docs/decisions/ADR-003-retries.md</span></td><td class="agc" data-l="steps">9</td><td data-l="turns">2</td><td data-l="sessions">2</td><td data-l="entered">2</td><td class="wide" data-l="first seen">4 Dec</td><td class="wide" data-l="last seen">4 Dec, 15:40</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-42">1 version</button></td></tr>
+              <tr class="agv" id="agv-42" hidden><td colspan="8">
+                <table class="vt">
+                  <tbody>
+                    <tr><td>e2d48b0</td><td>9 steps</td><td>2 turns</td><td>2 sessions</td><td>entered 2</td><td>4 Dec to 4 Dec, 15:40</td></tr>
+                  </tbody>
+                </table></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="agline">3 of 3 origins listed</p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>rare values</b> · a kind this page does not know (a later server's), shown as is · a file too large to hash: a version with no id</p>
+        <div class="svcol"><div class="frag">
+          <table class="agt">
+            <thead>
+              <tr><th>Unit</th><th>Steps</th><th>Turns</th><th>Sessions</th><th>Entered</th><th>First seen</th><th>Last seen</th><th>Versions</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><span class="ak">scratchpad</span><span class="ao">notes</span></td><td class="agc" data-l="steps">61</td><td data-l="turns">9</td><td data-l="sessions">4</td><td data-l="entered">9</td><td class="wide" data-l="first seen">14 Dec</td><td class="wide" data-l="last seen">19 Dec, 17:02</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="false" aria-controls="agv-50">1 version</button></td></tr>
+              <tr class="agv" id="agv-50" hidden><td colspan="8">
+                <table class="vt">
+                  <tbody>
+                    <tr><td>4c0d7e2</td><td>61 steps</td><td>9 turns</td><td>4 sessions</td><td>entered 9</td><td>14 Dec to 19 Dec, 17:02</td></tr>
+                  </tbody>
+                </table></td>
+              </tr>
+            </tbody>
+            <tbody>
+              <tr><td><span class="ak">file</span><span class="ao"><span class="ur">narvi /</span> web/package-lock.json</span></td><td class="agc" data-l="steps">12</td><td data-l="turns">3</td><td data-l="sessions">3</td><td data-l="entered">3</td><td class="wide" data-l="first seen">10 Dec</td><td class="wide" data-l="last seen">17 Dec, 11:48</td><td class="wide" data-l="versions"><button class="agvb" aria-expanded="true" aria-controls="agv-51">1 version</button></td></tr>
+              <tr class="agv" id="agv-51"><td colspan="8">
+                <table class="vt">
+                  <tbody>
+                    <tr><td>no id: too large to hash</td><td>12 steps</td><td>3 turns</td><td>3 sessions</td><td>entered 3</td><td>10 Dec to 17 Dec, 11:48</td></tr>
+                  </tbody>
+                </table></td>
+              </tr>
+            </tbody>
+          </table>
+        </div></div>
+      </div>
+    </div>
     </div>
     </div>
     <!-- ================= VIEW 8 : SIGN IN ================= -->
@@ -5264,6 +6752,56 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         completed for a session running a turn; words about the last turn (last turn completed, no turn ended yet), false on
         some of the paths above; a status read per link, up to 50 reads at each load, which Step 312 does not
         name.</p></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">82</span><b>A step's context, what weighed on its decision, and each unit's presence</b></div>
+        <p>Specified by §52.8, drawn here (Step 323). The two routes it reads are built (Steps 322 and 324); the web is Steps
+        325 and 332's and the measure Steps 327 to 331's, none built. Decision 81 is Step 238's, drawn at the same time.</p>
+        <p><b>The Context entry.</b> Every model step of a pi turn has one, in both readings: Context on the step's line in the
+        Summary, Context → on its footer in the Timeline, the entry opening under it and, at a phone width, filling the screen,
+        its Close returning to the button. It reads <code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>turns/<wbr>{turnID}/<wbr>steps</code>
+        and folds each lane's deltas as <code>decisiontrace.Fold</code> does. The decision comes first, one line per action, its
+        class and its path, program or tool (a keyed digest is compared, never shown), with the model, effort and stop reason that
+        answered. Then the units, grouped by kind: guidance first (instruction files, ADRs, skills, Narvi's instructions), then
+        files and the requests, then, folded, pi's prompt sections and tool declarations and the history (assistant messages,
+        thinking, tool and sub-task results, background) with its counts. Each unit names its path or name (a file's repository
+        when the session holds more than one), the first seven characters of its version, partial and via bash where they apply,
+        and the step it entered at, this step's in bold. A turn's first step is a full listing that also holds what earlier turns
+        left, so in a turn after the first a unit there reads by step 1: the data holds no earlier date of entry, and the entry
+        invents none. A footer counts the units, those entered here and those that left.</p>
+        <p><b>When it cannot list.</b> A delta its lane cannot rebuild (<code>complete</code> false) lists only what entered here
+        and says so; a request recorded and not cut into units (<code>segmented</code> false) says either cause, a format the
+        trace does not label or a listing past its bound; a missing capture says no request was recorded; in all three the
+        decision still shows. A turn on OpenCode (<code>trace</code> not_declared) shows no Context and says why once, on the turn;
+        a pi step the route does not list says it ran before tracing or its record was lost, which the route cannot tell apart; a
+        running step reads context once it ends; a step past <code>MaxTurnStepsListed</code> says it is not listed. With no trace
+        key (<code>keyed</code> false) a note says commands, edits and results compare by class and path only; an input the
+        provider transformed and a tool the provider runs are each said, the second because a measure refuses such a step. A
+        kind, a class or a reason this page does not know is shown as is.</p>
+        <p><b>The measure.</b> Measure influence shows on the entry for an administrator alone. Its dialog names the step and
+        the estimand in §52.5's words; lists the candidates, every guidance unit present, checked, each with its version, the step
+        it entered and its steps since, with Add a file or a tool result for the rest; offers the level, exact by default, the base
+        rate reported at both; gives the expected cost and the ceiling with the stored request's sends at each, the model and
+        effort that answered, the credential by provider and scope, the one that served the step, and that the measure pays,
+        never the session. Above 3 steps since a unit entered, and for a unit already in a later turn's first request, whose
+        steps since entry are only a floor, a warning names each and says its score is a lower bound. The confirm button carries
+        the ceiling. A precondition refused at the estimate shows its reason in words, nothing sent or spent; a queued measure
+        says one runs at a time; a running one shows its mask, its sends and its spend against the ceiling, and Cancel, for an
+        administrator, stops it at the next replay.</p>
+        <p><b>The results</b> show on the entry for every reader of the session: one line with when, the level, the base rate at
+        both levels, the sends and the spend, then on each candidate a chip with its difference (measured and group effect in
+        ink, inconclusive and not measured neutral, unstable warn, provider_error crit), a strip drawing its 90% interval against
+        zero and the detectable drop, the figures, and its steps since entry. No result reads as proof that a unit does not
+        weigh.</p>
+        <p><b>The units' presence</b> is a second page under Analytics, Context units, from
+        <code>GET /<wbr>api/<wbr>decision-<wbr>trace/<wbr>units</code>: a repository and a kind filter; the coverage in four tiles
+        (steps on any runtime, with a manifest, folded, the share) and the turns folded since when; a note when
+        <code>truncated</code>; the origins grouped on the page into guidance, files, and pi's own sections and declarations
+        folded, each with its steps, turns, sessions, entries, first and last seen, and its versions on demand, a cut said; how
+        many of <code>originCount</code> are listed; and that presence says nothing of influence. At a phone width each origin is
+        a card. Empty states: no turn, and turns none of which was traced.</p>
+        <p>Defaults taken here, open to the owner's revision (<code>docs/DECISIONS.md</code>): the placement, the groups and their
+        order, by step 1 for a later turn's first listing, the floor and its warning, the chips' hues, and the page's groups.
+        Rejected: dating a unit at a later turn's first step as if it entered there, which would understate how long it was in
+        context and skip its warning; a hue per result from the accent, which means live and only live (decision 65).</p></div>
     </div>
 
     <h2>Session sharing</h2>
@@ -5548,7 +7086,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     </div>
 
     <h2>Analytics</h2>
-    <p class="sub">Measure what used to hurt.</p>
+    <p class="sub">Measure what used to hurt. The units' presence, under Analytics, is decision 82's, with a step's context in the Session view.</p>
     <div class="dgrid">
       <div class="dcard"><div class="dh"><span class="mk">25</span><b>False failures as a first-class metric</b></div>
         <p>"Watchdog kills later proven alive" must stay at zero — the health KPI of the new liveness model.
@@ -5684,5 +7222,39 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     }
     pick('frame');pick('story');
     window.addEventListener('resize',settle);
+  })();
+  // a step's Context entry (decision 82): its template filled into its slot when it first opens, toggled in place, Close
+  // returning to the button; at a phone width an open entry fills the frame; the units' page switches its width and
+  // opens an origin's versions; Analytics' sub-nav goes to the other page
+  (function(){
+    function fill(slot,key){
+      if(!slot.firstElementChild){slot.appendChild(document.getElementById('ctx-'+key).content.cloneNode(true))}
+    }
+    document.querySelectorAll('[data-fill]').forEach(function(s){fill(s,s.dataset.fill)});
+    document.querySelectorAll('.ctxb[aria-controls]').forEach(function(b){
+      var slot=document.getElementById(b.getAttribute('aria-controls'));
+      function close(){slot.hidden=true;b.setAttribute('aria-expanded','false');b.focus()}
+      function wire(){var c=slot.querySelector('.ctx-close');if(c&&!c.dataset.wired){c.dataset.wired='1';c.addEventListener('click',close)}}
+      if(!slot.hidden){fill(slot,b.dataset.ctx);wire()}
+      b.addEventListener('click',function(){
+        if(!slot.hidden){close();return}
+        fill(slot,b.dataset.ctx);wire();slot.hidden=false;b.setAttribute('aria-expanded','true');
+        slot.querySelector('.ctx').focus();
+      });
+    });
+    var u=document.getElementById('v-ctxunits');
+    u.querySelectorAll('.svbar button[data-agframe]').forEach(function(b){
+      b.addEventListener('click',function(){
+        u.dataset.frame=b.dataset.agframe;
+        b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+      });
+    });
+    u.querySelectorAll('.agvb').forEach(function(b){
+      var row=document.getElementById(b.getAttribute('aria-controls'));
+      b.addEventListener('click',function(){row.hidden=!row.hidden;b.setAttribute('aria-expanded',row.hidden?'false':'true')});
+    });
+    document.querySelectorAll('[data-goto]').forEach(function(a){
+      a.addEventListener('click',function(e){e.preventDefault();document.querySelector('.tab[data-v="'+a.dataset.goto+'"]').click()});
+    });
   })();
 </script>

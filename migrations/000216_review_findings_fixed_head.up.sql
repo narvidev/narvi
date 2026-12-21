@@ -40,10 +40,10 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 215"). With the control plane scaled to zero, run the down: it
+-- version 216"). With the control plane scaled to zero, run the down: it
 -- sets every `fixed` finding back to `open`, so each blocks again until a
 -- review judges it, then drops the column. Keeping the column instead
--- (`migrate force 214`; this file, run again, keeps its values) leaves
+-- (`migrate force 215`; this file, run again, keeps its values) leaves
 -- `fixed` findings the previous binary reads as not blocking; set them back
 -- to `open` by hand before it serves.
 ALTER TABLE review_findings ADD COLUMN IF NOT EXISTS fixed_head_sha TEXT;

@@ -1731,6 +1731,15 @@ type AddedModelProbe struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 }
 
+type AgentConfig struct {
+	ID            pgtype.UUID        `json:"id"`
+	Scope         string             `json:"scope"`
+	ScopeTargetID *string            `json:"scope_target_id"`
+	Document      []byte             `json:"document"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Artifact struct {
 	ID            pgtype.UUID            `json:"id"`
 	SessionID     pgtype.UUID            `json:"session_id"`

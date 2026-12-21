@@ -50,7 +50,10 @@ const (
 const PullHeadLocalRef = "refs/narvi/pull-head"
 
 // PullCheckoutNetworkGitSpawns and PullCheckoutMaxLocalGitSpawns bound one
-// CheckoutPullRef call: one fetch, bounded by fetchTimeout, then at most
+// CheckoutPullRef call: two network steps, the fetch into the private
+// store and its publish into the runtime's tree, each bounded by
+// fetchTimeout (a publish is one step, its two processes sharing one
+// bound), then at most
 // PullCheckoutMaxLocalGitSpawns local git processes, each bounded by its
 // own stepTimeout, and each by stopGrace more when it has to be stopped.
 // The longest path is a scoped repo whose index tracks a path the target
@@ -64,12 +67,17 @@ const PullHeadLocalRef = "refs/narvi/pull-head"
 // (1). Each of those two update-index steps runs only when it has an entry
 // to write. An unscoped repo takes at most 9: the sparse-checkout disable
 // (1) in place of the three sparse steps before the checkout, and no check
-// after it. Clearing an operation a turn left in progress, and re-owning
-// the worktree after the fetch, spawn nothing.
+// after it. Clearing an operation a turn left in progress spawns nothing.
 // TestCheckoutPullRef_SpawnCount pins every path.
+//
+// PullCheckoutStoreBuildSteps is the one step more a checkout takes for a
+// repo whose boot left no private store: building and seeding it
+// (OpenStore), every process of it, however many, under one bound,
+// fetchTimeout (TestCheckoutPullRef_BuildsAMissingStoreWithinOneBound).
 const (
-	PullCheckoutNetworkGitSpawns  = 1
+	PullCheckoutNetworkGitSpawns  = 2
 	PullCheckoutMaxLocalGitSpawns = 12
+	PullCheckoutStoreBuildSteps   = 1
 )
 
 // PullCheckoutResult is one repo's outcome from CheckoutPullRef.
@@ -91,18 +99,20 @@ type PullCheckoutResult struct {
 // which keeps every pull request's head as refs/pull/<number>/head
 // (technical plan §21.1, §30.4) -- and leaves the worktree exactly at
 // wantSHA, or at the ref's tip when wantSHA is "" (the boot, which has no
-// recorded head to ask for). The fetch runs as sandbox-agent through the
-// agent-owned git-dir; every later git step runs as the runtime, rt, on
-// the runtime's own .git (technical plan §30.5):
+// recorded head to ask for). The fetch runs as sandbox-agent on the
+// private store, and its publish and every later git step run as the
+// runtime, rt, on the runtime's own .git (technical plan §30.5):
 //
 //  1. repo.Name, ref, wantSHA and pathScope are validated before anything
 //     is spawned; an invalid one is PullCheckoutFailed.
-//  2. `fetch origin --no-tags -- +<ref>:refs/narvi/pull-head`, with the
-//     per-invocation credential helper, bounded by fetchTimeout. A
-//     failure is PullCheckoutFetchFailed. The fetch writes the runtime's
-//     objects and refs as sandbox-agent, so the worktree is re-owned for
-//     the runtime (chownRepo) right after it, whatever its outcome, before
-//     any runtime step runs.
+//  2. `fetch origin --no-tags -- +<ref>:refs/narvi/pull-head` on the
+//     private store, with the per-invocation credential helper, then its
+//     publish, `+refs/narvi/pull-head:refs/narvi/pull-head` into the
+//     runtime's tree, each bounded by fetchTimeout. A
+//     failure of either is PullCheckoutFetchFailed. The store is the one
+//     the boot opened; a repo whose store was never built gets it built
+//     first (buildStore, the whole build bounded by fetchTimeout), and a
+//     build that fails is PullCheckoutFailed.
 //  3. `rev-parse --verify --quiet refs/narvi/pull-head^{commit}` gives
 //     RefSHA.
 //  4. The target is wantSHA, or RefSHA when wantSHA is "". A wantSHA that
@@ -151,10 +161,6 @@ type PullCheckoutResult struct {
 //     target's scoped tree (§14.1).
 //  8. `rev-parse HEAD` gives HeadSHA, which must be the target.
 //
-// chownRepo nil skips the re-own (a caller whose runtime is this process's
-// own uid). A failed re-own fails the checkout, and is added to the error
-// of a fetch that had failed.
-//
 // It is never a caller's job to know the ref is fresh: the fetch is the
 // first step every time. A review session is read-only and never pushes
 // (technical plan §30.4), so discarding a worktree's changes here loses
@@ -164,7 +170,6 @@ func CheckoutPullRef(
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
 	rt gitdir.Runtime,
-	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	ref, wantSHA string,
 	pathScope []string,
@@ -180,22 +185,20 @@ func CheckoutPullRef(
 	if err != nil {
 		return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: fmt.Errorf("gitclone: determine credential helper: %w", err)}
 	}
-	handle := layout.Repo(repo.Name)
-	workTree := handle.WorkTree
-
-	fetchArgs := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--no-tags", "--", "+"+ref+":"+PullHeadLocalRef)
-	_, fetchErr := networkGitStep(ctx, sup, handle, fetchArgs, fetchTimeout, stopGrace)
-	if chownRepo != nil {
-		if err := chownRepo(workTree); err != nil {
-			reown := fmt.Errorf("gitclone: re-own %s for the runtime after its fetch: %w", repo.Name, err)
-			if fetchErr != nil {
-				return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w; %w", ref, repo.Name, fetchErr, reown)}
-			}
-			return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: reown}
+	workTree := workTreeOf(rt, repo.Name)
+	store := layout.Store(repo.Name)
+	if !gitdir.StoreBuilt(store) {
+		if err := buildStore(ctx, sup, layout, rt, repo, fetchTimeout, stepTimeout, stopGrace); err != nil {
+			return PullCheckoutResult{Outcome: PullCheckoutFailed, Err: err}
 		}
 	}
-	if fetchErr != nil {
-		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, fetchErr)}
+
+	fetchArgs := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--no-tags", "--", "+"+ref+":"+PullHeadLocalRef)
+	if _, err := storeGitStep(ctx, sup, store, fetchArgs, fetchTimeout, stopGrace); err != nil {
+		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, err)}
+	}
+	if err := publish(ctx, sup, store, rt, workTree, []string{"+" + PullHeadLocalRef + ":" + PullHeadLocalRef}, fetchTimeout, stopGrace); err != nil {
+		return PullCheckoutResult{Outcome: PullCheckoutFetchFailed, Err: fmt.Errorf("gitclone: fetch %s for %s: %w", ref, repo.Name, err)}
 	}
 
 	refSHA, found, err := resolveCommit(ctx, sup, rt, workTree, PullHeadLocalRef, stepTimeout, stopGrace)
@@ -278,6 +281,23 @@ func CheckoutPullRef(
 
 	result.Outcome, result.HeadSHA = PullCheckoutCheckedOut, headSHA
 	return result
+}
+
+// buildStore builds and seeds repo's private store for a checkout whose
+// boot left none (OpenStore), every process of it under one deadline,
+// timeout: one step of the checkout (PullCheckoutStoreBuildSteps), however
+// many local commands the build runs. A seed cut short leaves the store
+// built and empty, which the fetch then fills.
+func buildStore(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.Layout, rt gitdir.Runtime, repo sessionconfig.SessionConfigReposElem, timeout, stepTimeout, stopGrace time.Duration) error {
+	buildCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if _, err := OpenStore(buildCtx, sup, layout, rt, repo, timeout, stepTimeout, stopGrace); err != nil {
+		if ctx.Err() == nil && errors.Is(buildCtx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("gitclone: building the private repository for %s did not complete within %s: %w", repo.Name, timeout, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // resetIndexToTarget makes repo's index the union of target's tree and

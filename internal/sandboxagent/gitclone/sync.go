@@ -71,8 +71,8 @@ type SyncResult struct {
 	// State (the empty string, never actually assigned) if this repo never
 	// even entered the machine (a validation failure, a real `git status`
 	// failure that made it impossible to tell whether the tree was even
-	// dirty, a failed re-own of the tree for the runtime after the boot
-	// fetch, or -- §19.3 -- a real `git rev-parse --verify` failure while
+	// dirty, a private store that could not be opened, or -- §19.3 -- a
+	// real `git rev-parse --verify` failure while
 	// determining whether the target branch already exists locally, needed
 	// BEFORE the fetch step itself to decide whether the degrade policy
 	// applies).
@@ -151,17 +151,20 @@ func (r SyncResult) ToCloneResult() CloneResult {
 // configuration (applySparseCheckout, clone.go) once that repo itself
 // reaches gitstate.StateReady.
 //
-// Who runs what (technical plan §30.5): the boot fetch and ls-remote run
-// as sandbox-agent through the agent-owned git-dir, then chownRepo
-// re-owns the tree for the runtime, since that fetch wrote the runtime's
-// objects and refs as sandbox-agent; every other step -- the local-branch
-// probe, status, stash push, the checkout and its probes, stash pop, the
-// sparse steps -- runs as the runtime, rt, on its own .git. chownRepo nil
-// skips the re-own (a caller whose runtime is this process's own uid).
+// Who runs what (technical plan §30.5): each repo's private store is
+// opened first (OpenStore: built or kept, its config rewritten, seeded
+// from the runtime's tree when it holds no ref, bounded by seedTimeout);
+// the boot's ls-remote and fetches run as sandbox-agent on the store, and
+// each successful fetch is published into the runtime's tree, its
+// receiving end run as the runtime, a failed publish counting as a failed
+// fetch; every other step -- the local-branch probe, status, stash push,
+// the checkout and its probes, stash pop, the sparse steps -- runs as the
+// runtime, rt, on its own .git. No git process of sandbox-agent's writes
+// the runtime's tree, so nothing in it needs re-owning.
 //
 // A repo with a Ref -- a pull request's review session, technical plan
-// §21.1, §30.4 -- first takes none of the above: right after its git-dir
-// is seeded, CheckoutPullRef checks out the ref's tip, detached,
+// §21.1, §30.4 -- first takes none of the above: right after its store
+// is opened, CheckoutPullRef checks out the ref's tip, detached,
 // discarding whatever the previous turn left in the worktree, and applies
 // pathScope itself. A review session is read-only and never pushes, so its
 // worktree holds no edit to keep, and nothing is stashed (§3.4's P0 is
@@ -176,11 +179,10 @@ func SyncAll(
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
 	rt gitdir.Runtime,
-	chownRepo func(dir string) error,
 	repos []sessionconfig.SessionConfigReposElem,
 	pathScope []string,
 	sessionID string,
-	fetchStepTimeout, stepTimeout, stopGrace time.Duration,
+	seedTimeout, fetchStepTimeout, stepTimeout, stopGrace time.Duration,
 	onGitSync OnGitSync,
 	onGitFetchTiming OnGitFetchTiming,
 	onGitCheckoutTiming OnGitCheckoutTiming,
@@ -211,8 +213,8 @@ func SyncAll(
 	for i, repo := range repos {
 		primary := i == 0
 
-		result := syncOne(ctx, sup, layout, rt, chownRepo, repo, primary, pathScope, sessionID, credHelperArg,
-			fetchStepTimeout, stepTimeout, stopGrace, onGitSync, onGitFetchTiming, onGitCheckoutTiming)
+		result := syncOne(ctx, sup, layout, rt, repo, primary, pathScope, sessionID, credHelperArg,
+			seedTimeout, fetchStepTimeout, stepTimeout, stopGrace, onGitSync, onGitFetchTiming, onGitCheckoutTiming)
 		results = append(results, result)
 
 		if result.Err == nil {
@@ -239,13 +241,12 @@ func syncOne(
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
 	rt gitdir.Runtime,
-	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	primary bool,
 	pathScope []string,
 	sessionID string,
 	credHelperArg string,
-	fetchStepTimeout, stepTimeout, stopGrace time.Duration,
+	seedTimeout, fetchStepTimeout, stepTimeout, stopGrace time.Duration,
 	onGitSync OnGitSync,
 	onGitFetchTiming OnGitFetchTiming,
 	onGitCheckoutTiming OnGitCheckoutTiming,
@@ -263,17 +264,22 @@ func syncOne(
 	repoHandle := layout.Repo(repo.Name)
 
 	// §30.5: (re-)seed this repo's own agent-owned git-dir, which the
-	// network steps below still use (ls-remote, the fetches), before any
-	// of them runs. gitdir.Seed is idempotent -- safe to call again for a
-	// workspace that DOES already carry a seeded git-dir from an earlier
-	// boot of the same long-lived sandbox.
+	// pushes still use. gitdir.Seed is idempotent -- safe to call again
+	// for a workspace that DOES already carry a seeded git-dir from an
+	// earlier boot of the same long-lived sandbox.
 	if err := gitdir.Seed(ctx, sup, repoHandle, repo.Url, stepTimeout, stopGrace); err != nil {
 		return SyncResult{Repo: repo, Primary: primary, Dir: filepath.Join(workspaceDir, repo.Name),
 			Err: fmt.Errorf("gitclone: seed agent git-dir for %s: %w", repo.Name, err)}
 	}
 
+	// The private store every network step below runs on.
+	store, err := OpenStore(ctx, sup, layout, rt, repo, seedTimeout, stepTimeout, stopGrace)
+	if err != nil {
+		return SyncResult{Repo: repo, Primary: primary, Dir: repoHandle.WorkTree, Err: err}
+	}
+
 	if repo.Ref != nil {
-		pulled, toHeadBranch := syncPullRef(ctx, sup, layout, rt, chownRepo, repo, primary, pathScope, fetchStepTimeout, stepTimeout, stopGrace, onGitSync)
+		pulled, toHeadBranch := syncPullRef(ctx, sup, layout, rt, repo, primary, pathScope, fetchStepTimeout, stepTimeout, stopGrace, onGitSync)
 		if !toHeadBranch {
 			return pulled
 		}
@@ -386,24 +392,14 @@ func syncOne(
 	// (telemetry.go) -- previously entirely untimed, leaving §19.6's own
 	// "warm-boot latency" gating question with no visibility into this
 	// step's own contribution (up to GitFetchStepTimeout's 90s ceiling).
+	// The timing covers each fetch and its publish: how long the boot
+	// waited for the runtime's tree to hold what origin had.
 	fetchStart := time.Now()
-	fetchResult := gitFetchStep(ctx, sup, credHelperArg, repo.Name, repoHandle, branch, fetchStepTimeout, stopGrace)
+	fetchResult := gitFetchStep(ctx, sup, credHelperArg, repo.Name, store, rt, dir, branch, fetchStepTimeout, stopGrace)
 	defaultBranch := fetchResult.defaultBranch
 	fetchErr := fetchResult.targetFetchErr
 	fetchSucceeded := fetchErr == nil
 	onGitFetchTiming(repo.Name, time.Since(fetchStart).Seconds(), !fetchSucceeded)
-
-	// The fetch wrote the runtime's objects, refs and reflogs as
-	// sandbox-agent, through the agent git-dir's shared entries, whatever
-	// its outcome: a directory it created there is not the runtime's to
-	// write into. Every step from here on runs as the runtime, so the tree
-	// is handed back to it first.
-	if chownRepo != nil {
-		if err := chownRepo(dir); err != nil {
-			result.Err = fmt.Errorf("gitclone: re-own %s for the runtime after the boot fetch: %w", repo.Name, err)
-			return result
-		}
-	}
 
 	// Legal from StateFetching by construction: TriggerForFetch only ever
 	// returns one of the three fetch triggers, all of which StateFetching's
@@ -544,8 +540,7 @@ func syncOne(
 // syncPullRef is syncOne for a repo with a Ref, a pull request's review
 // session (technical plan §21.1, §30.4; see SyncAll's own doc comment):
 // CheckoutPullRef at the ref's tip, nothing stashed, the gitstate machine
-// never entered. CheckoutPullRef re-owns the worktree for the runtime
-// after its fetch (chownRepo), before its own runtime steps.
+// never entered.
 //
 // A review never boots on a tree other than its head. When the ref cannot
 // be fetched and the spec names a head branch, syncPullRef returns
@@ -563,7 +558,6 @@ func syncPullRef(
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
 	rt gitdir.Runtime,
-	chownRepo func(dir string) error,
 	repo sessionconfig.SessionConfigReposElem,
 	primary bool,
 	pathScope []string,
@@ -574,7 +568,7 @@ func syncPullRef(
 	result = SyncResult{Repo: repo, Primary: primary, Dir: dir}
 
 	onGitSync(repo.Name, "checkout", *repo.Ref)
-	checkout := CheckoutPullRef(ctx, sup, layout, rt, chownRepo, repo, *repo.Ref, "", pathScope, fetchStepTimeout, stepTimeout, stopGrace)
+	checkout := CheckoutPullRef(ctx, sup, layout, rt, repo, *repo.Ref, "", pathScope, fetchStepTimeout, stepTimeout, stopGrace)
 	switch {
 	case checkout.Outcome == PullCheckoutCheckedOut:
 		return result, false
@@ -744,19 +738,16 @@ type fetchStepOutcome struct {
 // fetch alone silently fails, invisibly loses the fallback checkoutBase
 // would otherwise have used had this exact branch itself ever needed it).
 //
-// Neither resolveDefaultBranch nor gitFetchRef takes the repo's own
-// validated (reposource.ValidateRepoURL) clone url from session config, and
-// that is deliberate, not an oversight -- see each function's own doc
-// comment, and githarden.go's "transport class" doc comment, for why a
-// session-url-keyed http.<url>.proxy override would not even match what
-// `fetch origin`/`ls-remote origin` actually contact (the remote NAME
-// "origin", resolved through remote.origin.url, which the runtime owns and
-// could have rewritten by the time this runs) -- and why that residual is
-// already closed regardless, unconditionally, by hardeningFlags' own
-// remote.origin.proxy= (githarden.go), which every networkGitStep call
-// below carries via githarden.Args.
-func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg, repoName string, repo githarden.Repo, branch string, stepTimeout, stopGrace time.Duration) fetchStepOutcome {
-	defaultBranch, lsErr := resolveDefaultBranch(ctx, sup, credHelperArg, repo, stepTimeout, stopGrace)
+// Both run on the private store, as sandbox-agent, and contact the remote
+// NAME "origin", whose url is the store's own remote.origin.url, written
+// from the validated session config at every boot (gitdir.EnsureStore);
+// the proxy keys a config could name are reset by hardeningFlags' own
+// remote.origin.proxy= and http.proxy= (githarden.go), which every
+// storeGitStep call carries. Each fetch that succeeds is published into
+// the runtime's tree at workTree (fetchRef); a failed publish is that
+// fetch's failure.
+func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg, repoName string, store githarden.Store, rt gitdir.Runtime, workTree, branch string, stepTimeout, stopGrace time.Duration) fetchStepOutcome {
+	defaultBranch, lsErr := resolveDefaultBranch(ctx, sup, credHelperArg, store, stepTimeout, stopGrace)
 	if lsErr != nil {
 		// The remote is unreachable (or its advertised default branch name
 		// itself failed validation) -- the target-branch fetch below is
@@ -772,11 +763,11 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 			"repo", repoName, "error", lsErr)
 		return fetchStepOutcome{
 			resolveDefaultErr: lsErr,
-			targetFetchErr:    gitFetchRef(ctx, sup, credHelperArg, repo, branch, stepTimeout, stopGrace),
+			targetFetchErr:    fetchRef(ctx, sup, credHelperArg, store, rt, workTree, branch, stepTimeout, stopGrace),
 		}
 	}
 
-	defaultFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, defaultBranch, stepTimeout, stopGrace)
+	defaultFetchErr := fetchRef(ctx, sup, credHelperArg, store, rt, workTree, defaultBranch, stepTimeout, stopGrace)
 	if branch == defaultBranch {
 		// Same ref -- the fetch above already covers it; a second,
 		// identical invocation would be pure waste, and this single outcome
@@ -784,7 +775,7 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 		return fetchStepOutcome{defaultBranch: defaultBranch, defaultFetchErr: defaultFetchErr, targetFetchErr: defaultFetchErr}
 	}
 
-	targetFetchErr := gitFetchRef(ctx, sup, credHelperArg, repo, branch, stepTimeout, stopGrace)
+	targetFetchErr := fetchRef(ctx, sup, credHelperArg, store, rt, workTree, branch, stepTimeout, stopGrace)
 	if defaultFetchErr != nil {
 		// Logged here -- previously discarded entirely whenever branch !=
 		// defaultBranch (Finding 5): resolveDefaultBranch itself succeeded,
@@ -812,23 +803,12 @@ func gitFetchStep(ctx context.Context, sup *supervisor.Supervisor, credHelperArg
 // here, never silently passed through to a later git invocation's argument
 // list.
 //
-// This takes no repo URL and adds no githarden.RepoURLProxyArg override:
-// `ls-remote origin` contacts whatever remote.origin.url currently resolves
-// to, which is read from this repository's own runtime-owned .git/config,
-// not from session config -- so a proxy override keyed to the validated
-// session URL could silently fail to match the url git actually contacts
-// (the runtime owns .git after the §30.5 chown and could have rewritten
-// it), giving no real guarantee while reading as one. The actual guarantee
-// for this class is unconditional and remote-NAME-keyed instead:
-// hardeningFlags' own "-c remote.origin.proxy=" (githarden.go), added by
-// every networkGitStep call via githarden.Args regardless of what url
-// "origin" resolves to. See githarden.go's own "transport class" doc
-// comment and
-// TestTransportClass_RemoteOriginProxyClosesRewrittenURL (githarden_test.go)
-// for the verified reasoning and its executable proof.
-func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, stepTimeout, stopGrace time.Duration) (string, error) {
+// It runs on the private store, as sandbox-agent (storeGitStep), and
+// contacts the remote named "origin": the store's remote.origin.url, the
+// validated session url (see gitFetchStep).
+func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, store githarden.Store, stepTimeout, stopGrace time.Duration) (string, error) {
 	args := append(CredHelperArgs(credHelperArg), "ls-remote", "--symref", "origin", "HEAD")
-	out, err := networkGitStep(ctx, sup, repo, args, stepTimeout, stopGrace)
+	out, err := storeGitStep(ctx, sup, store, args, stepTimeout, stopGrace)
 	if err != nil {
 		return "", fmt.Errorf("resolve default branch: %w", err)
 	}
@@ -852,27 +832,27 @@ func resolveDefaultBranch(ctx context.Context, sup *supervisor.Supervisor, credH
 	return "", fmt.Errorf("resolve default branch: no refs/heads/ symref found in ls-remote --symref output: %q", out)
 }
 
-// gitFetchRef runs `git -C <dir> -c credential.helper=<credHelperArg> fetch
-// origin -- <ref>` for exactly one ref, bounded by stepTimeout -- via
-// networkGitStep, as sandbox-agent through the agent-owned git-dir. The
-// credential helper is wired exactly like cloneOne (clone.go) already
-// wires it for `git clone`'s own remote operation. The trailing
-// "--" before ref is the SAME defense-in-depth convention checkoutBranch/
-// cloneOne already use before every positional ref/path argument --
-// verified directly against real git (sync_test.go) that it does not change
-// fetch's own behavior for a bare ref name.
+// fetchRef runs `git -c credential.helper=<credHelperArg> fetch origin --
+// <ref>` on the private store, as sandbox-agent, for exactly one branch,
+// which the store's remote.origin.fetch records as
+// refs/remotes/origin/<ref> (a refspec with no destination follows no
+// tags, so neither does the publish); then publishes that ref into the
+// runtime's tree at workTree, each bounded by stepTimeout. The
+// credential helper is wired exactly like cloneOne (clone.go) wires it for
+// `git clone`'s own remote operation. The "--" before ref is the same
+// defence-in-depth convention checkoutBranch and cloneOne use before every
+// positional ref or path argument -- verified against real git
+// (sync_test.go) not to change fetch's behaviour for a bare ref name.
 //
-// Like resolveDefaultBranch above, this takes no repo URL and adds no
-// githarden.RepoURLProxyArg override, for the identical reason: `fetch
-// origin` contacts remote.origin.url, not a url this function was ever
-// given, so the guarantee against a proxy vector here is hardeningFlags'
-// own unconditional, remote-NAME-keyed "-c remote.origin.proxy=", added by
-// networkGitStep via githarden.Args -- not a session-url-keyed override
-// that could silently miss the url git actually contacts.
-func gitFetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, repo githarden.Repo, ref string, stepTimeout, stopGrace time.Duration) error {
+// The publish is forced (+), as the store's own fetch refspec is: a
+// branch origin rewrote moves in the runtime's tree too.
+func fetchRef(ctx context.Context, sup *supervisor.Supervisor, credHelperArg string, store githarden.Store, rt gitdir.Runtime, workTree, ref string, stepTimeout, stopGrace time.Duration) error {
 	args := append(CredHelperArgs(credHelperArg), "fetch", "origin", "--", ref)
-	_, err := networkGitStep(ctx, sup, repo, args, stepTimeout, stopGrace)
-	return err
+	if _, err := storeGitStep(ctx, sup, store, args, stepTimeout, stopGrace); err != nil {
+		return err
+	}
+	tracking := "refs/remotes/origin/" + ref
+	return publish(ctx, sup, store, rt, workTree, []string{"+" + tracking + ":" + tracking}, stepTimeout, stopGrace)
 }
 
 // refExistsQuiet runs `git -C <dir> rev-parse --verify --quiet <fullRef>`,

@@ -95,6 +95,21 @@ func askAutomatic(ctx context.Context, t *testing.T, pool *pgxpool.Pool, session
 	return refusal
 }
 
+// databaseNow is the test database's own clock, for an instant the
+// database compares with instants it stamped itself with now(): a session's
+// start, a turn's dispatch. Go's clock is the host's, and where the database
+// runs in a VM (Docker on macOS) its clock drifts from the host's by tens of
+// milliseconds: ahead by more than the test takes from its first write to
+// the merge, an instant read from Go falls before the rows it just wrote.
+func databaseNow(ctx context.Context, t *testing.T, pool *pgxpool.Pool) time.Time {
+	t.Helper()
+	var now time.Time
+	if err := pool.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		t.Fatalf("read the database's clock: %v", err)
+	}
+	return now
+}
+
 // noProgressRecorded counts sessionID's no-progress warnings, those at
 // messageID, and its code-host guard notices.
 func noProgressRecorded(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, messageID string) (warnings, atID, notices int) {
@@ -544,7 +559,7 @@ func TestNoProgress_ProgressDoesNotLiftTheSpendCap(t *testing.T) {
 	const repo = "acme/np-cap"
 	sessionID := capReviewSession(ctx, t, pool, repo, "1.00")
 	spendOn(ctx, t, pool, sessionID, "1.00")
-	if _, err := narvipg.NewGitHubPRSessionStore(pool).MarkSessionsProgressForMergedPR(ctx, repo, 9, "https://github.com/acme/np-cap/pull/9", time.Now()); err != nil {
+	if _, err := narvipg.NewGitHubPRSessionStore(pool).MarkSessionsProgressForMergedPR(ctx, repo, 9, "https://github.com/acme/np-cap/pull/9", databaseNow(ctx, t, pool)); err != nil {
 		t.Fatal(err)
 	}
 	var kind string
@@ -572,7 +587,7 @@ func TestNoProgress_AnObservedPullRequestResumesARefusedSession(t *testing.T) {
 	if refusal := askAutomatic(ctx, t, pool, sessionID, budget); refusal == nil || refusal.Reason != sessionguard.ReasonNoProgress {
 		t.Fatalf("before the merge: %v, want refused no_progress", refusal)
 	}
-	if _, err := narvipg.NewGitHubPRSessionStore(pool).MarkSessionsProgressForMergedPR(ctx, repo, 9, "https://github.com/acme/np-merged/pull/9", time.Now()); err != nil {
+	if _, err := narvipg.NewGitHubPRSessionStore(pool).MarkSessionsProgressForMergedPR(ctx, repo, 9, "https://github.com/acme/np-merged/pull/9", databaseNow(ctx, t, pool)); err != nil {
 		t.Fatal(err)
 	}
 	if refusal := askAutomatic(ctx, t, pool, sessionID, budget); refusal != nil {

@@ -1,0 +1,8 @@
+{
+  "excused": [
+    {
+      "metric": "contract_drift_detected",
+      "reason": "Counts a mock-configured Environment's repository whose contracts moved past the snapshot its mocks were built from (technical plan §14.3): a fact about a user's repository, not about this deployment's health. It carries no attribute (the repository would be unbounded), so a rate says only that some repository drifted, and the WARN line 'sessionactor: contract drift detected', which names the repository and both commits, is what a person acts on; no operator response follows from the rate, so no panel or alert reads it."
+    }
+  ]
+}
