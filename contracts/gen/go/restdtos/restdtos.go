@@ -812,6 +812,165 @@ func (j *AddedModel) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One agent configuration document (§27.2,
+// migrations/000215_agent_configs.up.sql): the MCP servers a session's agent may
+// call and extra instructions appended to its own, whatever runtime runs it. One
+// at the global scope, at most one per environment. Returned by GET/PUT
+// /api/agent-config (global, admin only) and GET/PUT
+// /api/environments/{environmentID}/agent-config (maintainers and admins).
+// document is returned in full, plaintext: it is configuration its editors read,
+// never secret material.
+type AgentConfig struct {
+	// CreatedAt corresponds to the JSON schema field "createdAt".
+	CreatedAt time.Time `json:"createdAt" yaml:"createdAt" mapstructure:"createdAt"`
+
+	// Document corresponds to the JSON schema field "document".
+	Document AgentConfigDocument `json:"document" yaml:"document" mapstructure:"document"`
+
+	// The document's scope: one environment's, or the global one every session reads.
+	Scope AgentConfigScope `json:"scope" yaml:"scope" mapstructure:"scope"`
+
+	// The environment's id for scope=environment; null for scope=global.
+	ScopeTarget AgentConfigScopeTarget `json:"scopeTarget" yaml:"scopeTarget" mapstructure:"scopeTarget"`
+
+	// UpdatedAt corresponds to the JSON schema field "updatedAt".
+	UpdatedAt time.Time `json:"updatedAt" yaml:"updatedAt" mapstructure:"updatedAt"`
+}
+
+// An agent configuration document's closed shape: mcpServers, instructions, or
+// both, and no other key at any level; the server refuses anything else with a 400
+// naming where it is (internal/domain/agentconfig.Parse). Every value is literal:
+// no runtime's substitution syntax applies to it. Bounds the server enforces: 256
+// KiB in all, 32 servers, 32 instructions.
+type AgentConfigDocument struct {
+	// Texts appended to the agent's instructions, in order. Each is non-blank, at
+	// most 64 KiB, and may hold line breaks and tabs.
+	Instructions []string `json:"instructions,omitempty,omitzero" yaml:"instructions,omitempty" mapstructure:"instructions,omitempty"`
+
+	// The MCP servers an agent may call, by name: lowercase letters and digits joined
+	// by single - or _, at most 64 characters, two names differing only in - and _
+	// refused as one.
+	McpServers AgentConfigDocumentMcpServers `json:"mcpServers,omitempty,omitzero" yaml:"mcpServers,omitempty" mapstructure:"mcpServers,omitempty"`
+}
+
+// The MCP servers an agent may call, by name: lowercase letters and digits joined
+// by single - or _, at most 64 characters, two names differing only in - and _
+// refused as one.
+type AgentConfigDocumentMcpServers map[string]AgentConfigMCPServer
+
+// One MCP server: a command (a local program speaking MCP over stdin and stdout:
+// command, with args and env) or a url (an MCP server over HTTP: url, with
+// headers), never both and never neither. A command server takes no headers, a url
+// server no args or env. Each value is one line of at most 4 KiB; a server takes
+// at most 64 args, 64 env entries and 64 headers.
+type AgentConfigMCPServer struct {
+	// The command's arguments.
+	Args []string `json:"args,omitempty,omitzero" yaml:"args,omitempty" mapstructure:"args,omitempty"`
+
+	// The one executable a command server runs, never a command line: it holds no
+	// whitespace, its arguments go in args.
+	Command *string `json:"command,omitempty,omitzero" yaml:"command,omitempty" mapstructure:"command,omitempty"`
+
+	// Added to the command's environment, by name (letters, digits and _, not
+	// starting with a digit).
+	Env AgentConfigMCPServerEnv `json:"env,omitempty,omitzero" yaml:"env,omitempty" mapstructure:"env,omitempty"`
+
+	// Sent with every request to a url server, by name (an HTTP token).
+	Headers AgentConfigMCPServerHeaders `json:"headers,omitempty,omitzero" yaml:"headers,omitempty" mapstructure:"headers,omitempty"`
+
+	// A url server's endpoint: an absolute http or https URL carrying no credentials.
+	Url *string `json:"url,omitempty,omitzero" yaml:"url,omitempty" mapstructure:"url,omitempty"`
+}
+
+// Added to the command's environment, by name (letters, digits and _, not starting
+// with a digit).
+type AgentConfigMCPServerEnv map[string]string
+
+// Sent with every request to a url server, by name (an HTTP token).
+type AgentConfigMCPServerHeaders map[string]string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentConfigMCPServer) UnmarshalJSON(value []byte) error {
+	type Plain AgentConfigMCPServer
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Command != nil && utf8.RuneCountInString(string(*plain.Command)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "command", 1)
+	}
+	if plain.Url != nil {
+		if matched, _ := regexp.MatchString(`^https?://`, string(*plain.Url)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Url", `^https?://`)
+		}
+	}
+	*j = AgentConfigMCPServer(plain)
+	return nil
+}
+
+type AgentConfigScope string
+
+const AgentConfigScopeEnvironment AgentConfigScope = "environment"
+const AgentConfigScopeGlobal AgentConfigScope = "global"
+
+// The environment's id for scope=environment; null for scope=global.
+type AgentConfigScopeTarget *string
+
+var enumValues_AgentConfigScope = []interface{}{
+	"environment",
+	"global",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentConfigScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_AgentConfigScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_AgentConfigScope, v)
+	}
+	*j = AgentConfigScope(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AgentConfig) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["createdAt"]; raw != nil && !ok {
+		return fmt.Errorf("field createdAt in AgentConfig: required")
+	}
+	if _, ok := raw["document"]; raw != nil && !ok {
+		return fmt.Errorf("field document in AgentConfig: required")
+	}
+	if _, ok := raw["scope"]; raw != nil && !ok {
+		return fmt.Errorf("field scope in AgentConfig: required")
+	}
+	if _, ok := raw["scopeTarget"]; raw != nil && !ok {
+		return fmt.Errorf("field scopeTarget in AgentConfig: required")
+	}
+	if _, ok := raw["updatedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field updatedAt in AgentConfig: required")
+	}
+	type Plain AgentConfig
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = AgentConfig(plain)
+	return nil
+}
+
 // GET /api/agent-runtimes's own response body (technical plan §45.3): the agent
 // runtimes the signed-in caller may name when creating an automation
 // (CreateAutomationRequest.runtime) or a session, and the deployment's default, so
@@ -12439,6 +12598,36 @@ func (j *ProviderCredential) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// PUT request body for /api/agent-config (global) and
+// /api/environments/{environmentID}/agent-config: create-or-replace, as there is
+// at most one document per scope. Gated by authz.ActionManageGlobalSecrets
+// (global, admin only) and authz.ActionManageEnvSecrets (environment, maintainers
+// and admins), the actions OpenCodeConfig's routes take, and refused to a request
+// carrying an MCP grant: an agent-held credential never changes what every agent
+// runs. Each write and its audit_log row (agent_config.set) commit together.
+type PutAgentConfigRequest struct {
+	// Document corresponds to the JSON schema field "document".
+	Document AgentConfigDocument `json:"document" yaml:"document" mapstructure:"document"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PutAgentConfigRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["document"]; raw != nil && !ok {
+		return fmt.Errorf("field document in PutAgentConfigRequest: required")
+	}
+	type Plain PutAgentConfigRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = PutAgentConfigRequest(plain)
+	return nil
+}
+
 // PUT request body for /api/environments/{environmentID}/cluster-binding --
 // create-or-replace (upsert), mirroring PutOpenCodeConfigRequest's own identical
 // singleton-resource shape (there is no separate POST/id-based-PUT pair, since a
@@ -23330,53 +23519,17 @@ type WorkflowStepRunDecision struct {
 	Value interface{}
 }
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
-	}
-	*j = WorkflowStepRunOutcomeStatus(v)
-	return nil
-}
-
 // MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
 }
 
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
 	nil,
 }
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
@@ -23400,19 +23553,96 @@ func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
 // MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
 	return json.Marshal(j.Value)
 }
 
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
 	nil,
 }
 
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+	}
+	*j = WorkflowStepRunOutcomeStatus(v)
+	return nil
+}
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
 type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
+
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -23471,55 +23701,16 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type SessionTurnRouter_0 = TurnRouterRecord
+
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
-
 type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-type SessionTurnRouter_0 = TurnRouterRecord
 
 type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
@@ -23527,10 +23718,8 @@ type SessionRouting_0 = SessionRoutingDecision
 
 type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
 type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+type ModelRouterModeChange_0 = ModelRouterLastChange

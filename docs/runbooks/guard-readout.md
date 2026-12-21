@@ -99,9 +99,12 @@ Neither alerts: whether either is right is a person's reading.
 
 ## What it cannot tell
 
-- The switches (`switch.autonomy_freeze`, `switch.rollout_cohort`) refuse
-  exactly when an operator sets them; they are read by their event
-  counters on the dashboard, never by case.
+- The switches (`switch.autonomy_freeze`, `switch.rollout_cohort`, and the
+  seven platform switches from `switch.ingress_slack` to `switch.mcp_dcr`)
+  refuse exactly when an operator sets them; they are read by their event
+  counters on the dashboard, never by case. A platform switch's refusal
+  for a failed read (`reason="unreadable"`) is the one that alerts, on its
+  own: see [platform-switches.md](platform-switches.md).
 - `session.spend_cap` is evaluated only for a capped session, and no cap is
   set by default: it appears, never alerts.
 - A host transaction that rolls back after a session's first admission or

@@ -3,6 +3,7 @@ package guard
 import (
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
+	"github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 )
@@ -58,6 +59,19 @@ const (
 const (
 	SwitchAutonomyFreeze Key = "switch.autonomy_freeze"
 	SwitchRolloutCohort  Key = "switch.rollout_cohort"
+)
+
+// The platform switches (technical plan §40.2's amendment), one per
+// platformswitch.Switch: operator switches too (§33.6), each counted on
+// platform_switch_refused_total.
+const (
+	SwitchIngressSlack   Key = "switch.ingress_slack"
+	SwitchIngressLinear  Key = "switch.ingress_linear"
+	SwitchIngressGitHub  Key = "switch.ingress_github"
+	SwitchOutboundGitHub Key = "switch.outbound_github"
+	SwitchMCP            Key = "switch.mcp"
+	SwitchMCPCIMD        Key = "switch.mcp_cimd"
+	SwitchMCPDCR         Key = "switch.mcp_dcr"
 )
 
 // Family is the kind of guard, which says where its Source is declared.
@@ -125,6 +139,11 @@ const (
 	// ReasonNotEnrolled is the rollout cohort gate's refusal: a named
 	// repository not enrolled.
 	ReasonNotEnrolled Reason = "not_enrolled"
+	// ReasonOff and ReasonUnreadable are a platform switch's refusals, as
+	// platform_switch_refused_total's reason label spells them: turned off
+	// at runtime, or the runtime switches could not be read.
+	ReasonOff        Reason = "off"
+	ReasonUnreadable Reason = "unreadable"
 )
 
 // Counting is how a guard's cases are counted.
@@ -155,7 +174,9 @@ type Guard struct {
 	Family Family
 	// Source is the domain value the guard registers: a
 	// review.ShippableInput for a floor, an autoapproval.Criterion for a
-	// criterion, a sessionguard.Reason for a bound; empty for a switch.
+	// criterion, a sessionguard.Reason for a bound, a
+	// platformswitch.Switch for a platform switch; empty for the autonomy
+	// freeze and the rollout cohort.
 	Source string
 	// Hosts evaluate the guard. A case-counted guard's are CountedHosts.
 	Hosts []Host
@@ -284,6 +305,33 @@ var registry = []Guard{
 		EventCounter: "session_rollout_refused_total", Counting: CountingEvent, Readout: ReadoutAppear,
 		Note: "refuses only in cohort mode, for a repository an operator did not enroll; a transient read is never a refusal (§32.7)",
 	},
+
+	platformSwitchEntry(SwitchIngressSlack, platformswitch.IngressSlack, platformswitch.SiteWebhook, platformswitch.SiteOutbox),
+	platformSwitchEntry(SwitchIngressLinear, platformswitch.IngressLinear, platformswitch.SiteWebhook, platformswitch.SiteOutbox),
+	platformSwitchEntry(SwitchIngressGitHub, platformswitch.IngressGitHub, platformswitch.SiteWebhook),
+	platformSwitchEntry(SwitchOutboundGitHub, platformswitch.OutboundGitHub,
+		platformswitch.SiteOutbox, platformswitch.SiteAutoMergeTick, platformswitch.SiteReleaseManifestTick,
+		platformswitch.SiteSentinelFixPR, platformswitch.SiteReviewContextCheck, platformswitch.SiteAutoReReview,
+		platformswitch.SiteSessionResult, platformswitch.SiteReviewReadout, platformswitch.SiteReviewRetrigger,
+		platformswitch.SiteReviewVerdict, platformswitch.SiteDecisionInbox),
+	platformSwitchEntry(SwitchMCP, platformswitch.MCP, platformswitch.SiteMCPGate),
+	platformSwitchEntry(SwitchMCPCIMD, platformswitch.MCPCIMD, platformswitch.SiteMCPAuthorization, platformswitch.SiteMCPBearer),
+	platformSwitchEntry(SwitchMCPDCR, platformswitch.MCPDCR, platformswitch.SiteMCPGate, platformswitch.SiteMCPAuthorization, platformswitch.SiteMCPBearer),
+}
+
+// platformSwitchEntry registers one platform switch, hosted by the sites
+// that read it.
+func platformSwitchEntry(key Key, s platformswitch.Switch, sites ...platformswitch.Site) Guard {
+	hosts := make([]Host, len(sites))
+	for i, site := range sites {
+		hosts[i] = Host(site)
+	}
+	return Guard{
+		Key: key, Family: FamilySwitch, Source: string(s), Hosts: hosts,
+		Reasons:      []Reason{ReasonOff, ReasonUnreadable},
+		EventCounter: "platform_switch_refused_total", Counting: CountingEvent, Readout: ReadoutAppear,
+		Note: "refuses exactly while an operator holds it off at runtime, or when the runtime switches cannot be read; a switch the environment has off is configuration and is not counted",
+	}
 }
 
 // freezeHosts is every site that reads the autonomy freeze, as a host.
