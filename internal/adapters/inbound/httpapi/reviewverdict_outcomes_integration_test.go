@@ -251,8 +251,10 @@ type verdictComment struct {
 // posted to two pull requests, with findingOutcomes on one and none on the
 // other, answer the same responses, leave the same review_findings rows,
 // the same verdict rows (class, risk, blockers, kind) and the same posted
-// comments, and the same history rows once the first's outcomes and
-// answered rows are set aside -- and the first did record outcomes.
+// comments but for the line that counts the outcomes each ignored (§22.1.2:
+// one per verdict here, an id that names nothing its turn was given), and
+// the same history rows once the first's outcomes and answered rows are set
+// aside -- and the first did record outcomes.
 func TestPostReviewVerdict_OutcomesChangeNoAnswer(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -347,6 +349,13 @@ func TestPostReviewVerdict_OutcomesChangeNoAnswer(t *testing.T) {
 	}
 	if !reflect.DeepEqual(on.classes, off.classes) {
 		t.Errorf("verdict rows differ:\nwith outcomes    %v\nwithout outcomes %v", on.classes, off.classes)
+	}
+	const ignoredLine = "\n**Outcomes ignored (1):** this review stated an outcome for a finding it was not given; nothing changed for it.\n"
+	for i := range on.comments {
+		if strings.Count(on.comments[i].Body, ignoredLine) != 1 {
+			t.Errorf("comment %d does not count its one ignored outcome once:\n%s", i+1, on.comments[i].Body)
+		}
+		on.comments[i].Body = strings.Replace(on.comments[i].Body, ignoredLine, "", 1)
 	}
 	if len(on.comments) != 3 || !reflect.DeepEqual(on.comments, off.comments) {
 		t.Errorf("posted comments differ (%d with outcomes, %d without):\nwith outcomes    %+v\nwithout outcomes %+v", len(on.comments), len(off.comments), on.comments, off.comments)

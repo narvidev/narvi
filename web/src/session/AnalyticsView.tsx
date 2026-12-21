@@ -88,6 +88,7 @@ const STATUS_LABEL: Record<string, string> = {
   fix_open: 'fix open',
   fix_merged: 'fix merged',
   fix_applied: 'fix applied',
+  fixed: 'fixed',
 }
 
 // FAILURE_REASON_LABEL/FAILURE_REASON_DETAIL name the four REAL typed

@@ -440,6 +440,7 @@ func TestGitHubIntegration_SensitiveGlobDiff_RoutesDeep_PersistsThroughVerdict(t
 		nil,
 		nil,
 		nil,
+		nil,
 		platform.DefaultTimeouts(),
 		false,
 		nil,

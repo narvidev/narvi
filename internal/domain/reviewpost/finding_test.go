@@ -375,6 +375,7 @@ func TestFindingStatus_BlocksMerge_FixRecordedStillBlocks(t *testing.T) {
 		{reviewpost.FindingStatusFixOpen, false, "remediation is owned by an open fix PR"},
 		{reviewpost.FindingStatusFixMerged, false, "the fix really reached the head"},
 		{reviewpost.FindingStatusFixApplied, false, "the commit really reached the head"},
+		{reviewpost.FindingStatusFixed, false, "a later whole review confirmed the fix after the code under it changed"},
 	} {
 		if got := tc.status.BlocksMerge(); got != tc.want {
 			t.Errorf("FindingStatus(%q).BlocksMerge() = %v, want %v: %s", tc.status, got, tc.want, tc.why)
@@ -405,6 +406,7 @@ func TestFindingStatus_EligibleForManualApply_FixRecordedStaysApplicable(t *test
 		{reviewpost.FindingStatusFixOpen, false, "an open fix PR owns it"},
 		{reviewpost.FindingStatusFixMerged, false, "the fix reached the head"},
 		{reviewpost.FindingStatusFixApplied, false, "the commit reached the head"},
+		{reviewpost.FindingStatusFixed, false, "a later whole review confirmed it fixed"},
 	} {
 		if got := tc.status.EligibleForManualApply(); got != tc.want {
 			t.Errorf("FindingStatus(%q).EligibleForManualApply() = %v, want %v: %s", tc.status, got, tc.want, tc.why)

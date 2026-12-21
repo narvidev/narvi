@@ -330,6 +330,23 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	if dismissed := len(findings.Tally.Dismissed); dismissed > 0 {
 		fmt.Fprintf(&b, "\n"+dismissedLine+"\n", dismissed)
 	}
+	// §22.1.2: the findings this review confirmed fixed, which no longer
+	// count; on a live delivery, those only shadow reviews reported as a
+	// count, never their text (FindingsView.ForLiveDelivery).
+	if confirmed := len(findings.ConfirmedFixed) + findings.ConfirmedFixedWithheld; confirmed > 0 {
+		fmt.Fprintf(&b, "\n"+confirmedFixedHeading+"\n\n", confirmed)
+		for _, f := range findings.ConfirmedFixed {
+			b.WriteString(renderFindingLine(f.Finding, ""))
+		}
+		if findings.ConfirmedFixedWithheld > 0 {
+			fmt.Fprintf(&b, confirmedFixedWithheldLine+"\n", findings.ConfirmedFixedWithheld)
+		}
+	}
+	// §22.1.2: the outcomes this review stated that named no finding its
+	// turn was given, which changed nothing.
+	if findings.IgnoredOutcomes > 0 {
+		fmt.Fprintf(&b, "\n"+ignoredOutcomesLine+"\n", findings.IgnoredOutcomes)
+	}
 	b.WriteString("\n</details>\n\n")
 
 	fmt.Fprintf(&b, "_Posted via Narvi's server-side verdict tool_ · labels synced: `%s`\n\n", syncedLabel)
@@ -396,6 +413,21 @@ const withheldLine = "- %d more counted in this verdict (%s); their text is not 
 // on what the reviewer could not read (§26.1): counted under their own
 // blocker, and decided by a person, as their note says when quoted.
 const withheldCouldNotReadLine = "- %d more resting on what the reviewer could not read (%s), counted in this verdict for a person to decide; their text is not shown in this comment."
+
+// confirmedFixedHeading opens the list of findings this verdict confirmed
+// fixed (§22.1.2), with their count: server text, which says what a
+// confirmation is and that it can lapse.
+const confirmedFixedHeading = "**Confirmed fixed by this review (%d):** listed by an earlier review, checked at this head and found fixed after its file changed since it was raised; no longer counted. The next review checks it again, and it counts again if the defect is back."
+
+// confirmedFixedWithheldLine is the one line a live comment gives, in place
+// of their text, for the confirmed findings only shadow reviews reported
+// (§30.8): server text built from a count alone.
+const confirmedFixedWithheldLine = "- %d more confirmed fixed; their text is not shown in this comment."
+
+// ignoredOutcomesLine counts the outcomes the verdict stated that named no
+// finding its turn was given, or two (§22.1.2): server text built from a
+// count alone, never the identifiers the reviewer wrote.
+const ignoredOutcomesLine = "**Outcomes ignored (%d):** this review stated an outcome for a finding it was not given; nothing changed for it."
 
 // dismissedLine is the comment's one line for the pull request's dismissed
 // findings (StandingDismissed, §26.1), with their number: server text built
@@ -504,6 +536,8 @@ func notCountedReason(s FindingStatus) string {
 		return "fixed by a merged automatic fix"
 	case FindingStatusFixApplied:
 		return "its suggested fix was applied"
+	case FindingStatusFixed:
+		return "confirmed fixed by an earlier review"
 	default:
 		return "stored status `" + escapeFilePathForCodeSpan(string(s)) + "`"
 	}
