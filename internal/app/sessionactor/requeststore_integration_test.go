@@ -958,6 +958,7 @@ func TestRequestStore_ManifestOutlivesItsLayout(t *testing.T) {
 		{"no stepId", true, part("call_1"), func(m map[string]any) { delete(m, "stepId") }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			logs := captureDefaultLoggerJSONSync(t)
 			ctx := context.Background()
 			rig := newTransportRig(ctx, t, true, tc.wired)
 			raw, _ := stepManifestRaw(t, rig.sessionID.String(), 1, "s1", nil)
@@ -975,6 +976,9 @@ func TestRequestStore_ManifestOutlivesItsLayout(t *testing.T) {
 			}
 			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_requests`); n != 0 {
 				t.Fatalf("%d steps' requests recorded, want none", n)
+			}
+			if got := countLogLines(t, logs, "sessionactor: recording a step's stored request failed"); got != 0 {
+				t.Fatalf("%d layouts handed to the store, want none", got)
 			}
 		})
 	}
