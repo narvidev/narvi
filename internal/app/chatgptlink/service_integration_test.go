@@ -26,6 +26,7 @@ import (
 	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 	"github.com/testcontainers/testcontainers-go"
@@ -151,6 +152,25 @@ func createFixtureUser(ctx context.Context, t *testing.T, pool *pgxpool.Pool, em
 // (client_test.go) -- duplicated here (that one is unexported, and this
 // is a different package/binary) rather than shared, matching this
 // codebase's own small-test-helper-duplication precedent.
+// linkAuditRows counts the audit_log rows recording action by userID on
+// userID's ChatGPT credential (resource provider_credential/<user id>), and
+// fails on any row that names the account in its detail: the routes are
+// bound to these actions (technical plan §51.2), and a row names the person,
+// never the account.
+func linkAuditRows(ctx context.Context, t *testing.T, pool *pgxpool.Pool, action string, userID pgtype.UUID) int {
+	t.Helper()
+	var n, withDetail int
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE detail_json NOT IN ('null'::jsonb, '{}'::jsonb))
+		FROM audit_log WHERE action = $1 AND actor_user_id = $2 AND resource_type = 'provider_credential' AND resource_id = $3`,
+		action, userID, userID.String()).Scan(&n, &withDetail); err != nil {
+		t.Fatalf("count %s audit rows: %v", action, err)
+	}
+	if withDetail != 0 {
+		t.Errorf("%d %s audit rows carry a detail, want none", withDetail, action)
+	}
+	return n
+}
+
 func fakeJWT(payloadJSON string) string {
 	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
 	payload := base64.RawURLEncoding.EncodeToString([]byte(payloadJSON))
@@ -354,6 +374,11 @@ func TestPollLink_GrantedTransitionsToLinked(t *testing.T) {
 	if status.Status != chatgptlink.StatusLinked {
 		t.Errorf("Status = %q, want %q", status.Status, chatgptlink.StatusLinked)
 	}
+	// The poll that completes the link records it once, by the person: GET
+	// /api/me/chatgpt-link is bound to chatgpt_account.linked.
+	if got := linkAuditRows(ctx, t, pool, "chatgpt_account.linked", user.ID); got != 1 {
+		t.Errorf("%d chatgpt_account.linked audit rows after the granted poll, want 1", got)
+	}
 
 	// The pending attempt must be gone (no longer "in flight").
 	if _, err := deps.LinkAttempts.GetLatestForUser(ctx, user.ID); err == nil {
@@ -374,6 +399,9 @@ func TestPollLink_GrantedTransitionsToLinked(t *testing.T) {
 	if fake.tokenPollCalls != callsBeforeSecondPoll {
 		t.Errorf("tokenPollCalls after 2nd poll = %d, want unchanged from %d (nothing pending left to poll)", fake.tokenPollCalls, callsBeforeSecondPoll)
 	}
+	if got := linkAuditRows(ctx, t, pool, "chatgpt_account.linked", user.ID); got != 1 {
+		t.Errorf("%d chatgpt_account.linked audit rows after a poll that changed nothing, want still 1", got)
+	}
 }
 
 func TestUnlink_RemovesCredentialAndAttempts(t *testing.T) {
@@ -392,6 +420,9 @@ func TestUnlink_RemovesCredentialAndAttempts(t *testing.T) {
 	if err := chatgptlink.Unlink(ctx, deps, user.ID); err != nil {
 		t.Fatalf("Unlink() error = %v, want nil", err)
 	}
+	if got := linkAuditRows(ctx, t, pool, "chatgpt_account.unlinked", user.ID); got != 1 {
+		t.Errorf("%d chatgpt_account.unlinked audit rows after the unlink, want 1", got)
+	}
 
 	status, err := chatgptlink.PollLink(ctx, deps, user.ID)
 	if err != nil {
@@ -404,6 +435,9 @@ func TestUnlink_RemovesCredentialAndAttempts(t *testing.T) {
 	// Idempotent: unlinking an already-unlinked user must not error.
 	if err := chatgptlink.Unlink(ctx, deps, user.ID); err != nil {
 		t.Errorf("2nd Unlink() (already unlinked) error = %v, want nil (idempotent)", err)
+	}
+	if got := linkAuditRows(ctx, t, pool, "chatgpt_account.unlinked", user.ID); got != 1 {
+		t.Errorf("%d chatgpt_account.unlinked audit rows after an unlink that removed nothing, want still 1", got)
 	}
 }
 

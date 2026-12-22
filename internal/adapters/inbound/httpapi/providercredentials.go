@@ -65,6 +65,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -79,6 +80,23 @@ import (
 // about it beyond "a value is configured" (which a row's mere existence
 // already implies).
 const maskedProviderCredentialValue = "••••••••"
+
+// The audit_log names of a provider credential's writes (technical plan
+// §51.2): resource provider_credential/<id>, the detail naming the
+// credential's scope, its scope target and its provider, never its value.
+const (
+	auditResourceTypeProviderCredential = "provider_credential"
+	auditActionProviderCredentialCreate = "provider_credential.created"
+	auditActionProviderCredentialUpdate = "provider_credential.updated"
+	auditActionProviderCredentialDelete = "provider_credential.deleted"
+)
+
+// providerCredentialAuditDetail is a provider credential write's audit
+// detail: the row's scope, scope target and provider. The value is never
+// read here.
+func providerCredentialAuditDetail(row sqlcgen.ProviderCredential) map[string]any {
+	return scopeTargetDetail(map[string]any{"provider": string(row.Provider)}, string(row.Scope), row.ScopeTargetID)
+}
 
 // containsNULByte reports whether value contains an embedded NUL byte
 // (U+0000). Both create and update write sites reject a NUL-bearing value
@@ -238,13 +256,17 @@ func globalScopeTarget(_ http.ResponseWriter, _ *http.Request) (*string, bool) {
 // (see this file's own exported Create*ProviderCredential wrappers below).
 func createProviderCredential(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte,
+	pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte,
 	action authz.Action, scope sqlcgen.ProviderCredentialScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
 		return
 	}
 	scopeTargetID, ok := resolveScope(w, r)
+	if !ok {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
 	if !ok {
 		return
 	}
@@ -281,7 +303,13 @@ func createProviderCredential(
 		return
 	}
 
-	created, err := store.Create(ctx, scope, scopeTargetID, sqlcgen.ProviderCredentialProvider(req.Provider), encrypted)
+	tx, ok := beginAuditedWrite(w, r, pool, "create provider credential")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	created, err := store.WithTx(tx).Create(ctx, scope, scopeTargetID, sqlcgen.ProviderCredentialProvider(req.Provider), encrypted)
 	if err != nil {
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "a credential for this provider already exists at this scope -- update it instead")
@@ -289,6 +317,9 @@ func createProviderCredential(
 		}
 		logger.Error("httpapi: create provider credential failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionProviderCredentialCreate, auditResourceTypeProviderCredential, created.ID.String(), providerCredentialAuditDetail(created)) {
 		return
 	}
 
@@ -329,7 +360,7 @@ func listProviderCredentials(
 // body.
 func updateProviderCredentialValue(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte,
+	pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte,
 	action authz.Action, scope sqlcgen.ProviderCredentialScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
@@ -337,6 +368,10 @@ func updateProviderCredentialValue(
 	}
 	scopeTargetID, scopeOK := resolveScope(w, r)
 	if !scopeOK {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -379,10 +414,19 @@ func updateProviderCredentialValue(
 		return
 	}
 
-	updated, err := store.UpdateValue(ctx, id, encrypted)
+	tx, ok := beginAuditedWrite(w, r, pool, "update provider credential")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	updated, err := store.WithTx(tx).UpdateValue(ctx, id, encrypted)
 	if err != nil {
 		logger.Error("httpapi: update provider credential failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionProviderCredentialUpdate, auditResourceTypeProviderCredential, updated.ID.String(), providerCredentialAuditDetail(updated)) {
 		return
 	}
 
@@ -392,7 +436,7 @@ func updateProviderCredentialValue(
 // deleteProviderCredential is the shared core DELETE handler body.
 func deleteProviderCredential(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.ProviderCredentialStore,
+	pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore,
 	action authz.Action, scope sqlcgen.ProviderCredentialScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
@@ -400,6 +444,10 @@ func deleteProviderCredential(
 	}
 	scopeTargetID, scopeOK := resolveScope(w, r)
 	if !scopeOK {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -410,7 +458,15 @@ func deleteProviderCredential(
 		return
 	}
 
-	if _, err := getProviderCredentialInScope(ctx, store, id, scope, scopeTargetID); err != nil {
+	tx, ok := beginAuditedWrite(w, r, pool, "delete provider credential")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	txStore := store.WithTx(tx)
+
+	existing, err := getProviderCredentialInScope(ctx, txStore, id, scope, scopeTargetID)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "provider credential not found")
 			return
@@ -420,9 +476,17 @@ func deleteProviderCredential(
 		return
 	}
 
-	if _, err := store.Delete(ctx, id); err != nil {
+	affected, err := txStore.Delete(ctx, id)
+	if err != nil {
 		logger.Error("httpapi: delete provider credential failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if affected == 0 {
+		writeError(w, http.StatusNotFound, "provider credential not found")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionProviderCredentialDelete, auditResourceTypeProviderCredential, existing.ID.String(), providerCredentialAuditDetail(existing)) {
 		return
 	}
 
@@ -436,10 +500,10 @@ func deleteProviderCredential(
 // full route table and RBAC rationale, and repoScopeTarget's own doc
 // comment for the fix/repo-scoped-authorization "known repo" gate this
 // wrapper now applies via resolveScope.
-func CreateRepoProviderCredential(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func CreateRepoProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		createProviderCredential(w, r, store, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
+		createProviderCredential(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
 	}
 }
 
@@ -454,19 +518,19 @@ func ListRepoProviderCredentials(store *postgres.ProviderCredentialStore, prSess
 
 // UpdateRepoProviderCredentialValue backs PUT /api/repos/{owner}/{repo}/
 // provider-credentials/{credentialID} -- rotates the encrypted value only.
-func UpdateRepoProviderCredentialValue(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func UpdateRepoProviderCredentialValue(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateProviderCredentialValue(w, r, store, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
+		updateProviderCredentialValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
 	}
 }
 
 // DeleteRepoProviderCredential backs DELETE /api/repos/{owner}/{repo}/
 // provider-credentials/{credentialID}.
-func DeleteRepoProviderCredential(store *postgres.ProviderCredentialStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func DeleteRepoProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteProviderCredential(w, r, store, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
+		deleteProviderCredential(w, r, pool, store, auditLog, authz.ActionManageRepoSecrets, sqlcgen.ProviderCredentialScopeRepo, resolveScope)
 	}
 }
 
@@ -474,9 +538,9 @@ func DeleteRepoProviderCredential(store *postgres.ProviderCredentialStore, prSes
 
 // CreateEnvironmentProviderCredential backs POST /api/environments/
 // {environmentID}/provider-credentials.
-func CreateEnvironmentProviderCredential(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func CreateEnvironmentProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		createProviderCredential(w, r, store, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
+		createProviderCredential(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
 	}
 }
 
@@ -491,17 +555,17 @@ func ListEnvironmentProviderCredentials(store *postgres.ProviderCredentialStore)
 // UpdateEnvironmentProviderCredentialValue backs PUT /api/environments/
 // {environmentID}/provider-credentials/{credentialID} -- rotates the
 // encrypted value only.
-func UpdateEnvironmentProviderCredentialValue(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func UpdateEnvironmentProviderCredentialValue(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateProviderCredentialValue(w, r, store, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
+		updateProviderCredentialValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
 	}
 }
 
 // DeleteEnvironmentProviderCredential backs DELETE /api/environments/
 // {environmentID}/provider-credentials/{credentialID}.
-func DeleteEnvironmentProviderCredential(store *postgres.ProviderCredentialStore) http.HandlerFunc {
+func DeleteEnvironmentProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteProviderCredential(w, r, store, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
+		deleteProviderCredential(w, r, pool, store, auditLog, authz.ActionManageEnvSecrets, sqlcgen.ProviderCredentialScopeEnvironment, environmentScopeTarget)
 	}
 }
 
@@ -512,9 +576,9 @@ func DeleteEnvironmentProviderCredential(store *postgres.ProviderCredentialStore
 // requires scope_target_id NULL).
 
 // CreateGlobalProviderCredential backs POST /api/provider-credentials.
-func CreateGlobalProviderCredential(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func CreateGlobalProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		createProviderCredential(w, r, store, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
+		createProviderCredential(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
 	}
 }
 
@@ -527,16 +591,16 @@ func ListGlobalProviderCredentials(store *postgres.ProviderCredentialStore) http
 
 // UpdateGlobalProviderCredentialValue backs PUT /api/provider-credentials/
 // {credentialID} -- rotates the encrypted value only.
-func UpdateGlobalProviderCredentialValue(store *postgres.ProviderCredentialStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func UpdateGlobalProviderCredentialValue(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateProviderCredentialValue(w, r, store, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
+		updateProviderCredentialValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
 	}
 }
 
 // DeleteGlobalProviderCredential backs DELETE /api/provider-credentials/
 // {credentialID}.
-func DeleteGlobalProviderCredential(store *postgres.ProviderCredentialStore) http.HandlerFunc {
+func DeleteGlobalProviderCredential(pool *pgxpool.Pool, store *postgres.ProviderCredentialStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteProviderCredential(w, r, store, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
+		deleteProviderCredential(w, r, pool, store, auditLog, authz.ActionManageGlobalSecrets, sqlcgen.ProviderCredentialScopeGlobal, globalScopeTarget)
 	}
 }

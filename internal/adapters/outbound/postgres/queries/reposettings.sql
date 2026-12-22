@@ -156,6 +156,23 @@ ON CONFLICT (repo_full_name)
 DO UPDATE SET updated_at = repo_settings.updated_at
 RETURNING session_spend_cap_usd;
 
+-- name: LockRepoSettings :one
+-- The first statement of a repository settings write audited as
+-- repo_settings.updated (technical plan §51.2, httpapi's repository
+-- settings routes): row-locks the repository's settings row and returns it
+-- as it stands, the audit row's previous values. Like
+-- LockRepoSessionSpendCap above, the row is created with every column at
+-- its default when the repository has none yet, so there is always a row
+-- to lock and two first writes at once cannot both read "no row"; the
+-- conflict arm rewrites updated_at with its own value, a write that changes
+-- nothing but takes the lock, and the second of two writes waits for the
+-- first and reads what it wrote.
+INSERT INTO repo_settings (repo_full_name, updated_at)
+VALUES ($1, now())
+ON CONFLICT (repo_full_name)
+DO UPDATE SET updated_at = repo_settings.updated_at
+RETURNING *;
+
 -- name: UpsertSessionSpendCap :one
 -- Technical plan §40.1's per-repo session spend cap
 -- (repo_settings.session_spend_cap_usd, migrations/000165): sets, raises,

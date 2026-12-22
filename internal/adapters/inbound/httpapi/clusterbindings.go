@@ -49,6 +49,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -57,6 +58,25 @@ import (
 	"github.com/narvidev/narvi/internal/domain/clusterbinding"
 	"github.com/narvidev/narvi/internal/platform"
 )
+
+// The audit_log names of a cluster binding's writes (technical plan §51.2):
+// resource cluster_binding/<id>, the detail naming the environment, the
+// binding's name, its auth kind and its server URL as auditURL records a
+// URL. Its params and CA bundle are not read into the row.
+const (
+	auditResourceTypeClusterBinding = "cluster_binding"
+	auditActionClusterBindingSet    = "cluster_binding.set"
+	auditActionClusterBindingDelete = "cluster_binding.deleted"
+)
+
+// clusterBindingAuditDetail is a cluster binding write's audit detail.
+func clusterBindingAuditDetail(row sqlcgen.ClusterBinding) map[string]any {
+	detail := scopeTargetDetail(map[string]any{"name": row.Name, "auth_kind": string(row.AuthKind)}, "environment", &row.EnvironmentID)
+	if row.ServerUrl != nil {
+		detail["server_url"] = auditURL(*row.ServerUrl)
+	}
+	return detail
+}
 
 // clusterBindingToDTO converts a stored sqlcgen.ClusterBinding row into
 // its REST wire shape.
@@ -109,12 +129,16 @@ func GetEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.Hand
 
 // PutEnvironmentClusterBinding backs PUT /api/environments/
 // {environmentID}/cluster-binding -- create-or-replace.
-func PutEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.HandlerFunc {
+func PutEnvironmentClusterBinding(pool *pgxpool.Pool, store *postgres.ClusterBindingStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageClusterBindings, authz.Resource{}) {
 			return
 		}
 		environmentID, ok := environmentIDFromRoute(w, r)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -169,10 +193,19 @@ func PutEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.Hand
 			storedCABundle = req.CaBundle
 		}
 
-		row, err := store.Upsert(ctx, environmentID, req.Name, sqlcgen.ClusterBindingAuthKind(authKind), storedServerURL, storedCABundle, params)
+		tx, ok := beginAuditedWrite(w, r, pool, "upsert cluster binding")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		row, err := store.WithTx(tx).Upsert(ctx, environmentID, req.Name, sqlcgen.ClusterBindingAuthKind(authKind), storedServerURL, storedCABundle, params)
 		if err != nil {
 			logger.Error("httpapi: upsert cluster binding failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionClusterBindingSet, auditResourceTypeClusterBinding, row.ID.String(), clusterBindingAuditDetail(row)) {
 			return
 		}
 		writeJSON(w, http.StatusOK, clusterBindingToDTO(row))
@@ -181,7 +214,7 @@ func PutEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.Hand
 
 // DeleteEnvironmentClusterBinding backs DELETE /api/environments/
 // {environmentID}/cluster-binding.
-func DeleteEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.HandlerFunc {
+func DeleteEnvironmentClusterBinding(pool *pgxpool.Pool, store *postgres.ClusterBindingStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageClusterBindings, authz.Resource{}) {
 			return
@@ -190,10 +223,31 @@ func DeleteEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.H
 		if !ok {
 			return
 		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
+			return
+		}
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		affected, err := store.Delete(ctx, environmentID)
+		tx, ok := beginAuditedWrite(w, r, pool, "delete cluster binding")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		txStore := store.WithTx(tx)
+
+		existing, err := txStore.Get(ctx, environmentID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "no cluster binding configured for this environment")
+				return
+			}
+			logger.Error("httpapi: get cluster binding for delete failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		affected, err := txStore.Delete(ctx, environmentID)
 		if err != nil {
 			logger.Error("httpapi: delete cluster binding failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -201,6 +255,9 @@ func DeleteEnvironmentClusterBinding(store *postgres.ClusterBindingStore) http.H
 		}
 		if affected == 0 {
 			writeError(w, http.StatusNotFound, "no cluster binding configured for this environment")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionClusterBindingDelete, auditResourceTypeClusterBinding, existing.ID.String(), clusterBindingAuditDetail(existing)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
