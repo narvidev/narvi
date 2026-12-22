@@ -2,6 +2,10 @@ package controlplane
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -129,8 +133,30 @@ func TestRequestMiddleware_TheSpanCarriesTheCorrelationID(t *testing.T) {
 }
 
 // TestGitHubAppClientCountsErrors: the App client passes no shadow gate, so
-// its own transport is the one that counts the code host's errors.
+// its own transport is the one that counts the code host's errors, and every
+// App client the composition root builds is built on it.
 func TestGitHubAppClientCountsErrors(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "serve.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || types.ExprString(call.Fun) != "githubapp.New" {
+			return true
+		}
+		built++
+		if client := types.ExprString(call.Args[0]); client != "githubAppHTTPClient" {
+			t.Errorf("githubapp.New is given %s, want githubAppHTTPClient: its requests would go uncounted", client)
+		}
+		return true
+	})
+	// The boot check's and the one the control plane runs on.
+	if built < 2 {
+		t.Fatalf("found %d App clients in serve.go, want at least 2: the scan no longer sees them", built)
+	}
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 	defer srv.Close()
 	metrictest.Moved(t, "github_api_errors_total", metrictest.Attrs{"op": "get_app", "class": "server_error"}, func() {

@@ -283,7 +283,8 @@ func TestDecideWorkflowStep_Approve_MultiStep_AdvancesAndDispatchesNewTurn(t *te
 
 // TestDecideWorkflowStep_Approve_TheBreakersEscalationIsCounted: a person's
 // approval of a needs_fix outcome whose fix has already run its bound
-// escalates the run, and the escalation is counted once, after the commit.
+// escalates the run. An approval whose transaction fails at its commit
+// counts no escalation; the one that commits counts it once.
 func TestDecideWorkflowStep_Approve_TheBreakersEscalationIsCounted(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -302,6 +303,17 @@ SELECT $1, $2, 'completed' FROM generate_series(1, $3::int)`, runID, stepIDs[1],
 	}
 	inLane := metrictest.Attrs{"lane": "request"}
 	before := metrictest.SumFrom(t, httpapi.GuardCountReader(), "workflow_breaker_escalations_total", inLane)
+
+	failCommitOn(ctx, t, rig, "workflow_runs")
+	if status := rig.doJSON(t, http.MethodPost, decidePath(runID, stepRunID), []byte(`{"verdict":"approve","text":null}`), nil, token); status != http.StatusInternalServerError {
+		t.Fatalf("status with a failing commit = %d, want %d", status, http.StatusInternalServerError)
+	}
+	if moved := metrictest.SumFrom(t, httpapi.GuardCountReader(), "workflow_breaker_escalations_total", inLane) - before; moved != 0 {
+		t.Errorf("workflow_breaker_escalations_total moved by %d for an escalation that never committed, want 0", moved)
+	}
+	if _, err := rig.pool.Exec(ctx, `DROP TRIGGER audited_writes_test_fail_commit ON workflow_runs`); err != nil {
+		t.Fatal(err)
+	}
 
 	var got workflowStepDecideResponseForTest
 	if status := rig.doJSON(t, http.MethodPost, decidePath(runID, stepRunID), []byte(`{"verdict":"approve","text":null}`), &got, token); status != http.StatusOK {
