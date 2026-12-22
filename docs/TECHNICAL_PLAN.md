@@ -3469,7 +3469,8 @@ orchestrated by the primary reviewer, each with a fixed instruction and its inpu
 relay's calls (Step 276), no longer corroborated from the persisted trace. The engine reads a
 `ReviewEngineBundle` and returns a `PostReviewRunRecordRequest`, both `$defs` of
 `contracts/rest/v1/dtos.schema.json`; the bundle is bounded in Go (`reviewengine`'s bundle limits,
-checked by `verdictwire.ValidateBundle`). `reviewengine.ReadRunRecord` reads a record against the
+and `verdictwire.MaxBundleBytes`, the prompt frame's 32 MiB, for the whole), checked by
+`verdictwire.ValidateBundle` where it is composed and where it is run. `reviewengine.ReadRunRecord` reads a record against the
 attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step 283), and fills the
 three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
 with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
