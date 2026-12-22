@@ -3,14 +3,22 @@
 // (`--extension`, after index.ts), never pi's built-in `builtin:mcp`,
 // which --no-extensions and --no-mcp both keep off. It runs pi's own MCP
 // extension, the code `builtin:mcp` names (createMcpExtension, pi's
-// package export), with one change: the API it is given registers no
-// command. pi runs an extension's command for any prompt that starts with
+// package export), with two changes. The API it is given registers no
+// command: pi runs an extension's command for any prompt that starts with
 // `/<name>`, so pi's `/mcp` would take a turn whose text starts with
 // `/mcp`, or a sub-agent's prompt the model wrote, and the model would
 // never see it. With this loader, as with index.ts, no extension of a
 // Narvi process registers a command, and every prompt reaches the model as
 // written. `/mcp` only manages servers by hand (sign-in, reconnect,
 // enable), which a sandbox has no one to do.
+//
+// It also gives pi an empty store of MCP sign-ins. pi takes any url server
+// without an Authorization header for one that may need a sign-in, and
+// reads its store before every request; its own store creates
+// mcp-auth.json in the agent directory, which nobody may write in a
+// sandbox, so a server with another header, or none, would fail before its
+// first request. No one signs in in a sandbox: there is nothing to store,
+// and a server that asks for a sign-in is reported as asking for one.
 //
 // Before every run it reports, as its status, how many tools each server
 // declared once pi's own handler waited for them: the sandbox agent logs
@@ -43,7 +51,19 @@ interface API {
 	getAllTools(): { namespace?: Namespace }[];
 }
 
-const mcp: (pi: API) => unknown = createMcpExtension();
+// NO_SIGN_INS is pi's MCP credential store (McpOAuthCredentialStore) with
+// nothing in it, and nothing kept.
+const NO_SIGN_INS = {
+	forServer: () => ({
+		load: () => undefined,
+		save: () => {},
+		withRefreshLock: <T>(refresh: () => Promise<T>): Promise<T> => refresh(),
+	}),
+	tokens: () => undefined,
+	remove: () => false,
+};
+
+const mcp: (pi: API) => unknown = createMcpExtension({ credentials: NO_SIGN_INS });
 
 // serverOf is the configured server a tool's namespace is: pi names it
 // mcp__<server>, with the server's own name as its one alias.

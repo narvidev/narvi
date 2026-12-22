@@ -97,6 +97,17 @@ func (m *httpMCP) requests() []http.Header {
 	return slices.Clone(m.headers)
 }
 
+// warnings are the turn's warnings, in order.
+func (res turnResult) warnings() []string {
+	var out []string
+	for _, ev := range res.events {
+		if w, ok := ev.(sandboxws.Warning); ok {
+			out = append(out, w.Message)
+		}
+	}
+	return out
+}
+
 // withMCP rebuilds r's adapter with the MCP configuration doc gives, its
 // secrets read from secrets, and returns what BuildMCP left out.
 func (r *rig) withMCP(doc agentconfig.Document, secrets map[string]string) []piruntime.Unresolved {
@@ -225,6 +236,63 @@ func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 	}
 }
 
+// TestRealPi_URLServersWithAnyHeader: a url server is reached whatever
+// header carries its credential, Authorization or another, and with none:
+// its tool is declared to the model and answers, and the turn carries no
+// warning. pi's agent directory cannot be written, as in a sandbox.
+func TestRealPi_URLServersWithAnyHeader(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		headers map[string]agentconfig.SecretRef
+		header  string
+		want    string
+	}{
+		{"an Authorization header", map[string]agentconfig.SecretRef{"Authorization": {Secret: "DOCS_TOKEN", Prefix: "Bearer "}}, "Authorization", "Bearer s3cret-docs"},
+		{"another header", map[string]agentconfig.SecretRef{"X-Api-Key": {Secret: "DOCS_TOKEN"}}, "X-Api-Key", "s3cret-docs"},
+		{"no header", nil, "Authorization", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := newHTTPMCP(t)
+			r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+				if n == 0 {
+					return pitest.ToolReply("mcp__docs__echo", map[string]any{"text": "hello"})
+				}
+				return pitest.TextReply("done")
+			})
+			doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"docs": {URL: remote.srv.URL, SecretHeaders: tc.headers}}}
+			if missing := r.withMCP(doc, map[string]string{"DOCS_TOKEN": "s3cret-docs"}); len(missing) > 0 {
+				t.Fatalf("BuildMCP left out %v", missing)
+			}
+			res := r.turn(context.Background(), prompt("call the tool", nil))
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+				t.Fatalf("outcome %s (%v)", ec.Outcome, derefString(ec.Reason))
+			}
+			if got := res.warnings(); len(got) != 0 {
+				t.Errorf("the turn's warnings = %q, want none", got)
+			}
+			reqs := r.fake.Requests()
+			if got := reqs[0].ToolNames(); !slices.Contains(got, "mcp__docs__echo") {
+				t.Errorf("the request declares %v, want the server's tool", got)
+			}
+			if len(reqs) < 2 || !strings.Contains(reqs[1].MessagesText(), "ECHO:hello") {
+				t.Error("the call to mcp__docs__echo did not answer ECHO:hello")
+			}
+			headers := remote.requests()
+			if len(headers) == 0 {
+				t.Fatal("no request reached the server")
+			}
+			for _, h := range headers {
+				if got := h.Get(tc.header); got != tc.want {
+					t.Errorf("the server got %s %q, want %q", tc.header, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
 // TestRealPi_MCPServersNeverInPlanMode: a session with configured servers
 // gives a plan-mode turn's process none: no MCP tool is declared, and no
 // request reaches the server.
@@ -264,21 +332,12 @@ func TestRealPi_UnresolvedSecretLeavesItsServerOut(t *testing.T) {
 	if len(missing) != 1 || missing[0].Server != "docs" {
 		t.Fatalf("BuildMCP left out %v, want docs alone", missing)
 	}
-	warnings := func(res turnResult) []string {
-		var out []string
-		for _, ev := range res.events {
-			if w, ok := ev.(sandboxws.Warning); ok {
-				out = append(out, w.Message)
-			}
-		}
-		return out
-	}
 	first := r.turn(context.Background(), prompt("one", nil))
 	if first.err != nil {
 		t.Fatal(first.err)
 	}
 	first.complete(t)
-	if got := warnings(first); len(got) != 1 || !strings.Contains(got[0], `"docs"`) || !strings.Contains(got[0], "header Authorization") || !strings.Contains(got[0], "DOCS_TOKEN") {
+	if got := first.warnings(); len(got) != 1 || !strings.Contains(got[0], `"docs"`) || !strings.Contains(got[0], "header Authorization") || !strings.Contains(got[0], "DOCS_TOKEN") {
 		t.Errorf("the first turn's warnings = %q, want one naming docs, its header and its secret", got)
 	}
 	conv := first.conversationID
@@ -287,7 +346,7 @@ func TestRealPi_UnresolvedSecretLeavesItsServerOut(t *testing.T) {
 		t.Fatal(second.err)
 	}
 	second.complete(t)
-	if got := warnings(second); len(got) != 0 {
+	if got := second.warnings(); len(got) != 0 {
 		t.Errorf("the second turn's warnings = %q, want none", got)
 	}
 	got := r.fake.Requests()[0].ToolNames()
@@ -406,16 +465,6 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 	if missing := r.withMCP(doc, map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCKED_TOKEN": "s3cret-locked"}); len(missing) > 0 {
 		t.Fatalf("BuildMCP left out %v", missing)
 	}
-	warnings := func(res turnResult) []string {
-		var out []string
-		for _, ev := range res.events {
-			if w, ok := ev.(sandboxws.Warning); ok {
-				out = append(out, w.Message)
-			}
-		}
-		return out
-	}
-
 	first := r.turn(context.Background(), prompt("one", nil))
 	if first.err != nil {
 		t.Fatal(first.err)
@@ -423,7 +472,7 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 	if ec := first.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Fatalf("outcome %s (%v), want the turn completed with the server that started", ec.Outcome, derefString(ec.Reason))
 	}
-	got := warnings(first)
+	got := first.warnings()
 	if len(got) != 1 {
 		t.Fatalf("the first turn's warnings = %q, want pi's notice alone", got)
 	}
@@ -448,7 +497,7 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 		t.Fatal(second.err)
 	}
 	second.complete(t)
-	if got := warnings(second); len(got) != 0 {
+	if got := second.warnings(); len(got) != 0 {
 		t.Errorf("the second turn's warnings = %q, want none: the notice was told once", got)
 	}
 
