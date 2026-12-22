@@ -46,9 +46,12 @@ const (
 //
 //	<dir>/        root, 0755
 //	  agent/      root, 0555: bin/rg and bin/fd, symlinks to ToolsDir's,
-//	              auth.json, a symlink to AuthPath, and, when the spawn
+//	              auth.json, a symlink to AuthPath; when the spawn
 //	              declares models added in Settings, models.json (root,
-//	              0444, ModelsFile's bytes)
+//	              0444, ModelsFile's bytes); and when the process is
+//	              given MCP servers, mcp.json (root, the runtime's group,
+//	              0440, MCP.File's bytes: it may hold a sandbox secret's
+//	              value, so no other user reads it)
 //	  auth/       the runtime's user, 0700, holding auth.json only: {},
 //	              or the ChatGPT link's access token (AuthFile)
 //	  home/       root, 0555, empty: pi's own HOME

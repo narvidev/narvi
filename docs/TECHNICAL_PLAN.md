@@ -4177,7 +4177,9 @@ change, Step 272's PR 9):
   CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
   instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
   value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
-  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read; a
+  `command` or an `args` entry starting with `~`, which pi reads as its own home and no escape
+  keeps, is refused.
   A credential, a header's or an environment variable's value, is instead named in `secretEnv` or
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
@@ -4185,7 +4187,9 @@ change, Step 272's PR 9):
   write refuses a name no sandbox secret could have, never one not created yet; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
-  an MCP server's credential comes from" and "How a document names a sandbox secret").
+  an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
+  with `secretHeaders` has an `https` url, or an `http` one to loopback: a secret never crosses
+  the network in clear.
 - **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
   `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
   `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
@@ -4203,8 +4207,12 @@ change, Step 272's PR 9):
   general sub-agent, never a plan-mode process or an explore sub-agent: every server exposed
   `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
   server's `HOME` the runtime's and pi's provider key variables emptied for it. Such a process
-  loads pi's MCP support by name (`--extension builtin:mcp`, as `--no-extensions` turns it off) and
-  its tool list gains `mcp__<server>__*` per server; a process with no server keeps `--no-mcp`. An
+  loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
+  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written), every process
+  keeps `--no-mcp`, which holds pi's built-in MCP extension off, and its tool list gains
+  `mcp__<server>__*` per server. A server pi cannot start is not silent: pi's notice (the first
+  line of its error, every secret value redacted) is a warning of the turn running then, or of
+  the process's next, and the sandbox log has each server's state, its declared tools counted. An
   OpenCode session never reads this document. The trust note above holds unchanged: a configured
   server is code an organization's administrator or maintainer chose to run in its sandboxes.
 

@@ -1454,19 +1454,25 @@ JSON object holding `mcpServers`, `instructions`, or both, each server a
 `command` (with `args` and `env`) or a `url` (with `headers`). Any other
 key, at any level, is refused with a `400` naming where it is. Values are
 literal, and the document is returned in full: it is configuration, never
-a secret. A credential goes in `secretEnv` or `secretHeaders` instead,
-each entry naming a sandbox secret and an optional literal prefix, as in
-`"Authorization": {"secret": "DOCS_TOKEN", "prefix": "Bearer "}`: the
-document holds the secret's name, and the value is read when a sandbox
-boots. A write is refused to an agent-held credential and audited.
+a secret; a `command` or an argument starting with `~` is refused, so a
+path is written whole. A credential goes in `secretEnv` or `secretHeaders`
+instead, each entry naming a sandbox secret and an optional literal
+prefix, as in `"Authorization": {"secret": "DOCS_TOKEN", "prefix":
+"Bearer "}`: the document holds the secret's name, and the value is read
+when a sandbox boots. A server given `secretHeaders` has an `https` url,
+or an `http` one to loopback. A write is refused to an agent-held
+credential and audited.
 
 A pi session reads both documents when its sandbox boots, never in a pull
 request's review: the environment's server replaces the global one of the
 same name, and the instructions follow the agent's own, global ones first.
 A server whose secret the session does not have is left out of that
 sandbox, and the session's first turn says so, naming the server and the
-secret. A plan-mode turn calls no MCP server. An edit reaches the next
-sandbox a session boots.
+secret. A server that fails to start is named in a warning too, with the
+first line of its error, any secret value in it hidden behind the secret's
+name. A turn's text starting with `/mcp` reaches the agent as written. A
+plan-mode turn calls no MCP server. An edit reaches the next sandbox a
+session boots.
 
 ```json narvi-command
 {"name": "Get the global agent config", "route": "GET /api/agent-config"}
