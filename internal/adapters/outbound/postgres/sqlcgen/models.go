@@ -2201,17 +2201,18 @@ type PlanDocument struct {
 }
 
 type PlatformSetting struct {
-	ID                       int16              `json:"id"`
-	AutonomyFrozen           bool               `json:"autonomy_frozen"`
-	AutonomyFrozenAt         pgtype.Timestamptz `json:"autonomy_frozen_at"`
-	AutonomyFrozenBy         pgtype.UUID        `json:"autonomy_frozen_by"`
-	AutonomyFreezeReason     *string            `json:"autonomy_freeze_reason"`
-	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
-	ModelRouterMode          string             `json:"model_router_mode"`
-	ModelRouterModeChangedAt pgtype.Timestamptz `json:"model_router_mode_changed_at"`
-	ModelRouterModeChangedBy pgtype.UUID        `json:"model_router_mode_changed_by"`
-	ModelRouterModeReason    *string            `json:"model_router_mode_reason"`
-	ModelRouterParametersID  pgtype.UUID        `json:"model_router_parameters_id"`
+	ID                        int16              `json:"id"`
+	AutonomyFrozen            bool               `json:"autonomy_frozen"`
+	AutonomyFrozenAt          pgtype.Timestamptz `json:"autonomy_frozen_at"`
+	AutonomyFrozenBy          pgtype.UUID        `json:"autonomy_frozen_by"`
+	AutonomyFreezeReason      *string            `json:"autonomy_freeze_reason"`
+	UpdatedAt                 pgtype.Timestamptz `json:"updated_at"`
+	ModelRouterMode           string             `json:"model_router_mode"`
+	ModelRouterModeChangedAt  pgtype.Timestamptz `json:"model_router_mode_changed_at"`
+	ModelRouterModeChangedBy  pgtype.UUID        `json:"model_router_mode_changed_by"`
+	ModelRouterModeReason     *string            `json:"model_router_mode_reason"`
+	ModelRouterParametersID   pgtype.UUID        `json:"model_router_parameters_id"`
+	ModelRouterModeGeneration int64              `json:"model_router_mode_generation"`
 }
 
 type PlatformSwitchOff struct {
@@ -2627,6 +2628,7 @@ type SessionRouting struct {
 	PickEffort             *string            `json:"pick_effort"`
 	PickSource             *string            `json:"pick_source"`
 	DefaultCause           *string            `json:"default_cause"`
+	ModeGeneration         int64              `json:"mode_generation"`
 }
 
 type SessionTimer struct {

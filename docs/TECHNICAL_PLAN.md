@@ -14475,25 +14475,50 @@ Words used in this section:
 
 - The level gives its model and starting effort. Every candidate is checked again when picked:
   active and priced at the binary's pin, every arm of Step 211's check with the session's credential
-  resolution, and its provider's credential not a person's own. A candidate that fails gives way to
+  resolution, and its provider's credential not a person's own. That last check is made again at
+  every turn the pick would apply to: a turn whose pick's provider now resolves a person's own
+  credential (a key added after the decision) runs the default, as it would without the router, and
+  records `personal_credential` (S9, amended 2026-12-21). A candidate that fails gives way to
   the level's fallback (at the fallback's default effort when it does not serve the level's), then to
   the model the turn would have run, the runtime's default; an unmapped level goes straight to that
   default. A session never fails for want of a model: if the dispatch gate refuses the default, that
   is Step 211's refusal, as today. An unpriced model is never picked and never compared.
-- A routed session changes model only when a person names one, or once when enforcing is turned off,
-  so no bound on model changes is added. The effort range each level keeps is for a later per-turn
+- A routed session changes model only when a person names one, or once when enforcing is turned off
+  or the pick's provider comes to resolve a person's own credential, so no bound on model changes is
+  added. The effort range each level keeps is for a later per-turn
   move this section does not build.
 - Enforcing writes the pick into the turn's `model_id` and `effort` in the dispatch round, before the
   dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
   (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
   the turns read marks such a turn as routed.
-- A session takes the mode in force when it is decided. A turn applies the pick when its session was
-  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
-  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
-  applies at the next dispatched turn of every session, which runs what it would have run.
+- A session takes the mode in force when the router considers it, at the first turn it dispatches. A
+  turn applies the pick when its session was considered while enforcing and the trigger reads
+  enforcing now, unchanged since. A flip to enforcing therefore applies to sessions considered after
+  it, and a running session never changes model for it; a flip to shadow or off applies at the next
+  dispatched turn of every session, which runs what it would have run.
 - A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
   and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
   re-send read it and never decide again; the turn's sub-agents run its model.
+- **As shipped (the Step's fourth pull request):** `PUT /api/model-router/mode` accepts `enforcing`.
+  The pick is written onto a pending turn never dispatched naming neither model nor effort, in the
+  round that gates it, with `router_applied`; a pick that fell to the default writes no model, and one
+  at the default level no effort, so such a turn runs and is checked exactly as before. A session's
+  mode is the trigger when it is considered, with the trigger's generation read in the same statement
+  (`session_routing.mode_generation`; `platform_settings.model_router_mode_generation` counts the
+  trigger's changes, migration 000217), and the pick applies only while the trigger is at that
+  generation, so a session considered before a flip back to enforcing keeps running what it ran; its
+  turns record `decided_in_shadow`. A count and not the instants: each instant is its transaction's
+  start, and a round begun before a flip may read it. The first turn waits for the decision from the
+  round that finds it ready to send, every other gate passed (`ready_at`), until the grace later (the
+  deadline's instant itself is past it): the answer or an in-actor deadline releases it, as either
+  does once the trigger no longer enforces the session, and the session's dispatch timer, armed for
+  the same instant, brings an actor taking the session over, whose round decides the session late
+  before gating the turn. A pick written onto a turn whose round sent nothing is taken back if it no
+  longer applies by the round that sends it. A step's reminder of a turn that ran on the pick names
+  nothing, so it follows the pick only while the pick applies. A read or a write of the pick or the
+  wait that fails fails the round, as the dispatch gate's reads do (§50.1), and the round is tried
+  again. `SessionTurn.modelId` carries the pick, and `TurnRouterRecord.reason` gains
+  `decided_in_shadow` and `personal_credential` (contracts 1.67.0).
 
 ### 50.6 What is recorded, and the readout
 
@@ -14502,7 +14527,8 @@ Words used in this section:
   distributions, the level, the pick and whether it came from the level, its fallback or the default,
   when the rating started and was answered, its latency and cost, and whether it was late. On each
   turn, at its first dispatch (§46.4): the mode, whether the pick was applied, the pick, the reason
-  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`), the version and the
+  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`,
+  `personal_credential`), the version and the
   model the turn was dispatched with. Every session and turn while the trigger is not off, with no
   sample. The record joins the turn's facts once their reader ships.
 - Calibration labels: an administrator labels a rated session's level from its chip, each label
