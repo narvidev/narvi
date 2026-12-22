@@ -153,8 +153,6 @@ function sandboxSecretRoutes(): DemoRoute[] {
   ])
 }
 
-const PROVIDERS: readonly ProviderCredential['provider'][] = ['google', 'anthropic', 'openai']
-
 function providerCredentialRoutes(): DemoRoute[] {
   return SCOPE_PATHS.flatMap(([kind, prefix]) => [
     route('listProviderCredentials', 'GET', `${prefix}/provider-credentials`, (ctx) => {
@@ -168,8 +166,8 @@ function providerCredentialRoutes(): DemoRoute[] {
       const refused = scopeRefusal(ctx, scope)
       if (refused) return refused
       const req = body<CreateProviderCredentialRequest>(ctx)
-      const provider = PROVIDERS.find((p) => p === req.provider)
-      if (!provider) return fail(400, 'provider must be one of google, anthropic, openai')
+      const provider = CREDENTIAL_PROVIDERS.find((p) => p === req.provider)
+      if (!provider) return fail(400, `provider must be one of ${CREDENTIAL_PROVIDERS.join(', ')}`)
       if (typeof req.value !== 'string' || req.value.trim() === '') return fail(400, 'value is required')
       const rows = ctx.backend.secrets.providerCredentials
       if (rows.some((c) => inScope(scope)(c) && c.provider === provider)) return fail(409, 'a credential for this provider already exists at this scope -- update it instead')

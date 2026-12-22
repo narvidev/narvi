@@ -65,9 +65,27 @@ export interface ModelsFileEntry {
   /**
    * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication.
    */
-  provider: 'anthropic' | 'google' | 'openai';
+  provider:
+    | 'anthropic'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'google'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
-   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
+   * The model's id at the provider, the one a turn names after 'provider/', slashes included where the provider names a maker's model ('<maker>/<model>'): the agent refuses one with a segment that is empty or does not start with a letter or a digit. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
    */
   id: string;
   /**

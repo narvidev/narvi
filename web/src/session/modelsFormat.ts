@@ -20,15 +20,16 @@ import type { ChipTone } from './reviewFormat'
 /** pi's thinking levels, in pi's order: a model's efforts are a non-empty subset kept in this order. */
 export const EFFORT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
-/** The providers a model can be added under: the three pi's generated catalogue covers and Narvi delivers keys for. */
-export const ADDED_MODEL_PROVIDERS = ['anthropic', 'google', 'openai'] as const
+/** The providers a model can be added under: those Narvi stores keys for, less the ones pi serves through more than one API (fireworks and openrouter), which the server refuses since the added model's own API is not known. modelsFormat.test.ts reads both facts from the generated catalogue. */
+export const ADDED_MODEL_PROVIDERS = ['anthropic', 'baseten', 'cerebras', 'deepseek', 'google', 'groq', 'huggingface', 'minimax', 'minimax-cn', 'mistral', 'moonshotai', 'openai', 'together', 'vercel-ai-gateway', 'xai', 'xiaomi'] as const
 
 export const MIN_CONTEXT_WINDOW = 1_024
 export const MAX_CONTEXT_WINDOW = 10_000_000
 const MAX_NAME_CHARS = 200
 const MAX_PRICE = 999_999.999999
 
-const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,127}$/
+const MAX_MODEL_ID_CHARS = 128
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*(\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/
 const PRICE_LITERAL = /^\d+(\.\d+)?$/
 // A control character (Go's unicode.IsControl: the Cc category), which the server refuses in a name.
 const CONTROL_CHAR = /\p{Cc}/u
@@ -357,8 +358,8 @@ export function draftErrors(draft: AddedModelDraft, opts: { forEdit?: boolean } 
   const errors: DraftError[] = []
   if (!opts.forEdit) {
     if (!(ADDED_MODEL_PROVIDERS as readonly string[]).includes(draft.provider)) errors.push({ field: 'provider', message: `provider: must be one of ${ADDED_MODEL_PROVIDERS.join(', ')}` })
-    if (!MODEL_ID_PATTERN.test(draft.modelId)) {
-      errors.push({ field: 'modelId', message: "modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit" })
+    if (draft.modelId.length > MAX_MODEL_ID_CHARS || !MODEL_ID_PATTERN.test(draft.modelId)) {
+      errors.push({ field: 'modelId', message: "modelId: must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit" })
     }
   }
   if (draft.name !== '') {

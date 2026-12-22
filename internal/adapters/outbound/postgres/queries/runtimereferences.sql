@@ -51,3 +51,25 @@ FROM automations a
 LEFT JOIN users u ON u.id = a.created_by
 WHERE a.model_id IS NOT NULL
 ORDER BY a.name, a.id;
+
+-- name: ListSandboxSecretNames :many
+-- Every sandbox secret's name with its scope, by scope then target then
+-- name: the subcommand names the ones the sandbox agent drops. Never a
+-- value, encrypted or not.
+SELECT s.id, s.scope, s.scope_target_id, s.name
+FROM sandbox_secrets s
+ORDER BY s.scope, s.scope_target_id NULLS FIRST, s.name;
+
+-- name: ListAutomationEnvVarNames :many
+-- Every automation's environment variable names, with its owner, by
+-- automation then in the order stored: the subcommand names the ones the
+-- sandbox agent drops. Never a value.
+SELECT a.id, a.name AS automation_name, (v.entry->>'name')::text AS env_var_name,
+       a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
+FROM automations a
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(a.env_vars) = 'array' THEN a.env_vars ELSE '[]'::jsonb END
+) WITH ORDINALITY AS v(entry, position)
+LEFT JOIN users u ON u.id = a.created_by
+WHERE v.entry->>'name' IS NOT NULL
+ORDER BY a.name, a.id, v.position;

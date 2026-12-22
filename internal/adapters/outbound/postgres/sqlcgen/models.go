@@ -899,9 +899,24 @@ func (ns NullProviderCredentialKind) Value() (driver.Value, error) {
 type ProviderCredentialProvider string
 
 const (
-	ProviderCredentialProviderGoogle    ProviderCredentialProvider = "google"
-	ProviderCredentialProviderAnthropic ProviderCredentialProvider = "anthropic"
-	ProviderCredentialProviderOpenai    ProviderCredentialProvider = "openai"
+	ProviderCredentialProviderGoogle          ProviderCredentialProvider = "google"
+	ProviderCredentialProviderAnthropic       ProviderCredentialProvider = "anthropic"
+	ProviderCredentialProviderOpenai          ProviderCredentialProvider = "openai"
+	ProviderCredentialProviderBaseten         ProviderCredentialProvider = "baseten"
+	ProviderCredentialProviderCerebras        ProviderCredentialProvider = "cerebras"
+	ProviderCredentialProviderDeepseek        ProviderCredentialProvider = "deepseek"
+	ProviderCredentialProviderFireworks       ProviderCredentialProvider = "fireworks"
+	ProviderCredentialProviderGroq            ProviderCredentialProvider = "groq"
+	ProviderCredentialProviderHuggingface     ProviderCredentialProvider = "huggingface"
+	ProviderCredentialProviderMinimax         ProviderCredentialProvider = "minimax"
+	ProviderCredentialProviderMinimaxCn       ProviderCredentialProvider = "minimax-cn"
+	ProviderCredentialProviderMistral         ProviderCredentialProvider = "mistral"
+	ProviderCredentialProviderMoonshotai      ProviderCredentialProvider = "moonshotai"
+	ProviderCredentialProviderOpenrouter      ProviderCredentialProvider = "openrouter"
+	ProviderCredentialProviderTogether        ProviderCredentialProvider = "together"
+	ProviderCredentialProviderVercelAiGateway ProviderCredentialProvider = "vercel-ai-gateway"
+	ProviderCredentialProviderXai             ProviderCredentialProvider = "xai"
+	ProviderCredentialProviderXiaomi          ProviderCredentialProvider = "xiaomi"
 )
 
 func (e *ProviderCredentialProvider) Scan(src interface{}) error {

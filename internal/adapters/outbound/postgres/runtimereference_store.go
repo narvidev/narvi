@@ -81,12 +81,46 @@ func (s *RuntimeReferenceStore) Stored(ctx context.Context) ([]runtimereferences
 	}
 	for _, a := range automations {
 		refs = append(refs, runtimereferences.Reference{
-			Table: "automations", ID: a.ID.String(), About: "automation " + strconv.Quote(a.Name),
+			Table: runtimereferences.AutomationsTable, ID: a.ID.String(), About: "automation " + strconv.Quote(a.Name),
 			Owner: referenceOwner(runtimereferences.OwnerAutomationOwner, a.OwnerID, a.OwnerEmail, a.OwnerName),
 			Model: a.ModelID,
 		})
 	}
 	return refs, nil
+}
+
+// Names returns the name of every environment variable stored for a
+// session's commands, never a value: the sandbox secrets', then the
+// automations', each with its owner.
+func (s *RuntimeReferenceStore) Names(ctx context.Context) ([]runtimereferences.StoredName, error) {
+	secrets, err := s.q.ListSandboxSecretNames(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the sandbox secrets' names: %w", err)
+	}
+	names := make([]runtimereferences.StoredName, 0, len(secrets))
+	for _, sec := range secrets {
+		about, owner := "a "+string(sec.Scope)+" sandbox secret", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}
+		if sec.Scope == sqlcgen.SandboxSecretScopeGlobal {
+			owner.Role = runtimereferences.OwnerAdministrators
+		}
+		if sec.ScopeTargetID != nil {
+			about = "a sandbox secret of " + string(sec.Scope) + " " + *sec.ScopeTargetID
+		}
+		names = append(names, runtimereferences.StoredName{
+			Table: runtimereferences.SandboxSecretsTable, ID: sec.ID.String(), About: about, Owner: owner, Name: sec.Name,
+		})
+	}
+	vars, err := s.q.ListAutomationEnvVarNames(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the automations' environment variable names: %w", err)
+	}
+	for _, v := range vars {
+		names = append(names, runtimereferences.StoredName{
+			Table: runtimereferences.AutomationsTable, ID: v.ID.String(), About: "a variable of automation " + strconv.Quote(v.AutomationName),
+			Owner: referenceOwner(runtimereferences.OwnerAutomationOwner, v.OwnerID, v.OwnerEmail, v.OwnerName), Name: v.EnvVarName,
+		})
+	}
+	return names, nil
 }
 
 // referenceOwner is role with the user a row records, none when id is

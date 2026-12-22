@@ -80,7 +80,7 @@ const PiReservedPrefix = "PI_"
 // (NARVI_BOOT_MODE, ANTHROPIC_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, ...).
 // Uppercase-only is a deliberate reading of "POSIX env-var shape" (§27.1),
 // not an arbitrary tightening: every existing reserved name in this
-// codebase (the 8 NARVI_* vars, all 5 providercredential.EnvVarNames
+// codebase (the 8 NARVI_* vars, every providercredential.EnvVarNames
 // entries) is uppercase, and a lowercase env var, while technically
 // readable by a shell, is not the portable, conventional shape §27.1's
 // own wording invokes.

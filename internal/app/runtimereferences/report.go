@@ -13,6 +13,12 @@
 // stored reference, and the dispatch gate reads it at use. The report
 // decides nothing; the gate and the entries refuse the same references,
 // naming them, to whoever meets them.
+//
+// The report also names every environment variable stored for a session's
+// commands that the sandbox agent drops (StoredName, DroppedName): a
+// provider that joins Narvi's credential table takes its key variable with
+// it (§27.1, one owner per name), so a sandbox secret or an automation's
+// variable stored under that name before reaches no session any more.
 package runtimereferences
 
 import (
@@ -20,11 +26,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/automation"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+	"github.com/narvidev/narvi/internal/domain/sandboxsecret"
 )
 
 // The roles an Owner names.
@@ -34,9 +44,11 @@ const (
 	OwnerSessionCreator = "session creator"
 	// OwnerAutomationOwner is the user an automation's runs act for.
 	OwnerAutomationOwner = "automation owner"
-	// OwnerMaintainers is who edits a workflow definition, which records
-	// no creator.
+	// OwnerMaintainers is who edits a workflow definition, or a sandbox
+	// secret of a repository or an environment, which record no creator.
 	OwnerMaintainers = "maintainers"
+	// OwnerAdministrators is who edits a global sandbox secret.
+	OwnerAdministrators = "administrators"
 	// OwnerBuiltIn is a built-in workflow definition, which nobody edits.
 	OwnerBuiltIn = "built in"
 	// OwnerOperator is whoever configures the deployment.
@@ -46,6 +58,12 @@ const (
 // ConfigurationTable is Reference.Table for a reference the deployment's
 // configuration holds, whose ID is the environment variable's name.
 const ConfigurationTable = "configuration"
+
+// The tables a StoredName is read from.
+const (
+	SandboxSecretsTable = "sandbox_secrets"
+	AutomationsTable    = "automations"
+)
 
 // The environment variables a configured reference is read from.
 const (
@@ -97,7 +115,35 @@ type Refused struct {
 	Why    string                          `json:"why"`
 }
 
-// Report is every reference checked against pi.
+// StoredName is one environment variable stored for the commands a session
+// runs: its name, never its value.
+type StoredName struct {
+	// Table is SandboxSecretsTable or AutomationsTable, and ID the row's.
+	Table string
+	ID    string
+	// About says in words what holds the variable.
+	About string
+	Owner Owner
+	Name  string
+}
+
+// DroppedName is a stored variable the sandbox agent gives no session, and
+// why.
+type DroppedName struct {
+	Table string `json:"table"`
+	ID    string `json:"id"`
+	About string `json:"about"`
+	Owner Owner  `json:"owner"`
+	Name  string `json:"name"`
+	// Provider is the provider whose key the variable now holds, whose
+	// credential replaces it; "" when the name is refused for another
+	// reason.
+	Provider string `json:"provider,omitempty"`
+	Why      string `json:"why"`
+}
+
+// Report is every reference checked against pi, and every stored variable
+// name checked as the sandbox agent checks it.
 type Report struct {
 	Runtime agentruntime.Name `json:"runtime"`
 	// RuntimeVersion is the pi version this binary pins, at which a model
@@ -112,6 +158,10 @@ type Report struct {
 	NotChecked int `json:"notChecked"`
 	// Refused is every checked reference pi cannot run, in the order read.
 	Refused []Refused `json:"refused"`
+	// NamesChecked counts the stored variable names checked, and
+	// DroppedNames is every one the sandbox agent drops, in the order read.
+	NamesChecked int           `json:"namesChecked"`
+	DroppedNames []DroppedName `json:"droppedNames"`
 }
 
 // PiAsOffered is pi as offer offers it: its declaration and its default
@@ -147,7 +197,7 @@ func Configured(piDefaultModel, reviewModelDeep string) []Reference {
 // agentruntime.CheckModel. A read that fails is returned, never taken as
 // a verdict.
 func Check(ctx context.Context, refs []Reference, pi agentruntime.Offered, resolver modelcatalog.Resolver, added modelcatalog.AddedReader) (Report, error) {
-	report := Report{Runtime: agentruntime.Pi, RuntimeVersion: resolver.Pin, DefaultModel: pi.DefaultModel, Refused: []Refused{}}
+	report := Report{Runtime: agentruntime.Pi, RuntimeVersion: resolver.Pin, DefaultModel: pi.DefaultModel, Refused: []Refused{}, DroppedNames: []DroppedName{}}
 	for _, ref := range refs {
 		model := pi.DefaultModel
 		if ref.Model != nil && *ref.Model != "" {
@@ -176,6 +226,41 @@ func Check(ctx context.Context, refs []Reference, pi agentruntime.Offered, resol
 	return report, nil
 }
 
+// CheckNames checks every stored name as the sandbox agent does when it
+// injects a session's environment, by the same rules
+// (sandboxsecret.ValidateName, automation.ValidateEnvVarShapeAndReservation),
+// and adds to r the ones it drops.
+func (r *Report) CheckNames(names []StoredName) {
+	for _, n := range names {
+		check := sandboxsecret.ValidateName
+		if n.Table == AutomationsTable {
+			check = automation.ValidateEnvVarShapeAndReservation
+		}
+		r.NamesChecked++
+		err := check(n.Name)
+		if err == nil {
+			continue
+		}
+		dropped := DroppedName{Table: n.Table, ID: n.ID, About: n.About, Owner: n.Owner, Name: n.Name, Why: err.Error()}
+		if provider, ok := keyProvider(n.Name); ok {
+			dropped.Provider = string(provider)
+			dropped.Why = "it is the key variable of provider `" + string(provider) + "`: store the key as that provider's credential, and what a command needs under another name"
+		}
+		r.DroppedNames = append(r.DroppedNames, dropped)
+	}
+}
+
+// keyProvider is the provider of Narvi's credential table whose key the
+// variable name holds.
+func keyProvider(name string) (providercredential.Provider, bool) {
+	for _, p := range providercredential.AllProviders {
+		if slices.Contains(providercredential.EnvVarNames(p), name) {
+			return p, true
+		}
+	}
+	return "", false
+}
+
 // WriteJSON writes r as one indented JSON document.
 func (r Report) WriteJSON(w io.Writer) error {
 	enc := json.NewEncoder(w)
@@ -188,7 +273,8 @@ func (r Report) WriteJSON(w io.Writer) error {
 
 // WriteText writes r for a person: a summary line, then one line per
 // refused reference naming where it is stored, its owner, its model and
-// effort, and why pi cannot run it.
+// effort, and why pi cannot run it; then, when a stored variable name is
+// dropped, a summary line and one line per dropped name.
 func (r Report) WriteText(w io.Writer) error {
 	var b strings.Builder
 	defaultModel := r.DefaultModel
@@ -209,6 +295,12 @@ func (r Report) WriteText(w io.Writer) error {
 			fmt.Fprintf(&b, " at effort %q", *ref.Effort)
 		}
 		fmt.Fprintf(&b, ": %s [%s]\n", ref.Why, ref.Reason)
+	}
+	if len(r.DroppedNames) > 0 {
+		fmt.Fprintf(&b, "%d of %d stored environment variable names checked reach no session.\n", len(r.DroppedNames), r.NamesChecked)
+	}
+	for _, n := range r.DroppedNames {
+		fmt.Fprintf(&b, "%s %s (%s), owner %s: %s: %s\n", n.Table, n.ID, n.About, n.Owner.text(), n.Name, n.Why)
 	}
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return fmt.Errorf("runtimereferences: write the report: %w", err)

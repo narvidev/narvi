@@ -11,6 +11,57 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listAutomationEnvVarNames = `-- name: ListAutomationEnvVarNames :many
+SELECT a.id, a.name AS automation_name, (v.entry->>'name')::text AS env_var_name,
+       a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
+FROM automations a
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(a.env_vars) = 'array' THEN a.env_vars ELSE '[]'::jsonb END
+) WITH ORDINALITY AS v(entry, position)
+LEFT JOIN users u ON u.id = a.created_by
+WHERE v.entry->>'name' IS NOT NULL
+ORDER BY a.name, a.id, v.position
+`
+
+type ListAutomationEnvVarNamesRow struct {
+	ID             pgtype.UUID `json:"id"`
+	AutomationName string      `json:"automation_name"`
+	EnvVarName     string      `json:"env_var_name"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+	OwnerEmail     *string     `json:"owner_email"`
+	OwnerName      *string     `json:"owner_name"`
+}
+
+// Every automation's environment variable names, with its owner, by
+// automation then in the order stored: the subcommand names the ones the
+// sandbox agent drops. Never a value.
+func (q *Queries) ListAutomationEnvVarNames(ctx context.Context) ([]ListAutomationEnvVarNamesRow, error) {
+	rows, err := q.db.Query(ctx, listAutomationEnvVarNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAutomationEnvVarNamesRow
+	for rows.Next() {
+		var i ListAutomationEnvVarNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AutomationName,
+			&i.EnvVarName,
+			&i.OwnerID,
+			&i.OwnerEmail,
+			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutomationModelReferences = `-- name: ListAutomationModelReferences :many
 SELECT a.id, a.name, a.model_id,
        a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
@@ -107,6 +158,46 @@ func (q *Queries) ListPendingTurnModelReferences(ctx context.Context) ([]ListPen
 			&i.OwnerID,
 			&i.OwnerEmail,
 			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxSecretNames = `-- name: ListSandboxSecretNames :many
+SELECT s.id, s.scope, s.scope_target_id, s.name
+FROM sandbox_secrets s
+ORDER BY s.scope, s.scope_target_id NULLS FIRST, s.name
+`
+
+type ListSandboxSecretNamesRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	Scope         SandboxSecretScope `json:"scope"`
+	ScopeTargetID *string            `json:"scope_target_id"`
+	Name          string             `json:"name"`
+}
+
+// Every sandbox secret's name with its scope, by scope then target then
+// value, encrypted or not.
+func (q *Queries) ListSandboxSecretNames(ctx context.Context) ([]ListSandboxSecretNamesRow, error) {
+	rows, err := q.db.Query(ctx, listSandboxSecretNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSandboxSecretNamesRow
+	for rows.Next() {
+		var i ListSandboxSecretNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ScopeTargetID,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

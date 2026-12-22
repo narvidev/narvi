@@ -307,14 +307,13 @@ const (
 // reads ANTHROPIC_AUTH_TOKEN and ANTHROPIC_OAUTH_TOKEN before
 // ANTHROPIC_API_KEY; Env never sets them.
 //
-// Beside the three, it holds the providers OpenCode ran on a key from a
-// sandbox secret that decision 4 of 2026-12-18 opens (docs/DECISIONS.md):
-// one deployment key in one variable, at an endpoint fixed in pi's data,
-// each in pi's generated catalogue. pi declares them, and Narvi's
-// credential table holds them, only from the change that adds them there;
-// until then no key for one reaches pi, and a turn on one is refused
-// before it starts (agentruntime.CheckModel). No two providers share a
-// variable, so pi's environment holds each delivered key once.
+// Its providers are those of Narvi's credential table
+// (providercredential.AllProviders): the three, and the providers OpenCode
+// ran on a key from a sandbox secret that decision 4 of 2026-12-18 opens
+// (docs/DECISIONS.md), one deployment key in one variable, at an endpoint
+// fixed in pi's data. A test holds the two tables together, so every
+// variable here is a name no sandbox secret can take. No two providers
+// share a variable, so pi's environment holds each delivered key once.
 var keyEnvNames = map[string]string{
 	ProviderAnthropic:   "ANTHROPIC_API_KEY",
 	ProviderOpenAI:      "OPENAI_API_KEY",

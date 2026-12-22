@@ -114,9 +114,27 @@ func TestRuntimeReferences(t *testing.T) {
 	automation := insertID(ctx, t, pool, `INSERT INTO automations (name, repos, created_by, model_id) VALUES ('nightly', '[]'::jsonb, $1, $2) RETURNING id::text`, bob, inactive)
 	insertID(ctx, t, pool, `INSERT INTO automations (name, repos, created_by, model_id) VALUES ('weekly', '[]'::jsonb, $1, $2) RETURNING id::text`, bob, served)
 
+	// Variables stored for a session's commands: a repository's and a
+	// global secret under two providers' key variables, and one under a
+	// name of its own; Bob's automation, one under a third provider's.
+	const secretValue, varValue = "encrypted-secret-value", "automation-variable-value"
+	secret := func(scope string, target *string, name string) string {
+		return insertID(ctx, t, pool, `INSERT INTO sandbox_secrets (scope, scope_target_id, name, value_encrypted) VALUES ($1, $2, $3, $4) RETURNING id::text`, scope, target, name, []byte(secretValue))
+	}
+	globalSecret := secret("global", nil, "HF_TOKEN")
+	repoSecret := secret("repo", new("acme/widgets"), "GROQ_API_KEY")
+	secret("repo", new("acme/widgets"), "DATABASE_URL")
+	if _, err := pool.Exec(ctx, `UPDATE automations SET env_vars = $2 WHERE id = $1`, automation,
+		`[{"name":"MISTRAL_API_KEY","value":"`+varValue+`"},{"name":"TARGET_ENV","value":"`+varValue+`"}]`); err != nil {
+		t.Fatal(err)
+	}
+
 	var out bytes.Buffer
 	if err := runRuntimeReferencesCommand(ctx, []string{"-json"}, &out); err != nil {
 		t.Fatalf("runRuntimeReferencesCommand: %v", err)
+	}
+	if strings.Contains(out.String(), secretValue) || strings.Contains(out.String(), varValue) {
+		t.Errorf("the report prints a stored value:\n%s", out.String())
 	}
 	var report runtimereferences.Report
 	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
@@ -157,14 +175,37 @@ func TestRuntimeReferences(t *testing.T) {
 		}
 	}
 
-	// The text names every refused reference, one line each.
+	type name struct {
+		table, id, name, provider string
+		owner                     runtimereferences.Owner
+	}
+	wantNames := []name{
+		{runtimereferences.SandboxSecretsTable, repoSecret, "GROQ_API_KEY", "groq", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}},
+		{runtimereferences.SandboxSecretsTable, globalSecret, "HF_TOKEN", "huggingface", runtimereferences.Owner{Role: runtimereferences.OwnerAdministrators}},
+		{runtimereferences.AutomationsTable, automation, "MISTRAL_API_KEY", "mistral", runtimereferences.Owner{Role: runtimereferences.OwnerAutomationOwner, UserID: bob, Email: "bob@example.com", Name: "Bob"}},
+	}
+	var gotNames []name
+	for _, n := range report.DroppedNames {
+		gotNames = append(gotNames, name{n.Table, n.ID, n.Name, n.Provider, n.Owner})
+	}
+	if !slices.Equal(gotNames, wantNames) || report.NamesChecked != 5 {
+		t.Errorf("dropped names\n%+v\nof %d, want\n%+v\nof 5", gotNames, report.NamesChecked, wantNames)
+	}
+
+	// The text names every refused reference, then every dropped name, one
+	// line each.
 	out.Reset()
 	if err := runRuntimeReferencesCommand(ctx, nil, &out); err != nil {
 		t.Fatalf("runRuntimeReferencesCommand: %v", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 1+len(want) || !strings.Contains(lines[0], "6 of 11 references checked cannot run on pi") {
-		t.Fatalf("text report\n%s\nwant a summary of 6 of 11 and one line per refused reference", out.String())
+	if len(lines) != 2+len(want)+len(wantNames) || !strings.Contains(lines[0], "6 of 11 references checked cannot run on pi") || !strings.Contains(lines[1+len(want)], "3 of 5 stored environment variable names") {
+		t.Fatalf("text report\n%s\nwant a summary of 6 of 11, one line per refused reference, a summary of 3 of 5 and one line per dropped name", out.String())
+	}
+	for i, w := range wantNames {
+		if line := lines[2+len(want)+i]; !strings.HasPrefix(line, w.table+" "+w.id+" ") || !strings.Contains(line, w.name) {
+			t.Errorf("line %q, want it to name %s %s's %s", line, w.table, w.id, w.name)
+		}
 	}
 	for i, w := range want {
 		if !strings.HasPrefix(lines[1+i], w.table+" "+w.id+" ") {

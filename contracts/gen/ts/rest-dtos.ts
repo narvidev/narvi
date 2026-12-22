@@ -3039,7 +3039,25 @@ export interface ProviderCredential {
   /**
    * Matches Postgres provider_credential_provider exactly.
    */
-  provider: 'google' | 'anthropic' | 'openai';
+  provider:
+    | 'google'
+    | 'anthropic'
+    | 'openai'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
    * A FIXED, non-secret placeholder (never a partial reveal of the real value, never derived from it) proving a credential is configured for this (scope, scopeTarget, provider) -- the real value is write-only from this API's own perspective and is never returned by any route, ever.
    */
@@ -3054,7 +3072,25 @@ export interface ProviderCredential {
  * via the `definition` "CreateProviderCredentialRequest".
  */
 export interface CreateProviderCredentialRequest {
-  provider: 'google' | 'anthropic' | 'openai';
+  provider:
+    | 'google'
+    | 'anthropic'
+    | 'openai'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
    * The plaintext credential value -- encrypted at rest (platform.EncryptToken, AES-256-GCM) immediately server-side, never logged, never echoed back in any response. Must not contain a NUL byte (U+0000) -- an embedded NUL later breaks os/exec when the resolved value is written into a spawned sandbox's cmd.Env (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv); the httpapi handler enforces this same rule server-side regardless of this pattern.
    */
@@ -3759,9 +3795,27 @@ export interface AddedModel {
   /**
    * The provider pi reaches the model through, with the deployment's key for it. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
-  provider: 'anthropic' | 'google' | 'openai';
+  provider:
+    | 'anthropic'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'google'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
-   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>".
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>", whose provider ends at the first slash. An id may hold slashes itself, as an aggregator names a maker's model ("<maker>/<model>"): the platform refuses one with a segment that is empty or does not start with a letter or a digit.
    */
   modelId: string;
   /**

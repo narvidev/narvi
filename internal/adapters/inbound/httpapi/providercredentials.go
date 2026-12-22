@@ -279,7 +279,7 @@ func createProviderCredential(
 		// Covers a malformed body, an unrecognized provider (restdtos'
 		// own generated CreateProviderCredentialRequestProvider.
 		// UnmarshalJSON already rejects anything outside
-		// google/anthropic/openai), and an empty value (its own generated
+		// providercredential.AllProviders), and an empty value (its own generated
 		// UnmarshalJSON already enforces minLength 1) -- all one 400, no
 		// need for a second, redundant check here.
 		writeError(w, http.StatusBadRequest, "malformed request body")

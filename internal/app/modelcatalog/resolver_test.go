@@ -3,6 +3,7 @@ package modelcatalog
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -235,19 +236,19 @@ func firstPiModel(t *testing.T) string {
 	return ""
 }
 
-// TestResolver_AdmittedProviderNotRunOnPiYet: an admitted provider's
-// generated model reads as listed, with its levels, yet pi's declaration
-// does not hold the provider until Narvi's credential table does
-// (docs/DECISIONS.md), so CheckModel refuses it provider_not_run, on an
-// API key or none, naming the provider: nothing runs on it. OpenCode's
-// open providers still run it, as before. The models come from the
-// catalogue.
-func TestResolver_AdmittedProviderNotRunOnPiYet(t *testing.T) {
+// TestResolver_AdmittedProviderRunsOnPi: every provider of pi's generated
+// catalogue is one pi's declaration runs, so nothing it lists is refused
+// for its provider; an admitted provider's model reads as listed, with its
+// levels, and pi runs it on an API key, or with none resolved, and refuses
+// it on an OAuth credential, naming the provider the model names before
+// its first "/". The models come from the catalogue.
+func TestResolver_AdmittedProviderRunsOnPi(t *testing.T) {
 	t.Parallel()
 	pi, _ := agentruntime.Declared(agentruntime.Pi)
-	openCode, _ := agentruntime.Declared(agentruntime.OpenCode)
+	var listed []providercredential.Provider
 	seen := 0
 	for _, p := range PiCatalog().Providers {
+		listed = append(listed, providercredential.Provider(p.ID))
 		if _, admitted := admittedProviders[p.ID]; !admitted {
 			continue
 		}
@@ -265,17 +266,21 @@ func TestResolver_AdmittedProviderNotRunOnPiYet(t *testing.T) {
 			for _, kind := range []providercredential.Kind{"", providercredential.KindAPIKey} {
 				f := facts
 				f.ResolvedKind = kind
-				got, refused := agentruntime.CheckModel(pi, f)
-				if !refused || got.Reason != agentruntime.RefusalProviderNotRun || string(got.Provider) != p.ID {
-					t.Errorf("CheckModel(pi, %s, kind %q) = %+v, %v; want provider_not_run naming %s", model, kind, got, refused, p.ID)
+				if got, refused := agentruntime.CheckModel(pi, f); refused {
+					t.Errorf("CheckModel(pi, %s, kind %q) = %+v, want it run", model, kind, got)
 				}
 			}
-			if got, refused := agentruntime.CheckModel(openCode, agentruntime.ModelFacts{Model: model, Listed: true}); refused {
-				t.Errorf("CheckModel(opencode, %s) = %+v, want it run on OpenCode's open providers", model, got)
+			facts.ResolvedKind = providercredential.KindOAuth
+			if got, refused := agentruntime.CheckModel(pi, facts); !refused || got.Reason != agentruntime.RefusalCredentialKind || string(got.Provider) != p.ID {
+				t.Errorf("CheckModel(pi, %s, oauth) = %+v, %v; want the credential's kind refused, naming %s", model, got, refused, p.ID)
 			}
 		})
 	}
 	if seen != len(admittedProviders) {
 		t.Errorf("the catalogue holds %d admitted providers, want %d", seen, len(admittedProviders))
+	}
+	slices.Sort(listed)
+	if declared := slices.Sorted(maps.Keys(pi.Providers)); !slices.Equal(listed, declared) {
+		t.Errorf("pi's catalogue holds the providers\n  %v\nand pi declares\n  %v", listed, declared)
 	}
 }
