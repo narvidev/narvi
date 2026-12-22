@@ -96,6 +96,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"golang.org/x/sync/errgroup"
 )
 
 // SetupOTel builds a resource identifying this process as serviceName,
@@ -181,7 +182,8 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 	tracerProvider := sdktrace.NewTracerProvider(append(tracing, sdktrace.WithResource(res))...)
 
 	meterProvider := metric.NewMeterProvider(
-		metric.WithReader(metric.NewPeriodicReader(metricExporter)), // library-default export interval
+		// Library-default export interval.
+		metric.WithReader(metric.NewPeriodicReader(metricExporter, metric.WithCardinalityLimitSelector(cardinalityLimit))),
 		metric.WithResource(res),
 		metric.WithView(httpServerDurationView()),
 	)
@@ -206,16 +208,16 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 		// flush is a real network call to an operator's collector, and a
 		// down/unreachable collector must cost a bounded wait, never hang
 		// process shutdown and never fail the process outright.
-		var errs []error
-
-		if err := tracerProvider.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-		if err := meterProvider.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-
-		return errors.Join(errs...)
+		//
+		// Both at once, and neither waits for the other or stops at its
+		// error: they share one deadline, and in turn, a traces route that
+		// does not answer would spend it all and lose the last metrics.
+		var tracesErr, metricsErr error
+		var flush errgroup.Group
+		flush.Go(func() error { tracesErr = tracerProvider.Shutdown(ctx); return nil })
+		flush.Go(func() error { metricsErr = meterProvider.Shutdown(ctx); return nil })
+		_ = flush.Wait()
+		return errors.Join(tracesErr, metricsErr)
 	}
 
 	return shutdown, nil

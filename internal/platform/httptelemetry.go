@@ -10,7 +10,9 @@ package platform
 // otelhttp is never shown the request. It is given an empty one, carrying
 // the method and the protocol alone, and the handler behind it is given
 // the real one, its body untouched. A key otelhttp starts to record in a
-// later version then has nothing of the client's to read.
+// later version then has nothing of the client's to read. That, not the
+// view below, is what keeps the client's data out: what a view drops from a
+// series still leaves on that series' exemplars.
 
 import (
 	"context"
@@ -44,6 +46,40 @@ var observedMethods = map[string]bool{
 }
 
 const unknownMethod = "OTHER"
+
+// MaxRoutePatterns is how many route patterns the request metric has room
+// for, about twice what the router has. A route group's own pattern counts,
+// and so do a composed module's. A test in controlplane fails when the
+// router has more.
+const MaxRoutePatterns = 512
+
+// requestSeriesLimit is how many series the request metric may hold: every
+// method observed, on every pattern and on no route at all, with every
+// status there is. Each of the three is a closed list, so no request can
+// add a series past it, and a series costs nothing until a request makes
+// it. The SDK's own limit, 2000 an instrument, is one this control plane
+// comes near: past it a new route and status is folded into one unnamed
+// series, and an outage's 500s, the last to appear, would be the ones
+// folded.
+func requestSeriesLimit() int {
+	statuses := 0
+	for code := 100; code < 600; code++ {
+		if http.StatusText(code) != "" {
+			statuses++
+		}
+	}
+	return (MaxRoutePatterns + 1) * (len(observedMethods) + 1) * statuses
+}
+
+// cardinalityLimit gives histograms requestSeriesLimit and leaves every
+// other kind the SDK's own. The SDK sets a limit by kind of instrument, not
+// by instrument; the attributes of the others are closed lists too (§51.7).
+func cardinalityLimit(kind sdkmetric.InstrumentKind) (limit int, fallback bool) {
+	if kind == sdkmetric.InstrumentKindHistogram {
+		return requestSeriesLimit(), false
+	}
+	return 0, true
+}
 
 // servedRequestKey is the context key the real request travels under, past
 // otelhttp.
@@ -93,8 +129,11 @@ func httpTelemetry(route func(*http.Request) string, opts ...otelhttp.Option) fu
 	}
 }
 
-// httpServerDurationView keeps the three attributes §51.4 names on the
-// request metric, whatever else otelhttp records.
+// httpServerDurationView keeps the request metric's series to the three
+// attributes §51.4 names, whatever else otelhttp records. The SDK hands
+// what it drops to an exemplar, one sampled request kept beside a series
+// with its trace id: today the scheme and the protocol of the empty request
+// otelhttp is shown.
 func httpServerDurationView() sdkmetric.View {
 	return sdkmetric.NewView(
 		sdkmetric.Instrument{Name: HTTPServerDurationMetric},

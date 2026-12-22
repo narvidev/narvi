@@ -228,6 +228,17 @@ func TestBuild_RouteTableMatchesGolden(t *testing.T) {
 		t.Errorf("the production router counted %d requests as %q, want 1 (all: %v)", got, route, requestsServed(t))
 	}
 
+	// The request metric holds one series per pattern, method and status, and
+	// is given room for platform.MaxRoutePatterns of them.
+	patterns := map[string]bool{}
+	routePatterns("", app.Router, patterns)
+	if !patterns["/api/sessions/*"] || !patterns["/api/sessions/{sessionID}"] || !patterns["/health"] {
+		t.Fatalf("the walk lost a group's pattern, a route's or a plain one: %v", patterns)
+	}
+	if len(patterns) > platform.MaxRoutePatterns {
+		t.Errorf("the router has %d route patterns, more than platform.MaxRoutePatterns (%d): raise it, or the request metric folds the last series it meets into one with no route", len(patterns), platform.MaxRoutePatterns)
+	}
+
 	goldenBytes, err := os.ReadFile(filepath.Join("testdata", "routes.golden"))
 	if err != nil {
 		t.Fatalf("read golden: %v", err)
@@ -261,6 +272,20 @@ func TestBuild_RouteTableMatchesGolden(t *testing.T) {
 	if len(missing) > 0 || len(extra) > 0 {
 		t.Errorf("App.Routes() does not match testdata/routes.golden.\nmissing (in golden, not in App.Routes()): %s\nextra (in App.Routes(), not in golden): %s",
 			formatRouteList(missing), formatRouteList(extra))
+	}
+}
+
+// routePatterns adds to into every pattern routePattern can give a request
+// under prefix: each route's, and each group's own, for a request its gate
+// answers.
+func routePatterns(prefix string, routes chi.Routes, into map[string]bool) {
+	for _, route := range routes.Routes() {
+		rctx := chi.NewRouteContext()
+		rctx.RoutePatterns = []string{prefix, route.Pattern}
+		into[rctx.RoutePattern()] = true
+		if route.SubRoutes != nil {
+			routePatterns(prefix+route.Pattern, route.SubRoutes, into)
+		}
 	}
 }
 
