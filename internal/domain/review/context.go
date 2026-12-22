@@ -513,6 +513,19 @@ const FindingSourceFieldMarker = `      "source": "primary"`
 // was given and ignores the rest.
 const FindingOutcomesFieldLine = "  \"findingOutcomes\": [zero or more of {\"id\": \"<the 12-character id a finding is listed with in this prompt's already-answered block, if it has one>\", \"outcome\": \"fixed\"} -- OPTIONAL: one entry for each finding listed there that you checked at this pull request's current head and found fixed, following that block's own rule; never an entry for a finding you did not check, nor one for a finding not listed there; omit it when you state none],\n"
 
+// repairFieldLines are the finding object's "defectClass", "repairScope" and
+// "repairLocator" entries (§26.1), on both paths and in the verdict
+// reminder. The classes and the scopes they name are defined after the
+// JSON body (defectClassInstructions). reviewpost.ValidateVerdictInput
+// requires a class and a scope on a medium or high finding when the turn's
+// stored prompt carried the class block (PromptDefectClassListVersion),
+// refuses a value outside either list on any finding, a sentinel finding
+// classed otherwise than its kind implies, and a "pattern" without a
+// locator; a locator beside another scope is dropped.
+const repairFieldLines = "      \"defectClass\": \"<one of the defect classes listed after this JSON body>\" (REQUIRED when severity is \"medium\" or \"high\", optional when \"low\": what fails, as those definitions state it),\n" +
+	"      \"repairScope\": \"local\" | \"pattern\" | \"rethink\" (REQUIRED when severity is \"medium\" or \"high\", optional when \"low\": how wide the fix must be, as the repair scopes after this JSON body define it),\n" +
+	"      \"repairLocator\": \"<the search or the symbol that finds every place the same cause shows: a grep pattern, a function or a type name>\" (REQUIRED when repairScope is \"pattern\", omitted otherwise),\n"
+
 // PromptInstructsFindingSource reports whether prompt -- a review turn's
 // stored prompt (turns.prompt), rendered once when the turn was created
 // and re-sent as stored -- asked every finding for a "source". A prompt
@@ -680,6 +693,17 @@ func PromptInstructsFindingSource(prompt string) bool {
 // this prompt names), admits it from a turn rendered before sources
 // existed, refuses a garbled source on every turn, and refuses a
 // counter_review source, or a second-run report, off the deep path.
+//
+// # (§26.1): a finding's defect class and repair scope
+//
+// Every finding object carries "defectClass", "repairScope" and
+// "repairLocator" (repairFieldLines), and the JSON body is followed by the
+// class block of the current list version and the scope rules
+// (defectClassInstructions), both after verdictBlockOpening: the severity
+// rubric must stay immediately before that opening
+// (PromptSeverityRubricVersion), and the class block is read back only
+// after it (PromptDefectClassListVersion). The rubric is not bumped: a
+// class and a scope change no severity.
 func verdictToolInstructions(deep bool, costBudgetUSD float64, costBudgetSafetyMarginPercent int) string {
 	return subAgentOrchestrationInstructions(deep, costBudgetUSD, costBudgetSafetyMarginPercent) +
 		"\n\n" +
@@ -761,6 +785,7 @@ func verdictToolBlock(deep bool) string {
 		"      \"suggestedFix\": \"<optional unified-diff/patch text a maintainer's apply-suggestion action can attempt to apply>\",\n" +
 		"      \"couldNotRead\": {\"kind\": \"other_repository\" | \"dependency_source\" | \"runtime_setting\" | \"external_service\", \"reference\": \"<exactly what: a repository and path, a module and version, a setting's name, a service's address>\"} | null (OPTIONAL -- only when rule 7 of the severity rubric above applies),\n" +
 		findingSourceLine +
+		repairFieldLines +
 		"    }\n" +
 		"  ],\n" +
 		FindingOutcomesFieldLine +
@@ -785,6 +810,7 @@ func verdictToolBlock(deep bool) string {
 		additionsFactCheckLines +
 		"  " + counterReviewLine + "\n" +
 		"}\n\n" +
+		defectClassInstructions() + "\n\n" +
 		"A 201 response confirms the verdict was recorded and posted; the server -- never you -- computes the authoritative shippable classification, the formal GitHub review event, the synced review:*-risk label, and (when \"findings\" names a sentinelKind and this repo's own sentinel-auto-fix toggle is on) whether an automated fix session is triggered, from these fields."
 }
 

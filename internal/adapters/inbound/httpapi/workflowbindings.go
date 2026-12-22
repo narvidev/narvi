@@ -47,6 +47,27 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 )
 
+// The audit_log names of a workflow binding's write (technical plan §51.2):
+// resource workflow_binding/<id>, the detail naming the lane, the scope (a
+// repository's, or global) and the definition and version it now runs.
+const (
+	auditResourceTypeWorkflowBinding = "workflow_binding"
+	auditActionWorkflowBindingSet    = "workflow_binding.set"
+)
+
+// workflowBindingAuditDetail is a workflow binding write's audit detail.
+func workflowBindingAuditDetail(b sqlcgen.WorkflowBinding) map[string]any {
+	scope := "global"
+	if b.RepoFullName != nil {
+		scope = "repo"
+	}
+	return scopeTargetDetail(map[string]any{
+		"lane":                   string(b.Lane),
+		"workflow_definition_id": b.WorkflowDefinitionID.String(),
+		"definition_version":     b.DefinitionVersion,
+	}, scope, b.RepoFullName)
+}
+
 // workflowBindingToDTO converts one workflow_bindings row to its own
 // wire shape -- shared by ListWorkflowBindings and PutWorkflowBinding so
 // neither independently drifts from the other's own field-by-field
@@ -96,12 +117,16 @@ func ListWorkflowBindings(workflows *postgres.WorkflowStore) http.HandlerFunc {
 // target definition's own version column at write time, never a
 // client-supplied value. repoFullName null targets the global binding
 // for lane; non-null targets that repo's own override. Admin only.
-func PutWorkflowBinding(pool *pgxpool.Pool, workflows *postgres.WorkflowStore) http.HandlerFunc {
+func PutWorkflowBinding(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
 		if !authorize(w, r, authz.ActionActivateWorkflowBinding, authz.Resource{}) {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
 			return
 		}
 
@@ -177,9 +202,7 @@ func PutWorkflowBinding(pool *pgxpool.Pool, workflows *postgres.WorkflowStore) h
 			}
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("httpapi: commit put-workflow-binding tx failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionWorkflowBindingSet, auditResourceTypeWorkflowBinding, binding.ID.String(), workflowBindingAuditDetail(binding)) {
 			return
 		}
 

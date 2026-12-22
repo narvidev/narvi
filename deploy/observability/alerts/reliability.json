@@ -116,6 +116,24 @@
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: internal/app/platformswitch.Reader reads platform_switch_off on every call, with no cache, and a read that fails reads every switch as off (domain/platformswitch.Effective), so any refusal with reason unreadable is a surface closed by a failed read rather than by an operator; there is no normal rate of it. Refusals with reason off are an operator's own act, recorded in the audit log (platform_switch.turned_off), and never alert. The 5m window is chosen, as OutboxDeadLetterAny's is: a read failure that persists keeps every gate refusing, so it keeps the alert firing.",
       "runbook": "docs/runbooks/platform-switches.md"
+    },
+    {
+      "name": "TurnFailureShareHigh",
+      "description": "A meaningful share of the turns that ended over the window failed for one reason: failed (the agent reported a failure, a model provider down, a key revoked or a model misconfigured among the causes), timeout (the turn's deadline, or a prompt that never reached its sandbox) or never_started (given up on before it reached a sandbox). Without it, a provider down is learned from the people whose turns fail.",
+      "metrics": ["turn_end_total"],
+      "condition": "for each reason in failed, timeout, never_started: ratio(turn_end_total{reason}, turn_end_total) > 0.20 over 30m, minimum 10 ended turns in the window",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A provider that fails every turn takes its reason's share toward 1, while the failures of ordinary work stay far below a fifth of the turns that end; 20% fires on the first and not on the second. Per reason, since each points to a different cause and runbook section. cancelled (a person's stop) and the ends of a turn that never ran for a reason of its own (context_moved, spend_cap, no_progress) are no failure and never alert, though they count in the denominator, as every ended turn does. The floor of 10 ended turns keeps one failed turn out of two from reading as 50% on a quiet deployment; 30m is long enough to gather it on a modest one.",
+      "runbook": "docs/runbooks/turn-ends-and-spend.md"
+    },
+    {
+      "name": "SpendRateHigh",
+      "description": "Priced spend over the last hour is well above the deployment's own hourly average over the week before it: a burst of sessions, each under its own cap (technical plan §40.1), spending together, or a loop of turns nobody is watching.",
+      "metrics": ["turn_spend_usd_total"],
+      "condition": "increase(turn_spend_usd_total[1h]) > 3 * increase(turn_spend_usd_total[7d] offset 1h) / 168 and increase(turn_spend_usd_total[1h]) >= 10",
+      "severity": "warning",
+      "thresholdDerivation": "The ceiling is relative to the deployment's own trailing week, not an operator's setting (docs/DECISIONS.md): no collector is pinned (technical plan §33.5), so a setting Narvi holds could reach the rule only as an exported gauge, while the trailing week needs no number for any deployment to set. 168 is the hours of the 7d window, offset by the hour the condition reads so the burst does not raise its own baseline. The factor 3 and the 10 USD floor are chosen: three times the usual hour is a burst on any deployment that has a usual hour, and the floor keeps a quiet deployment's few dollars from alerting. On a deployment with less than a week of history the baseline is low, and any hour over the floor reads as a burst until a week is counted. Priced spend only: an unpriced step adds nothing here (turn_unpriced_steps_total counts it), as on every surface that shows cost.",
+      "runbook": "docs/runbooks/turn-ends-and-spend.md"
     }
   ]
 }

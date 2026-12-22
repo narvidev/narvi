@@ -166,6 +166,15 @@ type VerdictInput struct {
 	// changes no check of this package.
 	SeverityRubric int
 
+	// DefectClassList (§26.1) is the class-list version the posting turn's
+	// stored prompt carried (review.PromptDefectClassListVersion),
+	// server-computed only, never read from the payload: 0 for a turn
+	// rendered before the list. When it is at least 1, a medium or high
+	// finding must name a class and a repair scope (validateRepairFields);
+	// a class is checked against this version's list, or the current one
+	// when it is 0, and stored with that version (BuildFindings).
+	DefectClassList int
+
 	// OpenFindings (§26.1) is the pull request's open findings by
 	// severity when this verdict is posted: every review_findings row of
 	// the pull request, this verdict's own upserted first, counted by
@@ -707,6 +716,13 @@ func ValidateVerdictInput(in VerdictInput) error {
 		return err
 	}
 
+	// A finding's defect class and repair scope (§26.1) -- appended after
+	// the outcomes, so a payload that already fails an earlier check keeps
+	// reporting the same first error.
+	if err := validateRepairFields(in); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -1006,6 +1022,9 @@ func BuildFindings(in VerdictInput) []Finding {
 			// sanitizer for both construction paths.
 			CouldNotRead: sanitizeCouldNotRead(f.CouldNotRead),
 		}
+		// §26.1: the class with the version it was read under, and the
+		// locator kept only for a pattern.
+		out[i].DefectClass, out[i].DefectClassVersion, out[i].RepairScope, out[i].RepairLocator = buildRepairFields(in.DefectClassList, f)
 		if f.Source == FindingSourceCounterReview {
 			out[i].AdditionCheck = additionCheck
 		}

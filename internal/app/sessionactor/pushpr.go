@@ -522,11 +522,11 @@ func (a *Actor) completeProcessingTurn(ctx context.Context, tx pgx.Tx, sandboxRo
 	}
 
 	now := time.Now()
-	if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+	if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 		ID:          processing.ID,
 		Status:      sqlcgen.TurnStatus(to),
 		CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-	}); err != nil {
+	}, turn.StateProcessing, recordedTrig); err != nil {
 		return nil, nil, fmt.Errorf("sessionactor: update turn status: %w", err)
 	}
 

@@ -39,6 +39,7 @@ func wantStoreConfig(repoURL string) []string {
 		"maintenance.auto=false",
 		"remote.origin.url=" + repoURL,
 		"remote.origin.fetch=+refs/heads/*:refs/remotes/origin/*",
+		"remote.origin.followremotehead=never",
 	}
 }
 
