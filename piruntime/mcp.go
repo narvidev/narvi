@@ -125,10 +125,13 @@ type mcpServer struct {
 //     in.Secrets, then escaped too;
 //   - a command server's environment: pi passes its own environment to
 //     the command, with the server's env on top, so the server's env
-//     starts with HOME set to the runtime's home and every provider key
+//     starts with HOME set to the runtime's home, every provider key
 //     variable pi may hold set empty, as the commands pi runs have them
-//     unset (KeyEnvNames), and the document's values come after, so a
-//     server naming one of those variables gets its own value;
+//     unset (KeyEnvNames), and BASH_ENV set empty, since a server that is
+//     a bash script, or runs one, would read the command environment file
+//     through it, whose exports replace the server's own values; and the
+//     document's values come after, so a server naming one of those
+//     variables gets its own value;
 //   - a server whose secret in.Secrets lacks, or whose secret's value is
 //     one an environment variable or a header cannot hold (a NUL; a line
 //     break in a header), is left out and returned in unresolved, every
@@ -170,7 +173,7 @@ func BuildMCP(in MCPInput) (MCP, []Unresolved, error) {
 func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string, home string) (mcpServer, *Unresolved) {
 	out := mcpServer{Command: s.Command, Args: slices.Clone(s.Args), URL: s.URL, Exposure: "direct"}
 	if s.Kind() == agentconfig.KindCommand {
-		out.Env = map[string]string{"HOME": EscapeValue(home)}
+		out.Env = map[string]string{"HOME": EscapeValue(home), "BASH_ENV": ""}
 		for _, key := range KeyEnvNames() {
 			out.Env[key] = ""
 		}

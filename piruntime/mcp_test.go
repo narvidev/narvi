@@ -106,11 +106,11 @@ func decodeMCP(t *testing.T, data []byte) map[string]any {
 	return doc
 }
 
-// commandServerEnv is a command server's env in mcp.json: every provider
-// key variable empty (KeyEnvNames, held to pi-ai's by TestKeyEnvNames),
-// then own.
+// commandServerEnv is a command server's env in mcp.json: BASH_ENV and
+// every provider key variable empty (KeyEnvNames, held to pi-ai's by
+// TestKeyEnvNames), then own.
 func commandServerEnv(own map[string]string) map[string]any {
-	env := map[string]any{}
+	env := map[string]any{"BASH_ENV": ""}
 	for _, name := range KeyEnvNames() {
 		env[name] = ""
 	}
@@ -134,7 +134,8 @@ func TestBuildMCP(t *testing.T) {
 				Env:       map[string]string{"GH_HOST": "!gh.test", "HOME": "/srv/gh"},
 				SecretEnv: map[string]agentconfig.SecretRef{"GITHUB_TOKEN": {Secret: "GH_PAT"}},
 			},
-			"plain": {Command: "plain-mcp"},
+			"plain":  {Command: "plain-mcp"},
+			"script": {Command: "script-mcp", Env: map[string]string{"BASH_ENV": "/srv/script-env.sh"}},
 		},
 		Instructions: []string{"not part of the MCP configuration"},
 	}
@@ -146,7 +147,7 @@ func TestBuildMCP(t *testing.T) {
 	if len(unresolved) != 0 {
 		t.Fatalf("unresolved = %v, want none", unresolved)
 	}
-	if want := []string{"docs", "gh", "plain"}; !reflect.DeepEqual(got.Servers, want) {
+	if want := []string{"docs", "gh", "plain", "script"}; !reflect.DeepEqual(got.Servers, want) {
 		t.Errorf("Servers = %v, want %v", got.Servers, want)
 	}
 	file := decodeMCP(t, got.File)
@@ -169,6 +170,11 @@ func TestBuildMCP(t *testing.T) {
 			"plain": map[string]any{
 				"command":  "plain-mcp",
 				"env":      commandServerEnv(map[string]string{"HOME": "/home/runtime"}),
+				"exposure": "direct",
+			},
+			"script": map[string]any{
+				"command":  "script-mcp",
+				"env":      commandServerEnv(map[string]string{"HOME": "/home/runtime", "BASH_ENV": "/srv/script-env.sh"}),
 				"exposure": "direct",
 			},
 		},

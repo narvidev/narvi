@@ -39,7 +39,7 @@ const stdioMCPArg = "--narvi-test-stdio-mcp"
 const refusingMCPArg = "--narvi-test-refusing-mcp"
 
 // stdioMCPEnv are the variables the stdio server's env tool reports.
-var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY", "LITERAL", "FROM_SECRET"}
+var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY", "LITERAL", "FROM_SECRET", "SHARED_NAME", "SESSION_ONLY"}
 
 // runStdioMCPIfRequested serves one MCP server over stdin and stdout when
 // this binary was started with stdioMCPArg, and exits: its one tool, env,
@@ -243,16 +243,7 @@ func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 	if echo := results["toolu_echo"]; echo.IsError || !strings.Contains(pitest.Flatten(map[string]any(echo.Output)), "ECHO:hello") {
 		t.Errorf("the url server's tool result = %+v, want ECHO:hello", echo)
 	}
-	envResult := results["toolu_env"]
-	if envResult.IsError {
-		t.Fatalf("the command server's tool failed: %+v", envResult)
-	}
-	text := pitest.Flatten(map[string]any(envResult.Output))
-	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
-	var seen map[string]string
-	if start < 0 || end < start || json.Unmarshal([]byte(text[start:end+1]), &seen) != nil {
-		t.Fatalf("the command server's tool answered %q, not its environment", text)
-	}
+	seen := reportedEnv(t, results["toolu_env"])
 	wantEnv := map[string]string{
 		"HOME":              r.home,
 		"ANTHROPIC_API_KEY": "",
@@ -279,6 +270,90 @@ func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 		}
 		if got := h.Get("X-Literal"); got != "${HOME} $PATH $$ !echo pwned" {
 			t.Errorf("the url server got X-Literal %q, want it as written", got)
+		}
+	}
+}
+
+// reportedEnv is what the stdio server's env tool answered in result.
+func reportedEnv(t *testing.T, result sandboxws.ToolResult) map[string]string {
+	t.Helper()
+	if result.IsError {
+		t.Fatalf("the command server's tool failed: %+v", result)
+	}
+	text := pitest.Flatten(map[string]any(result.Output))
+	start, end := strings.Index(text, "{"), strings.LastIndex(text, "}")
+	var seen map[string]string
+	if start < 0 || end < start || json.Unmarshal([]byte(text[start:end+1]), &seen) != nil {
+		t.Fatalf("the command server's tool answered %q, not its environment", text)
+	}
+	return seen
+}
+
+// TestRealPi_BashServerKeepsItsOwnValues: a command server that is a bash
+// script gets the values its document gives it, as any other command does:
+// one named as a sandbox secret of the session is, a provider key, and
+// HOME. The command environment file, which every bash pi runs a command
+// with reads, is not read by the server's, so it neither replaces nor
+// unsets one, and a secret the document does not name is not in the
+// server's environment.
+func TestRealPi_BashServerKeepsItsOwnValues(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	script := filepath.Join(dir, "server")
+	if err := os.WriteFile(script, []byte("#!/bin/bash\nexec '"+exe+"' "+stdioMCPArg+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
+		if n == 0 {
+			return pitest.MessageEvents("tool_use",
+				pitest.ToolBlock(0, "toolu_env", "mcp__script__env", map[string]any{}),
+				pitest.ToolBlock(1, "toolu_bash", "bash", map[string]any{"command": `echo "bash sees $SHARED_NAME $SESSION_ONLY"`}))
+		}
+		return pitest.TextReply("done")
+	})
+	if err := piproc.WriteCommandEnv(r.cfg.CommandEnvPath, r.home, []string{"SHARED_NAME=the-sessions", "SESSION_ONLY=the-sessions"}, r.cfg.Ownership); err != nil {
+		t.Fatal(err)
+	}
+	doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"script": {
+		Command: script,
+		Env:     map[string]string{"HOME": dir},
+		SecretEnv: map[string]agentconfig.SecretRef{
+			"SHARED_NAME":  {Secret: "RESTRICTED"},
+			"GROQ_API_KEY": {Secret: "SERVER_GROQ_KEY"},
+		},
+	}}}
+	if missing := r.withMCP(doc, map[string]string{"SHARED_NAME": "the-sessions", "SESSION_ONLY": "the-sessions", "RESTRICTED": "its-own", "SERVER_GROQ_KEY": "its-own-key"}); len(missing) > 0 {
+		t.Fatalf("BuildMCP left out %v", missing)
+	}
+	res := r.turn(context.Background(), prompt("call the tools", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v)", ec.Outcome, derefString(ec.Reason))
+	}
+	results := map[string]sandboxws.ToolResult{}
+	for _, ev := range res.events {
+		if tr, ok := ev.(sandboxws.ToolResult); ok {
+			results[tr.CallId] = tr
+		}
+	}
+	if got := pitest.Flatten(map[string]any(results["toolu_bash"].Output)); !strings.Contains(got, "bash sees the-sessions the-sessions") {
+		t.Errorf("a command pi ran printed %q, want the session's own values", got)
+	}
+	seen := reportedEnv(t, results["toolu_env"])
+	for name, value := range map[string]string{
+		"SHARED_NAME":       "its-own",
+		"GROQ_API_KEY":      "its-own-key",
+		"HOME":              dir,
+		"ANTHROPIC_API_KEY": "",
+		"SESSION_ONLY":      "<unset>",
+	} {
+		if seen[name] != value {
+			t.Errorf("the script's %s = %q, want %q", name, seen[name], value)
 		}
 	}
 }
