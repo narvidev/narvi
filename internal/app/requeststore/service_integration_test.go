@@ -1032,3 +1032,138 @@ func TestRecordGenCredential(t *testing.T) {
 		t.Fatal("another gen reads this gen's credentials")
 	}
 }
+
+// TestDecideTurn_ItsRepositoriesChangedSince proves that a turn decided to
+// store under some repositories stores no longer once a dispatch finds its
+// session on others, whether those have the store on or not: it answers
+// false, now and when the first ones come back, and writes nothing more.
+// What it stored stays readable, and goes when a repository it was decided
+// under is turned off, never when a new one is.
+func TestDecideTurn_ItsRepositoriesChangedSince(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name  string
+		newOn bool
+	}{{"the new repository on", true}, {"the new repository off", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			session, turn := r.storingTurn(t, time.Time{}, "fork/app")
+			r.setRepo(t, "acme/app", tc.newOn)
+			body, spans := request("m", 1)
+			if state := r.send(t, r.svc, session, turn, "s1", body, spans, 1<<20); state != requeststore.StepStored {
+				t.Fatalf("WriteStep = %s, want stored", state)
+			}
+			for _, repos := range [][]string{{"acme/app"}, {"fork/app"}} {
+				if stores, err := r.svc.DecideTurn(ctx, turn, repos); err != nil || stores {
+					t.Fatalf("DecideTurn under %v = %v, %v; want the turn to store no longer", repos, stores, err)
+				}
+			}
+			if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND NOT request_store AND request_store_repos = '{fork/app}'`, turn); n != 1 {
+				t.Fatal("the turn does not read stopped, under the repositories it was decided under")
+			}
+			sum := sha256.Sum256([]byte("more"))
+			if got, err := r.svc.WriteChunk(ctx, turn, hex.EncodeToString(sum[:]), 0, 1, []byte("more")); err != nil || got != requeststore.ChunkNotStoring {
+				t.Fatalf("a later chunk = %s, %v; want not_storing", got, err)
+			}
+			if c := r.setRepo(t, "acme/app", false); c.SegmentsDeleted != 0 || c.StepsDeleted != 0 {
+				t.Fatalf("turning the new repository off deleted %+v", c)
+			}
+			if read := r.read(t, r.svc, session, "s1"); read.State != requeststore.ReadStored || !bytes.Equal(read.Body, body) {
+				t.Fatalf("the step stored before reads %s (%s), want stored", read.State, read.Reason)
+			}
+			if c := r.setRepo(t, "fork/app", false); c.SegmentsDeleted == 0 || c.StepsDeleted != 1 {
+				t.Fatalf("turning off the repository it was decided under deleted %+v, want its segments and its step", c)
+			}
+		})
+	}
+}
+
+// TestTurnStores proves that reading a turn's decision takes none: only a
+// turn an earlier dispatch recorded as storing, under the same
+// repositories, each still on, answers true, and nothing is written in any
+// case.
+func TestTurnStores(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.setRepo(t, "acme/app", true)
+	r.setRepo(t, "acme/lib", true)
+	undecided := r.turn(t, r.session(t), time.Time{})
+	_, decided := r.storingTurn(t, time.Time{}, "acme/app")
+	_, off := r.storingTurn(t, time.Time{}, "acme/off")
+	r.setRepo(t, "acme/off", false)
+	for _, tc := range []struct {
+		name  string
+		svc   *requeststore.Service
+		turn  pgtype.UUID
+		repos []string
+		want  bool
+	}{
+		{"decided, its repository on", r.svc, decided, []string{"Acme/App"}, true},
+		{"never decided, its repository on", r.svc, undecided, []string{"acme/app"}, false},
+		{"decided, its repository off since", r.svc, off, []string{"acme/off"}, false},
+		{"decided under another repository", r.svc, decided, []string{"acme/lib"}, false},
+		{"decided, no repository now", r.svc, decided, nil, false},
+		{"decided, no key now", r.noKey, decided, []string{"acme/app"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := func() string {
+				var s string
+				if err := r.pool.QueryRow(ctx, `SELECT xmin::text || request_store::text || coalesce(request_store_repos::text, '') FROM turns WHERE id = $1`, tc.turn).Scan(&s); err != nil {
+					t.Fatalf("read the turn: %v", err)
+				}
+				return s
+			}
+			before := row()
+			if got, err := tc.svc.TurnStores(ctx, tc.turn, tc.repos); err != nil || got != tc.want {
+				t.Fatalf("TurnStores = %v, %v; want %v", got, err, tc.want)
+			}
+			if after := row(); after != before {
+				t.Fatalf("the turn's row changed: %s, then %s", before, after)
+			}
+		})
+	}
+}
+
+// TestWriteStep_LayoutsCountAgainstTheTurnBound proves that a step's sealed
+// layout is charged to its turn as a chunk is, once: steps repeating one
+// request the turn already holds stop being stored at the turn's bound,
+// the ones past it reading turn_budget with nothing sealed.
+func TestWriteStep_LayoutsCountAgainstTheTurnBound(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	body, spans := request("m", 3)
+	layout, _, err := decisiontrace.Cut(body, spans)
+	if err != nil {
+		t.Fatalf("Cut: %v", err)
+	}
+	charged := func() int { return r.count(t, `SELECT request_store_bytes FROM turns WHERE id = $1`, turn) }
+	r.send(t, r.svc, session, turn, "s0", body, spans, 1<<20)
+	sealed := r.count(t, `SELECT length(sealed) FROM turn_step_requests WHERE step_id = 's0'`)
+	chunks := r.count(t, `SELECT sum(bytes + $2::int) FROM turn_request_segments WHERE turn_id = $1`, turn, platform.RequestStoreChunkChargeBytes)
+	each := sealed + platform.RequestStoreChunkChargeBytes
+	if got := charged(); got != chunks+each {
+		t.Fatalf("the turn is charged %d bytes for chunks of %d and a layout of %d, want both", got, chunks, each)
+	}
+	if _, err := r.svc.WriteStep(ctx, session, turn, "s0", layout); err != nil || charged() != chunks+each {
+		t.Fatalf("a replayed step left the turn charged %d (%v), want %d", charged(), err, chunks+each)
+	}
+
+	// Room for exactly two more layouts of this size.
+	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, platform.MaxTurnRequestStoreBytes-2*each)
+	for i, want := range []requeststore.StepState{requeststore.StepStored, requeststore.StepStored, requeststore.StepTurnBudget, requeststore.StepTurnBudget} {
+		step := fmt.Sprintf("s%d", i+1)
+		if state, err := r.svc.WriteStep(ctx, session, turn, step, layout); err != nil || state != want {
+			t.Fatalf("%s: WriteStep = %s, %v; want %s", step, state, err, want)
+		}
+	}
+	if got := charged(); got != platform.MaxTurnRequestStoreBytes {
+		t.Fatalf("the turn is charged %d bytes, want its bound of %d and no more", got, platform.MaxTurnRequestStoreBytes)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turn_step_requests WHERE turn_id = $1 AND sealed IS NOT NULL`, turn); n != 3 {
+		t.Fatalf("%d layouts sealed, want the 3 within the bound", n)
+	}
+	if read := r.read(t, r.svc, session, "s3"); read.State != requeststore.ReadNotStored || read.Reason != string(requeststore.StepTurnBudget) {
+		t.Fatalf("the step past the bound reads %s (%s), want not_stored (turn_budget)", read.State, read.Reason)
+	}
+}

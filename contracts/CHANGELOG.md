@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.69.0]
+## [1.72.0]
 
 ### sandbox-ws/v1/commands.schema.json
 
@@ -19,7 +19,8 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   every repository of its session has the request store on and the
   deployment has a trace key, decided when the control plane sends the
   prompt. Absent on every other turn, whose prompt is byte for byte what
-  it was. A property added, not required: MINOR (row 2).
+  it was, and when the frame with it would be longer than the agent
+  reads. A property added, not required: MINOR (row 2).
 
 ### sandbox-ws/v1/events.schema.json
 
@@ -28,8 +29,11 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   of data, base64) of one segment of a step's request, named by the
   segment's sha256, its chunk and chunk count, and the `promptMessageId`
   of the turn it belongs to. Sent only on a turn whose prompt set
-  `requestStore`; the control plane consumes it into the request store
-  and never stores it in the session's events. Not critical: no `ackId`.
+  `requestStore`, and only on a connection whose handshake response
+  carries `X-Request-Segments: 1` (`platform.RequestSegmentsHeader`),
+  which a control plane that consumes the event sends; the control plane
+  consumes it into the request store and never stores it in the session's
+  events. Not critical: no `ackId`.
   A new `$defs` entry (row 32) and a new member of a discriminated union
   (row 28) grade MINOR. Its upper bounds (512 KiB of data, 129 chunks) are
   held by the control plane, which checks them before it decodes the data:
@@ -39,7 +43,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   each a segment by its sha256 and length, on a turn that stores. Every
   string is bound by a pattern, so the manifest still carries no text but
   paths. A property added, not required, and a new `$defs` entry: MINOR
-  (rows 2 and 32). The layout's bounds (16385 parts, 64 MiB announced) are
+  (rows 2 and 32). The layout's bounds (10240 parts, 64 MiB announced) are
   the domain's (`decisiontrace.RequestLayout.Validate`).
 
 ## [1.68.1]

@@ -171,7 +171,7 @@ func TestReadRequestStep(t *testing.T) {
 		{"an unsegmented step of a turn that does not store", false, manifest("recorded", false, false), nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := readRequestStep(sqlcgen.Turn{ID: turnID, RequestStore: tc.storing}, tc.evt)
+			got := readRequestStep(turnID, tc.storing, tc.evt)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("readRequestStep = %+v, want %+v", got, tc.want)
 			}

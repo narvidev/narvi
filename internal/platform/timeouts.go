@@ -4806,6 +4806,17 @@ type Timeouts struct {
 	// is therefore gone at most one interval after its 14 days. Not
 	// specified in the plan beyond "its own interval"; chosen as one hour.
 	RequestStoreSweepInterval time.Duration
+	// RequestStoreCallTimeout bounds each call the session actor makes to
+	// the request store (technical plan §52.4): a dispatch's decision, a
+	// segment's chunk, a step's layout. The actor makes them between two
+	// events, so a call waiting on a lock holds the turn's prompt and every
+	// later event's reply; past this it is given up and reads as a turn
+	// that does not store, and the actor makes no other call for
+	// SandboxEventAckTimeout, so a run of them never adds up. Validate
+	// keeps it at most half SandboxEventAckTimeout: an event behind one
+	// given-up call is still answered within its window. Not specified in
+	// the plan; chosen as 2s, far above a chunk's write (milliseconds).
+	RequestStoreCallTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5391,6 +5402,7 @@ func DefaultTimeouts() Timeouts {
 
 		RequestStoreRetention:     14 * 24 * time.Hour, // §52.4; the owner's 14 days
 		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
+		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
 	}
 }
 
@@ -5547,6 +5559,19 @@ func (t Timeouts) Validate() error {
 	// delete a request before its retention began.
 	check("RequestStoreRetention > RequestStoreSweepInterval",
 		"RequestStoreRetention", t.RequestStoreRetention, "RequestStoreSweepInterval", t.RequestStoreSweepInterval)
+	// §52.4: an event behind one given-up store call is still answered
+	// within its ack window. Both are seconds, so the margin is the call's
+	// own length rather than MinTimeoutMargin.
+	if t.SandboxEventAckTimeout < 2*t.RequestStoreCallTimeout {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:          "SandboxEventAckTimeout > RequestStoreCallTimeout",
+			LesserField:    "RequestStoreCallTimeout",
+			LesserValue:    t.RequestStoreCallTimeout,
+			GreaterField:   "SandboxEventAckTimeout",
+			GreaterValue:   t.SandboxEventAckTimeout,
+			RequiredMargin: t.RequestStoreCallTimeout,
+		})
+	}
 
 	// (§27.3): CloudIdentitySigningKeyOverlapWindow must stay at
 	// least MinTimeoutMargin above CloudIdentityTokenLifetime, or a token

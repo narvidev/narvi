@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -175,5 +176,39 @@ func TestStepManifest_RequestPartsRoundTrip(t *testing.T) {
 				t.Fatalf("the schema accepted %s", tt.parts)
 			}
 		})
+	}
+}
+
+// TestStepManifest_LayoutBoundIsWhatAFrameCarries holds
+// decisiontrace.MaxRequestParts to the frame a layout travels in: a
+// manifest laying out that many of the shortest parts fits the event
+// bound, so the bound is one a layout can meet, and a twentieth more does
+// not, so it is no looser than the frame's own.
+func TestStepManifest_LayoutBoundIsWhatAFrameCarries(t *testing.T) {
+	sha, size := strings.Repeat("cd", 32), decisiontrace.MaxRequestParts
+	frame := func(parts int) int {
+		m := sandboxws.StepManifest{
+			Type: "step_manifest", MessageId: "m1", SessionId: testSessionID, Gen: 1,
+			StepId: "m1.main.1.s", Index: 1, Capture: "recorded", Segmented: true, Rebased: true,
+			Entered: []sandboxws.TraceUnit{}, Left: []int{}, Decision: []sandboxws.TraceAction{{Class: "respond"}},
+			PayloadSha256: &sha, PayloadBytes: &size,
+			RequestParts: make([]sandboxws.RequestPart, parts),
+		}
+		for i := range m.RequestParts {
+			m.RequestParts[i] = sandboxws.RequestPart{Sha256: sha, Bytes: 1, Kind: "x"}
+		}
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(data)
+	}
+	if got := frame(decisiontrace.MaxRequestParts); got > platform.MaxEventFrameBytes {
+		t.Fatalf("a layout of %d parts is a frame of %d bytes, over the event bound of %d: no layout meets the bound",
+			decisiontrace.MaxRequestParts, got, platform.MaxEventFrameBytes)
+	}
+	if more := decisiontrace.MaxRequestParts * 21 / 20; frame(more) <= platform.MaxEventFrameBytes {
+		t.Fatalf("a layout of %d parts still fits the event bound: the bound of %d refuses layouts a frame carries",
+			more, decisiontrace.MaxRequestParts)
 	}
 }

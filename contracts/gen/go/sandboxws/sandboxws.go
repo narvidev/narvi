@@ -1540,7 +1540,7 @@ type Prompt struct {
 	// false: no receipt is asked.
 	ReceiptRequested *bool `json:"receiptRequested,omitempty,omitzero" yaml:"receiptRequested,omitempty" mapstructure:"receiptRequested,omitempty"`
 
-	// Technical plan §52.4, contracts 1.69.0: true when this turn stores its steps'
+	// Technical plan §52.4, contracts 1.72.0: true when this turn stores its steps'
 	// exact provider requests, decided when the control plane sends it: every
 	// repository of its session has the request store on
 	// (repo_settings.request_store_enabled) and the deployment has a trace key; a
@@ -1549,8 +1549,9 @@ type Prompt struct {
 	// request_segment events, then the step's layout as its step_manifest's
 	// requestParts. Sent only as true, and only on a turn that stores: absent on
 	// every other turn, which sends neither, its prompt byte for byte what it was
-	// before. An agent that predates it ignores the key and sends neither, and the
-	// turn's steps then read not stored.
+	// before. Absent too when the frame carrying it would be longer than the agent
+	// reads: the prompt is then sent without it. An agent that predates it ignores
+	// the key and sends neither, and the turn's steps then read not stored.
 	RequestStore *bool `json:"requestStore,omitempty,omitzero" yaml:"requestStore,omitempty" mapstructure:"requestStore,omitempty"`
 
 	// Git author email for commit attribution.
@@ -2117,7 +2118,7 @@ func (j *Ready) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Technical plan §52.4, contracts 1.69.0: one part of a step's request, as
+// Technical plan §52.4, contracts 1.72.0: one part of a step's request, as
 // step_manifest's requestParts lays it out: the segment it is, by the hex sha256
 // of its bytes and their length, and the span it holds. No text: a segment's bytes
 // travel only in request_segment. A segment cited more than once is cited with one
@@ -2177,20 +2178,23 @@ func (j *RequestPart) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Technical plan §52.4, contracts 1.69.0: one chunk of one segment of a step's
-// request, on a turn whose prompt set requestStore (sent only then, so only to a
-// control plane that consumes it). A segment is the bytes of one part of the
-// request (step_manifest's requestParts), as the agent cut them at the spans' byte
-// ranges; the turn sends each segment once, before the first step_manifest that
-// cites it, in chunks of at most 524288 bytes of data (fewer when the connection
-// states a smaller read limit), so every frame stays under the event bound. The
-// control plane consumes it into the turn's stored segments, encrypted, each
-// (segment, chunk) held once per turn, a replay stored once; it never stores it in
-// the session's events nor relays it to a page. Nothing is stored for a stale gen,
-// for a prompt that is not the turn processing, for a turn that does not store,
-// once one of the turn's repositories turned the store off, or past the turn's 64
-// MiB bound. Not critical: it carries no ackId, and a chunk lost leaves the steps
-// citing its segment not stored (incomplete).
+// Technical plan §52.4, contracts 1.72.0: one chunk of one segment of a step's
+// request, on a turn whose prompt set requestStore (sent only then). An agent
+// writes one, live or replayed from its buffer, only on a connection whose
+// handshake response carries X-Request-Segments: 1, which every control plane that
+// consumes the event sends: on any other connection, a control plane built before
+// the event among them, the agent holds it back. A segment is the bytes of one
+// part of the request (step_manifest's requestParts), as the agent cut them at the
+// spans' byte ranges; the turn sends each segment once, before the first
+// step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer
+// when the connection states a smaller read limit), so every frame stays under the
+// event bound. The control plane consumes it into the turn's stored segments,
+// encrypted, each (segment, chunk) held once per turn, a replay stored once; it
+// never stores it in the session's events nor relays it to a page. Nothing is
+// stored for a stale gen, for a prompt that is not the turn processing, for a turn
+// that does not store, once one of the turn's repositories turned the store off,
+// or past the turn's 64 MiB bound. Not critical: it carries no ackId, and a chunk
+// lost leaves the steps citing its segment not stored (incomplete).
 type RequestSegment struct {
 	// This chunk's place in the segment, from 0, below chunks.
 	Chunk int `json:"chunk" yaml:"chunk" mapstructure:"chunk"`
@@ -2793,7 +2797,7 @@ type StepManifest struct {
 	// are a delta against the lane's previous step.
 	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
 
-	// Technical plan §52.4, contracts 1.69.0: the step's request laid out in parts,
+	// Technical plan §52.4, contracts 1.72.0: the step's request laid out in parts,
 	// in order, on a turn whose prompt set requestStore: each labelled span of the
 	// request one part, each run of bytes between two spans a part of kind frame.
 	// Concatenated in order the parts are the request, whose sha256 and length are
@@ -2803,8 +2807,9 @@ type StepManifest struct {
 	// records why it is not stored. Absent on every other turn, on a step whose
 	// request was not cut into spans (segmented false), and when the manifest with it
 	// would pass the event bound: the step's request then reads not stored. A layout
-	// over 16385 parts, or announcing more than 64 MiB, is refused and the step reads
-	// not stored.
+	// over 10240 parts (about what the event bound carries of the shortest ones), or
+	// announcing more than 64 MiB, is refused and the step reads not stored, as it
+	// does when the layout does not decode; the manifest is recorded either way.
 	RequestParts []RequestPart `json:"requestParts,omitempty,omitzero" yaml:"requestParts,omitempty" mapstructure:"requestParts,omitempty"`
 
 	// The model that answered, as the response named it.

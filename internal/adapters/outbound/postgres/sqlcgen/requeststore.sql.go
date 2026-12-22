@@ -115,7 +115,7 @@ type GetTurnRequestStoreRow struct {
 }
 
 // §52.4: the turn's decision and its repositories, without a lock, to
-// know which repositories to lock (they never change once decided).
+// know which repositories to lock (they never change once recorded).
 func (q *Queries) GetTurnRequestStore(ctx context.Context, turnID pgtype.UUID) (GetTurnRequestStoreRow, error) {
 	row := q.db.QueryRow(ctx, getTurnRequestStore, turnID)
 	var i GetTurnRequestStoreRow
@@ -653,4 +653,16 @@ func (q *Queries) SetTurnRequestStore(ctx context.Context, arg SetTurnRequestSto
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const stopTurnRequestStore = `-- name: StopTurnRequestStore :exec
+UPDATE turns SET request_store = false WHERE id = $1 AND request_store
+`
+
+// §52.4: the turn stores no longer, its session's repositories having
+// changed since it was decided. The repositories it was decided under stay
+// recorded, so turning one of them off still deletes what it stored.
+func (q *Queries) StopTurnRequestStore(ctx context.Context, turnID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, stopTurnRequestStore, turnID)
+	return err
 }

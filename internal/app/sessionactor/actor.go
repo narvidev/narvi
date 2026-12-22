@@ -128,6 +128,10 @@ type Actor struct {
 	// requestStore -- see RegistryOptions.RequestStore's own doc comment
 	// (requeststore.go).
 	requestStore *requeststore.Service
+	// requestStorePausedUntil is until when callRequestStore asks the
+	// store nothing, set when a call was given up. Single-goroutine, like
+	// pendingBroadcast.
+	requestStorePausedUntil time.Time
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition -- see Registry's own identical field doc comment

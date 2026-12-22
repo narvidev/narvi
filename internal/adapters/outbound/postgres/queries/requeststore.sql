@@ -51,9 +51,15 @@ UPDATE turns
 SET request_store = sqlc.arg('request_store'), request_store_repos = sqlc.arg('repos')::text[]
 WHERE id = sqlc.arg('turn_id') AND request_store_repos IS NULL;
 
+-- name: StopTurnRequestStore :exec
+-- §52.4: the turn stores no longer, its session's repositories having
+-- changed since it was decided. The repositories it was decided under stay
+-- recorded, so turning one of them off still deletes what it stored.
+UPDATE turns SET request_store = false WHERE id = sqlc.arg('turn_id') AND request_store;
+
 -- name: GetTurnRequestStore :one
 -- §52.4: the turn's decision and its repositories, without a lock, to
--- know which repositories to lock (they never change once decided).
+-- know which repositories to lock (they never change once recorded).
 SELECT t.session_id, t.request_store, t.request_store_repos, t.request_store_bytes, t.created_at, t.completed_at
 FROM turns AS t WHERE t.id = sqlc.arg('turn_id');
 

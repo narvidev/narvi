@@ -89,6 +89,11 @@ func (s *RequestStore) SetTurnDecision(ctx context.Context, turnID pgtype.UUID, 
 	return s.q.SetTurnRequestStore(ctx, sqlcgen.SetTurnRequestStoreParams{TurnID: turnID, RequestStore: store, Repos: repos})
 }
 
+// StopTurn makes turnID store no longer, its recorded repositories kept.
+func (s *RequestStore) StopTurn(ctx context.Context, turnID pgtype.UUID) error {
+	return s.q.StopTurnRequestStore(ctx, turnID)
+}
+
 // GetTurn returns turnID's decision, repositories and stored bytes,
 // without a lock.
 func (s *RequestStore) GetTurn(ctx context.Context, turnID pgtype.UUID) (sqlcgen.GetTurnRequestStoreRow, error) {

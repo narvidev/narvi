@@ -58,7 +58,7 @@ export interface Prompt {
    */
   models?: [ModelsFileEntry, ...ModelsFileEntry[]];
   /**
-   * Technical plan §52.4, contracts 1.69.0: true when this turn stores its steps' exact provider requests, decided when the control plane sends it: every repository of its session has the request store on (repo_settings.request_store_enabled) and the deployment has a trace key; a session with no repository never stores. The agent then sends, for each step of the turn, the segments of its request the turn has not sent yet as request_segment events, then the step's layout as its step_manifest's requestParts. Sent only as true, and only on a turn that stores: absent on every other turn, which sends neither, its prompt byte for byte what it was before. An agent that predates it ignores the key and sends neither, and the turn's steps then read not stored.
+   * Technical plan §52.4, contracts 1.72.0: true when this turn stores its steps' exact provider requests, decided when the control plane sends it: every repository of its session has the request store on (repo_settings.request_store_enabled) and the deployment has a trace key; a session with no repository never stores. The agent then sends, for each step of the turn, the segments of its request the turn has not sent yet as request_segment events, then the step's layout as its step_manifest's requestParts. Sent only as true, and only on a turn that stores: absent on every other turn, which sends neither, its prompt byte for byte what it was before. Absent too when the frame carrying it would be longer than the agent reads: the prompt is then sent without it. An agent that predates it ignores the key and sends neither, and the turn's steps then read not stored.
    */
   requestStore?: boolean;
 }
