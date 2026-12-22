@@ -22,7 +22,7 @@ SET reason = $1,
     pick_source = $6,
     default_cause = $7
 WHERE session_id = $8 AND decided_at IS NULL
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
 `
 
 type DecideSessionRoutingParams struct {
@@ -72,6 +72,7 @@ func (q *Queries) DecideSessionRouting(ctx context.Context, arg DecideSessionRou
 		&i.PickEffort,
 		&i.PickSource,
 		&i.DefaultCause,
+		&i.ModeGeneration,
 	)
 	return i, err
 }
@@ -79,17 +80,21 @@ func (q *Queries) DecideSessionRouting(ctx context.Context, arg DecideSessionRou
 const getSessionRouting = `-- name: GetSessionRouting :one
 
 SELECT
-    r.session_id, r.mode, r.parameters_id, r.considered_at, r.reason, r.rater_model, r.rating_started_at, r.answered_at, r.answer, r.latency_ms, r.cost_usd, r.raw_distribution, r.late, r.ready_at, r.decided_at, r.level, r.calibrated_distribution, r.pick_model, r.pick_effort, r.pick_source, r.default_cause,
+    r.session_id, r.mode, r.parameters_id, r.considered_at, r.reason, r.rater_model, r.rating_started_at, r.answered_at, r.answer, r.latency_ms, r.cost_usd, r.raw_distribution, r.late, r.ready_at, r.decided_at, r.level, r.calibrated_distribution, r.pick_model, r.pick_effort, r.pick_source, r.default_cause, r.mode_generation,
     (r.decided_at IS NULL AND r.answered_at IS NULL AND r.rating_started_at IS NOT NULL
         AND r.rating_started_at < now() - make_interval(secs => $1::float8))::boolean AS overdue,
     COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
-        (r.rating_started_at + make_interval(secs => $1::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us
+        (r.rating_started_at + make_interval(secs => $1::float8) - now())) * 1000000), 0)::bigint AS until_overdue_us,
+    (r.ready_at IS NOT NULL AND now() >= r.ready_at + make_interval(secs => $2::float8))::boolean AS past_grace,
+    COALESCE(GREATEST(0, EXTRACT(EPOCH FROM
+        (r.ready_at + make_interval(secs => $2::float8) - now())) * 1000000), 0)::bigint AS until_grace_us
 FROM session_routing r
-WHERE r.session_id = $2
+WHERE r.session_id = $3
 `
 
 type GetSessionRoutingParams struct {
 	OverdueSeconds float64     `json:"overdue_seconds"`
+	GraceSeconds   float64     `json:"grace_seconds"`
 	SessionID      pgtype.UUID `json:"session_id"`
 }
 
@@ -97,6 +102,8 @@ type GetSessionRoutingRow struct {
 	SessionRouting SessionRouting `json:"session_routing"`
 	Overdue        bool           `json:"overdue"`
 	UntilOverdueUs int64          `json:"until_overdue_us"`
+	PastGrace      bool           `json:"past_grace"`
+	UntilGraceUs   int64          `json:"until_grace_us"`
 }
 
 // session_routing (technical plan §50.3 to §50.6, migrations/000214): what
@@ -107,9 +114,16 @@ type GetSessionRoutingRow struct {
 // its rating started more than overdue_seconds ago, so an answer lost with
 // an actor that stopped is decided late rather than never), and how many
 // microseconds remain until it would be, 0 once it is or when no rating is
-// pending. pgx.ErrNoRows when the router never considered the session.
+// pending. past_grace is whether the decision's deadline is reached
+// (grace_seconds after ready_at, the instant the session's first turn
+// could be sent: RecordSessionRoutingAnswer's late, read before an answer
+// comes), and until_grace_us how many microseconds remain until it is,
+// 0 once it is or while ready_at is not recorded: the instant of the
+// deadline itself is past it, so a hold that has no time left is never
+// read as undecided and on time. pgx.ErrNoRows when the router never
+// considered the session.
 func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingParams) (GetSessionRoutingRow, error) {
-	row := q.db.QueryRow(ctx, getSessionRouting, arg.OverdueSeconds, arg.SessionID)
+	row := q.db.QueryRow(ctx, getSessionRouting, arg.OverdueSeconds, arg.GraceSeconds, arg.SessionID)
 	var i GetSessionRoutingRow
 	err := row.Scan(
 		&i.SessionRouting.SessionID,
@@ -133,42 +147,50 @@ func (q *Queries) GetSessionRouting(ctx context.Context, arg GetSessionRoutingPa
 		&i.SessionRouting.PickEffort,
 		&i.SessionRouting.PickSource,
 		&i.SessionRouting.DefaultCause,
+		&i.SessionRouting.ModeGeneration,
 		&i.Overdue,
 		&i.UntilOverdueUs,
+		&i.PastGrace,
+		&i.UntilGraceUs,
 	)
 	return i, err
 }
 
 const insertSessionRouting = `-- name: InsertSessionRouting :one
-INSERT INTO session_routing (session_id, mode, parameters_id, reason, decided_at, rater_model, rating_started_at)
+INSERT INTO session_routing (session_id, mode, mode_generation, parameters_id, reason, decided_at, rater_model, rating_started_at)
 VALUES (
     $1,
     $2,
     $3,
     $4,
-    CASE WHEN $4::text IS NULL THEN NULL ELSE now() END,
     $5,
-    CASE WHEN $4::text IS NULL THEN now() ELSE NULL END
+    CASE WHEN $5::text IS NULL THEN NULL ELSE now() END,
+    $6,
+    CASE WHEN $5::text IS NULL THEN now() ELSE NULL END
 )
 ON CONFLICT (session_id) DO NOTHING
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
 `
 
 type InsertSessionRoutingParams struct {
-	SessionID    pgtype.UUID `json:"session_id"`
-	Mode         string      `json:"mode"`
-	ParametersID pgtype.UUID `json:"parameters_id"`
-	Reason       *string     `json:"reason"`
-	RaterModel   *string     `json:"rater_model"`
+	SessionID      pgtype.UUID `json:"session_id"`
+	Mode           string      `json:"mode"`
+	ModeGeneration int64       `json:"mode_generation"`
+	ParametersID   pgtype.UUID `json:"parameters_id"`
+	Reason         *string     `json:"reason"`
+	RaterModel     *string     `json:"rater_model"`
 }
 
 // Considers a session: decided at once with reason when it is not routed,
-// or a rating started now when reason is NULL. Of two considerations at
-// once, the second writes nothing and matches no row (pgx.ErrNoRows).
+// or a rating started now when reason is NULL. mode and mode_generation
+// are the trigger and its generation as one read returned them
+// (GetModelRouterActive). Of two considerations at once, the second
+// writes nothing and matches no row (pgx.ErrNoRows).
 func (q *Queries) InsertSessionRouting(ctx context.Context, arg InsertSessionRoutingParams) (SessionRouting, error) {
 	row := q.db.QueryRow(ctx, insertSessionRouting,
 		arg.SessionID,
 		arg.Mode,
+		arg.ModeGeneration,
 		arg.ParametersID,
 		arg.Reason,
 		arg.RaterModel,
@@ -196,6 +218,7 @@ func (q *Queries) InsertSessionRouting(ctx context.Context, arg InsertSessionRou
 		&i.PickEffort,
 		&i.PickSource,
 		&i.DefaultCause,
+		&i.ModeGeneration,
 	)
 	return i, err
 }
@@ -207,9 +230,9 @@ SET answered_at = now(),
     latency_ms = $2,
     cost_usd = $3,
     raw_distribution = $4,
-    late = (ready_at IS NOT NULL AND now() > ready_at + make_interval(secs => $5::float8))
+    late = (ready_at IS NOT NULL AND now() >= ready_at + make_interval(secs => $5::float8))
 WHERE session_id = $6 AND answered_at IS NULL
-RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause
+RETURNING session_id, mode, parameters_id, considered_at, reason, rater_model, rating_started_at, answered_at, answer, latency_ms, cost_usd, raw_distribution, late, ready_at, decided_at, level, calibrated_distribution, pick_model, pick_effort, pick_source, default_cause, mode_generation
 `
 
 type RecordSessionRoutingAnswerParams struct {
@@ -222,7 +245,8 @@ type RecordSessionRoutingAnswerParams struct {
 }
 
 // Records how the rating call ended, once, and whether the answer came
-// after the decision's deadline: grace_seconds after ready_at, never late
+// at or after the decision's deadline (as GetSessionRouting's past_grace
+// reads it): grace_seconds after ready_at, never late
 // while the first turn is not dispatched. pgx.ErrNoRows when it was
 // recorded already.
 func (q *Queries) RecordSessionRoutingAnswer(ctx context.Context, arg RecordSessionRoutingAnswerParams) (SessionRouting, error) {
@@ -257,6 +281,7 @@ func (q *Queries) RecordSessionRoutingAnswer(ctx context.Context, arg RecordSess
 		&i.PickEffort,
 		&i.PickSource,
 		&i.DefaultCause,
+		&i.ModeGeneration,
 	)
 	return i, err
 }
@@ -267,8 +292,10 @@ SET ready_at = now()
 WHERE session_id = $1 AND ready_at IS NULL
 `
 
-// Records the instant the session's first turn was dispatched, from which
-// the decision's deadline runs. Set once.
+// Records the instant the session's first turn could be sent, from which
+// the decision's deadline runs: its first dispatch, or, in enforcing, the
+// round that holds it for the decision while its sandbox is ready. Set
+// once.
 func (q *Queries) RecordSessionRoutingReady(ctx context.Context, sessionID pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, recordSessionRoutingReady, sessionID)
 	return err

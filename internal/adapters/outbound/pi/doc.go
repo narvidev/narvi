@@ -11,8 +11,9 @@
 //     capability-restricted session, build otherwise) and refuses, before
 //     anything is sent, a turn needing a capability this runtime does not
 //     declare (a backstop to the dispatch refusal);
-//  3. fetches the session's API keys again, and starts a new pi process on
-//     the same session when there is none, or its mode, session, keys or
+//  3. fetches the session's provider credentials again (its API keys and
+//     the ChatGPT link's access token), and starts a new pi process on the
+//     same session when there is none, or its mode, session, credentials or
 //     declared models (the prompt's models, written to its models file,
 //     technical plan §45.3) differ: the previous one is stopped, its exit confirmed,
 //     first. A

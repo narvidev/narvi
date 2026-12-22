@@ -1243,17 +1243,8 @@ func shutdownSandboxAgentOTel(shutdown func(context.Context) error, timeout time
 // NAMES (never secret material) for observability, matching
 // tokenencrypt.go's own "never log plaintext, key, or ciphertext"
 // discipline exactly.
-func fetchProviderCredentials(ctx context.Context, cfg boot.Config, timeout time.Duration) map[string]credentials.AuthValue {
-	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeout)
-	if err != nil {
-		slog.Warn("sandbox-agent: build provider-credentials CP client failed, spawning opencode with no resolved provider credential", "error", err)
-		return nil
-	}
-
-	fetchCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	resolved, err := client.FetchProviderCredentials(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
+func fetchProviderCredentials(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) map[string]credentials.AuthValue {
+	resolved, err := fetchResolvedProviderCredentials(ctx, cfg, timeouts)
 	if err != nil {
 		slog.Warn("sandbox-agent: fetch provider credentials failed, spawning opencode with no resolved provider credential", "error", err)
 		return nil
@@ -1268,6 +1259,37 @@ func fetchProviderCredentials(ctx context.Context, cfg boot.Config, timeout time
 		slog.Info("sandbox-agent: resolved provider credentials", "providers", providerNames)
 	}
 	return resolved
+}
+
+// fetchResolvedProviderCredentials fetches the session's provider
+// credentials (POST /sessions/{id}/provider-credentials), each attempt
+// bounded by ProviderCredentialFetchTimeout, retrying a transport error or
+// a 5xx up to ProviderCredentialFetchMaxAttempts times and stopping at a
+// 401/403/404/410 (classifyDeliveryFetchError), as every other delivery
+// does. The delivery answers 500 when it cannot record the credential it
+// would serve (technical plan §52.4, the served credential): retried, one
+// failed write does not leave a gen without its key. Shared by OpenCode's
+// spawn (fetchProviderCredentials) and pi's turns (fetchPiCredentials).
+func fetchResolvedProviderCredentials(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (map[string]credentials.AuthValue, error) {
+	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.ProviderCredentialFetchTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("build the provider-credentials client: %w", err)
+	}
+	var resolved map[string]credentials.AuthValue
+	err = platform.Retry(ctx, timeouts.ProviderCredentialFetchMaxAttempts, timeouts.ProviderCredentialFetchRetryBaseDelay, timeouts.ProviderCredentialFetchRetryMaxDelay, func() error {
+		fetchCtx, cancel := context.WithTimeout(ctx, timeouts.ProviderCredentialFetchTimeout)
+		defer cancel()
+		got, fetchErr := client.FetchProviderCredentials(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
+		if fetchErr != nil {
+			return classifyDeliveryFetchError(fetchErr)
+		}
+		resolved = got
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return resolved, nil
 }
 
 // providerCredentialSpawnEnv maps every "api"-kind entry in resolved onto
@@ -1865,7 +1887,7 @@ func run() error {
 		// an oauth-kind credential.
 		var providerCredentialEnv []string
 		if runtimeName == agentruntime.OpenCode {
-			resolvedCredentials = fetchProviderCredentials(ctx, cfg, timeouts.ProviderCredentialFetchTimeout)
+			resolvedCredentials = fetchProviderCredentials(ctx, cfg, timeouts)
 			providerCredentialEnv = providerCredentialSpawnEnv(resolvedCredentials)
 		}
 

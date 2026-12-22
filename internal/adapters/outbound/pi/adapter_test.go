@@ -271,21 +271,21 @@ type fakeRig struct {
 	spawned []*fakeProc
 	script  func(text string) []string
 	edit    func(*fakeProc)
-	keys    []piruntime.APIKey
+	creds   piruntime.Credentials
 	adapter *Adapter
 }
 
 func newFakeRig(t *testing.T, script func(text string) []string, opts ...func(*Config)) *fakeRig {
 	t.Helper()
-	r := &fakeRig{script: script, keys: []piruntime.APIKey{{Provider: "anthropic", Key: "k1"}}}
+	r := &fakeRig{script: script, creds: piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k1"}}}}
 	cfg := Config{
 		DefaultModel: "anthropic/claude-haiku-4-5",
 		SandboxID:    "sbx-fake",
 		Pin:          piruntime.Pinned{PiVersion: "1.8.0"},
-		APIKeys: func(context.Context) ([]piruntime.APIKey, error) {
+		Credentials: func(context.Context) (piruntime.Credentials, error) {
 			r.mu.Lock()
 			defer r.mu.Unlock()
-			return append([]piruntime.APIKey(nil), r.keys...), nil
+			return r.creds, nil
 		},
 	}
 	for _, o := range opts {
@@ -352,8 +352,10 @@ func turnCmd(conversation *string) sandboxws.Prompt {
 }
 
 // TestStartTurn_ProcessReuse: a turn in the live process's mode, session
-// and keys reuses it; a mode change, another session or new keys start a
-// new process on the session, the previous one stopped first.
+// and credentials reuses it; a mode change, another session, new keys or a
+// new ChatGPT token start a new process on the session, the previous one
+// stopped first. The token reaches the spawn's auth file, never its
+// environment.
 func TestStartTurn_ProcessReuse(t *testing.T) {
 	r := newFakeRig(t, okScript)
 	_, conv, err := r.run(context.Background(), t, turnCmd(nil))
@@ -363,20 +365,24 @@ func TestStartTurn_ProcessReuse(t *testing.T) {
 	steps := []struct {
 		name  string
 		cmd   func() sandboxws.Prompt
-		keys  []piruntime.APIKey
+		creds *piruntime.Credentials
 		procs int
 		mode  piruntime.Mode
 	}{
 		{"the same mode, session and keys", func() sandboxws.Prompt { return turnCmd(&conv) }, nil, 1, piruntime.ModeBuild},
 		{"plan mode", func() sandboxws.Prompt { c := turnCmd(&conv); c.PlanMode = true; return c }, nil, 2, piruntime.ModePlan},
 		{"build again", func() sandboxws.Prompt { return turnCmd(&conv) }, nil, 3, piruntime.ModeBuild},
-		{"new keys", func() sandboxws.Prompt { return turnCmd(&conv) }, []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, 4, piruntime.ModeBuild},
+		{"new keys", func() sandboxws.Prompt { return turnCmd(&conv) }, &piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}}, 4, piruntime.ModeBuild},
 		{"another session", func() sandboxws.Prompt { other := "other-conv"; return turnCmd(&other) }, nil, 5, piruntime.ModeBuild},
+		{"the ChatGPT link's token", func() sandboxws.Prompt { return turnCmd(&conv) }, &piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, ChatGPT: &piruntime.ChatGPTToken{Access: "t1", Expires: 1767225600000}}, 6, piruntime.ModeBuild},
+		{"the same token", func() sandboxws.Prompt { return turnCmd(&conv) }, &piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, ChatGPT: &piruntime.ChatGPTToken{Access: "t1", Expires: 1767225600000}}, 6, piruntime.ModeBuild},
+		{"a refreshed token", func() sandboxws.Prompt { return turnCmd(&conv) }, &piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, ChatGPT: &piruntime.ChatGPTToken{Access: "t2", Expires: 1767830400000}}, 7, piruntime.ModeBuild},
+		{"the same token, a later expiry", func() sandboxws.Prompt { return turnCmd(&conv) }, &piruntime.Credentials{APIKeys: []piruntime.APIKey{{Provider: "anthropic", Key: "k2"}}, ChatGPT: &piruntime.ChatGPTToken{Access: "t2", Expires: 1768435200000}}, 8, piruntime.ModeBuild},
 	}
 	for _, s := range steps {
-		if s.keys != nil {
+		if s.creds != nil {
 			r.mu.Lock()
-			r.keys = s.keys
+			r.creds = *s.creds
 			r.mu.Unlock()
 		}
 		events, _, err := r.run(context.Background(), t, s.cmd())
@@ -401,8 +407,18 @@ func TestStartTurn_ProcessReuse(t *testing.T) {
 			}
 		}
 	}
-	if got := r.procs()[3].cfg.Environment.APIKeys; len(got) != 1 || got[0].Key != "k2" {
+	procs := r.procs()
+	if got := procs[3].cfg.Environment.APIKeys; len(got) != 1 || got[0].Key != "k2" {
 		t.Errorf("the process after the key change got %v", got)
+	}
+	for i, want := range map[int]*piruntime.ChatGPTToken{4: nil, 5: {Access: "t1", Expires: 1767225600000}, 6: {Access: "t2", Expires: 1767830400000}, 7: {Access: "t2", Expires: 1768435200000}} {
+		got := procs[i].cfg.ChatGPT
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("process %d's ChatGPT token = %v, want %v", i, got, want)
+		}
+		if env := procs[i].cfg.Environment.APIKeys; len(env) != 1 || env[0].Key != "k2" {
+			t.Errorf("process %d's environment keys = %v, want k2 alone", i, env)
+		}
 	}
 }
 

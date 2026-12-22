@@ -374,7 +374,7 @@ export interface SessionTurn {
    */
   dispatchedMessageId: string | null;
   /**
-   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none.
+   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none, unless the model router applied its pick to it (technical plan §50.5, enforcing; router.applied once it is dispatched): then the pick, the runtime's default left null.
    */
   modelId: string | null;
   /**
@@ -410,15 +410,15 @@ export interface TurnRouterRecord {
    */
   mode: 'shadow' | 'enforcing';
   /**
-   * Whether the turn ran on the router's pick. Always false in shadow.
+   * Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since, the pick's provider not resolving a person's own credential when the turn was dispatched. Always false in shadow.
    */
   applied: boolean;
   /**
-   * session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum.
+   * session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked; personal_credential: the trigger enforced the session, but the pick's provider resolved a person's own credential when the turn was dispatched (one added after the decision), so the turn ran what it would have run without the router, since the router never moves spend onto a person's account, pickModel recording the pick. An open enum.
    */
-  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed';
+  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed' | 'decided_in_shadow' | 'personal_credential';
   /**
-   * For session_pick, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
+   * For session_pick, decided_in_shadow and personal_credential, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
    */
   pickModel: string | null;
   /**
@@ -2362,6 +2362,10 @@ export interface RepoSettings {
    * §40.1: the session spend cap of every session that names this repository, in USD, at most two decimal places. A session whose recorded spend -- the sum of its dispatched turns' cost, a lower bound of the bill -- is at or past its cap takes no new turn, whoever asks; the turn already running is left to finish, so the spend can pass the cap by that one turn's cost. A session naming several repositories takes the strictest of their caps, and a session an automation created takes the automation's cap instead when the automation sets one (Automation.sessionSpendCapUsd). Null means no cap. Set, raised or cleared only through PUT /api/repos/{owner}/{repo}/session-spend-cap (authz.ActionSetSessionSpendCap, admin only, §13.3), audited as session_spend_cap.set. A change re-admits a session the cap refused only when this is the cap the session is held to -- no automation cap applies to it and no other repository of it sets a stricter one -- and the cap that then applies is above what the session has spent.
    */
   sessionSpendCapUsd: number | null;
+  /**
+   * §52.4: whether this repository keeps the exact provider request of each model step of its sessions, 14 days after the step's turn ended, encrypted at rest under a key derived from NARVI_TRACE_KEY. A session stores only when every repository it holds has it on, decided at each turn's dispatch. Off by default; turned on and off only through PUT /api/repos/{owner}/{repo}/request-store (authz.ActionConfigureRequestStore, admin and maintainer), audited as request_store.set; turning it on is refused while NARVI_TRACE_KEY is unset, and turning it off deletes the repository's stored requests in the same write. Set by every route that answers a repository's settings; optional so an older reader is not refused.
+   */
+  requestStoreEnabled?: boolean;
 }
 /**
  * Request body for PUT /api/repos/{owner}/{repo}/settings -- always the full, current desired state (never a partial patch), matching RepoSettings' own shape. sentinelAutofixEnabled (§8.2 is deliberately OPTIONAL, not required, exactly like every other additive field this schema has ever grown (e.g. CreateSessionRequest.buildModelId) -- an old caller that only ever knew about blockOnHighRisk keeps compiling/working unchanged; PutRepoSettings' own 'always the full desired state' semantics mean an old caller that omits this key simply (re)sets it to its own safe default (false) alongside whatever it DOES specify, never a partial-patch surprise. §21's own §21.2 fields (autoMergeEnabled/maxAutoApproveFilesChanged/sensitiveBlastRadiusTags) are DELIBERATELY NOT on this shared request: this endpoint's own handler requires EVERY permission its fields collectively need (PutRepoSettings' own doc comment, httpapi/reposettings.go), which would force a maintainer authorized only for the auto-approval-config row (§13.3 row 5) through this endpoint's admin-only gates (row 6) too -- see UpdateAutoApprovalSettingsRequest/UpdateAutoMergeToggleRequest below, each its own endpoint with its own single, correctly-scoped gate.
@@ -6194,7 +6198,7 @@ export interface ModelRouterLevelPick {
   fallback: string | null;
 }
 /**
- * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
+ * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409. In enforcing, a routed session's turns naming neither model nor effort run on the router's pick (technical plan §50.5). Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SetModelRouterModeRequest".
@@ -6646,4 +6650,78 @@ export interface BenchLiveRun {
      */
     note?: string;
   }[];
+}
+/**
+ * PUT /api/repos/{owner}/{repo}/request-store (technical plan §52.4): turns the repository's request store on or off. Gated by authz.ActionConfigureRequestStore (admin and maintainer). 409 when turning it on while NARVI_TRACE_KEY is unset. Turning it off deletes, in the same transaction as the write and its request_store.set audit row, the stored requests of every turn that stored under this repository. Answers the repository's settings (RepoSettings).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "UpdateRequestStoreRequest".
+ */
+export interface UpdateRequestStoreRequest {
+  /**
+   * true turns the store on, false off.
+   */
+  enabled: boolean;
+}
+/**
+ * GET /api/sessions/{sessionID}/steps/{stepID}/request (technical plan §52.4): the exact provider request of one model step, as the step sent it, reconstituted byte for byte from the turn's stored segments and checked against every segment's sha256 and the request's; or the state that says why it is not here. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps' requests; not audited, as no session read is. 404 when the session has no record of the step.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "StepRequestResponse".
+ */
+export interface StepRequestResponse {
+  /**
+   * The step's id, the key its manifest and its cost use.
+   */
+  stepId: string;
+  /**
+   * The turn the step was recorded on.
+   */
+  turnId: string;
+  /**
+   * stored: body holds the request. not_stored: never stored, reason says why. deleted: stored, then deleted when a repository of the session had its store turned off. expired: past its retention, 14 days after its turn ended. unreadable: stored, but not readable here, reason says why. A pattern, not an enum: a later value is read, never refused.
+   */
+  state: string;
+  /**
+   * Why the request is not stored or not readable. not_stored: store_off (a repository of the session had the store off, at the turn's dispatch or since), not_received (the turn stored, but no request came for this step), not_segmented (the step's request was not cut into spans), turn_budget (the turn had stored its 64 MiB), incomplete (a segment never arrived whole). unreadable: no_key (NARVI_TRACE_KEY is unset), key_rotated (sealed under another key), corrupt (a sealed value did not open, or the bytes did not match their digests). Null otherwise.
+   */
+  reason: string | null;
+  /**
+   * The request's sha256, the step manifest's payloadSha256; set when stored.
+   */
+  sha256: string | null;
+  /**
+   * The request's length in bytes; set when stored.
+   */
+  bytes: number | null;
+  /**
+   * The request's bytes, base64 (standard alphabet, padded); set when stored.
+   */
+  body: string | null;
+  /**
+   * The request's labelled spans, in order, as byte ranges of body's decoded bytes; the bytes between two spans are the request's frame. Empty unless stored.
+   */
+  spans: StepRequestSpan[];
+  /**
+   * When the request is deleted: 14 days after its turn ended. Null while the turn has not ended, and for a request not stored.
+   */
+  expiresAt: string | null;
+}
+/**
+ * One labelled span of a stored request (technical plan §52.2): the unit kind the extension gave it, its ref, and its byte range [start, end) in the request.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "StepRequestSpan".
+ */
+export interface StepRequestSpan {
+  /**
+   * The span's kind, as a step manifest's unit kinds read (runtime_prompt, tool_declarations, turn_prompt, tool_result, assistant, thinking, background, ...). A pattern, not an enum.
+   */
+  kind: string;
+  /**
+   * The span's reference: a system section's name, a tool's name, a call id; null when it has none.
+   */
+  ref: string | null;
+  start: number;
+  end: number;
 }

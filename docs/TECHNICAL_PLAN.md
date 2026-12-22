@@ -5033,6 +5033,29 @@ using CP-side static config and MUST NOT be pointed at a ChatGPT-subscription to
 authenticates the Codex backend, not the general OpenAI API, and per-user seats are the wrong
 identity for platform-internal classification calls); and §25.2's Gemini design is untouched.
 
+**Amendment (2026-12-20, Step 272's pull request 7b, docs/DECISIONS.md): the ChatGPT link reaches
+pi through its auth file.** On a pi session there is no `PUT /auth/openai`: the sandbox agent keeps
+the resolved `oauth` value for `openai` as a `piruntime.ChatGPTToken` (its access token and expiry;
+the delivery carries no refresh token, so none can reach pi), and before every spawn writes it into
+the auth file it resets in the process's slot (`piruntime.AuthFile`): pi-ai's OAuth entry for
+`openai-codex` alone, `{"type":"oauth","access":...,"refresh":"","expires":...}`, the runtime
+user's and 0600 as the `{}` it replaces. An `api` value still reaches pi as its key variable alone,
+never the file. The credentials are fetched before every turn (`pi.Config.Credentials`), and a
+changed token or expiry starts a new pi process on the same session, its sub-agents running on the
+primary's. pi resolves the entry before every model request and, once fewer than five minutes of
+the token remain, tries a refresh with the empty refresh token, which cannot be honoured: the
+request fails, the turn fails with it, and pi never refreshes (§29.5 serves a token with days
+left). The token is as readable by the commands pi runs, which share the runtime's user, as by
+OpenCode's: the parity the owner's decision accepts. With the delivery, pi's declaration
+drops pull request 7a's `Capabilities.NotDelivered` flag and `CheckModel` its
+`credential_not_delivered` refusal (§45.3's amendment of the same day): `openai-codex` runs on the
+link, and is refused `credential_kind` on an `openai` API key. Its provider, for §29.4's gate, is
+the credential it runs on (`agentruntime.CredentialProvider`): in a session that withholds its
+creator's link, `openai-codex/<id>` is refused `personal_link_only` as `openai/<id>` is, its reason
+offering no deployment credential, which could not run it (`agentruntime.LinkOnly`). An automation's
+run, which never resolves a link, is refused `runtime_model` at launch (§3.5) on a model pi runs on
+the link alone when its target resolves no `openai` credential.
+
 ### 29.7 Contract tests and the honest verification gap
 
 Mirroring §25.2/§7.2's pinned-binary discipline, Step 59 adds CI contract cases against the real
@@ -13022,7 +13045,8 @@ model id is never rewritten. The token reaches pi in the pull request after (§2
 there); until then pi's declaration marks `openai-codex` not delivered
 (`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
 naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
-and every entry that runs the check.
+and every entry that runs the check. Pull request 7b delivers the token and removes the flag and
+the refusal (§29.6's amendment).
 
 ### 45.4 Phasing
 
@@ -14467,25 +14491,50 @@ Words used in this section:
 
 - The level gives its model and starting effort. Every candidate is checked again when picked:
   active and priced at the binary's pin, every arm of Step 211's check with the session's credential
-  resolution, and its provider's credential not a person's own. A candidate that fails gives way to
+  resolution, and its provider's credential not a person's own. That last check is made again at
+  every turn the pick would apply to: a turn whose pick's provider now resolves a person's own
+  credential (a key added after the decision) runs the default, as it would without the router, and
+  records `personal_credential` (S9, amended 2026-12-21). A candidate that fails gives way to
   the level's fallback (at the fallback's default effort when it does not serve the level's), then to
   the model the turn would have run, the runtime's default; an unmapped level goes straight to that
   default. A session never fails for want of a model: if the dispatch gate refuses the default, that
   is Step 211's refusal, as today. An unpriced model is never picked and never compared.
-- A routed session changes model only when a person names one, or once when enforcing is turned off,
-  so no bound on model changes is added. The effort range each level keeps is for a later per-turn
+- A routed session changes model only when a person names one, or once when enforcing is turned off
+  or the pick's provider comes to resolve a person's own credential, so no bound on model changes is
+  added. The effort range each level keeps is for a later per-turn
   move this section does not build.
 - Enforcing writes the pick into the turn's `model_id` and `effort` in the dispatch round, before the
   dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
   (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
   the turns read marks such a turn as routed.
-- A session takes the mode in force when it is decided. A turn applies the pick when its session was
-  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
-  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
-  applies at the next dispatched turn of every session, which runs what it would have run.
+- A session takes the mode in force when the router considers it, at the first turn it dispatches. A
+  turn applies the pick when its session was considered while enforcing and the trigger reads
+  enforcing now, unchanged since. A flip to enforcing therefore applies to sessions considered after
+  it, and a running session never changes model for it; a flip to shadow or off applies at the next
+  dispatched turn of every session, which runs what it would have run.
 - A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
   and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
   re-send read it and never decide again; the turn's sub-agents run its model.
+- **As shipped (the Step's fourth pull request):** `PUT /api/model-router/mode` accepts `enforcing`.
+  The pick is written onto a pending turn never dispatched naming neither model nor effort, in the
+  round that gates it, with `router_applied`; a pick that fell to the default writes no model, and one
+  at the default level no effort, so such a turn runs and is checked exactly as before. A session's
+  mode is the trigger when it is considered, with the trigger's generation read in the same statement
+  (`session_routing.mode_generation`; `platform_settings.model_router_mode_generation` counts the
+  trigger's changes, migration 000217), and the pick applies only while the trigger is at that
+  generation, so a session considered before a flip back to enforcing keeps running what it ran; its
+  turns record `decided_in_shadow`. A count and not the instants: each instant is its transaction's
+  start, and a round begun before a flip may read it. The first turn waits for the decision from the
+  round that finds it ready to send, every other gate passed (`ready_at`), until the grace later (the
+  deadline's instant itself is past it): the answer or an in-actor deadline releases it, as either
+  does once the trigger no longer enforces the session, and the session's dispatch timer, armed for
+  the same instant, brings an actor taking the session over, whose round decides the session late
+  before gating the turn. A pick written onto a turn whose round sent nothing is taken back if it no
+  longer applies by the round that sends it. A step's reminder of a turn that ran on the pick names
+  nothing, so it follows the pick only while the pick applies. A read or a write of the pick or the
+  wait that fails fails the round, as the dispatch gate's reads do (§50.1), and the round is tried
+  again. `SessionTurn.modelId` carries the pick, and `TurnRouterRecord.reason` gains
+  `decided_in_shadow` and `personal_credential` (contracts 1.67.0).
 
 ### 50.6 What is recorded, and the readout
 
@@ -14494,7 +14543,8 @@ Words used in this section:
   distributions, the level, the pick and whether it came from the level, its fallback or the default,
   when the rating started and was answered, its latency and cost, and whether it was late. On each
   turn, at its first dispatch (§46.4): the mode, whether the pick was applied, the pick, the reason
-  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`), the version and the
+  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`,
+  `personal_credential`), the version and the
   model the turn was dispatched with. Every session and turn while the trigger is not off, with no
   sample. The record joins the turn's facts once their reader ships.
 - Calibration labels: an administrator labels a rated session's level from its chip, each label
@@ -15041,6 +15091,57 @@ manifests are delivered to the real consumer by
 - **The served credential.** The provider-credential delivery (`internal/adapters/inbound/httpapi/
   providercredentialsdelivery.go`) records which credential row and scope it served each gen per
   provider, `sandbox_gen_credentials`; nothing records it today.
+
+**As built (Step 327's first pull request, the store; no dispatch decides a turn and no agent sends a
+segment yet, so nothing is stored in production).** Migration 000218 adds
+`repo_settings.request_store_enabled` (false on every existing row), `turns.request_store`,
+`turns.request_store_repos` (the repositories the decision read, lowercased; NULL until decided) and
+`turns.request_store_bytes`, and the tables `turn_request_segments`, `turn_step_requests` and
+`sandbox_gen_credentials`. The domain (`decisiontrace.Cut`, `Reconstitute`, `RequestLayout`) cuts a
+request into parts: each span is one part, each gap between spans a part of kind `frame`, a part's
+bytes content-addressed by sha256 and held once per turn; `Reconstitute` checks the whole request's
+sha256, so a missing or altered segment reads as such, never as other bytes. A layout announces at
+most `decisiontrace.MaxRequestBytes` (64 MiB, within a turn's bound, so a layout citing one held
+segment many times reads no more than a turn holds) and one length per segment however often it cites
+it, and `Reconstitute` checks each segment's length against its part's before it builds the request:
+what a read allocates is what was held, never only what a layout announced. The service is
+`internal/app/requeststore`, imported only by the composition root, the HTTP
+adapter and the session actor (`traceimportban`). Its key is derived from `NARVI_TRACE_KEY` by HKDF
+under a label of its own (`Keyer.StoreKey`); each row is sealed with AES-256-GCM, a random 12-byte
+nonce in its own column, the associated data binding it to its row (a chunk to its turn, segment,
+place and count; a step's layout, sealed as well, to its session, turn and step), so a ciphertext
+moved to another row does not open. A segment is named by the HMAC of its sha256 under the trace key,
+never by the sha256 itself, which would let anyone holding the database confirm a guessed short
+segment. A segment arrives in chunks of at most `platform.MaxRequestSegmentChunkBytes` (512 KiB),
+each stored as it comes, a replayed chunk stored once; a turn holds at most
+`platform.MaxTurnRequestStoreBytes` (64 MiB), each chunk charged 256 bytes more for its row, and a
+step past it reads `not_stored: turn_budget`. The decision is taken once per turn
+(`DecideTurn`, `turns.request_store_repos` written once): a session with no repository never
+stores. Turning the store on is refused without the key (409); turning it off locks the
+repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
+transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
+a chunk written while the store is turned off is either deleted with the rest or refused. A step's
+write takes its session's lock first (`FOR KEY SHARE`, the one its insert's foreign key takes anyway),
+before the setting's and the turn's, as the session actor locks the session (`FOR UPDATE`) before it
+writes the session's turns: neither waits on the other in a cycle. Each write runs in a transaction
+of its own and is never called inside the actor's, where it would wait on its own caller's locks, a
+wait the database does not see as a deadlock. Both writes
+leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
+`GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
+body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
+`store_off`, `turn_budget`, `incomplete`, `not_segmented`, or `not_received`); `deleted`; `expired`,
+from the turn's end plus `RequestStoreRetention` even before the sweep ran; `unreadable` (`no_key`,
+`key_rotated`, `corrupt`). A turn's end is its `completed_at`, or its `created_at` while it has none.
+The sweep (`requeststore.Sweeper`, every `RequestStoreSweepInterval`) deletes the segments and steps
+of turns whose end is at or before the cutoff, 100 turns per transaction, and counts them
+(`request_store_turns_swept`, read by a panel on the `control-plane` dashboard, §51.1); manifests
+stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
+the setting under `ActionConfigureRequestStore` (maintainer, admin), and `GET` of a repository's
+settings reads `requestStoreEnabled` (contracts 1.68.0, MINOR). The provider-credential delivery
+records the credential row and scope it serves each gen per provider, once the credential decrypts
+and before answering; a failed record answers 500 rather than serving an unrecorded credential, and
+the sandbox agent retries the fetch as it retries every delivery (`platform.Retry`, a transport error
+or a 5xx, `ProviderCredentialFetchMaxAttempts`), for OpenCode's spawn and before each pi turn.
 
 ### 52.5 The influence measure
 

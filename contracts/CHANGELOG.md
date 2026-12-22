@@ -32,6 +32,63 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `PostReviewVerdictRequest` (`PostReviewRunRecordRequest.verdict`), carries
   them with no change of its own.
 
+## [1.68.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.4): `UpdateRequestStoreRequest`, `{ enabled }`,
+  the body of `PUT /api/repos/{owner}/{repo}/request-store`, which turns a
+  repository's request store on or off; `StepRequestResponse` and
+  `StepRequestSpan`, the answer of
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`: one model step's
+  exact provider request (`body`, base64, with its `sha256`, `bytes` and
+  labelled `spans`), or the `state` that says why it is not here
+  (`not_stored`, `deleted`, `expired`, `unreadable`) and its `reason`, and
+  `expiresAt`. `state`, `reason` and a span's `kind` are strings bound by a
+  pattern, not enums, so a later value is read, never refused. New `$defs`
+  entries grade MINOR (row 32).
+- Added: `RepoSettings.requestStoreEnabled`, optional, set by every route
+  that answers a repository's settings. A property added, not required:
+  MINOR (row 2).
+
+### controlplane/testdata/routes.golden
+
+- Added `PUT /api/repos/{owner}/{repo}/request-store`, behind sign-in and
+  `authz.ActionConfigureRequestStore` (admin and maintainer), and
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`, a session read.
+  A route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds these definitions.
+
+## [1.67.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.5): `decided_in_shadow`, a value of the open
+  enum `TurnRouterRecord.reason`, listed in `manifest.json`'s `openEnums`:
+  the trigger read enforcing when the turn was dispatched, but its session
+  was considered while it did not (in shadow, or before the trigger last
+  turned to enforcing), so the turn ran what it would have run without the
+  router, `pickModel` recording what it would have picked. An enum value
+  added to an open enum: MINOR (row 11).
+- Added (technical plan §50.5): `personal_credential`, a value of the same
+  open enum: the trigger enforced the turn's session, but its pick's
+  provider resolved a person's own credential when the turn was dispatched
+  (one added after the decision), so the turn ran what it would have run
+  without the router, `pickModel` recording the pick. MINOR (row 11), in
+  this same MINOR.
+- Changed, descriptions only (PATCH, within this MINOR):
+  `SessionTurn.modelId` is the router's pick for a turn the router applied
+  it to (enforcing), the runtime's default left null;
+  `TurnRouterRecord.applied` is true only in enforcing, for a turn naming
+  neither model nor effort in a session considered while the trigger read
+  enforcing and unchanged since, the pick's provider not resolving a
+  person's own credential when the turn was dispatched;
+  `TurnRouterRecord.pickModel` is carried for `decided_in_shadow` and
+  `personal_credential` too; `SetModelRouterModeRequest` no longer refuses
+  `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
+  stops answering, no schema change).
+
 ## [1.66.0]
 
 ### rest/v1/dtos.schema.json

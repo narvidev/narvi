@@ -304,6 +304,10 @@ var matrix = map[Action]actionRule{
 	// saving a version of its parameters and activating one -- admin only,
 	// no own/joined carve-out (the router is the deployment's).
 	ActionManageModelRouter: {allow: roles(RoleAdmin)},
+	// Technical plan §52.4: a repository's request store, on and off --
+	// admin and maintainer, no own/joined carve-out (a repository's, not a
+	// session's).
+	ActionConfigureRequestStore: {allow: roles(RoleAdmin, RoleMaintainer)},
 }
 
 // Authorize renders the §13.3 verdict for actor attempting action against

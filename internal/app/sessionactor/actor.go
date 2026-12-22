@@ -279,10 +279,14 @@ type Actor struct {
 	pendingRouting pendingRouting
 	// routerDeadline is the model router's in-actor deadline (A6,
 	// modelrouter.go's handleRouterDeadline), nil when none is armed: armed
-	// when a rating starts, and by the hydration of an actor taking over a
-	// session whose rating never answered (routerDeadlineOnStart, the time
-	// left until then). Single-goroutine, like pendingBroadcast.
+	// when a rating starts, when the session's first turn waits for the
+	// decision in enforcing (routerHold), and by the hydration of an actor
+	// taking over a session whose rating never answered
+	// (routerDeadlineOnStart, the time left until then); routerDeadlineAt
+	// is when it fires, so an arm never pushes a sooner one back.
+	// Single-goroutine, like pendingBroadcast.
 	routerDeadline        *time.Timer
+	routerDeadlineAt      time.Time
 	routerDeadlineOnStart *time.Duration
 
 	// turnEnded is whether the CURRENT transact attempt wrote a terminal
