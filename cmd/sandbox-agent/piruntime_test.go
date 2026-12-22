@@ -91,20 +91,25 @@ func TestPiDefaultModel(t *testing.T) {
 }
 
 // TestPiCredentials: pi gets one API key per provider it has a variable
-// for, sorted, and the ChatGPT link, openai's OAuth credential, as its
-// access token and expiry; a provider pi takes no key for, another
-// provider's OAuth credential, or a link without its token or a positive
-// expiry (which would fail every pi turn of the sandbox), never.
+// for (piruntime's one key table, an opened provider's among them),
+// sorted, and the ChatGPT link, openai's OAuth credential, as its access
+// token and expiry; a provider pi takes no key for (one the decision of
+// 2026-12-18 leaves out), another provider's OAuth credential, or a link
+// without its token or a positive expiry (which would fail every pi turn
+// of the sandbox), never.
 func TestPiCredentials(t *testing.T) {
 	str := func(v string) *string { return &v }
 	expires, zero, negative := int64(1767225600000), int64(0), int64(-1)
 	keys := map[string]credentials.AuthValue{
-		"google":    {Type: "api", Key: str("g-key")},
-		"anthropic": {Type: "api", Key: str("sk-ant")},
-		"mistral":   {Type: "api", Key: str("m-key")},
-		"empty":     {Type: "api", Key: str("")},
+		"google":         {Type: "api", Key: str("g-key")},
+		"anthropic":      {Type: "api", Key: str("sk-ant")},
+		"mistral":        {Type: "api", Key: str("m-key")},
+		"amazon-bedrock": {Type: "api", Key: str("b-key")},
+		"moonshotai-cn":  {Type: "api", Key: str("mc-key")},
+		"empty":          {Type: "api", Key: str("")},
+		"groq":           {Type: "api", Key: str("")},
 	}
-	wantKeys := []piruntime.APIKey{{Provider: "anthropic", Key: "sk-ant"}, {Provider: "google", Key: "g-key"}}
+	wantKeys := []piruntime.APIKey{{Provider: "anthropic", Key: "sk-ant"}, {Provider: "google", Key: "g-key"}, {Provider: "mistral", Key: "m-key"}}
 	tests := []struct {
 		name  string
 		oauth map[string]credentials.AuthValue

@@ -611,7 +611,7 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 // pushOneRepo is also the one network-touching git invocation in this
 // codebase with no validated repo URL of its own (sandboxws.
 // Push.Repos[] carries name/branch/remote, never a url) -- so unlike
-// gitclone.cloneOne, it cannot add githarden.RepoURLProxyArg for the
+// gitclone.probeRemoteHead, it cannot add githarden.RepoURLProxyArg for the
 // http.<url>.proxy vector; a repository-authored proxy scoped to the
 // exact url `git push` resolves remote.<remote>.url to is a recorded,
 // accepted residual here, not a fixed one -- see docs/DECISIONS.md and
@@ -745,8 +745,8 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		// silently omitting something the real `git` binary or its
 		// transport (http/ssh) legitimately needs (PATH, HOME, an
 		// ssh-agent socket, ...) that isn't yet enumerated anywhere in
-		// this codebase. See gitclone.cloneOne's own identical comment
-		// for the clone-side counterpart of this exact reasoning. It also
+		// this codebase. gitclone's own network commands (sandboxAgentGit)
+		// inherit this process's environment for the same reason. It also
 		// carries credentials.PushToRemoteEnv (remotePushEnv): a push to
 		// the remote asks for its credential as before the push endpoint.
 		Env: remotePushEnv(),
@@ -2337,9 +2337,10 @@ func run() error {
 	// (TECHNICAL_PLAN.md §30.5): once boot itself succeeded, re-own
 	// cfg.WorkspaceDir to the isolated agent runtime's own uid/gid --
 	// BEFORE anything below marks the sandbox ready to receive a
-	// "prompt" command. gitclone.CloneAll and the AGENTS.md/opencode.json
-	// writers folded into runBootSequence ran as sandbox-agent's own
-	// identity, never the runtime's.
+	// "prompt" command. The AGENTS.md/opencode.json writers folded into
+	// runBootSequence ran as sandbox-agent's own identity, never the
+	// runtime's (gitclone.CloneAll's repositories are the runtime's from
+	// the start).
 	//
 	// A repository's hooks and services.yml commands are the exception:
 	// they run as the runtime, which is why RunBoot re-owns each repo
@@ -2725,8 +2726,8 @@ func completeBoot(steps bootSteps) error {
 // cfg.BootMode, the exact, principled dispatch point internal/domain/
 // sandboxboot.BootMode already names: BootModeBuild/BootModeFresh mean "no
 // prior image/snapshot to build on" -- the workspace does NOT yet exist on
-// disk -- so this is the existing gitclone.CloneAll path, UNCHANGED, a
-// real `git clone` into an empty directory. BootModeRepoImage/
+// disk -- so this is the gitclone.CloneAll path, which builds each repo
+// in a directory it creates, as `git clone` would. BootModeRepoImage/
 // BootModeSnapshotRestore mean the workspace's own real git repo ALREADY
 // EXISTS on disk (baked into the image at build time, or restored from a
 // snapshot), so this instead calls the NEW gitclone.SyncAll (§3.4:
@@ -2841,17 +2842,6 @@ func runBootSequence(
 			pathScope = []string(*cfg.SessionConfig.PathScope)
 		}
 
-		// chownRepo re-owns one repo's own worktree for the isolated agent
-		// runtime (§30.5) after sandbox-agent's own git wrote into it (the
-		// clone) and before the runtime's git runs there -- see
-		// gitclone.CloneAll's own doc comment for why this is threaded in
-		// as a plain func rather than that package importing boot
-		// directly. A warm boot's fetches run on the private store and
-		// write nothing there.
-		chownRepo := func(dir string) error {
-			return boot.ChownWorkspaceForRuntime(dir, cfg.RuntimeUID, cfg.RuntimeGID)
-		}
-
 		switch cfg.BootMode {
 		case sandboxboot.BootModeRepoImage, sandboxboot.BootModeSnapshotRestore:
 			results, syncErr := gitclone.SyncAll(ctx, sup, layout, rt, cfg.SessionConfig.Repos, pathScope,
@@ -2874,7 +2864,7 @@ func runBootSequence(
 			// already rejected anything outside the four §6.4 values by the
 			// time cfg reaches here, so falling through to the existing,
 			// pre-existing behavior is the correct, conservative default).
-			results, cloneErr := gitclone.CloneAll(ctx, sup, layout, rt, chownRepo, cfg.SessionConfig.Repos, pathScope,
+			results, cloneErr := gitclone.CloneAll(ctx, sup, layout, rt, cfg.SessionConfig.Repos, pathScope,
 				timeouts.RepoCloneTimeout, timeouts.ProcessStopGracePeriod)
 			if cloneErr != nil {
 				return fmt.Errorf("clone repos: %w", cloneErr)

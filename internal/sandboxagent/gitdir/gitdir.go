@@ -13,9 +13,10 @@
 // Network git runs as sandbox-agent, root in production. The boot and
 // checkout fetches and ls-remote run on the repository's private store
 // (EnsureStore, Layout.Store), and what they bring reaches the runtime's
-// tree through a pipe whose receiving end runs as the runtime (Transfer).
-// The cold clone and the pushes keep their own path for now (Seed,
-// RunNetwork).
+// tree through a pipe whose receiving end runs as the runtime (Transfer);
+// a cold boot builds the runtime's repository that way too, the runtime
+// initializing it in a directory made for it. The pushes keep their own
+// path for now (Seed, RunNetwork).
 package gitdir
 
 import (

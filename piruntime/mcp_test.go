@@ -106,6 +106,20 @@ func decodeMCP(t *testing.T, data []byte) map[string]any {
 	return doc
 }
 
+// commandServerEnv is a command server's env in mcp.json: every provider
+// key variable empty (KeyEnvNames, held to pi-ai's by TestKeyEnvNames),
+// then own.
+func commandServerEnv(own map[string]string) map[string]any {
+	env := map[string]any{}
+	for _, name := range KeyEnvNames() {
+		env[name] = ""
+	}
+	for name, value := range own {
+		env[name] = value
+	}
+	return env
+}
+
 func TestBuildMCP(t *testing.T) {
 	doc := agentconfig.Document{
 		MCPServers: map[string]agentconfig.MCPServer{
@@ -147,15 +161,14 @@ func TestBuildMCP(t *testing.T) {
 			"gh": map[string]any{
 				"command": "gh-mcp",
 				"args":    []any{"--stdio", "${NOT_EXPANDED}"},
-				"env": map[string]any{
-					"HOME": "/srv/gh", "ANTHROPIC_API_KEY": "", "GEMINI_API_KEY": "", "OPENAI_API_KEY": "",
-					"GH_HOST": "$!gh.test", "GITHUB_TOKEN": "ghp_$!x",
-				},
+				"env": commandServerEnv(map[string]string{
+					"HOME": "/srv/gh", "GH_HOST": "$!gh.test", "GITHUB_TOKEN": "ghp_$!x",
+				}),
 				"exposure": "direct",
 			},
 			"plain": map[string]any{
 				"command":  "plain-mcp",
-				"env":      map[string]any{"HOME": "/home/runtime", "ANTHROPIC_API_KEY": "", "GEMINI_API_KEY": "", "OPENAI_API_KEY": ""},
+				"env":      commandServerEnv(map[string]string{"HOME": "/home/runtime"}),
 				"exposure": "direct",
 			},
 		},

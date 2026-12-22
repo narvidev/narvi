@@ -301,11 +301,11 @@ func (a *Actor) cancelStoppedTurns(ctx context.Context, tx pgx.Tx, sessionRow sq
 			continue
 		}
 
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          id,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, from, turn.TriggerCancel); err != nil {
 			return nil, fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 

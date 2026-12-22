@@ -296,6 +296,13 @@ type Actor struct {
 	// Single-goroutine, like pendingBroadcast.
 	turnEnded bool
 
+	// committedCounts are the counts the CURRENT transact attempt owes once
+	// it commits (owedOnCommit, turnend.go): a turn's end, a step's spend.
+	// Run after a successful commit; transact drops those of a failed
+	// attempt as the next one begins, so they are never counted.
+	// Single-goroutine, like pendingBroadcast.
+	committedCounts []func(ctx context.Context)
+
 	// revokedResendWarned is the turn and same-gen ready whose receipt
 	// re-send refuseResendIfRepoRevoked (repoentitlement.go) last refused
 	// because an administrator revoked the session's repository. That
@@ -622,7 +629,9 @@ func (a *Actor) appendRawEvent(ctx context.Context, tx pgx.Tx, eventType string,
 // re-review debounce's wake-up, when fn ended a turn through turnWrites
 // (wakeReviewRetriggerIfTurnEnded, technical plan §24.9). Neither depends on
 // which handler fn is, so a new way to end a turn or move a sandbox owes
-// nothing more than going through its recorder.
+// nothing more than going through its recorder. The counts fn owes (a
+// turn's end, a step's spend, technical plan §51.3: owedOnCommit) are added
+// only after the commit succeeds, and dropped otherwise.
 func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	conn, err := a.pool.Acquire(ctx)
 	if err != nil {
@@ -650,6 +659,7 @@ func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pg
 
 	a.sandboxWritten = nil
 	a.turnEnded = false
+	a.committedCounts = nil
 	if err := fn(ctx, tx); err != nil {
 		a.pendingBroadcast = nil
 		a.sandboxWritten = nil
@@ -685,6 +695,7 @@ func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pg
 		a.sandboxWritten = nil
 	}
 
+	a.countCommitted(ctx)
 	a.broadcastPending()
 	return nil
 }

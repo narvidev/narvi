@@ -2,6 +2,7 @@ package gitclone_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,12 +96,12 @@ func runtimeEnvOf(rt gitdir.Runtime) []string {
 }
 
 // assertLocalAsTheRuntime checks every spec in specs. sandbox-agent's own
-// git -- spawned with no credential -- is the clone, and otherwise runs on
-// a directory of its own outside the workspace, never in a work tree:
-// Seed's plumbing on the agent git-dir (init, config), the private store's
-// upkeep (init, config, rev-parse, for-each-ref), the network commands on
-// the store (ls-remote, fetch) and the store's ends of a transfer
-// (upload-pack, fetch); a network command never runs on the agent git-dir
+// git -- spawned with no credential -- runs on a directory of its own
+// outside the workspace, never in a work tree: Seed's plumbing on the
+// agent git-dir (init, config), the private store's upkeep (init, config,
+// rev-parse, for-each-ref, pack-refs), the network commands on the store
+// (ls-remote, fetch) and the store's ends of a transfer (upload-pack,
+// fetch); a network command never runs on the agent git-dir
 // or the work tree. Every other git command runs as the runtime -- rt's
 // credential, `git -C <a work tree of the workspace>`, no git-dir or work
 // tree of sandbox-agent's, the runtime's allowlisted environment, plus
@@ -115,7 +116,7 @@ func assertLocalAsTheRuntime(t *testing.T, rt gitdir.Runtime, specs []supervisor
 	receiverEnv := append(slices.Clone(wantEnv), "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=fd")
 	sort.Strings(receiverEnv)
 	agentCommands := map[string]bool{"clone": true, "ls-remote": true, "fetch": true, "init": true, "config": true,
-		"rev-parse": true, "for-each-ref": true, "upload-pack": true}
+		"rev-parse": true, "for-each-ref": true, "pack-refs": true, "upload-pack": true}
 	inWorkspace := func(path string) bool {
 		rel, err := filepath.Rel(rt.WorkspaceDir, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
@@ -128,11 +129,11 @@ func assertLocalAsTheRuntime(t *testing.T, rt gitdir.Runtime, specs []supervisor
 			t.Errorf("spawned %s %v, want only git", spec.Path, spec.Args)
 		case spec.Credential == nil:
 			if !agentCommands[sub] {
-				t.Errorf("sandbox-agent's own git ran %s (%v): only the clone, the store's and Seed's plumbing and network commands may", sub, spec.Args)
+				t.Errorf("sandbox-agent's own git ran %s (%v): only the store's and Seed's plumbing and network commands may", sub, spec.Args)
 			}
-			if sub != "clone" && (agentDir == "" && (spec.Dir == "" || inWorkspace(spec.Dir)) || slices.ContainsFunc(spec.Args, func(arg string) bool {
+			if agentDir == "" && (spec.Dir == "" || inWorkspace(spec.Dir)) || slices.ContainsFunc(spec.Args, func(arg string) bool {
 				return strings.HasPrefix(arg, "--work-tree")
-			})) {
+			}) {
 				t.Errorf("sandbox-agent's git %v (in %q) runs in the workspace, want a directory of its own outside it", spec.Args, spec.Dir)
 			}
 			if (sub == "ls-remote" || sub == "fetch") && !strings.HasSuffix(agentDir, ".store") {
@@ -221,7 +222,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 			rt := runtimeOf(layout)
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-			results, err := gitclone.CloneAll(ctx, sup, layout, rt, nil, repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(ctx, sup, layout, rt, repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
 			if err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v, want success", results, err)
 			}
@@ -232,7 +233,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 			rt := runtimeOf(layout)
 			ref, branch := "refs/pull/99/head", testHeadBranch
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref, Branch: &branch}}
-			results, err := gitclone.CloneAll(ctx, sup, layout, rt, nil, repos, nil, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(ctx, sup, layout, rt, repos, nil, testCloneTimeout, testStopGrace)
 			if err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v, want the head branch checked out", results, err)
 			}
@@ -286,7 +287,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 
 	// Every local git command the paths above run was seen, so none of
 	// them can have stayed on the agent git-dir unnoticed.
-	for _, sub := range []string{"status", "stash", "checkout", "rev-parse", "sparse-checkout", "config", "clean", "diff-index", "read-tree", "update-index", "ls-files", "diff", "fetch", "upload-pack"} {
+	for _, sub := range []string{"status", "stash", "checkout", "rev-parse", "sparse-checkout", "config", "clean", "diff-index", "read-tree", "update-index", "ls-files", "diff", "fetch", "upload-pack", "init", "remote", "pack-refs", "symbolic-ref", "update-ref"} {
 		if !seen[sub] {
 			t.Errorf("no local `git %s` was seen, want every local step covered (seen: %v)", sub, seen)
 		}
@@ -449,81 +450,74 @@ func TestSparseCheckout_RuntimeWithALinkedWorktree_StillApplies(t *testing.T) {
 	}
 }
 
-// TestReown_AfterTheCloneBeforeTheRuntimesFirstStep: of sandbox-agent's
-// git, only the clone still writes into the runtime's tree (the fetches run
-// on the private store), so a cold boot hands the tree back to the runtime
-// (chownRepo) after the clone and before the first git command of the
-// runtime's -- the seed of the store, which reads the tree as the runtime,
-// included -- never after it, when that command could already have failed
-// to write into a directory the clone created.
-func TestReown_AfterTheCloneBeforeTheRuntimesFirstStep(t *testing.T) {
-	ctx := context.Background()
+// TestCloneAll_RepositoryIsTheRuntimesFromTheStart: a cold boot's work
+// tree is the runtime's own from its first byte. The directory exists,
+// empty, when the runtime's git initializes its repository there, and no
+// git process of sandbox-agent's runs in the workspace or names a path in
+// it, so nothing there is written by sandbox-agent and nothing needs
+// re-owning. A spy supervisor reads who each command runs as, which a
+// one-uid run cannot read off the files (TestTwoUID_CloneAll_LeavesNothing-
+// RootOwned does).
+func TestCloneAll_RepositoryIsTheRuntimesFromTheStart(t *testing.T) {
+	t.Parallel()
 	o := newPullRefOrigin(t)
-
-	// events runs a cold boot of repo with a supervisor and a chownRepo
-	// that record, in order, each git subcommand ("runtime <subcommand>"
-	// for one run under the runtime's credential) and each re-own.
-	events := func(t *testing.T, repo sessionconfig.SessionConfigReposElem, pathScope []string) []string {
-		t.Helper()
-		var mu sync.Mutex
-		var got []string
-		sup := supervisor.New()
-		sup.Observe(func(spec supervisor.Spec) {
-			mu.Lock()
-			defer mu.Unlock()
-			event := gitSubcommand(spec.Args)
-			if spec.Credential != nil {
-				event = "runtime " + event
-			}
-			got = append(got, event)
-		})
-		chown := func(string) error {
-			mu.Lock()
-			defer mu.Unlock()
-			got = append(got, "re-own")
-			return nil
-		}
-		layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-		results, err := gitclone.CloneAll(ctx, sup, layout, runtimeOf(layout), chown, []sessionconfig.SessionConfigReposElem{repo}, pathScope, testCloneTimeout, testStopGrace)
-		if err != nil || len(results) != 1 || results[0].Err != nil {
-			t.Fatalf("CloneAll() = %+v, %v", results, err)
-		}
-		return got
+	emptyURL := newEmptyOrigin(t, "trunk")
+	branch, ref := testHeadBranch, testPullRef
+	tests := []struct {
+		name      string
+		repo      sessionconfig.SessionConfigReposElem
+		pathScope []string
+	}{
+		{name: "a named branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &branch}},
+		{name: "origin's default branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}},
+		{name: "a pull request ref, scoped", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Ref: &ref}, pathScope: []string{"/pr.txt"}},
+		{name: "an empty repository", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: emptyURL}},
 	}
-	// assertEveryRuntimeStepFollowsAReown fails unless the runtime runs
-	// git, and each of its git commands comes after a re-own that follows
-	// the last clone before it.
-	assertEveryRuntimeStepFollowsAReown := func(t *testing.T, got []string) {
-		t.Helper()
-		owned, ran := true, false
-		for i, e := range got {
-			switch {
-			case e == "re-own":
-				owned = true
-			case e == "clone":
-				owned = false
-			case strings.HasPrefix(e, "runtime "):
-				ran = true
-				if !owned {
-					t.Errorf("events = %v: %q (event %d) runs before the tree is re-owned after the clone", got, e, i)
-					return
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
+			workTree := filepath.Join(layout.WorkspaceDir, tc.repo.Name)
+			var mu sync.Mutex
+			var specs []supervisor.Spec
+			var inits []string
+			sup := supervisor.New()
+			sup.Observe(func(spec supervisor.Spec) {
+				mu.Lock()
+				defer mu.Unlock()
+				specs = append(specs, spec)
+				if spec.Credential != nil && gitSubcommand(spec.Args) == "init" {
+					entries, err := os.ReadDir(workTree)
+					names := make([]string, 0, len(entries))
+					for _, entry := range entries {
+						names = append(names, entry.Name())
+					}
+					inits = append(inits, fmt.Sprintf("%v %v", names, err))
+				}
+			})
+
+			results, err := gitclone.CloneAll(context.Background(), sup, layout, runtimeOf(layout), []sessionconfig.SessionConfigReposElem{tc.repo}, tc.pathScope, testCloneTimeout, testStopGrace)
+			if err != nil || len(results) != 1 || results[0].Err != nil {
+				t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if want := []string{"[] <nil>"}; !slices.Equal(inits, want) {
+				t.Errorf("the runtime's git init found %v in the work tree, want it run once on an empty directory %v", inits, want)
+			}
+			for _, spec := range specs {
+				if spec.Credential != nil {
+					continue
+				}
+				if strings.HasPrefix(spec.Dir, layout.WorkspaceDir) || slices.ContainsFunc(spec.Args, func(arg string) bool {
+					return strings.Contains(arg, layout.WorkspaceDir)
+				}) {
+					t.Errorf("sandbox-agent's git %v (in %q) reaches into the workspace %s", spec.Args, spec.Dir, layout.WorkspaceDir)
 				}
 			}
-		}
-		if !ran {
-			t.Errorf("events = %v, want the runtime to run git", got)
-		}
+		})
 	}
-
-	t.Run("a scoped cold boot", func(t *testing.T) {
-		got := events(t, sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}, []string{"/main-only.txt"})
-		assertEveryRuntimeStepFollowsAReown(t, got)
-	})
-	t.Run("a cold boot on a pull request ref", func(t *testing.T) {
-		ref := testPullRef
-		got := events(t, sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Ref: &ref}, []string{"/pr.txt"})
-		assertEveryRuntimeStepFollowsAReown(t, got)
-	})
 }
 
 // TestGitclone_RefusesARuntimeOfAnotherWorkspace: the network steps reach
@@ -540,7 +534,7 @@ func TestGitclone_RefusesARuntimeOfAnotherWorkspace(t *testing.T) {
 		run  func(sup *supervisor.Supervisor) error
 	}{
 		{name: "CloneAll", run: func(sup *supervisor.Supervisor) error {
-			_, err := gitclone.CloneAll(context.Background(), sup, layout, other, nil, []sessionconfig.SessionConfigReposElem{repo}, nil, testCloneTimeout, testStopGrace)
+			_, err := gitclone.CloneAll(context.Background(), sup, layout, other, []sessionconfig.SessionConfigReposElem{repo}, nil, testCloneTimeout, testStopGrace)
 			return err
 		}},
 		{name: "SyncAll", run: func(sup *supervisor.Supervisor) error {

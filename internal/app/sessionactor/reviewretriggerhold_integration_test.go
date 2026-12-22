@@ -903,11 +903,12 @@ func TestTransact_ATurnEndWakesTheDebounceInItsOwnTransaction(t *testing.T) {
 	rig := newHoldRig(ctx, t, pool, f.sessionID, nil)
 	a := rig.actor
 
-	end := func(status sqlcgen.TurnStatus) func(context.Context, pgx.Tx) error {
+	// The open turn is pending: it can be given up on or cancelled.
+	end := func(status sqlcgen.TurnStatus, trig turn.Trigger) func(context.Context, pgx.Tx) error {
 		return func(ctx context.Context, tx pgx.Tx) error {
-			_, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+			_, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 				ID: open.ID, Status: status, CompletedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
-			})
+			}, turn.StatePending, trig)
 			return err
 		}
 	}
@@ -921,7 +922,7 @@ func TestTransact_ATurnEndWakesTheDebounceInItsOwnTransaction(t *testing.T) {
 
 	failed := errors.New("a later write failed")
 	if err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := end(sqlcgen.TurnStatusFailed)(ctx, tx); err != nil {
+		if err := end(sqlcgen.TurnStatusFailed, turn.TriggerAbandon)(ctx, tx); err != nil {
 			return err
 		}
 		return failed
@@ -941,10 +942,10 @@ func TestTransact_ATurnEndWakesTheDebounceInItsOwnTransaction(t *testing.T) {
 	}
 	assertUntouched("a write that ends nothing")
 
-	if err := a.transact(ctx, end(sqlcgen.TurnStatusCompleted)); err != nil {
+	if err := a.transact(ctx, end(sqlcgen.TurnStatusCancelled, turn.TriggerCancel)); err != nil {
 		t.Fatalf("transact: %v", err)
 	}
-	f.assertEndedAndWoken(ctx, t, open.ID, sqlcgen.TurnStatusCompleted)
+	f.assertEndedAndWoken(ctx, t, open.ID, sqlcgen.TurnStatusCancelled)
 
 	f.armHeldDebounce(ctx, t)
 	before, _, _, _ = f.debounce(ctx, t)
@@ -1102,15 +1103,15 @@ func TestReviewRetriggerWake_OnlyAHeldDebounceIsWoken(t *testing.T) {
 			a := rig.actor
 
 			if err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
-				_, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
-					ID: open.ID, Status: sqlcgen.TurnStatusCompleted, CompletedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
-				})
+				_, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
+					ID: open.ID, Status: sqlcgen.TurnStatusCancelled, CompletedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+				}, turn.StatePending, turn.TriggerCancel)
 				return err
 			}); err != nil {
 				t.Fatalf("end the turn: %v", err)
 			}
 			if tc.wantWoke {
-				f.assertEndedAndWoken(ctx, t, open.ID, sqlcgen.TurnStatusCompleted)
+				f.assertEndedAndWoken(ctx, t, open.ID, sqlcgen.TurnStatusCancelled)
 				if tc.then != nil {
 					tc.then(ctx, t, f, rig)
 				}
