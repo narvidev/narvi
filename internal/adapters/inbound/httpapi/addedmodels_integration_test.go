@@ -596,7 +596,8 @@ func TestAddedModels_Lifecycle(t *testing.T) {
 		{"a malformed body", http.MethodPost, "/api/models/added", `{"provider":`, http.StatusBadRequest, "malformed"},
 		{"a malformed id", http.MethodPost, "/api/models/added/not-a-uuid/retire", "", http.StatusBadRequest, "malformed"},
 		{"an unknown id", http.MethodPost, "/api/models/added/00000000-0000-0000-0000-000000000001/retire", "", http.StatusNotFound, "no such"},
-		{"an unknown provider", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"mistral"`, 1), http.StatusUnprocessableEntity, "provider: "},
+		{"an unknown provider", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"nvidia"`, 1), http.StatusUnprocessableEntity, "provider: must be one of "},
+		{"a provider served through two APIs", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"openrouter"`, 1), http.StatusUnprocessableEntity, "provider: no model can be added to openrouter"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if status, _, msg := doAddedModel(t, rig, tc.method, tc.path, tc.body, token); status != tc.status || !strings.Contains(msg, tc.contains) {

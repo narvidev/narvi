@@ -70,7 +70,7 @@ func TestFacts(t *testing.T) {
 			want: modelrouter.CandidateFacts{Found: true, Active: false, Inactive: string(addedmodel.ReasonProbePending), Priced: true}},
 		{name: "a model found nowhere", model: "anthropic/no-such-model",
 			want: modelrouter.CandidateFacts{}},
-		{name: "a provider pi does not run", model: "mistral/large",
+		{name: "a provider pi does not run", model: "nvidia/large",
 			want: modelrouter.CandidateFacts{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

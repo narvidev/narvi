@@ -16,6 +16,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -370,7 +371,7 @@ func TestCreateProviderCredential_MalformedEnvironmentID_BadRequest(t *testing.T
 }
 
 // TestCreateProviderCredential_InvalidProvider_BadRequest proves a
-// provider outside the closed 3-value enum is rejected 400.
+// provider outside the closed enum is rejected 400.
 func TestCreateProviderCredential_InvalidProvider_BadRequest(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -378,9 +379,27 @@ func TestCreateProviderCredential_InvalidProvider_BadRequest(t *testing.T) {
 	rig.markRepoKnown(ctx, t, "acme/invalid-provider")
 
 	status := rig.doJSON(t, http.MethodPost, "/api/repos/acme/invalid-provider/provider-credentials",
-		[]byte(`{"provider":"mistral","value":"sk-x"}`), nil, token)
+		[]byte(`{"provider":"nvidia","value":"sk-x"}`), nil, token)
 	if status != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", status, http.StatusBadRequest)
+	}
+}
+
+// TestCreateProviderCredential_EveryProvider: a key is stored for every
+// provider of Narvi's credential table, and listed under its name.
+func TestCreateProviderCredential_EveryProvider(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	rig.markRepoKnown(ctx, t, "acme/every-provider")
+
+	for _, provider := range providercredential.AllProviders {
+		var got restdtos.ProviderCredential
+		status := rig.doJSON(t, http.MethodPost, "/api/repos/acme/every-provider/provider-credentials",
+			[]byte(`{"provider":"`+string(provider)+`","value":"sk-x"}`), &got, token)
+		if status != http.StatusCreated || string(got.Provider) != string(provider) {
+			t.Errorf("create a %s key: %d %+v, want it created", provider, status, got)
+		}
 	}
 }
 
