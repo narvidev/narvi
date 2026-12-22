@@ -158,10 +158,14 @@ ON CONFLICT (id) DO UPDATE SET id = platform_settings.id
 RETURNING model_router_mode, model_router_parameters_id;
 
 -- name: SetModelRouterMode :exec
--- Sets the trigger, recording who (NULL for no user), when and why. Run
--- under LockModelRouter's lock, by a caller that checked the mode changes.
+-- Sets the trigger, recording who (NULL for no user), when and why, and
+-- counts the change (model_router_mode_generation, migrations/000217):
+-- a session's pick applies only while the trigger is at the generation
+-- the session was considered under. Run under LockModelRouter's lock, by a
+-- caller that checked the mode changes.
 UPDATE platform_settings
 SET model_router_mode = sqlc.arg('mode'),
+    model_router_mode_generation = model_router_mode_generation + 1,
     model_router_mode_changed_at = now(),
     model_router_mode_changed_by = sqlc.narg('changed_by'),
     model_router_mode_reason = sqlc.arg('reason'),
@@ -224,11 +228,14 @@ ORDER BY v.created_at DESC, v.id;
 
 -- name: GetModelRouterActive :one
 -- What the session actor reads each time the router decides (technical
--- plan §50.1): the trigger and the active version, its name and content.
--- pgx.ErrNoRows when the row is missing, which reads as shadow with no
--- version. Run inside the deciding transaction, with no cache.
+-- plan §50.1): the trigger and its generation, read together (0 while it
+-- never changed, migrations/000217), and the active version, its name and
+-- content. pgx.ErrNoRows when the row is missing, which reads as shadow at
+-- generation 0 with no version. Run inside the deciding transaction, with
+-- no cache.
 SELECT
     p.model_router_mode,
+    p.model_router_mode_generation AS mode_generation,
     v.id AS parameters_id,
     v.version AS parameters_version,
     v.content AS parameters_content

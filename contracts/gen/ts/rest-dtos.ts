@@ -374,7 +374,7 @@ export interface SessionTurn {
    */
   dispatchedMessageId: string | null;
   /**
-   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none.
+   * The model the turn was dispatched with, as the turn records it (turns.model_id): the id the request named, as typed, which no request validates against a pattern, so this property carries none. Null when the turn named none, unless the model router applied its pick to it (technical plan §50.5, enforcing; router.applied once it is dispatched): then the pick, the runtime's default left null.
    */
   modelId: string | null;
   /**
@@ -410,15 +410,15 @@ export interface TurnRouterRecord {
    */
   mode: 'shadow' | 'enforcing';
   /**
-   * Whether the turn ran on the router's pick. Always false in shadow.
+   * Whether the turn ran on the router's pick, written onto the turn before it was dispatched: only in enforcing, for a turn naming neither model nor effort in a session considered while the trigger read enforcing and unchanged since, the pick's provider not resolving a person's own credential when the turn was dispatched. Always false in shadow.
    */
   applied: boolean;
   /**
-   * session_pick: the turn named neither model nor effort and follows its session's pick; explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered. An open enum.
+   * session_pick: the turn named neither model nor effort and follows its session's pick (applied says whether it ran on it); explicit_choice: it named one and ran it; session_not_routed: its session was not routed, or was never considered; decided_in_shadow: the trigger read enforcing, but the session was considered while it did not (in shadow, or before the trigger last turned to enforcing), so the turn ran what it would have run without the router, pickModel recording what it would have picked; personal_credential: the trigger enforced the session, but the pick's provider resolved a person's own credential when the turn was dispatched (one added after the decision), so the turn ran what it would have run without the router, since the router never moves spend onto a person's account, pickModel recording the pick. An open enum.
    */
-  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed';
+  reason: 'session_pick' | 'explicit_choice' | 'session_not_routed' | 'decided_in_shadow' | 'personal_credential';
   /**
-   * For session_pick, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
+   * For session_pick, decided_in_shadow and personal_credential, the session's pick, "provider/model"; null otherwise, or while the session is not decided yet.
    */
   pickModel: string | null;
   /**
@@ -6182,7 +6182,7 @@ export interface ModelRouterLevelPick {
   fallback: string | null;
 }
 /**
- * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409, and so is enforcing until it exists. Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
+ * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409. In enforcing, a routed session's turns naming neither model nor effort run on the router's pick (technical plan §50.5). Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "SetModelRouterModeRequest".
