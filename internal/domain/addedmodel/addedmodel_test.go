@@ -227,3 +227,32 @@ func TestProviders(t *testing.T) {
 		t.Errorf("Providers() = %q, want the credential table's %q", got, want)
 	}
 }
+
+// TestInFirstModelsFile: only the three first providers' models, named in
+// lower case with no slash, are read by every agent that declares models.
+func TestInFirstModelsFile(t *testing.T) {
+	t.Parallel()
+	for model, want := range map[string]bool{
+		"anthropic/claude-next-1":            true,
+		"google/a":                           true,
+		"openai/" + strings.Repeat("a", 128): true,
+		"openai/" + strings.Repeat("a", 129): false,
+		"openai/some-maker/large-1":          false,
+		"openai/Large-1":                     false,
+		"openai/":                            false,
+		"openai":                             false,
+		"groq/large-1":                       false,
+		"xopenai/large-1":                    false,
+		"openai/large-1\n":                   false,
+		"":                                   false,
+	} {
+		if got := addedmodel.InFirstModelsFile(model); got != want {
+			t.Errorf("InFirstModelsFile(%q) = %v, want %v", model, got, want)
+		}
+	}
+	for _, p := range addedmodel.Providers() {
+		if got, want := addedmodel.InFirstModelsFile(p+"/a"), p == "anthropic" || p == "google" || p == "openai"; got != want {
+			t.Errorf("InFirstModelsFile(%s/a) = %v, want %v", p, got, want)
+		}
+	}
+}

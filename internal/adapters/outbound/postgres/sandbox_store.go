@@ -445,9 +445,9 @@ func nullIfEmpty(s string) *string {
 }
 
 // RecordReadyModelsFile records whether gen's ready advertised
-// capabilities.modelsFile (technical plan §45.3), when gen is still the
-// sandbox's live gen -- see RecordSandboxReadyModelsFile's own generated
-// doc comment.
-func (s *SandboxStore) RecordReadyModelsFile(ctx context.Context, sessionID pgtype.UUID, gen int32, modelsFile bool) error {
-	return s.q.RecordSandboxReadyModelsFile(ctx, sqlcgen.RecordSandboxReadyModelsFileParams{ModelsFile: modelsFile, SessionID: sessionID, Gen: gen})
+// capabilities.modelsFile and capabilities.modelsFileOpened (technical plan
+// §45.3), when gen is still the sandbox's live gen -- see
+// RecordSandboxReadyModelsFile's own generated doc comment.
+func (s *SandboxStore) RecordReadyModelsFile(ctx context.Context, sessionID pgtype.UUID, gen int32, modelsFile, opened bool) error {
+	return s.q.RecordSandboxReadyModelsFile(ctx, sqlcgen.RecordSandboxReadyModelsFileParams{ModelsFile: modelsFile, ModelsFileOpened: opened, SessionID: sessionID, Gen: gen})
 }

@@ -220,8 +220,8 @@ func (j *SessionConfigAgentRuntime) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	if plain.DefaultModel != nil {
-		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:/-]*$`, string(*plain.DefaultModel)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "DefaultModel", `^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]*/[~A-Za-z0-9][A-Za-z0-9._:/-]*$`, string(*plain.DefaultModel)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "DefaultModel", `^[a-z][a-z0-9-]*/[~A-Za-z0-9][A-Za-z0-9._:/-]*$`)
 		}
 	}
 	*j = SessionConfigAgentRuntime(plain)

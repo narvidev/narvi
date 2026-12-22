@@ -2059,6 +2059,13 @@ type ReadyCapabilities struct {
 	// plane sends this gen none.
 	ModelsFile *bool `json:"modelsFile,omitempty,omitzero" yaml:"modelsFile,omitempty" mapstructure:"modelsFile,omitempty"`
 
+	// True when the agent, advertising modelsFile, also reads a prompt's models entry
+	// whose provider is one opened after anthropic, google and openai, or whose id
+	// holds a slash or a capital. Absent: the agent predates them and would drop the
+	// whole prompt, so the control plane sends this gen no such entry, and refuses
+	// the turn naming why (technical plan §45.3).
+	ModelsFileOpened *bool `json:"modelsFileOpened,omitempty,omitzero" yaml:"modelsFileOpened,omitempty" mapstructure:"modelsFileOpened,omitempty"`
+
 	// True when the agent answers every prompt that sets receiptRequested with a
 	// prompt_received event, a duplicate included, and runs a prompt messageId at
 	// most once for its gen, across a restart of the agent process too.

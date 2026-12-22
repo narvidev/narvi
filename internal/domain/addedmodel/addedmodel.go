@@ -73,6 +73,18 @@ const MaxModelIDChars = 128
 // empty, "." or "..".
 var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)*$`)
 
+// firstModelsFile matches the models, "<provider>/<model id>", that the
+// first agent to declare models to pi reads (contracts 1.44.0's
+// ModelsFileEntry): the three providers a row could name then, an id in
+// lower case with no "/". It never changes: it is what those agents were
+// built with.
+var firstModelsFile = regexp.MustCompile(`^(anthropic|google|openai)/[a-z0-9][a-z0-9._:-]{0,127}$`)
+
+// InFirstModelsFile reports whether every agent that declares models to pi
+// reads an entry for model. An older one refuses any other with the whole
+// prompt that carries it.
+func InFirstModelsFile(model string) bool { return firstModelsFile.MatchString(model) }
+
 // Micros is a price in micro-dollars per million tokens: the exact value of
 // a NUMERIC(12,6) USD price, so the band compares prices with no rounding.
 type Micros int64

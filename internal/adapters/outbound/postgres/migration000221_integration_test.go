@@ -17,11 +17,12 @@ import (
 	"github.com/narvidev/narvi/migrations"
 )
 
-// The opened providers' two migrations: the credential table's enum, and
-// the CHECKs of the models added in Settings.
+// The opened providers' three migrations: the credential table's enum, the
+// CHECKs of the models added in Settings, and the gen that reads them.
 const (
 	openedProvidersMigration   = 221
 	openedAddedModelsMigration = 222
+	modelsFileOpenedMigration  = 223
 )
 
 // credentialProviders is the enum's values, in its order.
@@ -234,5 +235,37 @@ func TestMigrationOpenedAddedModels_UpAndDown(t *testing.T) {
 	var kept int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM added_models`).Scan(&kept); err != nil || kept != 1 {
 		t.Errorf("%d models kept (err %v), want the one", kept, err)
+	}
+}
+
+// TestMigrationModelsFileOpened_UpAndDown: the up adds
+// sandboxes.models_file_opened_gen, empty on an existing row; the down
+// drops it; both run again.
+func TestMigrationModelsFileOpened_UpAndDown(t *testing.T) {
+	ctx := context.Background()
+	previousVersion := versionBefore(t, modelsFileOpenedMigration)
+	connStr, db := migrationTestDatabase(ctx, t, previousVersion)
+	has := func() (n int) {
+		t.Helper()
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'sandboxes' AND column_name = 'models_file_opened_gen' AND is_nullable = 'YES' AND column_default IS NULL`).Scan(&n); err != nil {
+			t.Fatalf("read the columns: %v", err)
+		}
+		return n
+	}
+	m, mdb := newMigrate(t, connStr)
+	defer func() { _ = mdb.Close() }()
+	for range 2 {
+		if has() != 0 {
+			t.Fatal("the version before holds the column")
+		}
+		if err := m.Migrate(modelsFileOpenedMigration); err != nil {
+			t.Fatalf("up to %d: %v", modelsFileOpenedMigration, err)
+		}
+		if has() != 1 {
+			t.Fatal("the up adds no nullable models_file_opened_gen without a default")
+		}
+		if err := m.Migrate(previousVersion); err != nil {
+			t.Fatalf("down to %d: %v", previousVersion, err)
+		}
 	}
 }

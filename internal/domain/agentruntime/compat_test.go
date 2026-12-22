@@ -293,7 +293,7 @@ func TestRuntimeModelMessage(t *testing.T) {
 			name: "added, its sandbox predates them", runtime: Pi, have: pi,
 			refusal: ModelRefusal{Reason: RefusalModelInactive, Model: "anthropic/claude-next-1", Provider: providercredential.ProviderAnthropic, Inactive: SandboxPredatesAddedModels},
 			want: "this session's runtime `pi` cannot run the model `anthropic/claude-next-1`: it was added in Settings, " +
-				"and this session's sandbox predates models added in Settings: the session's next sandbox can run it",
+				"and this session's sandbox runs an agent that cannot declare it: the session's next sandbox can run it",
 		},
 		{
 			name: "provider not run", runtime: Pi, have: anthropicOnly(),

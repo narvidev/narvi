@@ -79,6 +79,10 @@ export interface Ready {
      * True when the agent declares a prompt's models (Prompt.models) to pi through the models file of each pi process it starts for the turn, prices their steps from it, and sets execution_complete's refusal when pi refuses the turn's model or does not apply its effort (technical plan §45.3, contracts 1.44.0). Advertised only by an agent whose runtime is pi. Absent: the agent predates it or runs another runtime, and a prompt's models would be ignored, so the control plane sends this gen none.
      */
     modelsFile?: boolean;
+    /**
+     * True when the agent, advertising modelsFile, also reads a prompt's models entry whose provider is one opened after anthropic, google and openai, or whose id holds a slash or a capital. Absent: the agent predates them and would drop the whole prompt, so the control plane sends this gen no such entry, and refuses the turn naming why (technical plan §45.3).
+     */
+    modelsFileOpened?: boolean;
   };
   /**
    * Whole seconds, counted when this event was written, that the sandbox's provider will still let this sandbox run, as the provider stated it to the sandbox. Never negative. Absent when the provider stated nothing. The control plane keeps the earlier of now plus this and its own estimate (technical plan §35.2).

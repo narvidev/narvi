@@ -2555,6 +2555,7 @@ type Sandbox struct {
 	CounterReviewerModel           *string              `json:"counter_reviewer_model"`
 	CounterReviewPinGen            *int32               `json:"counter_review_pin_gen"`
 	ModelsFileGen                  *int32               `json:"models_file_gen"`
+	ModelsFileOpenedGen            *int32               `json:"models_file_opened_gen"`
 }
 
 type SandboxGenCredential struct {

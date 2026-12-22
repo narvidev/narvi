@@ -574,8 +574,10 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 			}
 			// Technical plan §45.3 (probegate.go): whether the gen's agent
 			// declares models added in Settings to pi through a models
-			// file; the latest ready of the gen decides.
-			if err := a.stores.sandbox.WithTx(tx).RecordReadyModelsFile(ctx, a.sessionID, row.Gen, readyAdvertisesModelsFile(cmd.Raw)); err != nil {
+			// file, and reads the opened providers' entries; the latest
+			// ready of the gen decides.
+			modelsFile, opened := readyAdvertisesModelsFile(cmd.Raw)
+			if err := a.stores.sandbox.WithTx(tx).RecordReadyModelsFile(ctx, a.sessionID, row.Gen, modelsFile, opened); err != nil {
 				return fmt.Errorf("sessionactor: record the ready's models file: %w", err)
 			}
 			// Technical plan §45.3 (runtimegate.go): the runtime the
