@@ -714,7 +714,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		// review/findings/{identityHash}/rebut + apply-suggestion (§8.2)
 		// -- see reviewfindings.go's own doc comment.
 		r.Post("/{sessionID}/review/findings/{identityHash}/rebut", httpapi.RebutReviewFinding(rig.sessions, rig.prSessions, reviewVerdictDeps, rig.reviewFindings, rig.auditLog))
-		r.Post("/{sessionID}/review/findings/{identityHash}/apply-suggestion", httpapi.ApplySuggestion(rig.sessions, rig.prSessions, rig.reviewFindings, rig.identities, rig.sourceControl, rig.tokenEncryptionKey, platform.DefaultTimeouts()))
+		r.Post("/{sessionID}/review/findings/{identityHash}/apply-suggestion", httpapi.ApplySuggestion(rig.pool, rig.sessions, rig.prSessions, rig.reviewFindings, rig.auditLog, rig.identities, rig.sourceControl, rig.tokenEncryptionKey, platform.DefaultTimeouts()))
 		// release-manifest (§15.2/§15.3, §12.2 item 9) -- the dedicated
 		// release-review screen's own read model, see httpapi/
 		// releasemanifestreadout.go's own doc comment. Test-integrity fix:
@@ -863,7 +863,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// wiring (see decideworkflowstep.go's own doc comment).
 	router.Route("/api/workflow-runs", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(rig.pool, rig.sessions, rig.turns, rig.participants, rig.workflows, rig.slackThreadSession, rig.linearAgentSessions, rig.prSessions, rig.outbox, rig.registry, turnguard.New(rig.pool, nil, false), false))
+		r.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(rig.pool, rig.sessions, rig.turns, rig.participants, rig.workflows, rig.slackThreadSession, rig.linearAgentSessions, rig.prSessions, rig.outbox, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), false))
 		// GET /{runId} ("workflow definition & run API", §25.10) -- see
 		// httpapi/workflowruns.go's own doc comment.
 		r.Get("/{runId}", httpapi.GetWorkflowRun(rig.sessions, rig.workflows))
@@ -875,15 +875,15 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.ListWorkflowDefinitions(rig.workflows))
-		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows, rig.sessions))
+		r.Post("/", httpapi.CreateWorkflowDefinition(rig.pool, rig.workflows, rig.sessions, rig.auditLog))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(rig.workflows))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows, rig.sessions))
-		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(rig.pool, rig.workflows))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(rig.pool, rig.workflows, rig.sessions, rig.auditLog))
+		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(rig.pool, rig.workflows, rig.auditLog))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.ListWorkflowBindings(rig.workflows))
-		r.Put("/", httpapi.PutWorkflowBinding(rig.pool, rig.workflows))
+		r.Put("/", httpapi.PutWorkflowBinding(rig.pool, rig.workflows, rig.auditLog))
 	})
 	// /api/repos/{owner}/{repo}/settings (§8.2) -- mounted behind
 	// auth.Middleware, exactly like cmd/control-plane/main.go's own wiring
@@ -894,7 +894,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/repos/{owner}/{repo}/settings", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.GetRepoSettings(rig.repoSettings, reviewVerdictDeps, rig.prSessions))
-		r.Put("/", httpapi.PutRepoSettings(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutRepoSettings(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/preview-config (§4.1.2 amendment) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
@@ -902,7 +902,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/repos/{owner}/{repo}/preview-config", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.GetPreviewConfig(rig.repoSettings, rig.prSessions))
-		r.Put("/", httpapi.PutPreviewConfig(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutPreviewConfig(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/shadow-ledger[/activate] (§30.6/§30.8/
 	// §30.9) -- mounted behind auth.Middleware, exactly like cmd/
@@ -1000,11 +1000,11 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	})
 	router.Route("/api/repos/{owner}/{repo}/auto-approval-settings", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutAutoApprovalSettings(rig.repoSettings, reviewVerdictDeps, rig.prSessions))
+		r.Put("/", httpapi.PutAutoApprovalSettings(rig.pool, rig.repoSettings, rig.auditLog, reviewVerdictDeps, rig.prSessions))
 	})
 	router.Route("/api/repos/{owner}/{repo}/auto-merge", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutAutoMergeToggle(rig.repoSettings, reviewVerdictDeps, rig.prSessions))
+		r.Put("/", httpapi.PutAutoMergeToggle(rig.pool, rig.repoSettings, rig.auditLog, reviewVerdictDeps, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/auto-retrigger-review (§24.5) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
@@ -1012,7 +1012,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// PutAutoRetriggerReviewToggle doc comment).
 	router.Route("/api/repos/{owner}/{repo}/auto-retrigger-review", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutAutoRetriggerReviewToggle(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutAutoRetriggerReviewToggle(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/description-autofix (§26.2) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
@@ -1020,7 +1020,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// PutDescriptionAutofixToggle doc comment).
 	router.Route("/api/repos/{owner}/{repo}/description-autofix", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutDescriptionAutofixToggle(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutDescriptionAutofixToggle(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/review-depth (§26.3) -- mounted
 	// behind auth.Middleware, exactly like cmd/control-plane/main.go's own
@@ -1033,7 +1033,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// suite green).
 	router.Route("/api/repos/{owner}/{repo}/review-depth", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutReviewDepthConfig(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutReviewDepthConfig(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/review-cost-budget (§26.7) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
@@ -1045,7 +1045,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// Step's own review round found went unnoticed.
 	router.Route("/api/repos/{owner}/{repo}/review-cost-budget", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Put("/", httpapi.PutReviewCostBudget(rig.repoSettings, rig.prSessions))
+		r.Put("/", httpapi.PutReviewCostBudget(rig.pool, rig.repoSettings, rig.auditLog, rig.prSessions))
 	})
 	// /api/repos/{owner}/{repo}/session-spend-cap (§40.1) -- mounted
 	// behind auth.Middleware, exactly like controlplane/serve.go's own
@@ -1084,24 +1084,24 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// wiring (see providercredentials.go's own doc comment).
 	router.Route("/api/repos/{owner}/{repo}/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateRepoProviderCredential(rig.providerCredentials, rig.tokenEncryptionKey, rig.prSessions))
+		r.Post("/", httpapi.CreateRepoProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey, rig.prSessions))
 		r.Get("/", httpapi.ListRepoProviderCredentials(rig.providerCredentials, rig.prSessions))
-		r.Put("/{credentialID}", httpapi.UpdateRepoProviderCredentialValue(rig.providerCredentials, rig.tokenEncryptionKey, rig.prSessions))
-		r.Delete("/{credentialID}", httpapi.DeleteRepoProviderCredential(rig.providerCredentials, rig.prSessions))
+		r.Put("/{credentialID}", httpapi.UpdateRepoProviderCredentialValue(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey, rig.prSessions))
+		r.Delete("/{credentialID}", httpapi.DeleteRepoProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog, rig.prSessions))
 	})
 	router.Route("/api/environments/{environmentID}/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateEnvironmentProviderCredential(rig.providerCredentials, rig.tokenEncryptionKey))
+		r.Post("/", httpapi.CreateEnvironmentProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey))
 		r.Get("/", httpapi.ListEnvironmentProviderCredentials(rig.providerCredentials))
-		r.Put("/{credentialID}", httpapi.UpdateEnvironmentProviderCredentialValue(rig.providerCredentials, rig.tokenEncryptionKey))
-		r.Delete("/{credentialID}", httpapi.DeleteEnvironmentProviderCredential(rig.providerCredentials))
+		r.Put("/{credentialID}", httpapi.UpdateEnvironmentProviderCredentialValue(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey))
+		r.Delete("/{credentialID}", httpapi.DeleteEnvironmentProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog))
 	})
 	router.Route("/api/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateGlobalProviderCredential(rig.providerCredentials, rig.tokenEncryptionKey))
+		r.Post("/", httpapi.CreateGlobalProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey))
 		r.Get("/", httpapi.ListGlobalProviderCredentials(rig.providerCredentials))
-		r.Put("/{credentialID}", httpapi.UpdateGlobalProviderCredentialValue(rig.providerCredentials, rig.tokenEncryptionKey))
-		r.Delete("/{credentialID}", httpapi.DeleteGlobalProviderCredential(rig.providerCredentials))
+		r.Put("/{credentialID}", httpapi.UpdateGlobalProviderCredentialValue(rig.pool, rig.providerCredentials, rig.auditLog, rig.tokenEncryptionKey))
+		r.Delete("/{credentialID}", httpapi.DeleteGlobalProviderCredential(rig.pool, rig.providerCredentials, rig.auditLog))
 	})
 	// provider-credentials delivery (§25.1) is mounted the SAME way as
 	// scm-credentials -- see providercredentialsdelivery.go's own doc
@@ -1115,24 +1115,24 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// wiring (see sandboxsecrets.go's own doc comment).
 	router.Route("/api/repos/{owner}/{repo}/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateRepoSandboxSecret(rig.sandboxSecrets, rig.tokenEncryptionKey, rig.prSessions))
+		r.Post("/", httpapi.CreateRepoSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey, rig.prSessions))
 		r.Get("/", httpapi.ListRepoSandboxSecrets(rig.sandboxSecrets, rig.prSessions))
-		r.Put("/{secretID}", httpapi.UpdateRepoSandboxSecretValue(rig.sandboxSecrets, rig.tokenEncryptionKey, rig.prSessions))
-		r.Delete("/{secretID}", httpapi.DeleteRepoSandboxSecret(rig.sandboxSecrets, rig.prSessions))
+		r.Put("/{secretID}", httpapi.UpdateRepoSandboxSecretValue(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey, rig.prSessions))
+		r.Delete("/{secretID}", httpapi.DeleteRepoSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.prSessions))
 	})
 	router.Route("/api/environments/{environmentID}/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateEnvironmentSandboxSecret(rig.sandboxSecrets, rig.tokenEncryptionKey))
+		r.Post("/", httpapi.CreateEnvironmentSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey))
 		r.Get("/", httpapi.ListEnvironmentSandboxSecrets(rig.sandboxSecrets))
-		r.Put("/{secretID}", httpapi.UpdateEnvironmentSandboxSecretValue(rig.sandboxSecrets, rig.tokenEncryptionKey))
-		r.Delete("/{secretID}", httpapi.DeleteEnvironmentSandboxSecret(rig.sandboxSecrets))
+		r.Put("/{secretID}", httpapi.UpdateEnvironmentSandboxSecretValue(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey))
+		r.Delete("/{secretID}", httpapi.DeleteEnvironmentSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog))
 	})
 	router.Route("/api/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Post("/", httpapi.CreateGlobalSandboxSecret(rig.sandboxSecrets, rig.tokenEncryptionKey))
+		r.Post("/", httpapi.CreateGlobalSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey))
 		r.Get("/", httpapi.ListGlobalSandboxSecrets(rig.sandboxSecrets))
-		r.Put("/{secretID}", httpapi.UpdateGlobalSandboxSecretValue(rig.sandboxSecrets, rig.tokenEncryptionKey))
-		r.Delete("/{secretID}", httpapi.DeleteGlobalSandboxSecret(rig.sandboxSecrets))
+		r.Put("/{secretID}", httpapi.UpdateGlobalSandboxSecretValue(rig.pool, rig.sandboxSecrets, rig.auditLog, rig.tokenEncryptionKey))
+		r.Delete("/{secretID}", httpapi.DeleteGlobalSandboxSecret(rig.pool, rig.sandboxSecrets, rig.auditLog))
 	})
 	router.Post("/sessions/{sessionID}/sandbox-secrets",
 		httpapi.SandboxSecretsDelivery(rig.sessions, rig.sandboxes, rig.prSessions, rig.sandboxSecrets, rig.tokenEncryptionKey))
@@ -1179,8 +1179,8 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/environments/{environmentID}/cluster-binding", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.GetEnvironmentClusterBinding(rig.clusterBindings))
-		r.Put("/", httpapi.PutEnvironmentClusterBinding(rig.clusterBindings))
-		r.Delete("/", httpapi.DeleteEnvironmentClusterBinding(rig.clusterBindings))
+		r.Put("/", httpapi.PutEnvironmentClusterBinding(rig.pool, rig.clusterBindings, rig.auditLog))
+		r.Delete("/", httpapi.DeleteEnvironmentClusterBinding(rig.pool, rig.clusterBindings, rig.auditLog))
 	})
 	router.Post("/sessions/{sessionID}/cloud-identity-config",
 		httpapi.CloudIdentityConfigDelivery(rig.sessions, rig.sandboxes, rig.cloudIdentityBindings, rig.clusterBindings))
@@ -1191,14 +1191,14 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	router.Route("/api/environments/{environmentID}/opencode-config", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.GetEnvironmentOpenCodeConfig(rig.openCodeConfigs))
-		r.Put("/", httpapi.PutEnvironmentOpenCodeConfig(rig.openCodeConfigs))
-		r.Delete("/", httpapi.DeleteEnvironmentOpenCodeConfigHandler(rig.openCodeConfigs))
+		r.Put("/", httpapi.PutEnvironmentOpenCodeConfig(rig.pool, rig.openCodeConfigs, rig.auditLog))
+		r.Delete("/", httpapi.DeleteEnvironmentOpenCodeConfigHandler(rig.pool, rig.openCodeConfigs, rig.auditLog))
 	})
 	router.Route("/api/opencode-config", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		r.Get("/", httpapi.GetGlobalOpenCodeConfig(rig.openCodeConfigs))
-		r.Put("/", httpapi.PutGlobalOpenCodeConfig(rig.openCodeConfigs))
-		r.Delete("/", httpapi.DeleteGlobalOpenCodeConfigHandler(rig.openCodeConfigs))
+		r.Put("/", httpapi.PutGlobalOpenCodeConfig(rig.pool, rig.openCodeConfigs, rig.auditLog))
+		r.Delete("/", httpapi.DeleteGlobalOpenCodeConfigHandler(rig.pool, rig.openCodeConfigs, rig.auditLog))
 	})
 	router.Post("/sessions/{sessionID}/opencode-config",
 		httpapi.OpenCodeConfigDelivery(rig.sessions, rig.sandboxes, rig.openCodeConfigs))

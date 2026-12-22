@@ -577,17 +577,47 @@ func duplicateDefinition(ctx context.Context, workflows *postgres.WorkflowStore,
 	return newDef, nil
 }
 
+// The audit_log names of a workflow definition's writes (technical plan
+// §51.2): resource workflow_definition/<id>, the detail naming the
+// definition's name, lane and version and its steps by id, never a step's
+// prompt.
+const (
+	auditResourceTypeWorkflowDefinition = "workflow_definition"
+	auditActionWorkflowDefinitionCreate = "workflow_definition.created"
+	auditActionWorkflowDefinitionUpdate = "workflow_definition.updated"
+	auditActionWorkflowDefinitionDelete = "workflow_definition.deleted"
+)
+
+// workflowDefinitionAuditDetail is a workflow definition write's audit
+// detail: def's name, lane and version, and, when steps is not nil, the
+// ids of its steps in order.
+func workflowDefinitionAuditDetail(def sqlcgen.WorkflowDefinition, steps []restdtos.WorkflowStepDefinition) map[string]any {
+	detail := map[string]any{"name": def.Name, "lane": string(def.Lane), "version": def.Version}
+	if steps != nil {
+		ids := make([]string, len(steps))
+		for i, st := range steps {
+			ids[i] = st.Id
+		}
+		detail["step_ids"] = ids
+	}
+	return detail
+}
+
 // CreateWorkflowDefinition backs POST /api/workflow-definitions (§25.10):
 // EITHER a whole new document (req.SourceDefinitionId nil; req.Lane/
 // req.Steps required) OR a duplicate of an existing definition
 // (req.SourceDefinitionId non-nil; req.Lane/req.Steps ignored). 201 with
 // the resulting whole document on success.
-func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore) http.HandlerFunc {
+func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
 		if !authorize(w, r, authz.ActionManageWorkflowDefinitions, authz.Resource{}) {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
 			return
 		}
 
@@ -685,9 +715,11 @@ func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 			return
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("httpapi: commit create-workflow-definition tx failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		detail := workflowDefinitionAuditDetail(newDef, doc.Steps)
+		if req.SourceDefinitionId != nil {
+			detail["source_definition_id"] = *req.SourceDefinitionId
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionWorkflowDefinitionCreate, auditResourceTypeWorkflowDefinition, newDef.ID.String(), detail) {
 			return
 		}
 
@@ -733,7 +765,7 @@ func refusalReasonForMutation(ctx context.Context, workflows *postgres.WorkflowS
 // workflow_step_definitions/workflow_edges cascade-delete from the
 // definition and are re-inserted from the body, never hand-diffed
 // (§25.10). Bumps version by exactly 1 on success.
-func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore) http.HandlerFunc {
+func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, sessions *postgres.SessionStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -742,6 +774,10 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 			return
 		}
 		id, ok := parseWorkflowDefinitionID(w, r)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -849,9 +885,10 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 			return
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("httpapi: commit put-workflow-definition tx failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		detail := workflowDefinitionAuditDetail(updated, doc.Steps)
+		detail["previous_name"] = existing.Name
+		detail["previous_version"] = existing.Version
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionWorkflowDefinitionUpdate, auditResourceTypeWorkflowDefinition, id.String(), detail) {
 			return
 		}
 
@@ -865,7 +902,7 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 // refusals plus this Step's own third guard. 204 with no body on
 // success, mirroring DeleteChatGPTLink's own identical "DELETE returns
 // 204, not a response shape" precedent.
-func DeleteWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore) http.HandlerFunc {
+func DeleteWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
@@ -874,6 +911,10 @@ func DeleteWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 			return
 		}
 		id, ok := parseWorkflowDefinitionID(w, r)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -924,9 +965,7 @@ func DeleteWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 			return
 		}
 
-		if err := tx.Commit(ctx); err != nil {
-			logger.Error("httpapi: commit delete-workflow-definition tx failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionWorkflowDefinitionDelete, auditResourceTypeWorkflowDefinition, id.String(), workflowDefinitionAuditDetail(existing, nil)) {
 			return
 		}
 

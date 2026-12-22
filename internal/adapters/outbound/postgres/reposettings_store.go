@@ -225,6 +225,15 @@ func (s *RepoSettingsStore) LockSessionSpendCap(ctx context.Context, repoFullNam
 	return s.q.LockRepoSessionSpendCap(ctx, repoFullName)
 }
 
+// LockForUpdate row-locks repoFullName's settings row, creating it with
+// every column at its default when there is none, and returns it as it
+// stands: the previous values of a write audited as repo_settings.updated
+// (queries/reposettings.sql, LockRepoSettings). Run it on a WithTx store;
+// the lock holds until the caller's transaction ends.
+func (s *RepoSettingsStore) LockForUpdate(ctx context.Context, repoFullName string) (sqlcgen.RepoSetting, error) {
+	return s.q.LockRepoSettings(ctx, repoFullName)
+}
+
 // UpsertSessionSpendCap writes repoFullName's session spend cap (technical
 // plan §40.1) and returns the whole row; nil clears it. Column-scoped, as
 // UpsertReviewCostBudget is. The caller validates the cap first

@@ -11369,9 +11369,12 @@ func (j *PostReleaseCompositionFindingsResponse) UnmarshalJSON(value []byte) err
 // kills, the commit the run checked out, the engine's digest and the hashes of the
 // prompts it ran. Nothing posts or reads one yet. It carries no class: whatever
 // the payload proposes, the server computes the class at ingest from the payload
-// and its own facts (review.ComputeShippable), and a key this schema does not list
-// is ignored by the platform's decoder. It carries neither the attempt's id nor
-// any person's identifier: the credential it is posted under names the attempt.
+// and its own facts (review.ComputeShippable). In the record's own object and in
+// each pass, a key this schema does not list is ignored by the platform's decoder,
+// but a key named twice, exactly or in another case, or a listed key spelled in
+// another case, refuses the record (400); the verdict member is read as the
+// verdict endpoint reads it. It carries neither the attempt's id nor any person's
+// identifier: the credential it is posted under names the attempt.
 type PostReviewRunRecordRequest struct {
 	// The commit the run reviewed, 40 lowercase hexadecimal characters. Refused at
 	// ingest (409) unless it is the attempt's head.
@@ -16989,7 +16992,8 @@ type ReviewRunPass struct {
 	// counter-review); never more than inputFindings.
 	Killed ReviewRunPassKilled `json:"killed,omitempty,omitzero" yaml:"killed,omitempty" mapstructure:"killed,omitempty"`
 
-	// The model the host states the pass ran on; informational.
+	// The model the host states the pass ran on, printable text of at most 128 bytes
+	// (checked by the platform); informational.
 	Model ReviewRunPassModel `json:"model,omitempty,omitzero" yaml:"model,omitempty" mapstructure:"model,omitempty"`
 
 	// Which pass: the primary review, the diff-only fact-check of its findings, the
@@ -17007,7 +17011,8 @@ type ReviewRunPass struct {
 	Reason ReviewRunPassReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty" mapstructure:"reason,omitempty"`
 
 	// What the host states. The platform's reading adds 'not_run', a pass stated as
-	// run with no model call the relay recorded for it, which a host never posts.
+	// run with no answered model call the relay recorded under its sub-token, which a
+	// host never posts.
 	Status ReviewRunPassStatus `json:"status" yaml:"status" mapstructure:"status"`
 }
 
@@ -17025,7 +17030,8 @@ type ReviewRunPassInputSha256 *string
 // counter-review); never more than inputFindings.
 type ReviewRunPassKilled *int
 
-// The model the host states the pass ran on; informational.
+// The model the host states the pass ran on, printable text of at most 128 bytes
+// (checked by the platform); informational.
 type ReviewRunPassModel *string
 
 type ReviewRunPassPass string
