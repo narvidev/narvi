@@ -1,19 +1,24 @@
 // Package traceimportban implements the structural half of technical plan
-// §52.9's rule that a step's manifest never leaves the system: nothing a
-// manifest holds (paths, git ids, HMACs of content) may reach a turn's
-// exported facts, the OTel projection or the cursor feed (§46.5). It is an
-// ALLOW-LIST of the packages that may import the trace's domain package,
-// internal/domain/decisiontrace: the composition root, the store that
-// writes and reads the table, the session actor that records a manifest,
-// the HTTP adapter that serves a turn's steps to a session's reader, and
-// pi's adapter in the sandbox agent, which builds each step's manifest and
-// sends it to the control plane as the step_manifest event (technical
-// plan §52.2), the one path a manifest takes into the system. Any other
-// importer -- a projection, a feed, an exporter, the MCP bridge --
-// is reported, so a new path out of the system is a reviewed change to
-// this list, never a quiet import.
+// §52.9's rule that a step's manifest and its stored request never leave
+// the system: nothing a manifest holds (paths, git ids, HMACs of content),
+// nor a stored request's bytes, may reach a turn's exported facts, the
+// OTel projection or the cursor feed (§46.5). It holds an ALLOW-LIST per
+// banned package. The trace's domain package,
+// internal/domain/decisiontrace, may be imported by the composition root,
+// the store that writes and reads the tables, the session actor that
+// records a manifest, the HTTP adapter that serves a turn's steps to a
+// session's reader, pi's adapter in the sandbox agent, which builds each
+// step's manifest and sends it to the control plane as the step_manifest
+// event (technical plan §52.2), the one path a manifest takes into the
+// system, and the request store (§52.4). The request store,
+// internal/app/requeststore, may be imported by the composition root, the
+// HTTP adapter that turns it on and off and serves a step's request, and
+// the session actor that writes what a turn sends. Any other importer -- a
+// projection, a feed, an exporter, the MCP bridge -- is reported, so a new
+// path out of the system is a reviewed change to these lists, never a
+// quiet import.
 //
-// The list is of Go import paths, matched exactly (capabilityimportban's
+// The lists are of Go import paths, matched exactly (capabilityimportban's
 // reasoning: a package path is a property of the code, a filename a
 // property of the machine). _test.go files are exempt: a test that builds
 // a manifest is not a production path out.
@@ -27,37 +32,55 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-const doc = `report an import of the decision trace's domain package outside the
-packages allowed to hold a step's manifest
+const doc = `report an import of the decision trace's domain package or of the
+request store outside the packages allowed to hold a step's manifest or its
+stored request
 
 Technical plan §52.9: a step's manifest names paths and carries HMACs of
-content; it is read by a session's reader through its own route and is
-never projected, exported or fed out (§46.5). Importing
+content, and a stored request holds a step's provider request; both are
+read by a session's reader through their own routes and are never
+projected, exported or fed out (§46.5). Importing
 github.com/narvidev/narvi/internal/domain/decisiontrace is allowed only
 in controlplane, internal/adapters/outbound/postgres,
 internal/app/sessionactor, internal/adapters/inbound/httpapi,
-internal/adapters/outbound/pi (which builds the manifest it sends) and the
-package itself, and in _test.go files. A new consumer is added to the
+internal/adapters/outbound/pi (which builds the manifest it sends),
+internal/app/requeststore and the package itself; importing
+github.com/narvidev/narvi/internal/app/requeststore only in controlplane,
+internal/adapters/inbound/httpapi, internal/app/sessionactor and the
+package itself; both in _test.go files. A new consumer is added to an
 allow-list by a reviewed change, never by an import.`
 
-// Analyzer reports any import of the trace's domain package from a
-// package outside the allow-list.
+// Analyzer reports any import of a banned package from a package outside
+// its allow-list.
 var Analyzer = &analysis.Analyzer{
 	Name: "traceimportban",
 	Doc:  doc,
 	Run:  run,
 }
 
-const bannedImportPath = "github.com/narvidev/narvi/internal/domain/decisiontrace"
+const (
+	tracePath = "github.com/narvidev/narvi/internal/domain/decisiontrace"
+	storePath = "github.com/narvidev/narvi/internal/app/requeststore"
+)
 
-// allowedPackages are the only packages that may import bannedImportPath.
-var allowedPackages = map[string]bool{
-	"github.com/narvidev/narvi/controlplane":                        true,
-	"github.com/narvidev/narvi/internal/adapters/outbound/postgres": true,
-	"github.com/narvidev/narvi/internal/app/sessionactor":           true,
-	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi":   true,
-	"github.com/narvidev/narvi/internal/adapters/outbound/pi":       true,
-	bannedImportPath: true,
+// allowedImporters are, for each banned package, the only packages that
+// may import it.
+var allowedImporters = map[string]map[string]bool{
+	tracePath: {
+		"github.com/narvidev/narvi/controlplane":                        true,
+		"github.com/narvidev/narvi/internal/adapters/outbound/postgres": true,
+		"github.com/narvidev/narvi/internal/app/sessionactor":           true,
+		"github.com/narvidev/narvi/internal/adapters/inbound/httpapi":   true,
+		"github.com/narvidev/narvi/internal/adapters/outbound/pi":       true,
+		storePath: true,
+		tracePath: true,
+	},
+	storePath: {
+		"github.com/narvidev/narvi/controlplane":                      true,
+		"github.com/narvidev/narvi/internal/adapters/inbound/httpapi": true,
+		"github.com/narvidev/narvi/internal/app/sessionactor":         true,
+		storePath: true,
+	},
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -66,19 +89,20 @@ func run(pass *analysis.Pass) (any, error) {
 	if pass.Pkg.Name() == "main" && strings.HasSuffix(pass.Pkg.Path(), ".test") {
 		return nil, nil
 	}
-	if allowedPackages[pass.Pkg.Path()] {
-		return nil, nil
-	}
 	for _, file := range pass.Files {
 		if strings.HasSuffix(filepath.Base(pass.Fset.Position(file.Pos()).Filename), "_test.go") {
 			continue
 		}
 		for _, imp := range file.Imports {
 			path, err := strconv.Unquote(imp.Path.Value)
-			if err != nil || path != bannedImportPath {
+			if err != nil {
 				continue
 			}
-			pass.Reportf(imp.Pos(), "importing %q is allowed only in the packages that record and serve a step's manifest (technical plan §52.9): a manifest is never projected, exported or fed out (§46.5); add a reviewed entry to traceimportban's allow-list instead", path)
+			allowed, banned := allowedImporters[path]
+			if !banned || allowed[pass.Pkg.Path()] {
+				continue
+			}
+			pass.Reportf(imp.Pos(), "importing %q is allowed only in the packages that record and serve a step's manifest or its stored request (technical plan §52.9): neither is ever projected, exported or fed out (§46.5); add a reviewed entry to traceimportban's allow-list instead", path)
 		}
 	}
 	return nil, nil

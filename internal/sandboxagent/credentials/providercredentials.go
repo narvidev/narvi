@@ -85,14 +85,15 @@ type providerCredentialsResponse struct {
 // the map itself may legitimately be empty (the overwhelming common case:
 // no provider credential configured at any scope for this session).
 //
-// Any non-2xx or malformed response is a plain error -- no retry, no
-// transient/permanent classification, mirroring Fetch's own identical
-// "a single failed fetch is exactly what triggers fail-closed behavior"
-// design. UNLIKE Fetch, though, a failed call here is NOT itself fatal to
-// the caller's own larger operation: see cmd/sandbox-agent/main.go's own
-// call site doc comment for why a fetch failure degrades to "spawn
-// `opencode serve` with today's unchanged, ambient environment" rather
-// than aborting the boot -- that leniency is a decision for the CALLER to
+// One attempt: a non-2xx response is a *DeliveryStatusError, so the
+// caller (cmd/sandbox-agent's fetchResolvedProviderCredentials) retries a
+// transport error or a 5xx through platform.Retry and stops at this
+// handshake's terminal fences, as every other delivery does; a malformed
+// body is a plain error. A failed call is NOT itself fatal to the
+// caller's own larger operation: see cmd/sandbox-agent/main.go's own call
+// site doc comment for why a fetch failure degrades to "spawn `opencode
+// serve` with today's unchanged, ambient environment" rather than
+// aborting the boot -- that leniency is a decision for the CALLER to
 // make, not something this method itself should silently do by
 // swallowing an error.
 //
@@ -123,7 +124,7 @@ func (c CPClient) FetchProviderCredentials(ctx context.Context, sessionID, sandb
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		// Deliberately does NOT include body -- see this func's own doc
 		// comment above.
-		return nil, fmt.Errorf("credentials: provider-credentials request returned http %d", resp.StatusCode)
+		return nil, &DeliveryStatusError{Endpoint: "provider-credentials", StatusCode: resp.StatusCode}
 	}
 
 	var parsed providerCredentialsResponse
