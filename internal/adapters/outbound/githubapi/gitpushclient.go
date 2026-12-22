@@ -90,7 +90,7 @@ func setGitPushHeaders(req *http.Request, token, accept string) {
 // what the code host said, never with what some other URL said.
 func NewGitPushClient(isLive func(ctx context.Context, repoFullName string) bool) *http.Client {
 	return &http.Client{
-		Transport: &gitPushRoundTripper{next: http.DefaultTransport, resolve: isLive},
+		Transport: &gitPushRoundTripper{next: CountErrors(http.DefaultTransport), resolve: isLive},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},

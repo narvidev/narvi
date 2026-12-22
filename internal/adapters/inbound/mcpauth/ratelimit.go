@@ -235,6 +235,7 @@ func (l *RateLimiter) LimitBy(key KeyFunc, refuse func(w http.ResponseWriter, r 
 			}
 			if ok, retryAfter := l.Allow(k); !ok {
 				platform.Logger(r.Context()).Warn("mcpauth: rate limited", append([]any{"path", r.URL.Path}, attrs...)...)
+				platform.CountMCPRefused(r.Context(), platform.MCPRateLimited)
 				refuse(w, r, retryAfter)
 				return
 			}

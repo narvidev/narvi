@@ -849,7 +849,7 @@ func validateCreateSessionRequest(req restdtos.CreateSessionRequest) (validatedC
 // enforcement-requiring req.EgressPolicy -- the overwhelming common case,
 // and the reason a nil registry.Provider() (some test/dev setups) never
 // blocks an ordinary session that never asked for either.
-func checkSubstrateCapabilitiesUpFront(registry *sessionactor.Registry, req restdtos.CreateSessionRequest) *CreateSessionError {
+func checkSubstrateCapabilitiesUpFront(ctx context.Context, registry *sessionactor.Registry, req restdtos.CreateSessionRequest) *CreateSessionError {
 	dockerRequired := req.Docker
 	egressEnforcementRequired := req.EgressPolicy != nil && environment.EgressMode(req.EgressPolicy.Mode) == environment.EgressModeAllowlist
 	if !dockerRequired && !egressEnforcementRequired {
@@ -869,6 +869,9 @@ func checkSubstrateCapabilitiesUpFront(registry *sessionactor.Registry, req rest
 	// unsupporting provider refuses.
 
 	if err := environment.CheckSubstrateCapabilities(dockerRequired, egressEnforcementRequired, caps.DockerInSandbox, caps.EgressPolicy); err != nil {
+		if capability, ok := environment.RefusedCapability(err); ok {
+			platform.CountSandboxCapabilityRefused(ctx, capability)
+		}
 		return &CreateSessionError{Status: http.StatusUnprocessableEntity, Message: err.Error()}
 	}
 	return nil
@@ -1388,7 +1391,7 @@ func CreateSessionCore(ctx context.Context, pool *pgxpool.Pool, sessions *postgr
 	// why this is where it runs (registry is the one thing this function
 	// has that validateCreateSessionRequest itself does not: a live
 	// ports.SandboxProvider to actually consult).
-	if verr := checkSubstrateCapabilitiesUpFront(registry, req); verr != nil {
+	if verr := checkSubstrateCapabilitiesUpFront(ctx, registry, req); verr != nil {
 		return sqlcgen.Session{}, verr
 	}
 

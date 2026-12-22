@@ -4,7 +4,7 @@
       "name": "OutboxLagHigh",
       "description": "The oldest still-due outbox row has been waiting longer than this system's own maximum legitimate cumulative retry-schedule age — delivery is genuinely stuck, not merely cooling down through an ordinary backoff cycle.",
       "metrics": ["outbox_lag_seconds"],
-      "condition": "p95(outbox_lag_seconds) > 2400s for 10m",
+      "condition": "for each channel: p95(outbox_lag_seconds{channel}) > 2400s for 10m",
       "severity": "warning",
       "thresholdDerivation": "outbox_lag_seconds measures a row's CUMULATIVE age since creation (PumpOnce's own time.Since(oldestCreatedAt), internal/app/outboxworker/builder.go), not the delay of any single retry — so platform.Timeouts.OutboxBackoffMax (300s), which bounds only ONE retry interval, is the wrong quantity to compare it against: a row that has legitimately retried several times accumulates far more than 300s of age with nothing wrong. The correct ceiling is the cumulative age a row reaches after exhausting domain/outbox.MaxAttempts (10, internal/domain/outbox/backoff.go) attempts. EvaluateBackoff's schedule with the shipped defaults (OutboxBackoffBase 30s, OutboxBackoffMax 300s) produces retry delays, per attempt 1 through 9 (attempt 10 is the dead-lettering attempt — no further delay is ever scheduled after it): 30s, 60s, 120s, 240s, 300s, 300s, 300s, 300s, 300s. Sum = 30+60+120+240+(300*5) = 1950s — the age at which a row's own FINAL legitimate attempt becomes due, the ceiling of 'still legitimately retrying, never yet given up.' Add worst-case real-world overhead per retry cycle — up to OutboxPumpInterval (5s, waiting for a tick to claim a just-due row) plus OutboxDeliveryTimeout (15s, the bounded worst case for the failing Deliver call itself, which elapses BEFORE recordFailure stamps the next backoff window) — across the 9 cycles between attempts 1-10: 9 * (5s+15s) = 180s. Worst-case legitimate age: 1950s + 180s = 2130s (35.5min). 2400s (40min) sits comfortably above that with headroom, so this alert now fires only once a row has plausibly exhausted its ENTIRE legitimate retry budget without yet being dead-lettered — a real stuck condition (e.g. the outbox worker loop itself wedged, or a DB issue silently blocking claims), never ordinary backoff.",
       "runbook": "docs/runbooks/outbox-delivery.md"
@@ -13,7 +13,7 @@
       "name": "OutboxDeadLetterAny",
       "description": "At least one outbox entry exhausted its full retry budget and was dead-lettered — a notification a user never received.",
       "metrics": ["outbox_dead_letter_total"],
-      "condition": "increase(outbox_dead_letter_total[5m]) > 0",
+      "condition": "for each channel: increase(outbox_dead_letter_total{channel}[5m]) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: dead-lettering only happens after domain/outbox.MaxAttempts delivery attempts are exhausted (internal/app/outboxworker/builder.go) — there is no 'normal' rate of exhausting a full retry budget, so any occurrence at all is worth a look.",
       "runbook": "docs/runbooks/outbox-delivery.md"
@@ -134,6 +134,33 @@
       "severity": "warning",
       "thresholdDerivation": "The ceiling is relative to the deployment's own trailing week, not an operator's setting (docs/DECISIONS.md): no collector is pinned (technical plan §33.5), so a setting Narvi holds could reach the rule only as an exported gauge, while the trailing week needs no number for any deployment to set. 168 is the hours of the 7d window, offset by the hour the condition reads so the burst does not raise its own baseline. The factor 3 and the 10 USD floor are chosen: three times the usual hour is a burst on any deployment that has a usual hour, and the floor keeps a quiet deployment's few dollars from alerting. On a deployment with less than a week of history the baseline is low, and any hour over the floor reads as a burst until a week is counted. Priced spend only: an unpriced step adds nothing here (turn_unpriced_steps_total counts it), as on every surface that shows cost.",
       "runbook": "docs/runbooks/turn-ends-and-spend.md"
+    },
+    {
+      "name": "APIServerErrorShareHigh",
+      "description": "A meaningful share of the control plane's answers are server errors: something every request needs, usually Postgres, is failing, or one route is broken.",
+      "metrics": ["http.server.request.duration"],
+      "condition": "ratio(count(http.server.request.duration{http.response.status_code=~\"5..\", http.response.status_code!=\"503\", http.route!=\"/health\"}), count(http.server.request.duration{http.route!=\"/health\"})) > 0.05 over 10m, minimum 20 requests in the window",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A handler answers 500 only for a failure of its own, so the ordinary share is near zero and one request in twenty is well past noise; the floor of 20 requests keeps one failure on a quiet night from firing. 503 is left out because this control plane answers it on purpose: a surface turned off or never configured (the MCP surface, single sign-on, uploads, cloud identity), a session held by another replica. One client polling a surface that is off would otherwise hold the alert up forever; platform_switch_refused_total and sandbox_ws_rejected_total count those. /health is left out of both sides because a prober asks it every few seconds and would drown the share.",
+      "runbook": "docs/runbooks/api-errors.md"
+    },
+    {
+      "name": "WebhookSignatureRejectedHigh",
+      "description": "One provider's webhook deliveries keep failing their signature: its secret was changed on one side alone, so nothing it sends reaches Narvi, or someone keeps trying a public endpoint.",
+      "metrics": ["webhook_rejected_total"],
+      "condition": "for each provider: increase(webhook_rejected_total{provider, reason=\"signature\"}[1h]) >= 10",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. Not on any rejection: the endpoints are public, and a scanner's one or two requests are not an incident. A secret that no longer matches fails every delivery of the provider, so a deployment in use passes 10 within the hour; the hour, rather than minutes, lets one with little traffic reach it. An automation's own webhook is authenticated by a token (reason token) that belongs to that automation's owner, and does not alert.",
+      "runbook": "docs/runbooks/webhook-rejections.md"
+    },
+    {
+      "name": "GitHubAPIErrorsHigh",
+      "description": "The code host is limiting or failing Narvi's requests: reviews, checks, pull requests and merges stall or are retried until it stops.",
+      "metrics": ["github_api_errors_total"],
+      "condition": "increase(github_api_errors_total{class=~\"rate_limited|server_error\"}[15m]) >= 20",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. Every caller retries or degrades on one failed request, so a handful in 15 minutes heals unseen; 20 means retries are failing too. Only the two classes that are the code host's own state: authentication is one credential's, and one person whose access was withdrawn moves it on every read made for them, while the bot's own credential failing already dead-letters (OutboxDeadLetterAny on channel github, AutoMergeAuthDeadLetterAny); other holds ordinary answers, a file that does not exist among them.",
+      "runbook": "docs/runbooks/github-api-errors.md"
     }
   ]
 }

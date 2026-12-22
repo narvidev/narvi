@@ -18,8 +18,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/loopguard"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // workflowStepDecideResponseForTest mirrors restdtos.WorkflowStepDecideResponse's
@@ -275,6 +278,40 @@ func TestDecideWorkflowStep_Approve_MultiStep_AdvancesAndDispatchesNewTurn(t *te
 	}
 	if newTurn.Status != sqlcgen.TurnStatusPending {
 		t.Errorf("new turn status = %q, want pending", newTurn.Status)
+	}
+}
+
+// TestDecideWorkflowStep_Approve_TheBreakersEscalationIsCounted: a person's
+// approval of a needs_fix outcome whose fix has already run its bound
+// escalates the run, and the escalation is counted once, after the commit.
+func TestDecideWorkflowStep_Approve_TheBreakersEscalationIsCounted(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	owner, token := rig.createAuthenticatedUser(ctx, t)
+	session := createSessionForUser(ctx, t, rig, owner.ID, nil)
+	runID, stepRunID, stepIDs := seedAwaitingDecisionRun(ctx, t, rig, session.ID, 2, "needs_fix")
+	if _, err := rig.pool.Exec(ctx, `
+INSERT INTO workflow_edges (workflow_definition_id, from_step_id, to_step_id, on_status)
+SELECT workflow_definition_id, $1, $2, 'needs_fix' FROM workflow_step_definitions WHERE id = $1`, stepIDs[0], stepIDs[1]); err != nil {
+		t.Fatalf("route needs_fix to the second step: %v", err)
+	}
+	if _, err := rig.pool.Exec(ctx, `
+INSERT INTO workflow_step_runs (workflow_run_id, step_definition_id, status)
+SELECT $1, $2, 'completed' FROM generate_series(1, $3::int)`, runID, stepIDs[1], loopguard.DefaultMaxAttempts); err != nil {
+		t.Fatalf("run the second step to its bound: %v", err)
+	}
+	inLane := metrictest.Attrs{"lane": "request"}
+	before := metrictest.SumFrom(t, httpapi.GuardCountReader(), "workflow_breaker_escalations_total", inLane)
+
+	var got workflowStepDecideResponseForTest
+	if status := rig.doJSON(t, http.MethodPost, decidePath(runID, stepRunID), []byte(`{"verdict":"approve","text":null}`), &got, token); status != http.StatusOK {
+		t.Fatalf("status = %d, want %d", status, http.StatusOK)
+	}
+	if got.RunStatus != "needs_review" {
+		t.Errorf("runStatus = %q, want needs_review", got.RunStatus)
+	}
+	if moved := metrictest.SumFrom(t, httpapi.GuardCountReader(), "workflow_breaker_escalations_total", inLane) - before; moved != 1 {
+		t.Errorf("workflow_breaker_escalations_total%v moved by %d, want 1", inLane, moved)
 	}
 }
 

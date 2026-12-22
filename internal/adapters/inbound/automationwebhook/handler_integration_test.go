@@ -36,6 +36,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 	"github.com/narvidev/narvi/migrations"
 )
 
@@ -379,4 +380,38 @@ func (r *testRig) doPost(t *testing.T, automationID, token string) int {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return resp.StatusCode
+}
+
+// TestNewHandler_RefusalsAreCounted: a call refused moves
+// webhook_rejected_total once under automation and its reason; one that
+// records an invocation moves nothing.
+func TestNewHandler_RefusalsAreCounted(t *testing.T) {
+	rig := newTestRig(t)
+	active, token := rig.createWebhookAutomation(t, sqlcgen.AutomationStatusActive)
+	other, _ := rig.createWebhookAutomation(t, sqlcgen.AutomationStatusActive)
+	paused, pausedToken := rig.createWebhookAutomation(t, sqlcgen.AutomationStatusPaused)
+	for _, tc := range []struct {
+		name, id, token string
+		wantStatus      int
+		wantReason      string
+	}{
+		{"accepted", active.ID.String(), token, http.StatusAccepted, ""},
+		{"an id that is none", "not-a-uuid", token, http.StatusBadRequest, "malformed"},
+		{"no token", active.ID.String(), "", http.StatusUnauthorized, "token"},
+		{"an unknown token", active.ID.String(), "not-the-real-token", http.StatusUnauthorized, "token"},
+		{"another automation's token", other.ID.String(), token, http.StatusUnauthorized, "token"},
+		{"a paused automation", paused.ID.String(), pausedToken, http.StatusConflict, "paused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var want metrictest.Attrs
+			if tc.wantReason != "" {
+				want = metrictest.Attrs{"provider": "automation", "reason": tc.wantReason}
+			}
+			metrictest.Moved(t, "webhook_rejected_total", want, func() {
+				if got := rig.doPost(t, tc.id, tc.token); got != tc.wantStatus {
+					t.Errorf("status = %d, want %d", got, tc.wantStatus)
+				}
+			})
+		})
+	}
 }

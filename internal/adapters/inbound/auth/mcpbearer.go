@@ -108,8 +108,10 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			if !ok {
 				if presented {
 					logger.Warn("auth: mcp bearer rejected: malformed authorization header")
+					platform.CountMCPRefused(ctx, platform.MCPMalformedCredential)
 				} else {
 					logger.Warn("auth: mcp bearer rejected: no bearer token")
+					platform.CountMCPRefused(ctx, platform.MCPNoCredential)
 				}
 				writeBearerUnauthorized(w, cfg, presented)
 				return
@@ -118,6 +120,7 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			p, err := tokens.LookupAccessToken(ctx, platform.HashToken(token))
 			if errors.Is(err, pgx.ErrNoRows) {
 				logger.Warn("auth: mcp bearer rejected: token not found")
+				platform.CountMCPRefused(ctx, platform.MCPUnknownToken)
 				writeBearerUnauthorized(w, cfg, true)
 				return
 			}
@@ -134,13 +137,14 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			if cfg.Switches != nil {
 				mechanisms, read = cfg.Switches.MCPMechanisms(ctx, mechanisms)
 			}
-			if reason := refusalReason(p, cfg, mechanisms, now); reason != "" {
+			if refused, reason := refusalReason(p, cfg, mechanisms, now); refused != "" {
 				// Counted once, and only when the runtime refused what the
 				// environment accepts.
-				if kind := mcpclient.Kind(p.ClientKind); reason == reasonMechanismOff && cfg.Switches != nil && cfg.ClientMechanisms.Accepts(kind) {
+				if kind := mcpclient.Kind(p.ClientKind); refused == platform.MCPMechanismOff && cfg.Switches != nil && cfg.ClientMechanisms.Accepts(kind) {
 					cfg.Switches.RefuseClient(ctx, kind, read, platformswitch.SiteMCPBearer)
 				}
 				logger.Warn("auth: mcp bearer rejected", "reason", reason, "grant_id", p.GrantID.String())
+				platform.CountMCPRefused(ctx, refused)
 				writeBearerUnauthorized(w, cfg, true)
 				return
 			}
@@ -171,29 +175,25 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 	}
 }
 
-// reasonMechanismOff is refusalReason's answer for a client whose
-// registration mechanism is off.
-const reasonMechanismOff = "client registration mechanism switched off"
-
-// refusalReason returns why p may not authenticate a call now, or "" when
-// it may. mechanisms is the client-registration mechanisms on for this
+// refusalReason returns why p may not authenticate a call now, as it is
+// counted and as it is logged, or "" when it may. mechanisms is the client-registration mechanisms on for this
 // call: cfg.ClientMechanisms narrowed by the runtime offs.
-func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, mechanisms mcpclient.Mechanisms, now time.Time) string {
+func refusalReason(p postgres.MCPAccessTokenPrincipal, cfg MCPBearerConfig, mechanisms mcpclient.Mechanisms, now time.Time) (refused platform.MCPRefusal, reason string) {
 	switch {
 	case !p.TokenExpiresAt.After(now):
-		return "token expired"
+		return platform.MCPTokenExpired, "token expired"
 	case !p.GrantExpiresAt.After(now):
-		return "grant expired"
+		return platform.MCPGrantExpired, "grant expired"
 	case p.ClientDisabled:
-		return "client disabled"
+		return platform.MCPClientDisabled, "client disabled"
 	case !mechanisms.Accepts(mcpclient.Kind(p.ClientKind)):
-		return reasonMechanismOff
+		return platform.MCPMechanismOff, "client registration mechanism switched off"
 	case p.UserDisabled:
-		return "user disabled"
+		return platform.MCPUserDisabled, "user disabled"
 	case p.GrantResource != cfg.Resource:
-		return "grant issued for another resource"
+		return platform.MCPOtherResource, "grant issued for another resource"
 	default:
-		return ""
+		return "", ""
 	}
 }
 

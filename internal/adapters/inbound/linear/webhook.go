@@ -326,9 +326,11 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		if err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
+				platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookTooLarge)
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 				return
 			}
+			platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -339,6 +341,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		// mismatched HMAC) is 401, the body is never even unmarshaled.
 		if err := verifySignatureHeader(deps.WebhookSecret, rawBody, signatureHeaderFrom(r)); err != nil {
 			logger.Warn("linear: webhook rejected: signature verification failed", "error", err)
+			platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookBadSignature)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -346,6 +349,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		var payload agentSessionEventWebhookPayload
 		if err := json.Unmarshal(rawBody, &payload); err != nil {
 			logger.Warn("linear: webhook rejected: malformed body", "error", err)
+			platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -360,6 +364,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		webhookTimestampSeconds := int64(payload.WebhookTimestamp / 1000)
 		if err := platform.VerifyWebhookTimestamp(webhookTimestampSeconds, time.Now(), deps.Timeouts.LinearWebhookTimestampWindow); err != nil {
 			logger.Warn("linear: webhook rejected: stale timestamp", "error", err)
+			platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookStale)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -367,6 +372,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		deliveryID := deliveryIDFrom(r)
 		if deliveryID == "" {
 			logger.Warn("linear: webhook rejected: missing Linear-Delivery header")
+			platform.CountWebhookRejected(ctx, platform.WebhookLinear, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

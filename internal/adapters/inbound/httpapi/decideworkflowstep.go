@@ -283,7 +283,9 @@ func DecideWorkflowStep(
 			return
 		}
 
+		var counts workflowengine.CommitCounts
 		deps := workflowengine.Deps{
+			OnCommit:            counts.Owe,
 			Workflows:           txWorkflows,
 			Turns:               turns.WithTx(tx),
 			SlackThreadSessions: slackThreadSessions.WithTx(tx),
@@ -411,6 +413,7 @@ func DecideWorkflowStep(
 		}) {
 			return
 		}
+		counts.Run(ctx)
 
 		// Fire-and-forget, OUTSIDE the transaction above, exactly mirroring
 		// every other turn-creating entry point in this package (ApprovePlan/

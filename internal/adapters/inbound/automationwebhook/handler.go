@@ -105,12 +105,14 @@ func NewHandler(automations *postgres.AutomationStore, invocations *postgres.Aut
 		rawID := chi.URLParam(r, "automationID")
 		var automationID pgtype.UUID
 		if err := automationID.Scan(rawID); err != nil {
+			platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 
 		token, ok := bearerTokenFromHeader(r)
 		if !ok {
+			platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookBadToken)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -119,15 +121,19 @@ func NewHandler(automations *postgres.AutomationStore, invocations *postgres.Aut
 		if err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				logger.Error("automationwebhook: get automation by webhook token hash failed", "error", err)
+			} else {
+				platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookBadToken)
 			}
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if row.ID != automationID || row.TriggerType != sqlcgen.AutomationTriggerTypeWebhook {
+			platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookBadToken)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if row.Status != sqlcgen.AutomationStatusActive {
+			platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookPaused)
 			w.WriteHeader(http.StatusConflict)
 			return
 		}

@@ -55,6 +55,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 	"github.com/narvidev/narvi/migrations"
 )
 
@@ -190,6 +191,7 @@ func newTestPool(t *testing.T) (*pgxpool.Pool, string) {
 // TestBuild_RouteTableMatchesGolden is this PR's own proof obligation --
 // see this file's own top doc comment.
 func TestBuild_RouteTableMatchesGolden(t *testing.T) {
+	metrictest.Reader() // before Build, whose router takes the provider then global
 	setRequiredEnv(t)
 
 	pool, connStr := newTestPool(t)
@@ -214,6 +216,16 @@ func TestBuild_RouteTableMatchesGolden(t *testing.T) {
 	}
 	if app.slackClient != nil {
 		t.Error("a development-stage Build kept a Slack client to warm at boot, want none")
+	}
+
+	// Every route is served through the request middleware (technical plan
+	// §51.4): the App's own router counts a request by its pattern, the
+	// group's when the group's own gate refuses it before a route is chosen.
+	const route = "GET /api/sessions/* 401"
+	served := requestsServed(t)[route]
+	app.Router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/sessions/11111111-1111-1111-1111-111111111111", nil))
+	if got := requestsServed(t)[route] - served; got != 1 {
+		t.Errorf("the production router counted %d requests as %q, want 1 (all: %v)", got, route, requestsServed(t))
 	}
 
 	goldenBytes, err := os.ReadFile(filepath.Join("testdata", "routes.golden"))

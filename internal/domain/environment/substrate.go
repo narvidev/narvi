@@ -25,6 +25,29 @@ package environment
 
 import "errors"
 
+// Capability names what an Environment requires of its sandbox provider:
+// the two CheckSubstrateCapabilities checks.
+type Capability string
+
+// The capabilities.
+const (
+	CapabilityDocker       Capability = "docker"
+	CapabilityEgressPolicy Capability = "egress_policy"
+)
+
+// RefusedCapability is the capability err, CheckSubstrateCapabilities'
+// answer, found missing, and false for any other error or none.
+func RefusedCapability(err error) (Capability, bool) {
+	switch {
+	case errors.Is(err, ErrDockerUnsupported):
+		return CapabilityDocker, true
+	case errors.Is(err, ErrEgressEnforcementUnsupported):
+		return CapabilityEgressPolicy, true
+	default:
+		return "", false
+	}
+}
+
 // ErrDockerUnsupported means an Environment's own DockerRequired is true,
 // but the configured SandboxProvider does not report DockerInSandbox
 // support (§27.5).

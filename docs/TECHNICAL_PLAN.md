@@ -7718,7 +7718,8 @@ names, and they page no one.
 **As shipped (Steps 111 and 112, #211 and #212; recorded by Step 320, §51.1).** The paragraph above
 is the state before them. `platform.SetupOTel` takes an endpoint, `NARVI_OTLP_ENDPOINT`
 (`platform.Config.OTLPEndpoint`, validated at load): unset, it builds the stdout exporters exactly
-as before; set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
+as before (since §51.4 the metrics' alone: requests start spans, and none is sampled without a
+collector); set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
 `otlpmetrichttp`, both in `go.mod`) to the operator's collector, its shutdown flush bounded by
 `OTelShutdownTimeout`. sandbox-agent's own call passes no endpoint and never reaches a collector.
 The four histograms the sandbox measured are no longer recorded there: the agent sends each
@@ -14830,6 +14831,29 @@ cannot say whether Slack, Linear or GitHub is failing.
   (`internal/app/workflowengine/advance.go`).
 - Which of these counters alert, and on what, is decided at the Step; each alert added ships with its
   runbook (§51.1).
+
+As shipped (pull request 4). **Requests:** `platform.HTTPTelemetry`
+(`internal/platform/httptelemetry.go`) wraps the root router, outside the middleware that turns a
+panic into a 500, so a panic is counted. `otelhttp` describes a request with its raw path, query,
+`Host`, `User-Agent` and client address, and one route holds a credential in its path
+(`/auth/identity-link/{nonce}`), so it is given an empty request, carrying the method and the protocol
+alone, and the handler the real one. A span then holds the method, the route's pattern, the status
+and `correlation_id`; `http.server.request.duration` the first three, a metric view dropping anything
+else a later version of the library records. The status is the code, not its class: it is as bounded,
+and the alert needs it. An incoming `traceparent` is not read. With no collector configured no span is
+sampled, since the stdout exporter would write one JSON document per request. **Refusals:** each
+counter's reasons are constants beside it (`internal/platform/refusalmetrics.go`,
+`internal/adapters/inbound/wshub/metrics.go`). **Outbound:** `github_api_errors_total` is counted in
+the transport, under the shadow gate, for the adapter, the push endpoint and the App client; `op`
+comes from a closed table of method and path shape
+(`internal/adapters/outbound/githubapi/errormetrics.go`), and a path the table does not name fails a
+test. The outbox's `channel` is `slack`, `linear`, `github`, `rwx`, `storage` or `unknown`, every one
+recorded at each tick so a gauge returns to zero. **Workflows:** an escalation is counted once its
+transaction commits. **Alerts**, all `warning` with chosen thresholds: `APIServerErrorShareHigh`,
+5xx other than 503 above 5% over 10 minutes with at least 20 requests, `/health` left out;
+`WebhookSignatureRejectedHigh`, 10 signature rejections of one provider in an hour;
+`GitHubAPIErrorsHigh`, 20 `rate_limited` or `server_error` in 15 minutes. The other counters are read
+on the `security` and `turns-and-delivery` dashboards.
 
 ### 51.5 Stalls, loops and a sandbox's history
 

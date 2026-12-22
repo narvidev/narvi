@@ -131,7 +131,7 @@ func RequireTrustedOrigin(cfg Config) (func(http.Handler) http.Handler, error) {
 				// claimed exactly this outcome, but the code never checked
 				// it.
 				if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-					writeOriginForbidden(w)
+					writeOriginForbidden(w, r)
 					return
 				}
 				next.ServeHTTP(w, r)
@@ -139,7 +139,7 @@ func RequireTrustedOrigin(cfg Config) (func(http.Handler) http.Handler, error) {
 			}
 			got, err := platform.CanonicalOrigin(origin)
 			if err != nil || got != trusted {
-				writeOriginForbidden(w)
+				writeOriginForbidden(w, r)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -147,8 +147,10 @@ func RequireTrustedOrigin(cfg Config) (func(http.Handler) http.Handler, error) {
 	}, nil
 }
 
-// writeOriginForbidden writes RequireTrustedOrigin's own fixed 403 body.
-func writeOriginForbidden(w http.ResponseWriter) {
+// writeOriginForbidden counts the refusal (§51.4) and writes
+// RequireTrustedOrigin's own fixed 403 body.
+func writeOriginForbidden(w http.ResponseWriter, r *http.Request) {
+	platform.CountMCPRefused(r.Context(), platform.MCPUntrustedOrigin)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)
 	_, _ = w.Write([]byte(originForbiddenBody))

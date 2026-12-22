@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/sync/errgroup"
@@ -164,6 +166,56 @@ func TestSetupOTel_UnsetEndpoint_ExportsToStdout(t *testing.T) {
 	}
 	if !strings.Contains(string(captured), "narvi_test_stdout_marker_total") {
 		t.Errorf("captured stdout = %q, want it to contain the recorded counter's own name (proves this is a REAL stdout metric export, not incidental output)", captured)
+	}
+}
+
+// TestSetupOTel_UnsetEndpoint_WritesNoSpan: with no collector a span is
+// not sampled, so requests, each of which starts one, add nothing to the
+// process's own log (technical plan §51.4).
+func TestSetupOTel_UnsetEndpoint_WritesNoSpan(t *testing.T) {
+	ctx := t.Context()
+
+	captured := captureStdoutFD(t, func() {
+		shutdown, err := platform.SetupOTel(ctx, "narvi-test-no-span", "")
+		if err != nil {
+			t.Fatalf("SetupOTel() error = %v, want nil", err)
+		}
+		_, span := otel.Tracer("test-no-span").Start(ctx, "narvi_test_unsampled_span")
+		if span.SpanContext().IsSampled() {
+			t.Error("the span is sampled with no collector to send it to")
+		}
+		span.End()
+		if err := shutdown(ctx); err != nil {
+			t.Fatalf("shutdown() error = %v, want nil", err)
+		}
+	})
+	if strings.Contains(string(captured), "narvi_test_unsampled_span") {
+		t.Errorf("stdout holds the span: %q", captured)
+	}
+}
+
+// TestSetupOTel_InstallsTheRequestMetricsView: the provider the process
+// runs on keeps the request metric to its three attributes, whatever the
+// library that records it adds (technical plan §51.4).
+func TestSetupOTel_InstallsTheRequestMetricsView(t *testing.T) {
+	ctx := t.Context()
+
+	captured := captureStdoutFD(t, func() {
+		shutdown, err := platform.SetupOTel(ctx, "narvi-test-view", "")
+		if err != nil {
+			t.Fatalf("SetupOTel() error = %v, want nil", err)
+		}
+		h, err := otel.Meter("test-view").Float64Histogram(platform.HTTPServerDurationMetric)
+		if err != nil {
+			t.Fatalf("Float64Histogram() error = %v, want nil", err)
+		}
+		h.Record(ctx, 1, metric.WithAttributes(attribute.String("http.route", "/a-kept-route"), attribute.String("client.address", "a-dropped-address")))
+		if err := shutdown(ctx); err != nil {
+			t.Fatalf("shutdown() error = %v, want nil", err)
+		}
+	})
+	if got := string(captured); !strings.Contains(got, "/a-kept-route") || strings.Contains(got, "a-dropped-address") {
+		t.Errorf("exported %q, want the route kept and the address dropped", got)
 	}
 }
 
