@@ -48,7 +48,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "281", "the sandbox host runs the engine"},
 	{"docs/DECISIONS.md", "253", "a turn ends on the runtime's own completion rule, never on silence"},
 	{"docs/DECISIONS.md", "298", "the sandbox fingerprint names the agent's build and the image it booted (shipped)"},
-	{"docs/DECISIONS.md", "276", "the review engine's contracts: a bundle in, a run record out (PRs 1-2 of 3 shipped: the bundle's and the run record's schemas, contracts 1.66.0; a run record read against its attempt's head, its expected engine and the relay's calls per pass, `internal/domain/reviewengine`)"},
+	{"docs/DECISIONS.md", "276", "the review engine's contracts: a bundle in, a run record out (PRs 1-3 of 3 shipped: the bundle's and the run record's schemas, contracts 1.66.0; a run record read against its attempt's head, its expected engine and the relay's calls per pass, `internal/domain/reviewengine`; the bundle's limits and the host's preflight, `verdictwire.ValidateBundle` and `PreflightRunRecord`) (shipped)"},
 	{"docs/DECISIONS.md", "282", "a CI run proves who it is and gets an attempt token"},
 	{"docs/DECISIONS.md", "239", "a defect the review missed is recorded, and holds the pull request"},
 	{"docs/DECISIONS.md", "279", "the engine on pi: a driver, an output-tool extension, a closed launch profile, a credential-free tree"},

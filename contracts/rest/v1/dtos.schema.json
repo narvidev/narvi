@@ -2222,7 +2222,7 @@
     "ReviewEngineBundle": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.",
+      "description": "What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords, a text's in bytes: the composer cuts a text or a list to its bound, a text on a character boundary, and records what it dropped; a branch name, a model id and an effort are never cut, so an attempt that needs a longer one is not composed. The engine refuses a bundle past any of them, or past 32 MiB as a whole once encoded; nothing more is cut to meet that one. Every text is valid UTF-8. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.",
       "required": [
         "head",
         "base",
@@ -2335,7 +2335,7 @@
         "ref": {
           "type": "string",
           "minLength": 1,
-          "description": "The base branch's name."
+          "description": "The base branch's name, bounded at 255 bytes; never cut."
         },
         "sha": {
           "type": [
@@ -2384,14 +2384,14 @@
         "model": {
           "type": "string",
           "minLength": 1,
-          "description": "The model's id, resolved by the composer (a light review's model is the session's default)."
+          "description": "The model's id, resolved by the composer (a light review's model is the session's default). Printable text, bounded at 200 bytes, as a run record's model; never cut."
         },
         "effort": {
           "type": [
             "string",
             "null"
           ],
-          "description": "The reasoning effort, null for the model's default."
+          "description": "The reasoning effort, null for the model's default. Bounded at 200 bytes; never cut."
         }
       }
     },
@@ -2407,7 +2407,7 @@
         "model": {
           "type": "string",
           "minLength": 1,
-          "description": "The counter-reviewer's model id."
+          "description": "The counter-reviewer's model id, printable text, bounded at 200 bytes; never cut."
         },
         "pin": {
           "type": "string",
@@ -2537,7 +2537,7 @@
         },
         "ultimateBaseRef": {
           "type": "string",
-          "description": "The branch the bottom of the stack targets."
+          "description": "The branch the bottom of the stack targets, bounded at 255 bytes; never cut."
         },
         "ultimateBaseSha": {
           "type": [
@@ -2637,13 +2637,15 @@
         },
         "decision": {
           "type": "string",
-          "description": "Bounded at 2000 bytes, as each field below."
+          "description": "The decision as it is stored, each '<' and '>' escaped. Bounded at 8000 bytes, the most a decision a verdict may post takes once stored."
         },
         "rejectedAlternative": {
-          "type": "string"
+          "type": "string",
+          "description": "As decision. Bounded at 8000 bytes."
         },
         "conventionConformance": {
-          "type": "string"
+          "type": "string",
+          "description": "As decision. Bounded at 8000 bytes."
         }
       }
     },
@@ -2679,7 +2681,8 @@
       "properties": {
         "ref": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The branch's name, bounded at 255 bytes; never cut."
         },
         "sha": {
           "type": "string",
@@ -2805,7 +2808,7 @@
             "null"
           ],
           "minLength": 1,
-          "description": "The model the host states the pass ran on, printable text of at most 128 bytes (checked by the platform); informational."
+          "description": "The model the host states the pass ran on, printable text of at most 200 bytes (checked by the platform); informational."
         },
         "inputSha256": {
           "type": [
