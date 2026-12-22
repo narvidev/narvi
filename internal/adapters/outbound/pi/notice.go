@@ -148,13 +148,15 @@ func readNotice(message string, servers []string) (reports []mcpReport, general 
 			continue
 		}
 		r := mcpReport{server: server}
-		if text, failed := strings.CutPrefix(said, "failed: "); failed {
+		text, failed := strings.CutPrefix(said, "failed: ")
+		switch {
+		case failed:
 			r.state, r.cause = mcpFailed, causeOf(text)
-		} else if said == "needs sign-in" {
+		case said == "needs sign-in":
 			r.state = mcpNeedsSignIn
-		} else if strings.HasSuffix(said, " only reachable from codemode (parameter names providers reject)") {
+		case strings.HasSuffix(said, " only reachable from codemode (parameter names providers reject)"):
 			r.state = mcpToolsLeft
-		} else {
+		default:
 			continue
 		}
 		seen[server] = true
