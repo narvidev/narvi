@@ -173,12 +173,12 @@ func (a *Actor) endPendingTurnsIfGuardClosed(ctx context.Context, tx pgx.Tx, ses
 			return false, fmt.Errorf("sessionactor: end queued turn %s the session guard refused: %w", target.ID.String(), err)
 		}
 		reason := endReason
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          target.ID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
 			EndReason:   &reason,
-		}); err != nil {
+		}, from, turn.TriggerAbandon); err != nil {
 			return false, fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 		if workflowengine.OnTurnRefusedBySessionGuard(ctx, a.workflowDeps(tx), sessionRow, target.ID, *refusal) {

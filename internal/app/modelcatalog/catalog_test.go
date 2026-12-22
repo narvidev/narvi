@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
@@ -561,5 +562,64 @@ func TestPiFloor(t *testing.T) {
 	}
 	if _, ok := addedmodel.Band("google", floor)[addedmodel.PriceCacheWrite]; ok {
 		t.Error("google has a cache-write band, but every priced google model leaves cache write at 0")
+	}
+}
+
+// TestMetricModel: a model id becomes a metric's attribute only when its
+// runtime's own catalogue lists it; any other id, an empty one and a
+// runtime this release does not know read as unlisted.
+func TestMetricModel(t *testing.T) {
+	var openCodeOnly, piOnly string
+	for _, p := range Catalog() {
+		for _, m := range p.Models {
+			if _, inPi := PiDefaultLevel(p.ID, m.ID); !inPi && openCodeOnly == "" {
+				openCodeOnly = p.ID + "/" + m.ID
+			}
+		}
+	}
+	openCodeLists := func(model string) bool {
+		for _, p := range Catalog() {
+			for _, m := range p.Models {
+				if p.ID+"/"+m.ID == model {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, p := range PiCatalog().Providers {
+		for _, m := range p.Models {
+			if model := p.ID + "/" + m.ID; !openCodeLists(model) && piOnly == "" {
+				piOnly = model
+			}
+		}
+	}
+	if openCodeOnly == "" || piOnly == "" {
+		t.Fatalf("the catalogues share every model (OpenCode only %q, pi only %q): this test needs one of each", openCodeOnly, piOnly)
+	}
+
+	tests := []struct {
+		name    string
+		runtime agentruntime.Name
+		model   string
+		want    string
+	}{
+		{"listed by OpenCode's catalogue", agentruntime.OpenCode, openCodeOnly, openCodeOnly},
+		{"listed by pi's catalogue", agentruntime.Pi, piOnly, piOnly},
+		{"listed by the other runtime's catalogue only", agentruntime.Pi, openCodeOnly, MetricUnlisted},
+		{"pi's model on OpenCode", agentruntime.OpenCode, piOnly, MetricUnlisted},
+		{"a model as typed", agentruntime.OpenCode, strings.SplitN(openCodeOnly, "/", 2)[0] + "/a-model-typed-by-hand", MetricUnlisted},
+		{"a provider as typed, on pi", agentruntime.Pi, "typed-provider/" + strings.SplitN(piOnly, "/", 2)[1], MetricUnlisted},
+		{"a provider as typed, on OpenCode", agentruntime.OpenCode, "typed-provider/" + strings.SplitN(openCodeOnly, "/", 2)[1], MetricUnlisted},
+		{"no provider", agentruntime.OpenCode, "a-model", MetricUnlisted},
+		{"no model", agentruntime.OpenCode, "", MetricUnlisted},
+		{"a runtime this release does not know", agentruntime.Name("later"), openCodeOnly, MetricUnlisted},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MetricModel(tt.runtime, tt.model); got != tt.want {
+				t.Errorf("MetricModel(%q, %q) = %q, want %q", tt.runtime, tt.model, got, tt.want)
+			}
+		})
 	}
 }
