@@ -204,11 +204,11 @@ func (a *Actor) refuseAtDispatch(ctx context.Context, tx pgx.Tx, sessionRow sqlc
 	if err != nil {
 		return fmt.Errorf("sessionactor: refuse turn %s: %w", target.ID.String(), err)
 	}
-	if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+	if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 		ID:          target.ID,
 		Status:      sqlcgen.TurnStatus(to),
 		CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-	}); err != nil {
+	}, from, turn.TriggerAbandon); err != nil {
 		return fmt.Errorf("sessionactor: update turn status: %w", err)
 	}
 

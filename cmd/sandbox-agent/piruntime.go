@@ -124,13 +124,12 @@ func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credenti
 	return creds
 }
 
-// isPiKeyProvider reports whether pi takes a key for provider.
+// isPiKeyProvider reports whether pi takes a key for provider: whether
+// piruntime's one key table gives it a variable (piruntime.KeyEnvName),
+// the table whose every variable the commands pi runs have unset.
 func isPiKeyProvider(provider string) bool {
-	switch provider {
-	case piruntime.ProviderAnthropic, piruntime.ProviderOpenAI, piruntime.ProviderGoogle:
-		return true
-	}
-	return false
+	_, ok := piruntime.KeyEnvName(provider)
+	return ok
 }
 
 // fetchPiCredentials fetches the session's provider credentials, retried as

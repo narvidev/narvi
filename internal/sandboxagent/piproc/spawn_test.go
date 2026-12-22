@@ -525,16 +525,20 @@ func TestCall_RefusedAndAfterStop(t *testing.T) {
 	}
 }
 
-// TestKeyProvidersAreTheCredentialProviders: piruntime gives a key variable
-// to exactly the providers a provider credential can name.
-func TestKeyProvidersAreTheCredentialProviders(t *testing.T) {
+// TestKeyProvidersHoldTheCredentialProviders: piruntime gives a key
+// variable to every provider a provider credential can name. Its table
+// also holds the providers opened on 2026-12-18 (docs/DECISIONS.md), which
+// Narvi's credential table holds only from the change that adds them, so
+// no credential names one before then, and pi's declaration refuses their
+// models until it does.
+func TestKeyProvidersHoldTheCredentialProviders(t *testing.T) {
 	for _, p := range providercredential.AllProviders {
+		if _, ok := piruntime.KeyEnvName(string(p)); !ok {
+			t.Errorf("provider %s has no key variable", p)
+		}
 		if _, err := piruntime.Env(piruntime.Environment{Home: "/h", TmpDir: "/t", CommandEnvPath: "/c", APIKeys: []piruntime.APIKey{{Provider: string(p), Key: "k"}}}); err != nil {
 			t.Errorf("provider %s: %v", p, err)
 		}
-	}
-	if got, want := len(piruntime.KeyEnvNames()), len(providercredential.AllProviders); got != want {
-		t.Errorf("piruntime names %d key variables, providercredential %d providers", got, want)
 	}
 }
 

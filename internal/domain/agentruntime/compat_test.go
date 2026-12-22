@@ -58,6 +58,12 @@ func TestCheckModel(t *testing.T) {
 		{name: "no provider on an open runtime", have: openCode, facts: ModelFacts{Model: "big-pickle", Listed: true}},
 		{name: "no provider on a closed catalogue", have: pi, facts: ModelFacts{Model: "big-pickle"}, want: RefusalNotInCatalogue},
 		{name: "no provider on closed providers", have: closed, facts: ModelFacts{Model: "big-pickle", Listed: true}, want: RefusalProviderNotRun},
+		// A provider opened on 2026-12-18 is in pi's generated catalogue
+		// before pi declares it (docs/DECISIONS.md): listed, refused all
+		// the same, on a key or none. The id is made up.
+		{name: "an opened provider pi's catalogue lists, on a key", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: apiKey}, want: RefusalProviderNotRun, wantPr: "groq"},
+		{name: "an opened provider pi's catalogue lists, no credential", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true}, want: RefusalProviderNotRun, wantPr: "groq"},
+		{name: "an opened provider on opencode", have: openCode, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: apiKey}},
 		{name: "unlisted on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-nonexistent-9", ResolvedKind: apiKey}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderAnthropic},
 		{name: "listed on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey}},
 		{name: "outside provider open", have: openCode, facts: ModelFacts{Model: "OtherLab/large-1", Listed: true}},

@@ -34,15 +34,8 @@ func (u usage) tokens() int {
 // nor added holds, is never priced, since pi-ai's zero price for it must
 // not read as free (docs/DECISIONS.md).
 func priced(provider, model string, added []piruntime.ModelEntry) bool {
-	for _, p := range modelcatalog.PiCatalog().Providers {
-		if p.ID != provider {
-			continue
-		}
-		for _, m := range p.Models {
-			if m.ID == model {
-				return m.Cost != nil
-			}
-		}
+	if m, listed := modelcatalog.PiModelOf(provider, model); listed {
+		return m.Cost != nil
 	}
 	for _, m := range added {
 		if m.Provider == provider && m.ID == model {
