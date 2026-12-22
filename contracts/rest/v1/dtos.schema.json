@@ -4981,11 +4981,11 @@
         "command": {
           "type": "string",
           "minLength": 1,
-          "description": "The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args."
+          "description": "The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args. It does not start with ~, which a runtime would read as a home directory: the path is written whole."
         },
         "args": {
           "type": "array",
-          "description": "The command's arguments.",
+          "description": "The command's arguments, each literal: none starts with ~, which a runtime would read as a home directory.",
           "items": {
             "type": "string"
           }

@@ -63,6 +63,11 @@ func TestParse_Accepts(t *testing.T) {
 			}},
 		},
 		{"an empty argument", `{"mcpServers":{"s":{"command":"srv","args":[""]}}}`, agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "srv", Args: []string{""}}}}},
+		{
+			"a ~ past a value's start",
+			`{"mcpServers":{"s":{"command":"/opt/a~b","args":["a~","--home=~/x"]}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "/opt/a~b", Args: []string{"a~", "--home=~/x"}}}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +158,11 @@ func TestParse_Refuses(t *testing.T) {
 		{"an argument not a string", `{"mcpServers":{"s":{"command":"srv","args":[1]}}}`, "mcpServers.s.args[0]", "is a string"},
 		{"an argument null", `{"mcpServers":{"s":{"command":"srv","args":[null]}}}`, "mcpServers.s.args[0]", "is a string"},
 		{"an argument with a line break", `{"mcpServers":{"s":{"command":"srv","args":["a\nb"]}}}`, "mcpServers.s.args[0]", "line break"},
+		{"a command starting with ~/", `{"mcpServers":{"s":{"command":"~/.local/bin/srv"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"a command that is ~", `{"mcpServers":{"s":{"command":"~"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"a command starting with ~user", `{"mcpServers":{"s":{"command":"~ops/bin/srv"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"an argument starting with ~/", `{"mcpServers":{"s":{"command":"srv","args":["--root","~/docs"]}}}`, "mcpServers.s.args[1]", "starts with ~"},
+		{"an argument that is ~", `{"mcpServers":{"s":{"command":"srv","args":["~"]}}}`, "mcpServers.s.args[0]", "starts with ~"},
 		{"too many arguments", `{"mcpServers":{"s":{"command":"srv","args":[` + many(agentconfig.MaxArgs+1, `"a"`) + `]}}}`, "mcpServers.s.args", "over the 64"},
 		{"an env name with a dash", `{"mcpServers":{"s":{"command":"srv","env":{"A-B":"c"}}}}`, "mcpServers.s.env.A-B", "an env name"},
 		{"an env name starting with a digit", `{"mcpServers":{"s":{"command":"srv","env":{"1A":"c"}}}}`, "mcpServers.s.env.1A", "an env name"},

@@ -3186,11 +3186,11 @@ export interface AgentConfigDocument {
  */
 export interface AgentConfigMCPServer {
   /**
-   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args.
+   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args. It does not start with ~, which a runtime would read as a home directory: the path is written whole.
    */
   command?: string;
   /**
-   * The command's arguments.
+   * The command's arguments, each literal: none starts with ~, which a runtime would read as a home directory.
    */
   args?: string[];
   /**

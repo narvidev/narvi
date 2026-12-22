@@ -12,11 +12,13 @@
 // it is, so a setting no runtime of Narvi's delivers is never stored as if
 // it were. Every value is literal: no runtime's substitution syntax applies
 // to it (`{env:NAME}`, `${NAME}` and `!cmd` mean those characters), and the
-// delivery to a runtime escapes what that runtime would read otherwise. A
-// value that is a credential is not written in the document: secretEnv and
-// secretHeaders name the sandbox secret (§27.1) it is read from at
-// delivery, so the document holds the secret's name and never its value
-// (docs/DECISIONS.md "Where an MCP server's credential comes from").
+// delivery to a runtime escapes what that runtime would read otherwise; a
+// command or an argument starting with `~`, which a runtime reads as a home
+// directory and no escape keeps, is refused. A value that is a credential
+// is not written in the document: secretEnv and secretHeaders name the
+// sandbox secret (§27.1) it is read from at delivery, so the document holds
+// the secret's name and never its value (docs/DECISIONS.md "Where an MCP
+// server's credential comes from").
 //
 // No I/O, no clock, no randomness (§11): Parse reads bytes it is given.
 package agentconfig
@@ -451,7 +453,21 @@ func parseCommand(raw json.RawMessage, where string) (string, error) {
 	if strings.IndexFunc(command, unicode.IsSpace) >= 0 {
 		return "", refuse(where, "names one executable, never a command line: its arguments go in %s", keyArgs)
 	}
+	if err := literalPath(command, where); err != nil {
+		return "", err
+	}
 	return command, nil
+}
+
+// literalPath refuses a command or an argument starting with ~: a runtime
+// reads it as a home directory (pi replaces `~` and `~/` with its own,
+// not the server's), and every value is literal, so the path is written
+// whole.
+func literalPath(value, where string) error {
+	if strings.HasPrefix(value, "~") {
+		return refuse(where, "starts with ~, which a runtime would read as a home directory: every value is literal, so write the absolute path")
+	}
+	return nil
 }
 
 func parseArgs(raw json.RawMessage, where string) ([]string, error) {
@@ -464,8 +480,12 @@ func parseArgs(raw json.RawMessage, where string) ([]string, error) {
 	}
 	args := make([]string, 0, len(items))
 	for i, item := range items {
-		arg, err := line(item, fmt.Sprintf("%s[%d]", where, i))
+		at := fmt.Sprintf("%s[%d]", where, i)
+		arg, err := line(item, at)
 		if err != nil {
+			return nil, err
+		}
+		if err := literalPath(arg, at); err != nil {
 			return nil, err
 		}
 		args = append(args, arg)

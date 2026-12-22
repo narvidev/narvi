@@ -867,11 +867,13 @@ type AgentConfigDocumentMcpServers map[string]AgentConfigMCPServer
 // value is one line of at most 4 KiB; a server takes at most 64 args, and at most
 // 64 entries in each of env, secretEnv, headers and secretHeaders.
 type AgentConfigMCPServer struct {
-	// The command's arguments.
+	// The command's arguments, each literal: none starts with ~, which a runtime
+	// would read as a home directory.
 	Args []string `json:"args,omitempty,omitzero" yaml:"args,omitempty" mapstructure:"args,omitempty"`
 
 	// The one executable a command server runs, never a command line: it holds no
-	// whitespace, its arguments go in args.
+	// whitespace, its arguments go in args. It does not start with ~, which a runtime
+	// would read as a home directory: the path is written whole.
 	Command *string `json:"command,omitempty,omitzero" yaml:"command,omitempty" mapstructure:"command,omitempty"`
 
 	// Added to the command's environment, by name (letters, digits and _, not
