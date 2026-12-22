@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -79,21 +80,29 @@ func (s *SessionRoutingStore) Label(ctx context.Context, arg sqlcgen.LabelSessio
 	return s.q.LabelSessionRouting(ctx, arg)
 }
 
-// Readout returns every session considered under the version, since
-// since when it is set, as the readout counts it: no prompt, no answer's
-// text, no session id.
-func (s *SessionRoutingStore) Readout(ctx context.Context, parametersID pgtype.UUID, since pgtype.Timestamptz) ([]sqlcgen.ListSessionRoutingReadoutRow, error) {
-	return s.q.ListSessionRoutingReadout(ctx, sqlcgen.ListSessionRoutingReadoutParams{ParametersID: parametersID, Since: since})
+// Readout returns the newest sessions considered under the version since
+// since, at most limit of them, newest first, as the readout counts them:
+// no prompt, no answer's text, no session id.
+func (s *SessionRoutingStore) Readout(ctx context.Context, parametersID pgtype.UUID, since time.Time, limit int32) ([]sqlcgen.ListSessionRoutingReadoutRow, error) {
+	return s.q.ListSessionRoutingReadout(ctx, sqlcgen.ListSessionRoutingReadoutParams{
+		ParametersID: parametersID, Since: pgtype.Timestamptz{Time: since, Valid: true}, RowLimit: limit,
+	})
 }
 
-// LabelledRatings returns every labelled session whose rater stated a
-// distribution, since since when it is set, with its version's rater.
-func (s *SessionRoutingStore) LabelledRatings(ctx context.Context, since pgtype.Timestamptz) ([]sqlcgen.ListLabelledSessionRatingsRow, error) {
-	return s.q.ListLabelledSessionRatings(ctx, since)
+// LabelledRatings returns the newest labelled sessions considered since
+// since, at most limit of them, newest first, each with its version's
+// rater.
+func (s *SessionRoutingStore) LabelledRatings(ctx context.Context, since time.Time, limit int32) ([]sqlcgen.ListLabelledSessionRatingsRow, error) {
+	return s.q.ListLabelledSessionRatings(ctx, sqlcgen.ListLabelledSessionRatingsParams{
+		Since: pgtype.Timestamptz{Time: since, Valid: true}, RowLimit: limit,
+	})
 }
 
-// TurnPicks counts the turns of the version's sessions (since since when
-// it is set) that recorded the session's pick, and those that ran it.
-func (s *SessionRoutingStore) TurnPicks(ctx context.Context, parametersID pgtype.UUID, since pgtype.Timestamptz) (sqlcgen.CountSessionRoutingTurnPicksRow, error) {
-	return s.q.CountSessionRoutingTurnPicks(ctx, sqlcgen.CountSessionRoutingTurnPicksParams{ParametersID: parametersID, Since: since})
+// TurnPicks counts, of the turns of the sessions Readout reads with the
+// same arguments, those that recorded the session's pick, and those that
+// ran it.
+func (s *SessionRoutingStore) TurnPicks(ctx context.Context, parametersID pgtype.UUID, since time.Time, limit int32) (sqlcgen.CountSessionRoutingTurnPicksRow, error) {
+	return s.q.CountSessionRoutingTurnPicks(ctx, sqlcgen.CountSessionRoutingTurnPicksParams{
+		ParametersID: parametersID, Since: pgtype.Timestamptz{Time: since, Valid: true}, RowLimit: limit,
+	})
 }

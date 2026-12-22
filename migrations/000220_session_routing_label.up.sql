@@ -19,6 +19,25 @@
 -- Nothing a session runs reads these columns: the label changes no
 -- decision, no pick and no turn.
 --
+-- # The readout's indexes
+--
+-- The readout (GET /api/model-router/readout) reads, within its window,
+-- the newest sessions one version considered and the newest labelled
+-- sessions; session_routing had its primary key alone, so each read was a
+-- scan of the whole table and a sort. Two indexes serve them, each read a
+-- backward range of one index, stopped by its LIMIT
+-- (sessionrouting_readout_plan_integration_test.go measures the plans):
+--
+--   - session_routing_parameters_considered_idx, (parameters_id,
+--     considered_at, session_id): one version's sessions, newest first.
+--   - session_routing_labelled_considered_idx, (considered_at, session_id)
+--     WHERE label_level IS NOT NULL: the labelled sessions alone, newest
+--     first, whichever version decided them.
+--
+-- A write pays for them: a session considered adds an entry to the first
+-- (InsertSessionRouting, which alone writes parameters_id and
+-- considered_at), and a label one to the second.
+--
 -- # Existing rows
 --
 -- Every session reads unlabelled; nothing is backfilled.
@@ -30,9 +49,22 @@
 -- three CHECKs and the foreign key, each validated by a scan of
 -- session_routing (one row per session considered, every new column NULL,
 -- so each check passes); the foreign key takes SHARE ROW EXCLUSIVE on
--- users. Every dispatch round that reads or writes session_routing waits
--- for it, behind any open transaction that touched either table, since
--- controlplane/migrate.go sets no lock_timeout.
+-- users. The two indexes are then built in the same transaction, each by
+-- one more scan of the table, under the lock the ALTER already holds.
+-- Every dispatch round that reads or writes session_routing waits for it,
+-- behind any open transaction that touched either table, since
+-- controlplane/migrate.go sets no lock_timeout. session_routing is young
+-- (one narrow row per session considered since the router's shadow
+-- shipped), so the whole file takes well under a second.
+--
+-- A plain build, not CONCURRENTLY, for the reason 000144 and 000198 give:
+-- golang-migrate serializes migrators with a blocking pg_advisory_lock, and
+-- a concurrent build waits for the snapshot a waiting migrator holds, a
+-- deadlock Postgres breaks by cancelling one of them. To keep the dispatch
+-- rounds from waiting on a large table, build both indexes concurrently
+-- from psql before deploying this version, while no control plane is
+-- starting, with the statements below and CONCURRENTLY; this file then
+-- finds them and builds nothing.
 --
 -- # Rolling deploy
 --
@@ -64,3 +96,10 @@ BEGIN
             ADD CONSTRAINT session_routing_label_rated CHECK (label_level IS NULL OR raw_distribution IS NOT NULL);
     END IF;
 END $$;
+
+CREATE INDEX IF NOT EXISTS session_routing_parameters_considered_idx
+    ON session_routing (parameters_id, considered_at, session_id);
+
+CREATE INDEX IF NOT EXISTS session_routing_labelled_considered_idx
+    ON session_routing (considered_at, session_id)
+    WHERE label_level IS NOT NULL;

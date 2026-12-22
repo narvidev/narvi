@@ -2377,6 +2377,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		Routing:        postgres.NewSessionRoutingStore(pool),
 		Sessions:       sessionStore,
 		PiDefaultModel: sessionStore.RuntimeOffer().EffectiveModel(agentruntime.Pi, ""),
+		// The replay reads which providers a credential that is not a
+		// person's own is served for, never a value; the readout counts
+		// nothing considered before its window.
+		ProviderCredentials: providerCredentialStore,
+		ReadoutWindow:       cfg.Timeouts.ModelRouterReadoutWindow,
 	}
 	router.Route("/api/model-router", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))

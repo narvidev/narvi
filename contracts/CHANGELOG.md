@@ -22,7 +22,13 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   suggested from the labelled sessions of the version's rater, another
   version replayed over the same sessions (or why it cannot be), and the
   picks' estimated cost, `not_measured` until a turn's tokens are
-  recorded. It carries no content. Its parts are
+  recorded. It is bounded: `since` is the instant it counts from, never
+  further back than `windowDays` (30 by default), and it counts at most
+  the version's newest 10,000 sessions and reads the newest 10,000
+  labels, `truncated` and `suggestion.truncated` saying when more were
+  left out. A replay picks a model only when a credential that is not a
+  person's own is served for its provider. It carries no content. Its
+  parts are
   `ModelRouterReadoutVersion`, `ModelRouterReadoutSessions`,
   `ModelRouterReadoutReasonCount`, `ModelRouterLevelCounts`,
   `ModelRouterReadoutRatings`, `ModelRouterReadoutPickCount`,

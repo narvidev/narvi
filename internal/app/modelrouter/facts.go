@@ -101,29 +101,43 @@ func Candidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelc
 
 // ReplayCandidates reads, for each of models, whether a replay of a
 // version over recorded sessions may pick it (§50.6): found, active and
-// priced at the resolver's pin, and passing the arms of the runtime's
-// model check that read no credential. A replay is a readout, never a
-// session's decision: it reads no session's credentials, so it judges
-// neither a person's own key nor a provider no credential resolves for,
-// which Candidates judges when a session is decided. Efforts and
-// DefaultEffort are what the model serves. A read that fails is
-// returned.
-func ReplayCandidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalog.AddedReader, models []string) (map[string]domain.Candidate, error) {
+// priced at the resolver's pin, and, as Candidates requires of a session's
+// pick, a credential that is not a person's own served for its provider,
+// of a kind passing every arm of the runtime's model check. served is the
+// kinds each provider's non-personal credentials are stored as, at any
+// scope (postgres.ProviderCredentialStore.ServedNonPersonalKinds). A
+// replay is a readout, never a session's decision: it reads no session's
+// resolution and no person's own credential, and does not depend on who
+// asks, so a model some session's repository, environment or the global
+// scope could reach is eligible. Efforts and DefaultEffort are what the
+// model serves. A read that fails is returned.
+func ReplayCandidates(ctx context.Context, resolver modelcatalog.Resolver, rows modelcatalog.AddedReader, served map[providercredential.Provider][]providercredential.Kind, models []string) (map[string]domain.Candidate, error) {
 	have, ok := agentruntime.Declared(agentruntime.Pi)
 	if !ok {
 		return nil, errors.New("modelrouter: pi declares no capabilities")
 	}
 	out := make(map[string]domain.Candidate, len(models))
 	for _, model := range models {
+		var kinds []providercredential.Kind
+		if provider, ok := providercredential.ModelProvider(model); ok {
+			kinds = served[provider]
+		}
 		f, defaultEffort, err := candidateFacts(ctx, resolver, rows, have, model, "")
 		if err != nil {
 			return nil, err
 		}
-		out[model] = domain.Candidate{
-			Eligible:      f.Found && f.Active && f.Priced && f.Refusal == "",
-			Efforts:       f.Efforts,
-			DefaultEffort: defaultEffort,
+		eligible := false
+		for _, kind := range kinds {
+			withKind, _, err := candidateFacts(ctx, resolver, rows, have, model, kind)
+			if err != nil {
+				return nil, err
+			}
+			if withKind.Found && withKind.Active && withKind.Priced && withKind.Refusal == "" {
+				eligible = true
+				break
+			}
 		}
+		out[model] = domain.Candidate{Eligible: eligible, Efforts: f.Efforts, DefaultEffort: defaultEffort}
 	}
 	return out, nil
 }

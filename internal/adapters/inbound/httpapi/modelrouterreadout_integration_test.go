@@ -171,14 +171,22 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 	seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rating_failed", answer: "failed", latency: ptrInt64(50), level: "L", pickModel: live, pickEffort: "medium", pickSource: "level"})
 	s6 := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "explicit_choice"})
 	seedRouting(ctx, t, rig, routingSeed{version: p}) // in flight
-	seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rated", answer: "answered", latency: ptrInt64(200), cost: ptrFloat64(0.002),
+	s10 := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rated", answer: "answered", latency: ptrInt64(200), cost: ptrFloat64(0.002),
 		raw: `{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}`, level: "XS", pickModel: fable, pickEffort: "low", pickSource: "level", ago: 10 * 24 * time.Hour})
-	// not P's sessions: one labelled under C (the same rater, counted in
-	// the suggestion), one under D (another instruction, not counted), one
-	// with no version.
+	// considered before the readout's 30-day window: never counted, its
+	// label and its turn neither.
+	old := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rated", answer: "answered", latency: ptrInt64(5000), cost: ptrFloat64(0.5),
+		raw: `{"XS": 0, "S": 0, "M": 0, "L": 0, "XL": 1}`, level: "XS", pickModel: fable, pickEffort: "low", pickSource: "level",
+		label: "XL", labelledBy: admin.ID, ago: 40 * 24 * time.Hour})
+	// not P's sessions: two labelled under C (the same rater, counted in
+	// the suggestion; one two days ago), one under D (another instruction,
+	// not counted), one with no version.
 	seedRouting(ctx, t, rig, routingSeed{version: c, reason: "rated", answer: "answered", latency: ptrInt64(10),
 		raw: `{"XS": 0.2, "S": 0.2, "M": 0.2, "L": 0.2, "XL": 0.2}`, level: "L", pickModel: live, pickEffort: "medium", pickSource: "level",
 		label: "L", labelledBy: admin.ID})
+	seedRouting(ctx, t, rig, routingSeed{version: c, reason: "rated", answer: "answered", latency: ptrInt64(10),
+		raw: `{"XS": 0.5, "S": 0.5, "M": 0, "L": 0, "XL": 0}`, level: "XS", pickModel: fable, pickEffort: "low", pickSource: "level",
+		label: "XS", labelledBy: admin.ID, ago: 2 * 24 * time.Hour})
 	seedRouting(ctx, t, rig, routingSeed{version: d, reason: "rated", answer: "answered", latency: ptrInt64(10),
 		raw: `{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}`, level: "XS", pickModel: fable, pickEffort: "low", pickSource: "level",
 		label: "XL", labelledBy: admin.ID})
@@ -187,6 +195,8 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 	seedRouterTurn(ctx, t, rig, s1, p, fable, fable)
 	seedRouterTurn(ctx, t, rig, s1, p, fable, "anthropic/claude-default-1")
 	seedRouterTurn(ctx, t, rig, s6, p, "", "anthropic/claude-other-1")
+	seedRouterTurn(ctx, t, rig, s10, p, fable, fable)
+	seedRouterTurn(ctx, t, rig, old, p, fable, fable)
 
 	before := routerRunDigests(ctx, t, rig)
 	read := func(t *testing.T, query string) (restdtos.ModelRouterReadout, string) {
@@ -203,10 +213,18 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 		return got, text
 	}
 
+	// windowStart reports whether since is the readout's window's start,
+	// 30 days before the read, to a minute.
+	windowStart := func(since time.Time) bool {
+		d := time.Since(since) - 30*24*time.Hour
+		return d > -time.Minute && d < time.Minute
+	}
+
 	t.Run("every count of the version, through the store", func(t *testing.T) {
 		got, text := read(t, "?parameters="+p.String())
-		if got.Version.Id != p.String() || got.Since != nil {
-			t.Fatalf("version %+v, since %v; want P and no instant", got.Version, got.Since)
+		if got.Version.Id != p.String() || !windowStart(got.Since) || got.WindowDays != 30 || got.Truncated || got.Suggestion.Truncated {
+			t.Fatalf("version %+v, since %v, window %d days, truncated %v and %v; want P from the window's start, 30 days, nothing left out",
+				got.Version, got.Since, got.WindowDays, got.Truncated, got.Suggestion.Truncated)
 		}
 		if got.Sessions.Total != 8 || got.Sessions.Undecided != 1 {
 			t.Fatalf("sessions %+v, want 8 with 1 undecided", got.Sessions)
@@ -237,23 +255,25 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 			*got.Picks[1].Effort != "low" || got.Picks[1].Source != "level" {
 			t.Fatalf("picks %s, want the live model 4 times then fable at low twice", readoutJSON(t, got.Picks))
 		}
-		if got.Turns != (restdtos.ModelRouterReadoutTurns{WithPick: 2, RanPick: 1}) {
-			t.Fatalf("turns %+v, want 2 with a pick, 1 ran it", got.Turns)
+		if got.Turns != (restdtos.ModelRouterReadoutTurns{WithPick: 3, RanPick: 2}) {
+			t.Fatalf("turns %+v, want 3 with a pick, 2 ran it (none of the session before the window)", got.Turns)
 		}
 		if got.Labels.Count != 2 || len(got.Labels.ByLevel) != 2 ||
 			got.Labels.ByLevel[0] != (restdtos.ModelRouterReadoutLabelCell{Level: "XS", Label: "S", Count: 1}) ||
 			got.Labels.ByLevel[1] != (restdtos.ModelRouterReadoutLabelCell{Level: "L", Label: "M", Count: 1}) {
 			t.Fatalf("labels %+v, want XS labelled S and L labelled M", got.Labels)
 		}
-		// The suggestion counts P's two labels and C's (the same rater),
-		// never D's: stated means XS 0.4, S 0.4/3, M 0.8/3, L 0.1, XL 0.1.
+		// The suggestion counts P's two labels and C's two (the same
+		// rater), never D's nor the one before the window: stated sums XS
+		// 1.7, S 0.9, M 0.8, L 0.3, XL 0.3 over 4, one label at each of XS
+		// to L, so each factor is 1 over its level's sum.
 		s := got.Suggestion
-		if s.RaterModel != "anthropic/rater-small" || s.Labels != 3 || s.LabelsByLevel != (restdtos.ModelRouterLevelCounts{S: 1, M: 1, L: 1}) || s.Factors == nil {
-			t.Fatalf("suggestion %s, want 3 labels of the rater, one each at S, M and L", readoutJSON(t, s))
+		if s.RaterModel != "anthropic/rater-small" || s.Labels != 4 || s.LabelsByLevel != (restdtos.ModelRouterLevelCounts{XS: 1, S: 1, M: 1, L: 1}) || s.Factors == nil {
+			t.Fatalf("suggestion %s, want 4 labels of the rater, one each at XS, S, M and L", readoutJSON(t, s))
 		}
 		f := s.Factors
-		if !nearReadout(f.XS, 1) || !nearReadout(f.S, 2.5) || !nearReadout(f.M, 1.25) || !nearReadout(f.L, 1.0/3/0.1) || !nearReadout(f.XL, 1) {
-			t.Fatalf("factors %+v, want XS 1, S 2.5, M 1.25, L 3.33, XL 1", *f)
+		if !nearReadout(f.XS, 1/1.7) || !nearReadout(f.S, 1/0.9) || !nearReadout(f.M, 1.25) || !nearReadout(f.L, 1/0.3) || !nearReadout(f.XL, 1) {
+			t.Fatalf("factors %+v, want XS 0.59, S 1.11, M 1.25, L 3.33, XL 1", *f)
 		}
 		if got.Compare != nil {
 			t.Fatalf("compare %+v, want null with none named", got.Compare)
@@ -261,7 +281,7 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 		if got.EstimatedPickCost.Status != "not_measured" || got.EstimatedPickCost.Usd != nil {
 			t.Fatalf("estimated cost %+v, want not measured", got.EstimatedPickCost)
 		}
-		for _, forbidden := range []string{readoutPromptMarker, "please fix", "Rate how hard", s1.ID.String()} {
+		for _, forbidden := range []string{readoutPromptMarker, "please fix", "Rate how hard", s1.ID.String(), old.ID.String()} {
 			if strings.Contains(text, forbidden) {
 				t.Fatalf("the readout carries %q, which is content: %s", forbidden, text)
 			}
@@ -275,13 +295,49 @@ func TestModelRouterReadout_ThroughTheStore(t *testing.T) {
 		}
 	})
 
-	t.Run("since leaves out the sessions considered before it", func(t *testing.T) {
-		since := time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)
-		got, _ := read(t, "?since="+since)
-		if got.Since == nil || got.Sessions.Total != 7 || got.RatedByLevel.XS != 1 || got.Ratings.Answered != 3 {
-			t.Fatalf("since %v: %d sessions, XS %d, %d answered; want 7, 1, 3", got.Since, got.Sessions.Total, got.RatedByLevel.XS, got.Ratings.Answered)
+	t.Run("since leaves out the sessions considered before it, their turns and labels", func(t *testing.T) {
+		asked := time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Second)
+		got, _ := read(t, "?since="+asked.Format(time.RFC3339))
+		if !got.Since.Equal(asked) || got.Sessions.Total != 7 || got.RatedByLevel.XS != 1 || got.Ratings.Answered != 3 {
+			t.Fatalf("since %v: %d sessions, XS %d, %d answered; want %v, 7, 1, 3", got.Since, got.Sessions.Total, got.RatedByLevel.XS, got.Ratings.Answered, asked)
+		}
+		if got.Turns != (restdtos.ModelRouterReadoutTurns{WithPick: 2, RanPick: 1}) {
+			t.Fatalf("turns %+v, want 2 with a pick, 1 ran it: not the turn of the session ten days ago", got.Turns)
+		}
+		// C's label two days ago is left out: the three others, as before
+		// it, S's factor 2.5.
+		if s := got.Suggestion; s.Labels != 3 || s.LabelsByLevel != (restdtos.ModelRouterLevelCounts{S: 1, M: 1, L: 1}) || s.Factors == nil || !nearReadout(s.Factors.S, 2.5) {
+			t.Fatalf("suggestion %s, want 3 labels, one each at S, M and L, S at 2.5", readoutJSON(t, s))
 		}
 	})
+
+	t.Run("a since further back than the window reads from the window's start", func(t *testing.T) {
+		got, _ := read(t, "?since="+time.Now().Add(-60*24*time.Hour).UTC().Format(time.RFC3339))
+		if !windowStart(got.Since) || got.Sessions.Total != 8 || got.Turns.WithPick != 3 || got.Labels.Count != 2 || got.Suggestion.Labels != 4 {
+			t.Fatalf("since %v: %d sessions, %d turns with a pick, %d labels, %d suggestion labels; want the window's start, 8, 3, 2, 4",
+				got.Since, got.Sessions.Total, got.Turns.WithPick, got.Labels.Count, got.Suggestion.Labels)
+		}
+	})
+
+	t.Run("a person's own credential is never the replay's", func(t *testing.T) {
+		// Only the administrator's own key is stored for the versions'
+		// provider: as in a session, no model of it is picked, every
+		// session replays on the default.
+		if _, err := rig.pool.Exec(ctx, `INSERT INTO provider_credentials (scope, scope_target_id, provider, value_encrypted) VALUES ('user', $1, 'anthropic', '\x00')`, admin.ID.String()); err != nil {
+			t.Fatalf("store a person's own credential: %v", err)
+		}
+		got, _ := read(t, "?parameters="+p.String()+"&compare="+c.String())
+		cmp := got.Compare
+		if cmp == nil || !cmp.Comparable || cmp.Sessions != 6 || cmp.Levels != (restdtos.ModelRouterLevelCounts{XS: 2, M: 1, L: 3}) || cmp.PickDiffers != 6 ||
+			len(cmp.Picks) != 1 || cmp.Picks[0].Source != "default" || cmp.Picks[0].Model == nil || *cmp.Picks[0].Model != routerDefaultModel || cmp.Picks[0].Count != 6 {
+			t.Fatalf("compare %s, want the 6 sessions at their levels, each on the default model", readoutJSON(t, cmp))
+		}
+	})
+	// A deployment's own key for the provider, at the global scope: what
+	// a session with no key of its repository or environment resolves.
+	if _, err := rig.pool.Exec(ctx, `INSERT INTO provider_credentials (scope, provider, value_encrypted) VALUES ('global', 'anthropic', '\x00')`); err != nil {
+		t.Fatalf("store the deployment's credential: %v", err)
+	}
 
 	t.Run("a version of the same rater is replayed over the same sessions", func(t *testing.T) {
 		got, _ := read(t, "?parameters="+p.String()+"&compare="+c.String())
@@ -533,4 +589,76 @@ func TestModelRouterLabel(t *testing.T) {
 	if after := routerRunDigests(ctx, t, rig); after != before {
 		t.Fatal("a label changed a decision or a turn")
 	}
+}
+
+// TestModelRouterReadout_Bounds: past its bounds the readout counts the
+// newest of the window and says what it left out. With 10,001 sessions
+// considered under one version within the window, every one labelled, it
+// counts the newest 10,000 (platform.MaxModelRouterReadoutSessions), the
+// turns of those alone, and replays those alone; the suggestion reads the
+// newest 10,000 labels (platform.MaxModelRouterReadoutLabels).
+func TestModelRouterReadout_Bounds(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	seedServeTestModels(ctx, t, rig)
+	admin, adminToken := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+	p := saveRouterVersion(t, rig, adminToken, routerParams)
+	c := saveRouterVersion(t, rig, adminToken, strings.Replace(routerParams, `"calibration": null`, `"calibration": {"XS": 1, "S": 1, "M": 1, "L": 1, "XL": 1}`, 1))
+	if platform.MaxModelRouterReadoutSessions != platform.MaxModelRouterReadoutLabels {
+		t.Fatalf("the bounds differ (%d, %d): seed each", platform.MaxModelRouterReadoutSessions, platform.MaxModelRouterReadoutLabels)
+	}
+	const fable = "anthropic/claude-fable-5"
+	n := platform.MaxModelRouterReadoutSessions + 1
+	if _, err := rig.pool.Exec(ctx, `
+		WITH s AS (INSERT INTO sessions (spawn_source) SELECT 'web' FROM generate_series(1, $1::int) RETURNING id),
+		     k AS (SELECT id, row_number() OVER () AS g FROM s)
+		INSERT INTO session_routing (session_id, mode, parameters_id, considered_at, reason, decided_at, rater_model, rating_started_at,
+			answered_at, answer, latency_ms, raw_distribution, late, level, pick_model, pick_effort, pick_source, label_level, labelled_at, labelled_by)
+		SELECT id, 'shadow', $2, now() - make_interval(secs => g), 'rated', now(), 'anthropic/rater-small', now(),
+			now(), 'answered', 10, '{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}', false, 'XS', $3, 'low', 'level', 'XS', now(), $4
+		FROM k`, n, p, fable, admin.ID); err != nil {
+		t.Fatalf("seed %d sessions: %v", n, err)
+	}
+	var oldest, newest pgtype.UUID
+	if err := rig.pool.QueryRow(ctx, `SELECT session_id FROM session_routing WHERE parameters_id = $1 ORDER BY considered_at ASC LIMIT 1`, p).Scan(&oldest); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.pool.QueryRow(ctx, `SELECT session_id FROM session_routing WHERE parameters_id = $1 ORDER BY considered_at DESC LIMIT 1`, p).Scan(&newest); err != nil {
+		t.Fatal(err)
+	}
+	// The oldest session's turn is past the bound, the newest's within it.
+	seedRouterTurn(ctx, t, rig, sqlcgen.Session{ID: oldest}, p, fable, fable)
+	seedRouterTurn(ctx, t, rig, sqlcgen.Session{ID: newest}, p, fable, fable)
+
+	start := time.Now()
+	res := routerDo(t, rig, http.MethodGet, "/api/model-router/readout?parameters="+p.String()+"&compare="+c.String(), nil, adminToken)
+	elapsed := time.Since(start)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET readout: status %d, body %s; want 200", res.Code, res.Body.String())
+	}
+	t.Logf("a readout of %d sessions and labels, replayed: %v", platform.MaxModelRouterReadoutSessions, elapsed)
+	var got restdtos.ModelRouterReadout
+	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("the sessions: the newest of the window, truncated", func(t *testing.T) {
+		if !got.Truncated || got.Sessions.Total != platform.MaxModelRouterReadoutSessions || got.RatedByLevel.XS != platform.MaxModelRouterReadoutSessions {
+			t.Fatalf("truncated %v, %d sessions, XS %d; want true and %d", got.Truncated, got.Sessions.Total, got.RatedByLevel.XS, platform.MaxModelRouterReadoutSessions)
+		}
+	})
+	t.Run("the turns: those of the sessions counted", func(t *testing.T) {
+		if got.Turns != (restdtos.ModelRouterReadoutTurns{WithPick: 1, RanPick: 1}) {
+			t.Fatalf("turns %+v, want the newest session's alone", got.Turns)
+		}
+	})
+	t.Run("the replay: the sessions counted", func(t *testing.T) {
+		if got.Compare == nil || got.Compare.Sessions != platform.MaxModelRouterReadoutSessions {
+			t.Fatalf("compare %s, want %d sessions replayed", readoutJSON(t, got.Compare), platform.MaxModelRouterReadoutSessions)
+		}
+	})
+	t.Run("the labels: the newest of the window, truncated", func(t *testing.T) {
+		if s := got.Suggestion; !s.Truncated || s.Labels != platform.MaxModelRouterReadoutLabels || s.LabelsByLevel.XS != platform.MaxModelRouterReadoutLabels {
+			t.Fatalf("suggestion truncated %v, %d labels, XS %d; want true and %d", s.Truncated, s.Labels, s.LabelsByLevel.XS, platform.MaxModelRouterReadoutLabels)
+		}
+	})
 }

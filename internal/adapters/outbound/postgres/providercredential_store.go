@@ -191,3 +191,12 @@ func (s *ProviderCredentialStore) MarkNeedsRelink(ctx context.Context, id pgtype
 func (s *ProviderCredentialStore) WithTx(tx pgx.Tx) *ProviderCredentialStore {
 	return &ProviderCredentialStore{q: s.q.WithTx(tx)}
 }
+
+// ServedNonPersonalKinds returns every (provider, kind) a credential that
+// is not a person's own is stored and served for (any scope but the
+// user's, a needs-relink oauth row left out): the model router's replay
+// reads it (technical plan §50.6). It reads no credential's value and no
+// person's own row.
+func (s *ProviderCredentialStore) ServedNonPersonalKinds(ctx context.Context) ([]sqlcgen.ListServedNonPersonalProviderCredentialKindsRow, error) {
+	return s.q.ListServedNonPersonalProviderCredentialKinds(ctx)
+}

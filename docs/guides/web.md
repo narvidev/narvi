@@ -782,15 +782,19 @@ its own transaction.
 
 **The model router's readout and calibration labels.** The readout (technical
 plan §50.6) counts what the router recorded under one version (the active one
-when none is named), since an instant when one is given: the sessions by
-reason, the rated ones by level, the rating calls' outcomes, cost and latency,
-the picks, the turns that ran their session's pick, the labels against the
-levels, and calibration factors suggested from the labelled sessions of the
-version's rater. Naming another version with `compare` replays it over the
+when none is named) over the last 30 days, or since a later instant when one
+is given: the sessions by reason, the rated ones by level, the rating calls'
+outcomes, cost and latency, the picks, the turns that ran their session's
+pick, the labels against the levels, and calibration factors suggested from
+the labelled sessions of the version's rater. It counts at most the newest
+10,000 sessions and reads the newest 10,000 labels, and says when it left
+older ones out. Naming another version with `compare` replays it over the
 same sessions from what their rater stated, unless the two raters differ (the
-model, the instruction or the input cap), which reads "not comparable". The
-picks' estimated cost reads "not measured" until a turn's tokens are
-recorded. It carries no prompt, answer text, instruction or session id. An
+model, the instruction or the input cap), which reads "not comparable"; as in
+a session, a model is picked only when a key that is not a person's own is
+stored for its provider. The picks' estimated cost reads "not measured" until
+a turn's tokens are recorded. It carries no prompt, answer text, instruction
+or session id. An
 administrator labels a rated session with the level its work truly was; the
 label changes no decision and no turn. To save the suggested factors, save a
 new version from the active one with them as its calibration.

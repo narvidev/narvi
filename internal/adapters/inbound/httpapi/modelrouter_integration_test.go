@@ -43,6 +43,10 @@ func (r testRig) modelRouterDeps() httpapi.ModelRouterDeps {
 		Routing:        narvipg.NewSessionRoutingStore(r.pool),
 		Sessions:       r.sessions,
 		PiDefaultModel: routerDefaultModel,
+		// The replay reads the providers served; the readout's window is
+		// the shipped one.
+		ProviderCredentials: narvipg.NewProviderCredentialStore(r.pool),
+		ReadoutWindow:       platform.DefaultTimeouts().ModelRouterReadoutWindow,
 	}
 }
 

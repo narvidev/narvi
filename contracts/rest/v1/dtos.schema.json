@@ -9730,11 +9730,13 @@
     "ModelRouterReadout": {
       "type": "object",
       "additionalProperties": false,
-      "description": "GET /api/model-router/readout's response body (technical plan §50.6): what the model router recorded under one version, since an instant when one is asked, counted, and, when another version is named, that version replayed over the same sessions. Readable by every role that reads the analytics (authz.ActionViewAnalytics). It carries no content: no prompt, no answer's text, no rater instruction and no session's id, only counts, models, levels and numbers. Query: parameters, a version's id (the active one when absent: 404 when none is active), compare, another version's id, and since, an RFC 3339 instant; a malformed one is refused 400 and a version that does not exist 404.",
-      "required": ["version", "since", "sessions", "ratedByLevel", "ratings", "picks", "turns", "labels", "suggestion", "compare", "estimatedPickCost"],
+      "description": "GET /api/model-router/readout's response body (technical plan §50.6): what the model router recorded under one version within the readout's window, counted, and, when another version is named, that version replayed over the same sessions. Bounded: never further back than windowDays, and at most the newest 10,000 sessions of the version (truncated says when more were left out). Readable by every role that reads the analytics (authz.ActionViewAnalytics). It carries no content: no prompt, no answer's text, no rater instruction and no session's id, only counts, models, levels and numbers. Query: parameters, a version's id (the active one when absent: 404 when none is active), compare, another version's id, and since, an RFC 3339 instant, read as the window's start when it is further back; a malformed one is refused 400 and a version that does not exist 404.",
+      "required": ["version", "since", "windowDays", "truncated", "sessions", "ratedByLevel", "ratings", "picks", "turns", "labels", "suggestion", "compare", "estimatedPickCost"],
       "properties": {
         "version": { "$ref": "#/$defs/ModelRouterReadoutVersion" },
-        "since": { "type": ["string", "null"], "format": "date-time", "description": "The instant the counts start from, as asked; null for every session ever considered under the version." },
+        "since": { "type": "string", "format": "date-time", "description": "The instant the counts start from: since as asked, or the window's start (windowDays back from the request) when since is absent or further back." },
+        "windowDays": { "type": "integer", "minimum": 1, "description": "The readout's window, in days (platform.Timeouts.ModelRouterReadoutWindow): no count reaches further back." },
+        "truncated": { "type": "boolean", "description": "Whether the window held more sessions under the version than the readout reads (platform.MaxModelRouterReadoutSessions, 10,000): it then counts the newest of them, and turns and compare are those sessions'." },
         "sessions": { "$ref": "#/$defs/ModelRouterReadoutSessions" },
         "ratedByLevel": { "$ref": "#/$defs/ModelRouterLevelCounts", "description": "The sessions a usable rating decided (reason rated), by level." },
         "ratings": { "$ref": "#/$defs/ModelRouterReadoutRatings" },
@@ -9804,7 +9806,7 @@
       "properties": {
         "answered": { "type": "integer", "minimum": 0, "description": "Calls that returned a body." },
         "failed": { "type": "integer", "minimum": 0, "description": "Calls that failed." },
-        "answeredLate": { "type": "integer", "minimum": 0, "description": "Answers that came after the decision's deadline, recorded and never applied." },
+        "answeredLate": { "type": "integer", "minimum": 0, "description": "Answers that came after the decision's deadline, recorded and never applied; a call that failed after it counts in failed alone." },
         "costUsd": { "type": "number", "minimum": 0, "description": "The priced calls' total, in USD." },
         "unpricedCalls": { "type": "integer", "minimum": 0, "description": "Calls that ended with no price, not in costUsd." },
         "latencyMedianMs": { "type": ["integer", "null"], "description": "The ended calls' median latency, by nearest rank; null when none ended." },
@@ -9856,7 +9858,7 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Calibration factors suggested from the labelled sessions rated by the version's rater (the same model, instruction and input cap), whichever version they were considered under, since the readout's instant: each level's labelled share over its mean stated probability. A level with no label keeps 1. An administrator saves them as a new version from the active one (POST /api/model-router/parameters, its calibration replaced). Fewer labels are never refused; about 80 is a useful start.",
-      "required": ["raterModel", "labels", "labelsByLevel", "factors"],
+      "required": ["raterModel", "labels", "labelsByLevel", "factors", "truncated"],
       "properties": {
         "raterModel": { "type": "string", "description": "The rater the labelled sessions were rated by." },
         "labels": { "type": "integer", "minimum": 0, "description": "The labelled sessions counted." },
@@ -9864,13 +9866,14 @@
         "factors": {
           "anyOf": [{ "$ref": "#/$defs/ModelRouterCalibration" }, { "type": "null" }],
           "description": "The suggested factors, a calibration a version may save; null when no labelled session was counted."
-        }
+        },
+        "truncated": { "type": "boolean", "description": "Whether more sessions were labelled within the window, under any version, than the suggestion reads (platform.MaxModelRouterReadoutLabels, 10,000): it then reads the newest of them." }
       }
     },
     "ModelRouterReadoutReplay": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Another version replayed over the readout version's routed sessions (technical plan §50.6): each decided again from its rating as it was when it was decided (late and failed again, otherwise the distribution its rater stated), with what can be picked now at this binary's pin and the model a turn would run now without the router, reading no session's credentials. Two versions whose raters differ are not comparable, and nothing is replayed.",
+      "description": "Another version replayed over the readout version's routed sessions (technical plan §50.6): each decided again from its rating as it was when it was decided (late and failed again, otherwise the distribution its rater stated), with what can be picked now at this binary's pin and the model a turn would run now without the router. As in a session, a model is picked only when a credential that is not a person's own is served for its provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and no person's own, and does not depend on who asks. Two versions whose raters differ are not comparable, and nothing is replayed.",
       "required": ["version", "comparable", "notComparable", "sessions", "levels", "picks", "levelDiffers", "pickDiffers"],
       "properties": {
         "version": { "$ref": "#/$defs/ModelRouterReadoutVersion" },

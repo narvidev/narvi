@@ -164,21 +164,36 @@ func TestReplayCandidates(t *testing.T) {
 		"anthropic/claude-next-1": added("anthropic", "claude-next-1", passedAt("medium", "high")),
 		"anthropic/claude-wait-1": added("anthropic", "claude-wait-1"),
 	}}
+	apiKeys := map[providercredential.Provider][]providercredential.Kind{
+		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
+		providercredential.ProviderOpenAI:    {providercredential.KindAPIKey},
+	}
+	oauthOpenAI := map[providercredential.Provider][]providercredential.Kind{
+		providercredential.ProviderOpenAI: {providercredential.KindOAuth},
+	}
+	bothOpenAI := map[providercredential.Provider][]providercredential.Kind{
+		providercredential.ProviderOpenAI: {providercredential.KindAPIKey, providercredential.KindOAuth},
+	}
 	for _, tc := range []struct {
 		name          string
 		model         string
+		served        map[providercredential.Provider][]providercredential.Kind
 		wantEligible  bool
 		wantDefault   string
 		wantEffortsOK bool
 	}{
-		{name: "a priced generated model, with no credential read", model: "anthropic/claude-fable-5", wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
-		{name: "an unpriced generated model", model: "google/gemma-4-26b-a4b-it", wantDefault: "high", wantEffortsOK: true},
-		{name: "an active added model", model: "anthropic/claude-next-1", wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
-		{name: "an added model awaiting its probe", model: "anthropic/claude-wait-1", wantDefault: "medium"},
-		{name: "a model found nowhere", model: "anthropic/no-such-model"},
+		{name: "a priced generated model", model: "anthropic/claude-fable-5", served: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential served for the model's provider", model: "anthropic/claude-fable-5", served: oauthOpenAI, wantDefault: "medium", wantEffortsOK: true},
+		{name: "no credential served at all", model: "anthropic/claude-fable-5", wantDefault: "medium", wantEffortsOK: true},
+		{name: "an unpriced generated model", model: "google/gemma-4-26b-a4b-it", served: apiKeys, wantDefault: "high", wantEffortsOK: true},
+		{name: "an active added model", model: "anthropic/claude-next-1", served: apiKeys, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
+		{name: "an added model awaiting its probe", model: "anthropic/claude-wait-1", served: apiKeys, wantDefault: "medium"},
+		{name: "a model found nowhere", model: "anthropic/no-such-model", served: apiKeys},
+		{name: "a credential of a kind pi does not take, the runtime's refusal", model: "openai/chat-latest", served: oauthOpenAI, wantDefault: "medium", wantEffortsOK: true},
+		{name: "one of the provider's kinds pi takes", model: "openai/chat-latest", served: bothOpenAI, wantEligible: true, wantDefault: "medium", wantEffortsOK: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, rows, []string{tc.model})
+			got, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, rows, tc.served, []string{tc.model})
 			if err != nil {
 				t.Fatalf("ReplayCandidates: %v", err)
 			}
@@ -188,7 +203,7 @@ func TestReplayCandidates(t *testing.T) {
 			}
 		})
 	}
-	if _, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, fakeAdded{err: errors.New("boom")}, []string{"anthropic/claude-next-1"}); err == nil {
+	if _, err := appmodelrouter.ReplayCandidates(context.Background(), resolver, fakeAdded{err: errors.New("boom")}, apiKeys, []string{"anthropic/claude-next-1"}); err == nil {
 		t.Fatal("ReplayCandidates with a failing read = nil error, want the read's error")
 	}
 }

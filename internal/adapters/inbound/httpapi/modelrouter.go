@@ -38,6 +38,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -87,6 +88,14 @@ type ModelRouterDeps struct {
 	// router (agentruntime.Offer.EffectiveModel): a replay's default, ""
 	// when pi has none.
 	PiDefaultModel string
+	// ProviderCredentials reads, for a replay, the providers a credential
+	// that is not a person's own is served for (ServedNonPersonalKinds),
+	// never a credential's value.
+	ProviderCredentials *postgres.ProviderCredentialStore
+	// ReadoutWindow is the readout's window
+	// (platform.Timeouts.ModelRouterReadoutWindow): it counts nothing
+	// considered further back.
+	ReadoutWindow time.Duration
 	// Added is the models added in Settings, read to judge a version's
 	// models (modelcatalog.AddedReader).
 	Added modelcatalog.AddedReader

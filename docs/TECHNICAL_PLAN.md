@@ -14551,11 +14551,18 @@ Words used in this section:
   can be labelled when its rater stated a distribution the router can read, on time or late, and
   answers 409 otherwise; the label it already has writes nothing; `Session.routing` serves the label
   and whether the session can be labelled. The readout is read in one read-only transaction, reads the
-  active version when none is named, and counts by nearest rank. "One rater" is the same model,
+  active version when none is named, and counts by nearest rank. It is bounded as every analytics read
+  is: a 30-day window (`ModelRouterReadoutWindow`, a `since` further back read as its start), the
+  version's newest 10,000 sessions and the newest 10,000 labels (`MaxModelRouterReadoutSessions`,
+  `MaxModelRouterReadoutLabels`), each a backward range of an index the migration adds, with
+  `truncated` when more were left out; the turns and the replay are those sessions'. A late answer
+  counts as late only when it is an answer, never a failure. "One rater" is the same model,
   instruction and input cap. The replay decides each routed session again from its rating as it was
   decided (a late one late, a failed one failed) with what can be picked now and the model a turn
-  would run now, reading no session's credentials, and counts the sessions whose level and whose
-  pick differ. "Use these factors" is `POST /api/model-router/parameters` with the active version's
+  would run now, and counts the sessions whose level and whose pick differ. As a session's pick
+  requires, a model is picked only when a credential that is not a person's own is served for its
+  provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
+  no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
   content and the suggested calibration: the Settings card needs no route of its own. Nothing a
   session runs reads the label or the readout (contracts 1.70.0).
 

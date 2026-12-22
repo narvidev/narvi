@@ -9722,14 +9722,17 @@ func (j *ModelRouterRater) UnmarshalJSON(value []byte) error {
 }
 
 // GET /api/model-router/readout's response body (technical plan §50.6): what the
-// model router recorded under one version, since an instant when one is asked,
-// counted, and, when another version is named, that version replayed over the same
-// sessions. Readable by every role that reads the analytics
-// (authz.ActionViewAnalytics). It carries no content: no prompt, no answer's text,
-// no rater instruction and no session's id, only counts, models, levels and
-// numbers. Query: parameters, a version's id (the active one when absent: 404 when
-// none is active), compare, another version's id, and since, an RFC 3339 instant;
-// a malformed one is refused 400 and a version that does not exist 404.
+// model router recorded under one version within the readout's window, counted,
+// and, when another version is named, that version replayed over the same
+// sessions. Bounded: never further back than windowDays, and at most the newest
+// 10,000 sessions of the version (truncated says when more were left out).
+// Readable by every role that reads the analytics (authz.ActionViewAnalytics). It
+// carries no content: no prompt, no answer's text, no rater instruction and no
+// session's id, only counts, models, levels and numbers. Query: parameters, a
+// version's id (the active one when absent: 404 when none is active), compare,
+// another version's id, and since, an RFC 3339 instant, read as the window's start
+// when it is further back; a malformed one is refused 400 and a version that does
+// not exist 404.
 type ModelRouterReadout struct {
 	// The version named by compare, replayed over this version's routed sessions;
 	// null when none is named.
@@ -9754,18 +9757,27 @@ type ModelRouterReadout struct {
 	// Sessions corresponds to the JSON schema field "sessions".
 	Sessions ModelRouterReadoutSessions `json:"sessions" yaml:"sessions" mapstructure:"sessions"`
 
-	// The instant the counts start from, as asked; null for every session ever
-	// considered under the version.
-	Since *time.Time `json:"since" yaml:"since" mapstructure:"since"`
+	// The instant the counts start from: since as asked, or the window's start
+	// (windowDays back from the request) when since is absent or further back.
+	Since time.Time `json:"since" yaml:"since" mapstructure:"since"`
 
 	// Suggestion corresponds to the JSON schema field "suggestion".
 	Suggestion ModelRouterReadoutSuggestion `json:"suggestion" yaml:"suggestion" mapstructure:"suggestion"`
+
+	// Whether the window held more sessions under the version than the readout reads
+	// (platform.MaxModelRouterReadoutSessions, 10,000): it then counts the newest of
+	// them, and turns and compare are those sessions'.
+	Truncated bool `json:"truncated" yaml:"truncated" mapstructure:"truncated"`
 
 	// Turns corresponds to the JSON schema field "turns".
 	Turns ModelRouterReadoutTurns `json:"turns" yaml:"turns" mapstructure:"turns"`
 
 	// Version corresponds to the JSON schema field "version".
 	Version ModelRouterReadoutVersion `json:"version" yaml:"version" mapstructure:"version"`
+
+	// The readout's window, in days (platform.Timeouts.ModelRouterReadoutWindow): no
+	// count reaches further back.
+	WindowDays int `json:"windowDays" yaml:"windowDays" mapstructure:"windowDays"`
 }
 
 // The version named by compare, replayed over this version's routed sessions; null
@@ -10116,7 +10128,8 @@ type ModelRouterReadoutRatings struct {
 	// Calls that returned a body.
 	Answered int `json:"answered" yaml:"answered" mapstructure:"answered"`
 
-	// Answers that came after the decision's deadline, recorded and never applied.
+	// Answers that came after the decision's deadline, recorded and never applied; a
+	// call that failed after it counts in failed alone.
 	AnsweredLate int `json:"answeredLate" yaml:"answeredLate" mapstructure:"answeredLate"`
 
 	// The priced calls' total, in USD.
@@ -10276,8 +10289,11 @@ func (j *ModelRouterReadoutReasonCount) UnmarshalJSON(value []byte) error {
 // plan §50.6): each decided again from its rating as it was when it was decided
 // (late and failed again, otherwise the distribution its rater stated), with what
 // can be picked now at this binary's pin and the model a turn would run now
-// without the router, reading no session's credentials. Two versions whose raters
-// differ are not comparable, and nothing is replayed.
+// without the router. As in a session, a model is picked only when a credential
+// that is not a person's own is served for its provider, at any scope, of a kind
+// the runtime takes; the replay reads no session's credentials and no person's
+// own, and does not depend on who asks. Two versions whose raters differ are not
+// comparable, and nothing is replayed.
 type ModelRouterReadoutReplay struct {
 	// Comparable corresponds to the JSON schema field "comparable".
 	Comparable bool `json:"comparable" yaml:"comparable" mapstructure:"comparable"`
@@ -10454,6 +10470,11 @@ type ModelRouterReadoutSuggestion struct {
 
 	// The rater the labelled sessions were rated by.
 	RaterModel string `json:"raterModel" yaml:"raterModel" mapstructure:"raterModel"`
+
+	// Whether more sessions were labelled within the window, under any version, than
+	// the suggestion reads (platform.MaxModelRouterReadoutLabels, 10,000): it then
+	// reads the newest of them.
+	Truncated bool `json:"truncated" yaml:"truncated" mapstructure:"truncated"`
 }
 
 // The suggested factors, a calibration a version may save; null when no labelled
@@ -10515,6 +10536,9 @@ func (j *ModelRouterReadoutSuggestion) UnmarshalJSON(value []byte) error {
 	}
 	if _, ok := raw["raterModel"]; raw != nil && !ok {
 		return fmt.Errorf("field raterModel in ModelRouterReadoutSuggestion: required")
+	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in ModelRouterReadoutSuggestion: required")
 	}
 	type Plain ModelRouterReadoutSuggestion
 	var plain Plain
@@ -10633,16 +10657,25 @@ func (j *ModelRouterReadout) UnmarshalJSON(value []byte) error {
 	if _, ok := raw["suggestion"]; raw != nil && !ok {
 		return fmt.Errorf("field suggestion in ModelRouterReadout: required")
 	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in ModelRouterReadout: required")
+	}
 	if _, ok := raw["turns"]; raw != nil && !ok {
 		return fmt.Errorf("field turns in ModelRouterReadout: required")
 	}
 	if _, ok := raw["version"]; raw != nil && !ok {
 		return fmt.Errorf("field version in ModelRouterReadout: required")
 	}
+	if _, ok := raw["windowDays"]; raw != nil && !ok {
+		return fmt.Errorf("field windowDays in ModelRouterReadout: required")
+	}
 	type Plain ModelRouterReadout
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if 1 > plain.WindowDays {
+		return fmt.Errorf("field %s: must be >= %v", "windowDays", 1)
 	}
 	*j = ModelRouterReadout(plain)
 	return nil

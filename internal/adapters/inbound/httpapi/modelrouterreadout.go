@@ -16,6 +16,15 @@
 // now. It carries no content: no prompt, no answer's text, no rater
 // instruction and no session's id.
 //
+// It is bounded as every analytics read is: never further back than its
+// window (platform.Timeouts.ModelRouterReadoutWindow, a since further back
+// read as the window's start), and at most the newest
+// platform.MaxModelRouterReadoutSessions sessions of the version, which
+// the turns and the replay count too, and the newest
+// platform.MaxModelRouterReadoutLabels labelled sessions, each read a
+// backward range of an index of its own (migrations/000220), with truncated
+// set when the window held more.
+//
 // The label writes the label alone (migrations/000220) and its audit_log
 // row, model_router.session_labelled on resource session/<id>, in one
 // transaction: it changes no decision, no pick and no turn, so nothing a
@@ -32,6 +41,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -46,6 +56,7 @@ import (
 	appmodelrouter "github.com/narvidev/narvi/internal/app/modelrouter"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/modelrouter"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -62,7 +73,8 @@ const (
 // parameters or compare id or since instant (RFC 3339); 404 for a version
 // that does not exist, or with no parameters named and none active.
 // Otherwise 200 with restdtos.ModelRouterReadout, read in one read-only
-// transaction.
+// transaction from since, or from the window's start when since is absent
+// or further back.
 func GetModelRouterReadout(deps ModelRouterDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -84,14 +96,16 @@ func GetModelRouterReadout(deps ModelRouterDeps) http.HandlerFunc {
 				return
 			}
 		}
-		var since pgtype.Timestamptz
+		from := time.Now().Add(-deps.ReadoutWindow)
 		if s := q.Get("since"); s != "" {
 			t, err := time.Parse(time.RFC3339Nano, s)
 			if err != nil {
 				writeError(w, http.StatusBadRequest, "malformed since: want an RFC 3339 instant")
 				return
 			}
-			since = pgtype.Timestamptz{Time: t, Valid: true}
+			if t.After(from) {
+				from = t
+			}
 		}
 
 		tx, err := deps.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -102,7 +116,7 @@ func GetModelRouterReadout(deps ModelRouterDeps) http.HandlerFunc {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 
-		out, status, message, err := readModelRouterReadout(ctx, deps, tx, versionID, compareID, since)
+		out, status, message, err := readModelRouterReadout(ctx, deps, tx, versionID, compareID, from)
 		if err != nil {
 			logger.Error("httpapi: model router readout failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -127,9 +141,10 @@ func (v readoutVersion) dto() restdtos.ModelRouterReadoutVersion {
 	return restdtos.ModelRouterReadoutVersion{Id: v.row.ID.String(), Version: v.row.Version}
 }
 
-// readModelRouterReadout reads the readout on tx. A status other than 0 is
-// a refusal to answer with message; err a read that failed.
-func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx, versionID, compareID pgtype.UUID, since pgtype.Timestamptz) (restdtos.ModelRouterReadout, int, string, error) {
+// readModelRouterReadout reads the readout on tx, from the instant from.
+// A status other than 0 is a refusal to answer with message; err a read
+// that failed.
+func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx, versionID, compareID pgtype.UUID, from time.Time) (restdtos.ModelRouterReadout, int, string, error) {
 	settings := deps.Settings.WithTx(tx)
 	routing := deps.Routing.WithTx(tx)
 	if !versionID.Valid {
@@ -153,10 +168,12 @@ func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx
 		}
 	}
 
-	rows, err := routing.Readout(ctx, version.row.ID, since)
+	rows, err := routing.Readout(ctx, version.row.ID, from, platform.MaxModelRouterReadoutSessions+1)
 	if err != nil {
 		return restdtos.ModelRouterReadout{}, 0, "", fmt.Errorf("read the version's sessions: %w", err)
 	}
+	truncated := len(rows) > platform.MaxModelRouterReadoutSessions
+	rows = rows[:min(len(rows), platform.MaxModelRouterReadoutSessions)]
 	sessions := make([]modelrouter.ReadoutSession, 0, len(rows))
 	replay := make([]modelrouter.ReplaySession, 0, len(rows))
 	for _, row := range rows {
@@ -164,10 +181,12 @@ func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx
 		sessions = append(sessions, s)
 		replay = append(replay, modelrouter.ReplaySession{Reason: s.Reason, Raw: raw, Level: s.Level, Pick: s.Pick})
 	}
-	labelledRows, err := routing.LabelledRatings(ctx, since)
+	labelledRows, err := routing.LabelledRatings(ctx, from, platform.MaxModelRouterReadoutLabels+1)
 	if err != nil {
 		return restdtos.ModelRouterReadout{}, 0, "", fmt.Errorf("read the labelled sessions: %w", err)
 	}
+	labelsTruncated := len(labelledRows) > platform.MaxModelRouterReadoutLabels
+	labelledRows = labelledRows[:min(len(labelledRows), platform.MaxModelRouterReadoutLabels)]
 	labelled := make([]modelrouter.LabelledRating, 0, len(labelledRows))
 	for _, row := range labelledRows {
 		var rater modelrouter.Rater
@@ -177,7 +196,7 @@ func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx
 		}
 		labelled = append(labelled, modelrouter.LabelledRating{Rater: rater.Key(), Raw: raw, Label: modelrouter.Level(*row.LabelLevel)})
 	}
-	turns, err := routing.TurnPicks(ctx, version.row.ID, since)
+	turns, err := routing.TurnPicks(ctx, version.row.ID, from, platform.MaxModelRouterReadoutSessions)
 	if err != nil {
 		return restdtos.ModelRouterReadout{}, 0, "", fmt.Errorf("count the version's turns: %w", err)
 	}
@@ -186,21 +205,29 @@ func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx
 	suggestion := modelrouter.SuggestFactors(version.params.Rater.Key(), labelled)
 	out := restdtos.ModelRouterReadout{
 		Version:           version.dto(),
+		Since:             from,
+		WindowDays:        windowDays(deps.ReadoutWindow),
+		Truncated:         truncated,
 		Sessions:          readoutSessionsDTO(summary),
 		RatedByLevel:      levelCountsDTO(summary.RatedByLevel),
 		Ratings:           readoutRatingsDTO(summary),
 		Picks:             pickCountsDTO(summary.Picks),
 		Turns:             restdtos.ModelRouterReadoutTurns{WithPick: int(turns.WithPick), RanPick: int(turns.RanPick)},
 		Labels:            readoutLabelsDTO(summary),
-		Suggestion:        readoutSuggestionDTO(version.params.Rater.Model, suggestion),
+		Suggestion:        readoutSuggestionDTO(version.params.Rater.Model, suggestion, labelsTruncated),
 		EstimatedPickCost: restdtos.ModelRouterReadoutCost{Status: restdtos.ModelRouterReadoutCostStatusNotMeasured},
 	}
-	if since.Valid {
-		t := since.Time
-		out.Since = &t
-	}
 	if compareID.Valid {
-		candidates, err := appmodelrouter.ReplayCandidates(ctx, deps.Resolver, deps.Added, compare.params.Models())
+		servedRows, err := deps.ProviderCredentials.WithTx(tx).ServedNonPersonalKinds(ctx)
+		if err != nil {
+			return restdtos.ModelRouterReadout{}, 0, "", fmt.Errorf("read the providers served: %w", err)
+		}
+		served := make(map[providercredential.Provider][]providercredential.Kind, len(servedRows))
+		for _, row := range servedRows {
+			p := providercredential.Provider(row.Provider)
+			served[p] = append(served[p], providercredential.Kind(row.Kind))
+		}
+		candidates, err := appmodelrouter.ReplayCandidates(ctx, deps.Resolver, deps.Added, served, compare.params.Models())
 		if err != nil {
 			return restdtos.ModelRouterReadout{}, 0, "", fmt.Errorf("read the compared version's candidates: %w", err)
 		}
@@ -220,6 +247,12 @@ func readModelRouterReadout(ctx context.Context, deps ModelRouterDeps, tx pgx.Tx
 		out.Compare = c
 	}
 	return out, 0, "", nil
+}
+
+// windowDays is window in whole days, rounded up, so that no count reaches
+// further back than the days it names; at least 1.
+func windowDays(window time.Duration) int {
+	return max(int(math.Ceil(window.Hours()/24)), 1)
 }
 
 // readReadoutVersion reads and decodes the version id names; false when
@@ -341,13 +374,13 @@ func readoutLabelsDTO(s modelrouter.Summary) restdtos.ModelRouterReadoutLabels {
 }
 
 // readoutSuggestionDTO is the suggested factors, null with no label
-// counted.
-func readoutSuggestionDTO(raterModel string, s modelrouter.Suggestion) restdtos.ModelRouterReadoutSuggestion {
+// counted; truncated when more labelled sessions were left out.
+func readoutSuggestionDTO(raterModel string, s modelrouter.Suggestion, truncated bool) restdtos.ModelRouterReadoutSuggestion {
 	byLevel := make(map[modelrouter.Level]int, len(s.Levels))
 	for l, ls := range s.Levels {
 		byLevel[l] = ls.Labels
 	}
-	out := restdtos.ModelRouterReadoutSuggestion{RaterModel: raterModel, Labels: s.Labels, LabelsByLevel: levelCountsDTO(byLevel)}
+	out := restdtos.ModelRouterReadoutSuggestion{RaterModel: raterModel, Labels: s.Labels, LabelsByLevel: levelCountsDTO(byLevel), Truncated: truncated}
 	if f := s.Factors(); f != nil {
 		out.Factors = &restdtos.ModelRouterReadoutSuggestionFactors{
 			XS: f[modelrouter.LevelXS], S: f[modelrouter.LevelS], M: f[modelrouter.LevelM],

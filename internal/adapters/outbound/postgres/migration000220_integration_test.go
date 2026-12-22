@@ -20,11 +20,12 @@ const sessionRoutingLabelMigration = 220
 
 // TestMigrationSessionRoutingLabel_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated
-// to the version before it (§50.6): existing rows read unlabelled; a label
-// needs its instant, a level, and a stated distribution on its row;
-// deleting the labelling user keeps the label and forgets who; the
-// previous binary cannot boot on it; running the up again keeps the
-// labels; the down drops the columns, and runs again.
+// to the version before it (§50.6): existing rows read unlabelled; the
+// readout's two indexes exist; a label needs its instant, a level, and a
+// stated distribution on its row; deleting the labelling user keeps the
+// label and forgets who; the previous binary cannot boot on it; running the
+// up again keeps the labels and builds nothing twice; the down drops the
+// indexes and the columns, and runs again.
 func TestMigrationSessionRoutingLabel_UpAndDown(t *testing.T) {
 	ctx := context.Background()
 	previousVersion := versionBefore(t, sessionRoutingLabelMigration)
@@ -59,6 +60,29 @@ func TestMigrationSessionRoutingLabel_UpAndDown(t *testing.T) {
 	var unlabelled int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM session_routing WHERE label_level IS NULL AND labelled_at IS NULL AND labelled_by IS NULL`).Scan(&unlabelled); err != nil || unlabelled != 2 {
 		t.Fatalf("after the up: %d unlabelled rows (err %v), want 2", unlabelled, err)
+	}
+	indexes := func() []string {
+		t.Helper()
+		rows, err := db.QueryContext(ctx, `SELECT indexdef FROM pg_indexes WHERE tablename = 'session_routing' AND indexname IN ('session_routing_parameters_considered_idx', 'session_routing_labelled_considered_idx') ORDER BY indexname`)
+		if err != nil {
+			t.Fatalf("read the indexes: %v", err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []string
+		for rows.Next() {
+			var def string
+			if err := rows.Scan(&def); err != nil {
+				t.Fatalf("scan an index: %v", err)
+			}
+			out = append(out, def)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatalf("read the indexes: %v", err)
+		}
+		return out
+	}
+	if got := indexes(); len(got) != 2 || !strings.Contains(got[0], "(considered_at, session_id) WHERE (label_level IS NOT NULL)") || !strings.Contains(got[1], "(parameters_id, considered_at, session_id)") {
+		t.Fatalf("after the up: indexes %q, want the labelled sessions' partial one and the version's", got)
 	}
 	for _, tc := range []struct {
 		name, sql, constraint string
@@ -110,6 +134,9 @@ func TestMigrationSessionRoutingLabel_UpAndDown(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint WHERE conname IN ('session_routing_label_shape', 'session_routing_label_rated')`).Scan(&constraints); err != nil || constraints != 2 {
 		t.Fatalf("after the up ran again: %d label constraints (err %v), want 2, not doubled", constraints, err)
 	}
+	if got := indexes(); len(got) != 2 {
+		t.Fatalf("after the up ran again: indexes %q, want the 2", got)
+	}
 
 	if err := m.Migrate(previousVersion); err != nil {
 		t.Fatalf("down to %d: %v", previousVersion, err)
@@ -120,6 +147,9 @@ func TestMigrationSessionRoutingLabel_UpAndDown(t *testing.T) {
 	}
 	if columns != 0 {
 		t.Fatalf("after the down: %d label columns, want none", columns)
+	}
+	if got := indexes(); len(got) != 0 {
+		t.Fatalf("after the down: indexes %q, want none", got)
 	}
 	down, err := fs.ReadFile(migrations.FS, fmt.Sprintf("%06d_session_routing_label.down.sql", sessionRoutingLabelMigration))
 	if err != nil {

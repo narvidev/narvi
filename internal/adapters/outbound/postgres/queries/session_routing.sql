@@ -109,10 +109,13 @@ SET label_level = sqlc.arg('label_level')::text,
 WHERE session_id = sqlc.arg('session_id');
 
 -- name: ListSessionRoutingReadout :many
--- Every session the router considered under one version, since an instant
--- when one is given, as the readout counts it (GET
--- /api/model-router/readout): never a prompt, an answer's text or a
--- session's id.
+-- The newest sessions the router considered under one version since an
+-- instant, at most row_limit of them, newest first, as the readout counts
+-- them (GET /api/model-router/readout): never a prompt, an answer's text
+-- or a session's id. A backward range of
+-- session_routing_parameters_considered_idx (migrations/000220), stopped
+-- by the limit: the caller asks one row past its bound to know whether it
+-- left any out.
 SELECT
     reason,
     answer,
@@ -127,14 +130,18 @@ SELECT
     label_level
 FROM session_routing
 WHERE parameters_id = sqlc.arg('parameters_id')
-  AND (sqlc.narg('since')::timestamptz IS NULL OR considered_at >= sqlc.narg('since')::timestamptz)
-ORDER BY considered_at, session_id;
+  AND considered_at >= sqlc.arg('since')::timestamptz
+ORDER BY considered_at DESC, session_id DESC
+LIMIT sqlc.arg('row_limit');
 
 -- name: ListLabelledSessionRatings :many
--- Every labelled session whose rater stated a distribution, since an
--- instant when one is given, with the rater of the version it was
--- considered under: the suggested factors keep those of one rater
--- (modelrouter.SuggestFactors).
+-- The newest labelled sessions considered since an instant, at most
+-- row_limit of them, newest first, each with the rater of the version it
+-- was considered under: the suggested factors keep those of one rater
+-- (modelrouter.SuggestFactors). A backward range of
+-- session_routing_labelled_considered_idx (migrations/000220), which holds
+-- the labelled sessions alone; a label needs a stated distribution
+-- (session_routing_label_rated).
 SELECT
     r.raw_distribution,
     r.label_level,
@@ -142,19 +149,27 @@ SELECT
 FROM session_routing r
 JOIN model_router_parameters v ON v.id = r.parameters_id
 WHERE r.label_level IS NOT NULL
-  AND r.raw_distribution IS NOT NULL
-  AND (sqlc.narg('since')::timestamptz IS NULL OR r.considered_at >= sqlc.narg('since')::timestamptz)
-ORDER BY r.considered_at, r.session_id;
+  AND r.considered_at >= sqlc.arg('since')::timestamptz
+ORDER BY r.considered_at DESC, r.session_id DESC
+LIMIT sqlc.arg('row_limit');
 
 -- name: CountSessionRoutingTurnPicks :one
--- Of the turns of the sessions considered under one version (since an
--- instant when one is given) that recorded the session's pick, how many
--- and how many ran the pick's model.
+-- Of the turns of the sessions ListSessionRoutingReadout reads (the newest
+-- row_limit considered under one version since an instant), how many
+-- recorded the session's pick, and how many of them ran the pick's model.
+-- The sessions are the same range of the same index; each one's turns are
+-- read through turns' session index.
+WITH counted AS (
+    SELECT session_id
+    FROM session_routing
+    WHERE parameters_id = sqlc.arg('parameters_id')
+      AND considered_at >= sqlc.arg('since')::timestamptz
+    ORDER BY considered_at DESC, session_id DESC
+    LIMIT sqlc.arg('row_limit')
+)
 SELECT
     count(*)::bigint AS with_pick,
     (count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model))::bigint AS ran_pick
-FROM session_routing r
-JOIN turns t ON t.session_id = r.session_id
-WHERE r.parameters_id = sqlc.arg('parameters_id')
-  AND (sqlc.narg('since')::timestamptz IS NULL OR r.considered_at >= sqlc.narg('since')::timestamptz)
-  AND t.router_pick_model IS NOT NULL;
+FROM counted c
+JOIN turns t ON t.session_id = c.session_id
+WHERE t.router_pick_model IS NOT NULL;
