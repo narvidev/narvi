@@ -85,7 +85,7 @@ func originCommit(t *testing.T, origin, file, content string) string {
 }
 
 // TestSyncAll_FetchesThroughTheStoreAndPublishes: a warm boot fetches
-// origin into the repo's private store, at <git-dir root>/<name>.store,
+// origin into the repo's private store, at <git-dir root>/<name>,
 // and publishes what it fetched into the runtime's tree; nothing of the
 // store's own namespace reaches the tree, and no tag either: the boot's
 // fetch of one branch follows none, as it never did.
@@ -100,8 +100,8 @@ func TestSyncAll_FetchesThroughTheStoreAndPublishes(t *testing.T) {
 	if result.Err != nil || result.State != gitstate.StateReady {
 		t.Fatalf("the boot = state %q, error %v, want ready", result.State, result.Err)
 	}
-	if _, err := os.Stat(filepath.Join(r.layout.Root, "repo1.store", "objects")); err != nil {
-		t.Fatalf("no store at <git-dir root>/repo1.store: %v", err)
+	if _, err := os.Stat(filepath.Join(r.layout.Root, "repo1", "objects")); err != nil {
+		t.Fatalf("no store at <git-dir root>/repo1: %v", err)
 	}
 	if got := r.store(t, "rev-parse", "refs/remotes/origin/main"); got != tip {
 		t.Errorf("store origin/main = %q, want origin's %s", got, tip)

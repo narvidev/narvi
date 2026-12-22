@@ -104,7 +104,7 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 	upstreamURL := server.URL + "/upstream.git"
 
 	workspaceDir := t.TempDir()
-	h := newSeededPushTestHandler(t, workspaceDir, "widgets")
+	h := newPushTestHandler(t, workspaceDir, "widgets")
 	repoDir := filepath.Join(workspaceDir, "widgets")
 
 	shaOut, err := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").CombinedOutput()
@@ -113,8 +113,8 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 	}
 	wantSHA := strings.TrimSpace(string(shaOut))
 
-	// The RUNTIME's own, unprivileged remote add -- never through the
-	// agent-owned git-dir.
+	// The RUNTIME's own, unprivileged remote add: the private repository
+	// knows no such remote.
 	if out, err := exec.Command("git", "-C", repoDir, "remote", "add", "upstream", upstreamURL).CombinedOutput(); err != nil {
 		t.Fatalf("git -C %s remote add upstream %s: %v\n%s", repoDir, upstreamURL, err, out)
 	}
@@ -135,22 +135,13 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 		t.Errorf("pushOneRepo reported %q, want the runtime's HEAD %q", reported, wantSHA)
 	}
 
-	// Who ran what (technical plan §30.5): the remote's url and the
-	// reported head are local reads, run as the runtime in its own work
-	// tree; the push itself is sandbox-agent's, on the agent git-dir.
-	var ran []string
-	for _, s := range specs {
-		local := len(s.Args) >= 3 && s.Args[0] == "-C" && !strings.HasPrefix(s.Args[2], "--git-dir=")
-		switch {
-		case local && s.Credential == h.cred && s.Args[1] == repoDir:
-			ran = append(ran, "runtime "+s.Args[len(s.Args)-1])
-		case !local && s.Credential == nil && slices.Contains(s.Args, "push"):
-			ran = append(ran, "sandbox-agent push")
-		default:
-			t.Errorf("unexpected spawn: credential %p, args %v", s.Credential, s.Args)
-		}
-	}
-	if want := []string{"runtime remote." + *spec.Remote + ".url", "sandbox-agent push", "runtime HEAD"}; !slices.Equal(ran, want) {
+	// Who ran what (technical plan §30.5): the remote's url, the sending
+	// end of the branch's read and the reported head are the runtime's, in
+	// its own work tree; the read's receiving end and the push are
+	// sandbox-agent's, on the private repository. Nothing is published
+	// back: the push named a url, no remote of the private repository's.
+	want := []string{"runtime config", "runtime upload-pack", "sandbox-agent fetch", "sandbox-agent push", "runtime rev-parse"}
+	if ran := pushSpawns(t, h, repoDir, specs); !slices.Equal(ran, want) {
 		t.Errorf("spawns = %v, want %v", ran, want)
 	}
 
@@ -173,7 +164,7 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 // for the name/branch/remote-name cases, now for a runtime-config URL.
 func TestPushOneRepo_NonOriginRemote_InvalidRuntimeURLRefusedBeforeSpawn(t *testing.T) {
 	workspaceDir := t.TempDir()
-	h := newSeededPushTestHandler(t, workspaceDir, "widgets")
+	h := newPushTestHandler(t, workspaceDir, "widgets")
 	repoDir := filepath.Join(workspaceDir, "widgets")
 
 	markerDir := t.TempDir()
@@ -210,7 +201,7 @@ func TestPushOneRepo_NonOriginRemote_InvalidRuntimeURLRefusedBeforeSpawn(t *test
 			// *reposource.InvalidRepoURLError verbatim, and that type is
 			// returned ONLY by the explicit check that runs strictly
 			// BEFORE the push Spawn call in the code (main.go's own
-			// `if err := reposource.ValidateRepoURL(runtimeURL); err !=
+			// `if err := reposource.ValidateRepoURL(destination); err !=
 			// nil` in the non-origin branch).
 			var invalidErr *reposource.InvalidRepoURLError
 			if !errors.As(err, &invalidErr) {
@@ -249,9 +240,9 @@ func TestPushOneRepo_NonOriginRemote_InvalidRuntimeURLRefusedBeforeSpawn(t *test
 // which is all this test needs to observe; it is not itself asserted on.
 func TestReadRuntimeRemoteURL_RunsAsTheRuntime(t *testing.T) {
 	workspaceDir := t.TempDir()
-	h := newSeededPushTestHandler(t, workspaceDir, "widgets")
+	h := newPushTestHandler(t, workspaceDir, "widgets")
 	if h.cred == nil {
-		t.Fatal("newSeededPushTestHandler built a handler with a nil cred -- want a real, non-nil runtime identity (see its own doc comment)")
+		t.Fatal("newPushTestHandler built a handler with a nil cred -- want a real, non-nil runtime identity (see its own doc comment)")
 	}
 
 	const wantURL = "https://example.invalid/spy-observed-upstream.git"

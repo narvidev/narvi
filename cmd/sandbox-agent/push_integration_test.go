@@ -374,9 +374,9 @@ func setUpServedBareRepo(t *testing.T) (gitServerURL, bareRepoDir string) {
 // the workspace, then ask for a push. The runtime gets no prompt before
 // boot has finished, so they must not touch the workspace before then
 // either. This used to wait only for the clone's own README.md, which
-// exists as soon as `git clone` has checked it out -- while boot still has
-// gitdir.Seed and every ChownWorkspaceForRuntime pass ahead of it (per repo
-// inside gitclone.CloneAll, then over the whole workspace in main.go). The
+// exists as soon as the clone has checked it out -- while boot still had
+// every ChownWorkspaceForRuntime pass ahead of it (per repo inside
+// gitclone.CloneAll then, and over the whole workspace in main.go). The
 // test's `git add`/`git commit` then ran inside those walks, creating and
 // removing .git/index.lock and .git/HEAD.lock under them; in CI a walk hit
 // "lchown .../.git/HEAD.lock: no such file or directory", boot failed, and

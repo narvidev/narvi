@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
@@ -45,6 +46,15 @@ func wantStoreConfig(repoURL string) []string {
 
 func storeIn(l gitdirtest.Layout) githarden.Store {
 	return githarden.Store{GitDir: filepath.Join(l.GitDirRoot, "repo")}
+}
+
+// TestSessionConfigEnvVar_MatchesBoot: the name this package takes out of
+// the store's own git environment, a copy (importing boot would cycle), is
+// boot's.
+func TestSessionConfigEnvVar_MatchesBoot(t *testing.T) {
+	if got := gitdir.SessionConfigEnvVarForTest(); got != boot.SessionConfigEnvVar {
+		t.Errorf("gitdir strips %q from the store's git, want boot's %q", got, boot.SessionConfigEnvVar)
+	}
 }
 
 func ensureStore(t *testing.T, sup *supervisor.Supervisor, store githarden.Store, repoURL string) bool {

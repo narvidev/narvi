@@ -16,9 +16,27 @@ import (
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
+// sessionConfigEnvVar mirrors boot.SessionConfigEnvVar's own literal
+// ("NARVI_SESSION_CONFIG") -- duplicated here, deliberately, rather than
+// imported: internal/sandboxagent/boot itself imports this package (for
+// the fingerprint and setup-rerun git calls it runs as the runtime), so
+// importing boot back would cycle. If boot.SessionConfigEnvVar's own
+// literal value ever changes, this must change with it.
+const sessionConfigEnvVar = "NARVI_SESSION_CONFIG"
+
+// SessionConfigEnvVarForTest exposes sessionConfigEnvVar's own literal
+// value for exactly one purpose: an EXTERNAL test (package gitdir_test,
+// which CAN import internal/sandboxagent/boot without cycling back into
+// this package the way this package itself cannot) asserting it still
+// equals boot.SessionConfigEnvVar. The store's own git (storeGit, the
+// bridge's store side) strips it from sandbox-agent's environment; a
+// silent drift here would hand the sandbox's plaintext bearer token to
+// every one of those processes. Not meant for any other use.
+func SessionConfigEnvVarForTest() string { return sessionConfigEnvVar }
+
 // storeFetchRefspec is the store's remote.origin.fetch: what a network
-// fetch of origin writes, origin's branches as remote-tracking refs, the
-// value the shared agent git-dir (Seed) carried too.
+// fetch of origin writes, and a push to origin moves, origin's branches as
+// remote-tracking refs.
 const storeFetchRefspec = "+refs/heads/*:refs/remotes/origin/*"
 
 // storeConfig is every key a store's config holds, in order; EnsureStore
@@ -61,10 +79,11 @@ func storeConfig(repoURL string) [][2]string {
 //     are none of them symlinks, whose objects and refs are directories,
 //     and which git reads as a bare repository. Anything else at that path
 //     is removed (os.RemoveAll, which removes a symlink without following
-//     it) and a store is built in its place: notably a shared agent
-//     git-dir, whose objects, refs, logs and packed-refs are symlinks
-//     into the runtime's tree. No git command runs against such a
-//     directory: the symlink check comes first.
+//     it) and a store is built in its place: notably the shared agent
+//     git-dir an earlier sandbox-agent kept at this same path, whose
+//     objects, refs, logs and packed-refs are symlinks into the runtime's
+//     tree. No git command runs against such a directory: the symlink
+//     check comes first.
 //   - A new store is `git init --bare --template= --shared=0600`, chmod
 //     0700.
 //   - The config is rewritten whole from storeConfig at every call.

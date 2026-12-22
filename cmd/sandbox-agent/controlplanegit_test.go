@@ -89,7 +89,7 @@ func TestControlPlanePushHardening_LoopbackHTTPOnly(t *testing.T) {
 // command that sets viaControlPlane and names a remote is refused before
 // any git runs -- the endpoint is the only destination it can mean.
 func TestPushOneRepo_ViaControlPlane_RemoteRefusedBeforeSpawn(t *testing.T) {
-	h := newSeededPushTestHandler(t, t.TempDir(), "widgets")
+	h := newPushTestHandler(t, t.TempDir(), "widgets")
 	h.cfg.SessionConfig = &sessionconfig.SessionConfig{ControlPlaneWsUrl: "wss://cp.example.test/sessions/s1/ws", SessionId: "s1"}
 	before := h.sup.SpawnCount()
 	_, err := h.pushOneRepo(sandboxws.PushReposElem{Name: "widgets", Branch: "main", Remote: pushTestStrPtr("origin")}, true)
@@ -151,7 +151,7 @@ func TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint(t *testing.T) {
 			t.Cleanup(srv.Close)
 
 			workspace := t.TempDir()
-			h := newSeededPushTestHandler(t, workspace, "widgets")
+			h := newPushTestHandler(t, workspace, "widgets")
 			h.cfg.SessionConfig = &sessionconfig.SessionConfig{
 				ControlPlaneWsUrl: wsScheme + "://" + strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://") + "/sessions/s1/ws?type=sandbox",
 				SessionId:         "s1",

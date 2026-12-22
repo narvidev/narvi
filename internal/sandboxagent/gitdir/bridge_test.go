@@ -150,46 +150,44 @@ func TestTransfer_RootReceiveRefusesAMalformedObject(t *testing.T) {
 	}
 }
 
-// TestTransfer_LegacyObjectsReachOnlyASeedingStore: a store receiving
-// through StoreSideAcceptingLegacyObjects, the seed's, takes a history
-// holding an object an early git or another tool wrote -- a tree mode
-// padded with a zero, a gitlink at the null object name, a NUL in a
-// commit -- which StoreSide refuses. Neither takes a tree entry whose
-// name no checkout may write, nor an object fsck counts as an error.
-func TestTransfer_LegacyObjectsReachOnlyASeedingStore(t *testing.T) {
+// TestTransfer_TheStoreTakesLegacyObjectsAndNoOther: the store takes a
+// history holding an object an early git or another tool wrote -- a tree
+// mode padded with a zero, a gitlink at the null object name, a NUL in a
+// commit -- and refuses a tree entry whose name no checkout may write, and
+// an object fsck counts as an error.
+func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 	tests := []struct {
 		name string
 		// build writes, in the runtime's repository, a commit holding the
 		// object, and returns the commit's name.
-		build        func(t *testing.T, r bridgeRig) string
-		seedAccepts  bool
-		strictReason string // what the refusal names, for the strict side
+		build   func(t *testing.T, r bridgeRig) string
+		refusal string // what the refusal names; "" when the store takes it
 	}{
-		{name: "a tree mode padded with a zero", seedAccepts: true, strictReason: "zeroPaddedFilemode",
+		{name: "a tree mode padded with a zero",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "040000 dir\x00"+r.rawName(t, r.emptyTree(t))), "a zero-padded mode\n")
 			}},
-		{name: "a gitlink at the null object name", seedAccepts: true, strictReason: "nullSha1",
+		{name: "a gitlink at the null object name",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "160000 sub\x00"+strings.Repeat("\x00", 20)), "a null gitlink\n")
 			}},
-		{name: "a NUL in a commit", seedAccepts: true, strictReason: "nulInCommit",
+		{name: "a NUL in a commit",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.emptyTree(t), "a message with a NUL \x00 in it\n")
 			}},
-		{name: "a tree entry named .git", strictReason: "hasDotgit",
+		{name: "a tree entry named .git", refusal: "hasDotgit",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "100644 .git\x00"+r.rawName(t, r.blob(t))), "a .git entry\n")
 			}},
-		{name: "a tree entry named ..", strictReason: "hasDotdot",
+		{name: "a tree entry named ..", refusal: "hasDotdot",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "40000 ..\x00"+r.rawName(t, r.emptyTree(t))), "a .. entry\n")
 			}},
-		{name: "a tree entry holding a /", strictReason: "fullPathname",
+		{name: "a tree entry holding a /", refusal: "fullPathname",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "100644 a/b\x00"+r.rawName(t, r.blob(t))), "a / in a name\n")
 			}},
-		{name: "a commit with no author", strictReason: "missingAuthor",
+		{name: "a commit with no author", refusal: "missingAuthor",
 			build: func(t *testing.T, r bridgeRig) string {
 				commit := "tree " + r.emptyTree(t) + "\ncommitter Nobody <nobody@example.invalid> 0 +0000\n\na commit with no author\n"
 				return r.l.Git(t, r.workTree, "hash-object", "-t", "commit", "--literally", "-w", writeTemp(t, r.l, commit))
@@ -201,23 +199,13 @@ func TestTransfer_LegacyObjectsReachOnlyASeedingStore(t *testing.T) {
 			commit := tc.build(t, r)
 			r.l.Git(t, r.workTree, "update-ref", "refs/heads/legacy", commit)
 
-			// The strict receive first: once the store holds the objects,
-			// a later receive does not move them again.
 			err := r.transfer(supervisor.New(), gitdir.RuntimeSide(r.rt, r.workTree), gitdir.StoreSide(r.store), "+refs/heads/legacy:refs/narvi/push/legacy")
-			if err == nil || !strings.Contains(err.Error(), tc.strictReason) {
-				t.Errorf("StoreSide receive = %v, want a refusal naming %s", err, tc.strictReason)
-			}
-			if got := r.storeRef(t, "refs/narvi/push/legacy"); got != "" {
-				t.Errorf("store refs/narvi/push/legacy = %q after the strict receive, want no ref", got)
-			}
-
-			err = r.transfer(supervisor.New(), gitdir.RuntimeSide(r.rt, r.workTree), gitdir.StoreSideAcceptingLegacyObjects(r.store), "+refs/heads/legacy:refs/narvi/seed/heads/legacy")
-			got := r.storeRef(t, "refs/narvi/seed/heads/legacy")
+			got := r.storeRef(t, "refs/narvi/push/legacy")
 			switch {
-			case tc.seedAccepts && (err != nil || got != commit):
-				t.Errorf("seeding receive = %v, store ref %q, want the commit %s taken", err, got, commit)
-			case !tc.seedAccepts && (err == nil || got != ""):
-				t.Errorf("seeding receive = %v, store ref %q, want a refusal and no ref", err, got)
+			case tc.refusal == "" && (err != nil || got != commit):
+				t.Errorf("receive = %v, store ref %q, want the commit %s taken", err, got, commit)
+			case tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal) || got != ""):
+				t.Errorf("receive = %v, store ref %q, want a refusal naming %s and no ref", err, got, tc.refusal)
 			}
 		})
 	}

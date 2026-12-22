@@ -873,7 +873,9 @@ type Timeouts struct {
 	// (internal/sandboxagent/gitclone.CloneAll) before sandbox-agent
 	// kills it: the fetch of the whole history into the private store,
 	// its publish into the runtime's repository, and each local step
-	// after them. Not specified in the plan; chosen generously as 5m
+	// after them. It bounds one push whole too (cmd/sandbox-agent's
+	// pushFromStore): the read of the branch into the private store, the
+	// `git push`, and the publish of its tracking ref. Not specified in the plan; chosen generously as 5m
 	// since a large repo's initial clone can be slow.
 	RepoCloneTimeout time.Duration
 
@@ -4823,9 +4825,9 @@ type Timeouts struct {
 // runs a subset of them, and each field below has kept the value it was
 // added with. A later agent built before the fix (2026-09-28) shows no
 // evidence until that boot_duration either, and its steps are not counted
-// here: since 2026-09-24 (b0bab4a), gitdir.Seed adds up to eleven local
-// git steps to every sync -- an init, six config writes and four
-// sparse-config steps -- which takes one repo_image repo with a moved
+// here: b0bab4a (2026-09-24) added up to eleven local git steps to every
+// sync -- an init, six config writes and four sparse-config steps -- which
+// took one repo_image repo with a moved
 // workspace, every step at its timeout, to at least 60m12s. Such a boot
 // reaches BootEvidenceFallback mid-boot. The bound is kept to the agent
 // that has no other way out of Booting; the later one does, at the end of
