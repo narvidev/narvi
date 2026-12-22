@@ -1719,7 +1719,7 @@ export interface ReviewEngineConventionsFile {
   truncated: boolean;
 }
 /**
- * What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet. It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable), and a key this schema does not list is ignored by the platform's decoder. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.
+ * What one run of the review engine returns to the control plane (technical plan §26.4, D-15): today's verdict payload unchanged, each pass's status, inputs and kills, the commit the run checked out, the engine's digest and the hashes of the prompts it ran. Nothing posts or reads one yet. It carries no class: whatever the payload proposes, the server computes the class at ingest from the payload and its own facts (review.ComputeShippable). In the record's own object and in each pass, a key this schema does not list is ignored by the platform's decoder, but a key named twice, exactly or in another case, or a listed key spelled in another case, refuses the record (400); the verdict member is read as the verdict endpoint reads it. It carries neither the attempt's id nor any person's identifier: the credential it is posted under names the attempt.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "PostReviewRunRecordRequest".
@@ -1824,7 +1824,7 @@ export interface ReviewRunPass {
    */
   pass: 'primary' | 'fact_check' | 'architecture_recap' | 'counter_review' | 'additions_fact_check' | 'synthesis';
   /**
-   * What the host states. The platform's reading adds 'not_run', a pass stated as run with no model call the relay recorded for it, which a host never posts.
+   * What the host states. The platform's reading adds 'not_run', a pass stated as run with no answered model call the relay recorded under its sub-token, which a host never posts.
    */
   status: 'ran' | 'skipped' | 'failed';
   /**
@@ -1832,7 +1832,7 @@ export interface ReviewRunPass {
    */
   reason?: string | null;
   /**
-   * The model the host states the pass ran on; informational.
+   * The model the host states the pass ran on, printable text of at most 128 bytes (checked by the platform); informational.
    */
   model?: string | null;
   /**
