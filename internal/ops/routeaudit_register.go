@@ -3,8 +3,10 @@ package ops
 // WritingGETs are the GET routes whose handlers change state anyway, which
 // their method does not reveal: an OAuth callback that signs a person in or
 // stores an installation, a link a poll or a nonce completes, an OAuth
-// authorization request. Each is a writing route of RouteAudits like any
-// POST. A GET handler that starts writing is added here.
+// authorization request and the consent page that binds it to a person,
+// the session's WebSocket on which a sandbox streams its events. Each is a
+// writing route of RouteAudits like any POST. A GET handler that starts
+// writing is added here.
 var WritingGETs = []string{
 	"GET /auth/github/callback",
 	"GET /auth/oidc/callback",
@@ -12,6 +14,8 @@ var WritingGETs = []string{
 	"GET /auth/linear/callback",
 	"GET /api/me/chatgpt-link",
 	"GET /oauth/authorize",
+	"GET /oauth/consent",
+	"GET /sessions/{sessionID}/ws",
 }
 
 // RouteAudits is technical plan §51.2's register: every route the control
@@ -37,6 +41,7 @@ var RouteAudits = []RouteAudit{
 	{Route: "POST /sessions/{sessionID}/release-manifest/composition-findings", Exempt: ExemptSandbox, Reason: reasonSandboxReport},
 	{Route: "POST /sessions/{sessionID}/uploads", Exempt: ExemptSandbox, Reason: reasonSandboxReport},
 	{Route: "POST /sessions/{sessionID}/uploads/{uploadID}/complete", Exempt: ExemptSandbox, Reason: reasonSandboxReport},
+	{Route: "GET /sessions/{sessionID}/ws", Exempt: ExemptSandbox, Reason: "the session's sandbox streams the agent's events with its own session token, never a person; what it writes is the session's own record, its events and outcomes, and a browser on the same route, with its WebSocket token, only reads them"},
 
 	// Deliveries from external systems.
 	{Route: "POST /webhooks/slack", Exempt: ExemptProvider, Reason: reasonProviderDelivery},
@@ -193,6 +198,7 @@ var RouteAudits = []RouteAudit{
 
 	// OAuth for MCP clients, and the MCP transport.
 	{Route: "GET /oauth/authorize", Exempt: ExemptOAuthClient, Reason: "an MCP client's authorization request, stored pending before any person consents; it can act for nobody until a person's consent, which is audited as mcp_authorization.granted"},
+	{Route: "GET /oauth/consent", Exempt: ExemptOAuthClient, Reason: "the consent page binds an MCP client's pending authorization request to the signed-in person and a CSRF nonce; nothing is granted until that person's decision, which is audited as mcp_authorization.granted"},
 	{Route: "POST /oauth/consent", Actions: []string{"mcp_authorization.granted"}},
 	{Route: "POST /oauth/token", Exempt: ExemptOAuthClient, Reason: "an MCP client exchanges a code or a refresh token for its own access token; the grant it uses was audited at consent, and a refresh token's reuse revokes the grant and records mcp_authorization.revoked"},
 	{Route: "POST /oauth/revoke", Actions: []string{"mcp_authorization.revoked"}},
