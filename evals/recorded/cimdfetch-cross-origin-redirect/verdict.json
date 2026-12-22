@@ -11,9 +11,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "authorization_identity",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/adapters/outbound/cimdfetch/guard.go",
       "line": 260,
+      "repairScope": "local",
       "severity": "medium",
       "source": "primary"
     }

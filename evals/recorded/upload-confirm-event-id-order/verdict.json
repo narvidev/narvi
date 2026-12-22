@@ -21,9 +21,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "concurrency_ordering",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/adapters/inbound/httpapi/uploadconfirm.go",
       "line": 179,
+      "repairScope": "local",
       "severity": "medium",
       "source": "primary"
     }

@@ -143,7 +143,7 @@ func validPayload(findings string) []byte {
 	return []byte(`{"riskLevel":"low","premise":"ok","blastRadius":[],"filesChanged":1,"testsCoverage":"adequate","docsDrift":"none","proposedShippable":"auto","summary":"s","digest":{"summary":"d","descriptionAdequacy":"ok","adequacyExplanation":"e"},"factCheck":"done","factCheckKilled":0,"findings":[` + findings + `]}`)
 }
 
-const trueFinding = `{"severity":"high","filePath":"a/b.go","line":5,"description":"x","source":"primary"}`
+const trueFinding = `{"severity":"high","filePath":"a/b.go","line":5,"description":"x","source":"primary","defectClass":"error_path","repairScope":"local"}`
 
 // mustCase decodes a case literal the way LoadCases would.
 func mustCase(t *testing.T, raw string) evalbench.Case {
@@ -324,7 +324,7 @@ func TestReplay(t *testing.T) {
 	}
 	edited := c
 	edited.Base = strings.Repeat("9", 40)
-	line := 5
+	line, four := 5, 4
 	oversized := []byte(strings.Repeat(" ", verdictwire.MaxBodyBytes) + string(validPayload(``)))
 	tests := []struct {
 		name        string
@@ -349,6 +349,10 @@ func TestReplay(t *testing.T) {
 			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "request body too large"},
 		{name: "a finding without source refused: the current prompt asks for one", verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":4,"description":"x"}`),
 			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "source"},
+		{name: "a medium finding without a class refused: the current prompt asks for one", verdict: validPayload(`{"severity":"medium","filePath":"a/b.go","line":4,"description":"x","source":"primary","repairScope":"local"}`),
+			wantPayload: evalbench.PayloadRefused, wantOutcome: evalscore.OutcomeRefused, wantRefusal: "defectClass"},
+		{name: "a low finding without a class or a scope accepted", verdict: validPayload(`{"severity":"low","filePath":"a/b.go","line":4,"description":"x","source":"primary"}`),
+			wantPayload: evalbench.PayloadAccepted, wantOutcome: evalscore.OutcomeAccepted, wantFinds: []evalscore.Finding{{Path: "a/b.go", Line: &four}}},
 		{name: "no verdict", wantPayload: evalbench.PayloadNone, wantOutcome: evalscore.OutcomeNoVerdict},
 		{name: "the case's base changed since the run", verdict: validPayload(trueFinding), caseNow: edited,
 			wantPayload: evalbench.PayloadAccepted, wantOutcome: evalscore.OutcomeCaseChanged},
