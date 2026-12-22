@@ -10,6 +10,19 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.68.2]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): the review engine bundle's
+  descriptions name every bound the platform checks in Go
+  (`verdictwire.ValidateBundle`): `ReviewEngineBundle` the whole bundle at
+  8 MiB once encoded; `ReviewEngineBase.ref`, `ReviewEngineBranch.ref` and
+  `ReviewEngineStack.ultimateBaseRef` 255 bytes, a branch name never cut;
+  `ReviewEngineModel.model` and `effort` and
+  `ReviewEngineCounterReviewer.model` 128 bytes, a run record's model's
+  bound. No type, enum, pattern or bound of the schema changed.
+
 ## [1.68.1]
 
 ### rest/v1/dtos.schema.json

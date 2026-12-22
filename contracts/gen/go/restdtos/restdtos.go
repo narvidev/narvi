@@ -14696,7 +14696,8 @@ func (j *ReviewEngineArchDecision) UnmarshalJSON(value []byte) error {
 
 // The pull request's immediate base.
 type ReviewEngineBase struct {
-	// The base branch's name.
+	// The base branch's name, bounded at 255 bytes; never cut, so a longer one is not
+	// composed.
 	Ref string `json:"ref" yaml:"ref" mapstructure:"ref"`
 
 	// The commit the base branch resolved to when the diff was fetched, the diff's
@@ -14736,7 +14737,7 @@ func (j *ReviewEngineBase) UnmarshalJSON(value []byte) error {
 
 // A branch and the commit it was read at.
 type ReviewEngineBranch struct {
-	// Ref corresponds to the JSON schema field "ref".
+	// The branch's name, bounded at 255 bytes.
 	Ref string `json:"ref" yaml:"ref" mapstructure:"ref"`
 
 	// Sha corresponds to the JSON schema field "sha".
@@ -14817,9 +14818,9 @@ func (j *ReviewEngineBudget) UnmarshalJSON(value []byte) error {
 // stay in the engine's render. It holds no credential, no URL and no person's
 // identifier, and is as confidential as the repository it reviews. Its size bounds
 // are Go limits, not schema keywords: the composer truncates to them and records
-// what it dropped, and the engine refuses a bundle past them. Every list is
-// present, empty when there is nothing to carry, so 'none' and 'not composed'
-// never look alike.
+// what it dropped, and the engine refuses a bundle past them, or past 8 MiB as a
+// whole once encoded. Every list is present, empty when there is nothing to carry,
+// so 'none' and 'not composed' never look alike.
 type ReviewEngineBundle struct {
 	// The findings an earlier review of this pull request reported that are still
 	// open, rebutted or recorded as fixed, oldest first: the reviewer is told not to
@@ -14981,7 +14982,7 @@ type ReviewEngineBundleStack struct {
 	// How many pull requests the stack holds.
 	Size int `json:"size" yaml:"size" mapstructure:"size"`
 
-	// The branch the bottom of the stack targets.
+	// The branch the bottom of the stack targets, bounded at 255 bytes.
 	UltimateBaseRef string `json:"ultimateBaseRef" yaml:"ultimateBaseRef" mapstructure:"ultimateBaseRef"`
 
 	// The commit that branch resolved to; null when unknown.
@@ -15155,7 +15156,7 @@ func (j *ReviewEngineConventions) UnmarshalJSON(value []byte) error {
 
 // The counter-review's model and how it was chosen.
 type ReviewEngineCounterReviewer struct {
-	// The counter-reviewer's model id.
+	// The counter-reviewer's model id, bounded at 128 bytes.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 
 	// 'opposed', a model of another family than the review's own; 'same_family', none
@@ -15345,15 +15346,15 @@ func (j *ReviewEngineInvocation) UnmarshalJSON(value []byte) error {
 
 // A model and the effort it runs at.
 type ReviewEngineModel struct {
-	// The reasoning effort, null for the model's default.
+	// The reasoning effort, null for the model's default. Bounded at 128 bytes.
 	Effort ReviewEngineModelEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
 
 	// The model's id, resolved by the composer (a light review's model is the
-	// session's default).
+	// session's default). Bounded at 128 bytes, a run record's model's bound.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 }
 
-// The reasoning effort, null for the model's default.
+// The reasoning effort, null for the model's default. Bounded at 128 bytes.
 type ReviewEngineModelEffort *string
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -15394,7 +15395,7 @@ type ReviewEngineModels struct {
 // The counter-review's model on the deep path; null on the light path, which runs
 // no counter-review.
 type ReviewEngineModelsCounterReviewer struct {
-	// The counter-reviewer's model id.
+	// The counter-reviewer's model id, bounded at 128 bytes.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 
 	// 'opposed', a model of another family than the review's own; 'same_family', none
@@ -15503,7 +15504,7 @@ type ReviewEngineStack struct {
 	// How many pull requests the stack holds.
 	Size int `json:"size" yaml:"size" mapstructure:"size"`
 
-	// The branch the bottom of the stack targets.
+	// The branch the bottom of the stack targets, bounded at 255 bytes.
 	UltimateBaseRef string `json:"ultimateBaseRef" yaml:"ultimateBaseRef" mapstructure:"ultimateBaseRef"`
 
 	// The commit that branch resolved to; null when unknown.
