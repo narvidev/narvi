@@ -308,10 +308,9 @@ const (
 // ANTHROPIC_API_KEY; Env never sets them.
 //
 // Its providers are those of Narvi's credential table
-// (providercredential.AllProviders): the three, and the providers OpenCode
-// ran on a key from a sandbox secret that decision 4 of 2026-12-18 opens
-// (docs/DECISIONS.md), one deployment key in one variable, at an endpoint
-// fixed in pi's data. A test holds the two tables together, so every
+// (providercredential.AllProviders), each with one deployment key in one
+// variable and an endpoint fixed in pi's data (docs/DECISIONS.md, the
+// opened providers). A test holds the two tables together, so every
 // variable here is a name no sandbox secret can take. No two providers
 // share a variable, so pi's environment holds each delivered key once.
 var keyEnvNames = map[string]string{
