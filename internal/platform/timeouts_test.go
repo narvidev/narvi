@@ -136,6 +136,14 @@ func TestValidate_CatchesEachBrokenLink(t *testing.T) {
 			wantChain: "UploadPendingSweepAfter > UploadAbandonmentSweepInterval",
 		},
 		{
+			// §52.4: a stored request outlives at least one sweep.
+			name: "RequestStoreRetention not > RequestStoreSweepInterval",
+			mutate: func(to *platform.Timeouts) {
+				to.RequestStoreRetention = to.RequestStoreSweepInterval
+			},
+			wantChain: "RequestStoreRetention > RequestStoreSweepInterval",
+		},
+		{
 			// U1 audit fix (confirmed HIGH finding: "the total budget is
 			// smaller than the retry chain it contains"): shrinking
 			// AutomationDispatchTotalBudget down to exactly 3x a single
@@ -1088,14 +1096,18 @@ func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudge
 		time.Duration(to.SandboxSecretFetchMaxAttempts-1)*to.SandboxSecretFetchRetryMaxDelay
 	openCodeConfigWorstCase := time.Duration(to.OpenCodeConfigFetchMaxAttempts)*to.OpenCodeConfigFetchTimeout +
 		time.Duration(to.OpenCodeConfigFetchMaxAttempts-1)*to.OpenCodeConfigFetchRetryMaxDelay
-	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase
+	// The provider credentials are fetched, retried the same way, before
+	// `opencode serve` spawns, inside the same budget (§52.4).
+	providerCredentialWorstCase := time.Duration(to.ProviderCredentialFetchMaxAttempts)*to.ProviderCredentialFetchTimeout +
+		time.Duration(to.ProviderCredentialFetchMaxAttempts-1)*to.ProviderCredentialFetchRetryMaxDelay
+	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase + providerCredentialWorstCase
 
 	if combinedWorstCase >= to.FirstConnectBudget {
-		t.Fatalf("sandbox-secret + opencode-config combined fetch worst case = %v (sandbox-secret %v + opencode-config %v), want < FirstConnectBudget (%v)",
-			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, to.FirstConnectBudget)
+		t.Fatalf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v), want < FirstConnectBudget (%v)",
+			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, to.FirstConnectBudget)
 	}
 	if headroom := to.FirstConnectBudget - combinedWorstCase; headroom < minHeadroom {
-		t.Errorf("sandbox-secret + opencode-config combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
+		t.Errorf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
 			combinedWorstCase, to.FirstConnectBudget, headroom, minHeadroom)
 	}
 }
@@ -1475,6 +1487,33 @@ func TestDefaultTimeouts_Step70StandaloneField(t *testing.T) {
 
 	if err := to.Validate(); err != nil {
 		t.Fatalf("Validate() = %v, want nil (§26.5's addition must not disturb any invariant chain)", err)
+	}
+}
+
+// TestDefaultTimeouts_RequestStoreFields pins the request store's
+// retention and sweep (technical plan §52.4): 14 days, the owner's figure,
+// and a sweep every hour, a positive interval a ticker can run on.
+func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
+	t.Parallel()
+
+	to := platform.DefaultTimeouts()
+	tests := []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"RequestStoreRetention", to.RequestStoreRetention, 14 * 24 * time.Hour},
+		{"RequestStoreSweepInterval", to.RequestStoreSweepInterval, time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.got != tt.want {
+				t.Errorf("%s = %v, want %v", tt.name, tt.got, tt.want)
+			}
+		})
+	}
+	if err := to.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want nil", err)
 	}
 }
 

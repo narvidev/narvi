@@ -155,6 +155,11 @@ func TestKeyer(t *testing.T) {
 		{"a mac is not the digest", a.Mac(digest) != digest},
 		{"a mac is a hex sha256", digestPattern.MatchString(a.Mac(digest))},
 		{"the id is not the mac key's prefix", !strings.HasPrefix(a.Mac(digest), a.ID())},
+		{"a store key is 32 bytes", len(a.StoreKey()) == 32},
+		{"one key, one store key", string(a.StoreKey()) == string(a2.StoreKey())},
+		{"two keys, two store keys", string(a.StoreKey()) != string(b.StoreKey())},
+		{"the store key is not the mac key", string(a.StoreKey()) != string(a.mac)},
+		{"the store key is not the trace key", string(a.StoreKey()) != strings.Repeat("a", KeyBytes)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

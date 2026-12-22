@@ -455,6 +455,14 @@ func TestAuthorize_ExhaustiveMatrix(t *testing.T) {
 		{"member cannot manage the model router even if ownedOrJoined", authz.RoleMember, authz.ActionManageModelRouter, true, false},
 		{"viewer cannot manage the model router", authz.RoleViewer, authz.ActionManageModelRouter, false, false},
 		{"viewer cannot manage the model router even if ownedOrJoined", authz.RoleViewer, authz.ActionManageModelRouter, true, false},
+		// Technical plan §52.4: a repository's request store -- admin and
+		// maintainer, no own/joined carve-out.
+		{"admin configures the request store", authz.RoleAdmin, authz.ActionConfigureRequestStore, false, true},
+		{"maintainer configures the request store", authz.RoleMaintainer, authz.ActionConfigureRequestStore, false, true},
+		{"member cannot configure the request store", authz.RoleMember, authz.ActionConfigureRequestStore, false, false},
+		{"member cannot configure the request store even if ownedOrJoined", authz.RoleMember, authz.ActionConfigureRequestStore, true, false},
+		{"viewer cannot configure the request store", authz.RoleViewer, authz.ActionConfigureRequestStore, false, false},
+		{"viewer cannot configure the request store even if ownedOrJoined", authz.RoleViewer, authz.ActionConfigureRequestStore, true, false},
 	}
 
 	for _, tc := range tests {
