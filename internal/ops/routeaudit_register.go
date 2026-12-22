@@ -138,6 +138,7 @@ var RouteAudits = []RouteAudit{
 	{Route: "PUT /api/repos/{owner}/{repo}/review-depth", Actions: []string{"repo_settings.updated"}},
 	{Route: "PUT /api/repos/{owner}/{repo}/review-cost-budget", Actions: []string{"repo_settings.updated"}},
 	{Route: "PUT /api/repos/{owner}/{repo}/session-spend-cap", Actions: []string{"session_spend_cap.set"}},
+	{Route: "PUT /api/repos/{owner}/{repo}/request-store", Actions: []string{"request_store.set"}},
 	{Route: "POST /api/repos/{owner}/{repo}/shadow-ledger/activate", Actions: []string{"shadow.activated"}},
 	{Route: "POST /api/repos/{owner}/{repo}/entitlement/revoke", Actions: []string{"repo_entitlement.revoked"}},
 	{Route: "POST /api/repos/{owner}/{repo}/entitlement/restore", Actions: []string{"repo_entitlement.restored"}},
