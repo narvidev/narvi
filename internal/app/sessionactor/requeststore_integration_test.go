@@ -222,9 +222,13 @@ type transportRig struct {
 
 // newTransportRig builds the rig; when storing, the repository is on and
 // the turn decided to store, as its dispatch would have; wired false
-// builds an actor with no store.
-func newTransportRig(ctx context.Context, t *testing.T, storing, wired bool) *transportRig {
+// builds an actor with no store. edits change the actor's timeouts.
+func newTransportRig(ctx context.Context, t *testing.T, storing, wired bool, edits ...func(*platform.Timeouts)) *transportRig {
 	t.Helper()
+	timeouts := platform.DefaultTimeouts()
+	for _, edit := range edits {
+		edit(&timeouts)
+	}
 	pool := newTestPool(t)
 	store, keyer := requestStoreForTest(t, pool, true)
 	rig := &transportRig{pool: pool, store: store, promptID: uuid.NewString()}
@@ -247,7 +251,7 @@ func newTransportRig(ctx context.Context, t *testing.T, storing, wired bool) *tr
 	if wired {
 		opts.RequestStore = store
 	}
-	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, nil, nil, "", nil, nil, "", nil, false, opts)
+	r, err := NewRegistry(ctx, pool, timeouts, nil, nil, nil, "", nil, nil, "", nil, false, opts)
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
@@ -628,50 +632,337 @@ func TestRequestStore_TurnBoundThroughTheTransport(t *testing.T) {
 	})
 }
 
-// TestPromptReceipt_ResentPromptStillAsksForTheRequests proves that a
-// prompt re-sent after a same-gen reconnect (technical plan §3.3's
-// receipts) asks for the turn's requests as its first send did, byte for
-// byte: the agent that never got the first holds the turn's decision from
-// the copy it runs.
-func TestPromptReceipt_ResentPromptStillAsksForTheRequests(t *testing.T) {
-	ctx := context.Background()
+// sendRig is a session on acme/app with a Ready sandbox at gen 1 and one
+// pending turn, its actor holding store and sending through commander.
+type sendRig struct {
+	pool      *pgxpool.Pool
+	store     *requeststore.Service
+	sessionID pgtype.UUID
+	turnID    pgtype.UUID
+	commander *receiptCommander
+	actor     *Actor
+}
+
+func newSendRig(ctx context.Context, t *testing.T, on bool, prompt string, edits ...func(*platform.Timeouts)) *sendRig {
+	t.Helper()
+	timeouts := platform.DefaultTimeouts()
+	for _, edit := range edits {
+		edit(&timeouts)
+	}
 	pool := newTestPool(t)
 	store, keyer := requestStoreForTest(t, pool, true)
-	setRequestStore(ctx, t, store, "acme/app", true)
-	sessionID := createSessionWithRepos(ctx, t, pool, "["+appRepo+"]")
+	if on {
+		setRequestStore(ctx, t, store, "acme/app", true)
+	}
+	rig := &sendRig{pool: pool, store: store, commander: &receiptCommander{}}
+	rig.sessionID = createSessionWithRepos(ctx, t, pool, "["+appRepo+"]")
 	sandboxes := narvipg.NewSandboxStore(pool)
-	if _, err := sandboxes.Create(ctx, sessionID); err != nil {
+	if _, err := sandboxes.Create(ctx, rig.sessionID); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
-	if _, err := sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: sessionID, Status: sqlcgen.SandboxStatusReady}); err != nil {
+	if _, err := sandboxes.UpdateStatus(ctx, sqlcgen.UpdateSandboxStatusParams{SessionID: rig.sessionID, Status: sqlcgen.SandboxStatusReady}); err != nil {
 		t.Fatalf("move sandbox to ready: %v", err)
 	}
-	createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), sessionID, "do the thing")
-	commander := &receiptCommander{}
-	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, commander, nil, "http://localhost:8080", nil, nil, "", nil, false,
+	rig.turnID = createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), rig.sessionID, prompt).ID
+	r, err := NewRegistry(ctx, pool, timeouts, nil, rig.commander, nil, "http://localhost:8080", nil, nil, "", nil, false,
 		RegistryOptions{RequestStore: store, TraceKeyer: keyer})
 	if err != nil {
 		t.Fatalf("NewRegistry: %v", err)
 	}
 	t.Cleanup(func() { _ = r.Shutdown() })
-	a, err := r.GetOrSpawn(ctx, sessionID)
-	if err != nil {
+	if rig.actor, err = r.GetOrSpawn(ctx, rig.sessionID); err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
+	return rig
+}
 
-	sendAndSettle(ctx, t, a, receiptReady(1, true), 1)
-	sendAndSettle(ctx, t, a, receiptReady(1, true), 1)
-	prompts := commander.prompts(t)
-	if len(prompts) != 2 {
-		t.Fatalf("%d prompts after a same-gen reconnect with no receipt stored, want 2", len(prompts))
+func (r *sendRig) turn(ctx context.Context, t *testing.T) sqlcgen.Turn {
+	t.Helper()
+	turn, err := narvipg.NewTurnStore(r.pool).Get(ctx, r.turnID)
+	if err != nil {
+		t.Fatalf("read the turn: %v", err)
 	}
-	for i, p := range prompts {
-		if p.RequestStore == nil || !*p.RequestStore {
-			t.Fatalf("prompt %d does not ask for the turn's requests: %s", i, p.raw)
+	return turn
+}
+
+func (p sentPrompt) asksRequests() bool { return p.RequestStore != nil && *p.RequestStore }
+
+// TestPromptReceipt_ResentPromptAsksAsItsFirstSendDid proves that a prompt
+// re-sent after a same-gen reconnect (technical plan §3.3's receipts) asks
+// for the turn's requests exactly when its first send did, byte for byte:
+// the agent may be running the first copy, so a repository turned on since
+// neither asks it nor records that the turn stores.
+func TestPromptReceipt_ResentPromptAsksAsItsFirstSendDid(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first bool
+	}{
+		{"the repository on at the first send", true},
+		{"the repository turned on after the first send", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rig := newSendRig(ctx, t, tc.first, "do the thing")
+			sendAndSettle(ctx, t, rig.actor, receiptReady(1, true), 1)
+			if !tc.first {
+				setRequestStore(ctx, t, rig.store, "acme/app", true)
+			}
+			sendAndSettle(ctx, t, rig.actor, receiptReady(1, true), 1)
+			prompts := rig.commander.prompts(t)
+			if len(prompts) != 2 {
+				t.Fatalf("%d prompts after a same-gen reconnect with no receipt stored, want 2", len(prompts))
+			}
+			if got := prompts[0].asksRequests(); got != tc.first {
+				t.Fatalf("the first prompt asks for the turn's requests: %v, want %v", got, tc.first)
+			}
+			if !bytes.Equal(prompts[0].raw, prompts[1].raw) {
+				t.Fatalf("the re-sent prompt differs from the first:\n%s\n%s", prompts[0].raw, prompts[1].raw)
+			}
+			if got := rig.turn(ctx, t).RequestStore; got != tc.first {
+				t.Fatalf("the turn records that it stores: %v, want %v", got, tc.first)
+			}
+		})
+	}
+}
+
+// TestDispatch_RequestStoreNeverFailsAPromptThatFits proves that asking for
+// the turn's requests never costs the turn its prompt, at both edges of the
+// frame its agent reads: the field is set when the prompt fits with it, to
+// the byte, and left out when only the field would pass the bound.
+func TestDispatch_RequestStoreNeverFailsAPromptThatFits(t *testing.T) {
+	ctx := context.Background()
+	field := len(`,"requestStore":true`)
+	bound := platform.DefaultFrameReadLimitBytes // an agent that states no bound
+	send := func(t *testing.T, prompt string) (*sendRig, sentPrompt) {
+		t.Helper()
+		rig := newSendRig(ctx, t, true, prompt)
+		sendAndSettle(ctx, t, rig.actor, receiptReady(1, false), 1)
+		prompts := rig.commander.prompts(t)
+		if len(prompts) != 1 {
+			t.Fatalf("%d prompts sent, want 1; the turn is %s", len(prompts), rig.turn(ctx, t).Status)
+		}
+		return rig, prompts[0]
+	}
+	_, probe := send(t, "x")
+	if !probe.asksRequests() {
+		t.Fatalf("a short prompt of a storing turn does not ask for its requests: %s", probe.raw)
+	}
+	overhead := len(probe.raw) - field - 1
+	for _, tc := range []struct {
+		name string
+		size int // of the prompt's frame without the field
+		asks bool
+	}{
+		{"fits with the field, to the byte", bound - field, true},
+		{"fits only without it", bound - field + 1, false},
+		{"fills the frame without it", bound, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig, sent := send(t, strings.Repeat("x", tc.size-overhead))
+			want := tc.size
+			if tc.asks {
+				want += field
+			}
+			if sent.asksRequests() != tc.asks || len(sent.raw) != want {
+				t.Fatalf("a prompt of %d bytes was sent in %d, asking for its requests: %v; want %d, %v",
+					tc.size, len(sent.raw), sent.asksRequests(), want, tc.asks)
+			}
+			if got := rig.turn(ctx, t).Status; got != sqlcgen.TurnStatusProcessing {
+				t.Fatalf("the turn is %s, want processing", got)
+			}
+		})
+	}
+}
+
+// holdRepoSettings locks acme/app's settings, as turning its store off does
+// while it deletes, until release.
+func holdRepoSettings(ctx context.Context, t *testing.T, pool *pgxpool.Pool) (release func()) {
+	t.Helper()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM repo_settings WHERE lower(repo_full_name) = 'acme/app' FOR UPDATE`); err != nil {
+		t.Fatalf("lock the settings: %v", err)
+	}
+	release = func() { _ = tx.Rollback(ctx) }
+	t.Cleanup(release)
+	return release
+}
+
+// TestDispatch_RequestStoreThatDoesNotAnswer proves that a store that does
+// not answer costs a dispatch RequestStoreCallTimeout and nothing else: the
+// prompt goes out while the store is still held, without the field, and the
+// turn records no decision.
+func TestDispatch_RequestStoreThatDoesNotAnswer(t *testing.T) {
+	ctx := context.Background()
+	rig := newSendRig(ctx, t, true, "do the thing", func(to *platform.Timeouts) { to.RequestStoreCallTimeout = 200 * time.Millisecond })
+	release := holdRepoSettings(ctx, t, rig.pool)
+	defer release()
+	sendEnsureDispatched(ctx, t, rig.actor)
+	waitUntil(t, 10*time.Second, func() bool { return len(rig.commander.prompts(t)) == 1 })
+	if p := rig.commander.prompts(t)[0]; p.asksRequests() {
+		t.Fatalf("a prompt whose decision never came asks for the turn's requests: %s", p.raw)
+	}
+	if turn := rig.turn(ctx, t); turn.RequestStore || turn.RequestStoreRepos != nil {
+		t.Fatalf("the turn records request_store %v, repos %v; want no decision", turn.RequestStore, turn.RequestStoreRepos)
+	}
+}
+
+// TestRequestStore_CallGivenUpPausesTheNext proves the bound on the store
+// calls an event makes: while the store does not answer, the first chunk's
+// call is given up and the next chunk's is not made, so the actor goes on
+// to the events behind them; and once the pause is over and the store
+// answers, a chunk is stored again.
+func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
+	const failed = "sessionactor: storing a request segment's chunk failed"
+	logs := captureDefaultLoggerJSONSync(t)
+	ctx := context.Background()
+	pause := 3 * time.Second
+	rig := newTransportRig(ctx, t, true, true, func(to *platform.Timeouts) {
+		to.RequestStoreCallTimeout, to.SandboxEventAckTimeout = 200*time.Millisecond, pause
+	})
+	chunk := func(text string) sandboxws.RequestSegment {
+		sum := sha256.Sum256([]byte(text))
+		return standInSegments(rig.sessionID.String(), rig.promptID, []decisiontrace.RequestSegment{{SHA256: hex.EncodeToString(sum[:]), Data: []byte(text)}})[0]
+	}
+	held := func() int { return rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`) }
+
+	release := holdRepoSettings(ctx, t, rig.pool)
+	defer release()
+	start := time.Now() // before the call is given up, and givenUp after
+	rig.send(ctx, t, 1, chunk("one"))
+	givenUp := time.Now()
+	if got := countLogLines(t, logs, failed); got != 1 {
+		t.Fatalf("%d calls to the held store logged as failed, want the one given up", got)
+	}
+	// The store answers again, but the pause is not over: not asked.
+	release()
+	rig.send(ctx, t, 1, chunk("two"))
+	paused := held()
+	if took := time.Since(start); paused != 0 && took < pause {
+		t.Fatalf("%d chunks held %s after a call was given up, want the store left alone for %s", paused, took, pause)
+	}
+	time.Sleep(time.Until(givenUp.Add(pause)))
+	rig.send(ctx, t, 1, chunk("three"))
+	if n := held(); n != paused+1 {
+		t.Fatalf("%d chunks held once the pause is over, want %d: the last one stored", n, paused+1)
+	}
+	if got := countLogLines(t, logs, failed); got != 1 {
+		t.Fatalf("%d calls logged as failed, want 1: one not made is not a warning", got)
+	}
+}
+
+// TestRequestStore_StopsATurnWhoseRepositoriesCannotBeNamedAnyMore proves
+// that a turn decided under repositories its session no longer has is
+// stopped at its next dispatch, even when the new ones cannot be named:
+// the store is asked under none, never left unasked.
+func TestRequestStore_StopsATurnWhoseRepositoriesCannotBeNamedAnyMore(t *testing.T) {
+	ctx := context.Background()
+	rig := newTransportRig(ctx, t, true, true)
+	session := mustSession(ctx, t, rig.pool, rig.sessionID)
+	session.Repos = []byte(`[{"name":"app","url":"https://example.invalid/acme/app.git","branch":null}]`)
+	if rig.actor.decideRequestStore(ctx, &dispatchPlan{turnID: rig.turnID, sessionRow: session}) {
+		t.Fatal("a turn whose session's repository cannot be named stores")
+	}
+	if n := rig.count(ctx, t, `SELECT count(*) FROM turns WHERE id = $1 AND NOT request_store AND request_store_repos = '{acme/app}'`, rig.turnID); n != 1 {
+		t.Fatal("the turn still stores, or lost the repositories it was decided under")
+	}
+}
+
+// TestRequestStore_ReplayedManifestWritesAFailedLayout proves that a step's
+// layout whose write failed after its manifest was committed is written when
+// the manifest is replayed, even once the turn has ended; and that a replay
+// of a step already stored leaves it as it is.
+func TestRequestStore_ReplayedManifestWritesAFailedLayout(t *testing.T) {
+	ctx := context.Background()
+	rig := newTransportRig(ctx, t, true, true)
+	body, spans := []byte(`{"system":"rules","messages":[]}`), []decisiontrace.RequestSpan{{Kind: "runtime_prompt", Start: 11, End: 16}}
+	layout, segments, err := decisiontrace.Cut(body, spans)
+	if err != nil {
+		t.Fatalf("Cut: %v", err)
+	}
+	for _, c := range standInSegments(rig.sessionID.String(), rig.promptID, segments) {
+		rig.send(ctx, t, 1, c)
+	}
+	exec := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := rig.pool.Exec(ctx, stmt, args...); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
-	if !bytes.Equal(prompts[0].raw, prompts[1].raw) {
-		t.Fatalf("the re-sent prompt differs from the first:\n%s\n%s", prompts[0].raw, prompts[1].raw)
+	reads := func() (requeststore.ReadState, string) {
+		t.Helper()
+		read, err := rig.store.Read(ctx, rig.sessionID, "s1")
+		if err != nil {
+			t.Fatalf("Read: %v", err)
+		}
+		return read.State, read.Reason
+	}
+	exec(`CREATE FUNCTION refuse_step() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	exec(`CREATE TRIGGER refuse_step BEFORE INSERT ON turn_step_requests FOR EACH ROW EXECUTE FUNCTION refuse_step()`)
+	manifest := standInManifest(t, rig.sessionID.String(), "s1", layout)
+	rig.send(ctx, t, 1, manifest)
+	if state, reason := reads(); state != requeststore.ReadNotStored || reason != requeststore.ReasonNotReceived {
+		t.Fatalf("the step reads %s (%s) after its write failed; want not_stored (not_received)", state, reason)
+	}
+	exec(`DROP TRIGGER refuse_step ON turn_step_requests`)
+	exec(`UPDATE turns SET status = 'completed', completed_at = now() WHERE id = $1`, rig.turnID)
+	for range 2 {
+		rig.send(ctx, t, 1, manifest)
+		if state, reason := reads(); state != requeststore.ReadStored {
+			t.Fatalf("the step reads %s (%s) once its manifest is replayed; want stored", state, reason)
+		}
+	}
+	if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_manifests WHERE session_id = $1`, rig.sessionID); n != 1 {
+		t.Fatalf("%d manifests recorded for one sent three times", n)
+	}
+}
+
+// TestRequestStore_ManifestOutlivesItsLayout proves that a step's manifest
+// is recorded whatever its request's layout is worth: one the schema
+// refuses is left out, the step reading not_received; and an actor with no
+// store records the manifest and reads no layout. A manifest that is wrong
+// elsewhere is still refused whole.
+func TestRequestStore_ManifestOutlivesItsLayout(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	part := func(ref string) []any {
+		return []any{map[string]any{"sha256": sha, "bytes": 1, "kind": "tool_result", "ref": ref}}
+	}
+	for _, tc := range []struct {
+		name  string
+		wired bool
+		parts any
+		edit  func(map[string]any)
+		want  int
+	}{
+		{"an empty layout", true, []any{}, nil, 1},
+		{"a part with no field", true, []any{map[string]any{}}, nil, 1},
+		{"a ref past its bound", true, part(strings.Repeat("r", 257)), nil, 1},
+		{"a layout that is no list", true, "all of it", nil, 1},
+		{"an actor with no store", false, part("call_1"), nil, 1},
+		{"no stepId", true, part("call_1"), func(m map[string]any) { delete(m, "stepId") }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			rig := newTransportRig(ctx, t, true, tc.wired)
+			raw, _ := stepManifestRaw(t, rig.sessionID.String(), 1, "s1", nil)
+			var evt map[string]any
+			if err := json.Unmarshal(raw, &evt); err != nil {
+				t.Fatalf("decode the manifest: %v", err)
+			}
+			evt["requestParts"] = tc.parts
+			if tc.edit != nil {
+				tc.edit(evt)
+			}
+			rig.send(ctx, t, 1, evt)
+			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_manifests WHERE session_id = $1`, rig.sessionID); n != tc.want {
+				t.Fatalf("%d manifests recorded, want %d", n, tc.want)
+			}
+			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_requests`); n != 0 {
+				t.Fatalf("%d steps' requests recorded, want none", n)
+			}
+		})
 	}
 }
 
