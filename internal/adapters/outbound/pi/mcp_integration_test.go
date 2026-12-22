@@ -605,6 +605,47 @@ func TestRealPi_LoneFailedServerIsWarned(t *testing.T) {
 	}
 }
 
+// TestRealPi_SubAgentFailedServerIsLogged: a general sub-agent's process
+// starts its primary's servers again. The one that fails there is logged as
+// a sub-agent's, and the turn is told of it once, by its own process.
+func TestRealPi_SubAgentFailedServerIsLogged(t *testing.T) {
+	logs := &lockedWriter{}
+	var mu sync.Mutex
+	primaryN := 0
+	r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		if isSubAgentRequest(req) {
+			return pitest.TextReply("SUB-DONE")
+		}
+		primaryN++
+		if primaryN == 1 {
+			return subAgentCall("general", "SUB-PROMPT")
+		}
+		return pitest.TextReply("PRIMARY-DONE")
+	})
+	r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	r.withMCP(agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"missing": {Command: "/nonexistent/narvi-mcp-server"}}}, nil)
+	res := r.turn(context.Background(), prompt("delegate", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v)", ec.Outcome, derefString(ec.Reason))
+	}
+	report := mcpReport{"missing", mcpFailed, causeNoCommand}
+	if got, want := res.warnings(), []string{"pi: " + report.String() + "."}; !slices.Equal(got, want) {
+		t.Errorf("the turn's warnings = %q, want %q", got, want)
+	}
+	log := logs.String()
+	for _, sub := range []bool{false, true} {
+		line := fmt.Sprintf(`msg="pi: an MCP server needs attention" server=missing state=%q cause=%q subAgent=%v`, string(report.state), string(report.cause), sub)
+		if n := strings.Count(log, line); n != 1 {
+			t.Errorf("the sandbox log holds %q %d times, want once:\n%s", line, n, log)
+		}
+	}
+}
+
 // TestRealPi_FailureIsToldInFixedText: whatever a server's error says, the
 // turn's warning is Narvi's own text, and neither it nor the sandbox log
 // holds any of the error: a body longer than pi keeps of it, a value
