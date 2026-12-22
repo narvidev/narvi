@@ -5852,7 +5852,8 @@ the private repository, creates the repository's directory with `mkdirat` relati
 (refusing a name that already exists, a symlink included) and hands it to the runtime through a
 descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
 branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
-cloned repository is sandbox-agent's, so it needs no re-own.
+cloned repository is sandbox-agent's, so it needs no re-own. A push takes the way back: the branch is
+read into the private repository, and `git push` runs there (the next paragraph).
 The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
@@ -5921,6 +5922,33 @@ or its parent, with a symlink before a descent, after a directory is opened and 
 before an entry is looked at, and before an entry is re-owned, and the outside tree of the
 list-and-look cases differs from the inside one in names and types; they go red if any listing,
 look, descent or re-own goes by a path instead of through the fd the walk holds.
+
+**Sandbox-agent's git: local as the runtime, network on a private repository, objects over a pipe.**
+Sandbox-agent runs git for a session at every boot, checkout and push, and the runtime owns the
+repository those commands serve, `.git` included: it can replace any path in it, at any depth, by a
+symlink, at any moment. No check makes such a tree safe for root's git, so root's git never opens it.
+
+- *Local commands* (status, stash, checkout, sparse-checkout, clean, rev-parse, diff) run under the
+  runtime's uid on its own `.git` (`gitdir.Runtime`), with an allowlisted environment holding nothing
+  the runtime is not already given. A planted symlink, filter or merge driver acts there with the
+  runtime's rights, which it has anyway.
+- *Network commands* (`ls-remote`, fetch, push), which need the credential helper, run as
+  sandbox-agent on a bare repository of its own, `<git-dir root>/<name>`, 0700, whose configuration
+  it rewrites whole from the session config at each boot (`gitdir.EnsureStore`). A remote url, a proxy
+  or a helper the runtime configures is not read there.
+- *Objects and refs* cross between the two through git's own protocol over a socket pair
+  (`gitdir.Transfer`): `git upload-pack` on the side that sends, `git fetch` on the side that
+  receives, each under the uid that owns the repository it opens. What sandbox-agent receives is
+  checked object by object and lands under `refs/narvi/` only.
+
+A push reads the runtime's branch into the private repository, pushes it from there, never forced,
+and, for `origin`, publishes the moved tracking ref back (`pushFromStore`,
+`cmd/sandbox-agent/push.go`). An object only root can read, which the runtime names in a commit
+through its `objects/info/alternates`, is therefore never sent: the runtime's own `upload-pack`
+cannot read it. What stays: git's own parser runs as root on bytes the runtime chooses, a pack
+`index-pack` checks and refuses when malformed, as it does for any remote; no size bounds that pack,
+and the runtime can fill the sandbox's disk through it as it can through its own tree; and each
+repository's objects are on that disk twice.
 
 ### 30.6 The recording model: what a suppressed effect becomes
 
@@ -11371,7 +11399,7 @@ repository's whole chain at its own limits, with `MinTimeoutMargin`: `SnapshotMi
 snapshot command is sent just before the push, and the sandbox agent handles commands one at a time,
 so the push waits behind the mint — which, even when it times out, does not stop the push), then in the
 sandbox `RepoSHADiscoveryTimeout` (the runtime's own remote URL, for a remote other than `origin`),
-`RepoCloneTimeout` (`git push`) and `RepoSHADiscoveryTimeout` again (the pushed head), then
+`RepoCloneTimeout` (the push: its read, `git push` and its publish) and `RepoSHADiscoveryTimeout` again (the pushed head), then
 `RepoSHAResolutionTimeout` and `PRCreateTimeout` (`createPRBestEffort`) — 410 s against 600 s as
 shipped. So a slow one-repository delivery still within its timeouts never reads `finished` early (a
 session's repositories are pushed one after another, so several slow ones can outlast it). A

@@ -140,7 +140,7 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 	// its own work tree; the read's receiving end and the push are
 	// sandbox-agent's, on the private repository. Nothing is published
 	// back: the push named a url, no remote of the private repository's.
-	want := []string{"runtime config", "runtime upload-pack", "sandbox-agent fetch", "sandbox-agent push", "runtime rev-parse"}
+	want := []string{"runtime config", "runtime upload-pack", "sandbox-agent fetch", "sandbox-agent rev-parse", "sandbox-agent push", "runtime rev-parse"}
 	if ran := pushSpawns(t, h, repoDir, specs); !slices.Equal(ran, want) {
 		t.Errorf("spawns = %v, want %v", ran, want)
 	}

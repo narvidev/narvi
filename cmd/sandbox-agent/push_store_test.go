@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -162,7 +163,7 @@ func TestPush_ReadsThroughTheBridgeAndPushesFromTheStore(t *testing.T) {
 		t.Errorf("the remote's main = %q, want the runtime's %s", got, tip)
 	}
 	want := []string{
-		"runtime upload-pack", "sandbox-agent fetch",
+		"runtime upload-pack", "sandbox-agent fetch", "sandbox-agent rev-parse",
 		"sandbox-agent push",
 		"sandbox-agent upload-pack", "runtime fetch",
 		"runtime rev-parse",
@@ -190,6 +191,70 @@ func TestPush_RuntimeTrackingRefUpToDate(t *testing.T) {
 	}
 	if got := r.l.Git(t, r.wt, "status", "-sb"); got != "## main...origin/main" {
 		t.Errorf("status after the push = %q, want main up to date with origin/main", got)
+	}
+}
+
+// TestPush_TheRuntimesProxyNeverCarriesAPush: a proxy the runtime sets in
+// its own configuration, for origin or for origin's exact url, routes its
+// own git -- the control, which fails at a proxy nothing listens on -- and
+// never a push, whose configuration is the private repository's.
+func TestPush_TheRuntimesProxyNeverCarriesAPush(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		key  func(r pushRig) string
+	}{
+		{"for the remote", func(pushRig) string { return "remote.origin.proxy" }},
+		{"for the exact url", func(r pushRig) string { return "http." + r.url + ".proxy" }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newPushRig(t, gitdirtest.Self())
+			tip := r.runtimeCommit(t, "work.txt")
+			ownGit := func() error {
+				cmd := exec.Command("git", "-C", r.wt, "ls-remote", "origin")
+				cmd.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0")
+				return cmd.Run()
+			}
+			if err := ownGit(); err != nil {
+				t.Fatalf("control: the runtime's own git cannot reach origin before the proxy is set: %v", err)
+			}
+			r.l.Git(t, r.wt, "config", tt.key(r), "http://127.0.0.1:1")
+			if err := ownGit(); err == nil {
+				t.Fatalf("control: the runtime's own git reached origin past the proxy, so this case proves nothing")
+			}
+
+			if _, _, err := r.push("main"); err != nil {
+				t.Errorf("push = %v, want it past the runtime's proxy", err)
+			}
+			if got := r.remoteRef("refs/heads/main"); got != tip {
+				t.Errorf("the remote's main = %q, want %s", got, tip)
+			}
+		})
+	}
+}
+
+// TestPush_ToAUrlOverridesItsOwnProxyKey: a push that names its url (a
+// remote only the runtime configured) overrides http.<url>.proxy on its
+// command line, so it goes direct even with that key in the private
+// repository's own configuration. Nothing but sandbox-agent writes there:
+// this is the second barrier, and the control shows the key works.
+func TestPush_ToAUrlOverridesItsOwnProxyKey(t *testing.T) {
+	r := newPushRig(t, gitdirtest.Self())
+	tip := r.runtimeCommit(t, "work.txt")
+	r.l.Git(t, r.wt, "remote", "add", "fork", r.url)
+	store := r.h.layout.Store("widgets").GitDir
+	r.l.Git(t, store, "config", "http."+r.url+".proxy", "http://127.0.0.1:1")
+	control := exec.Command("git", "--git-dir="+store, "ls-remote", r.url)
+	control.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0")
+	if err := control.Run(); err == nil {
+		t.Fatalf("control: git on the private repository reached %s past the proxy, so this test proves nothing", r.url)
+	}
+
+	fork := "fork"
+	if _, err := r.h.pushOneRepo(sandboxws.PushReposElem{Name: "widgets", Branch: "main", Remote: &fork}, false); err != nil {
+		t.Errorf("push to fork = %v, want it past the proxy", err)
+	}
+	if got := r.remoteRef("refs/heads/main"); got != tip {
+		t.Errorf("the remote's main = %q, want %s", got, tip)
 	}
 }
 
@@ -290,11 +355,52 @@ func TestPush_ABranchUnderAnEarlierBranchsName(t *testing.T) {
 	}
 }
 
-// TestPush_AShallowHistoryIsRefused: a branch whose history the runtime's
-// repository no longer holds whole cannot be read into the private one,
-// although git reports that read a success. The push fails and says why,
-// and does not push what an earlier push of the branch read.
-func TestPush_AShallowHistoryIsRefused(t *testing.T) {
+// TestPush_ABranchBuiltOnAShallowFetch: the runtime fetches origin's moved
+// main without its history, as an agent does to save time, and rebases its
+// branch onto it or merges it. The push completes that history from origin
+// and goes through, and the private repository stays a complete one.
+func TestPush_ABranchBuiltOnAShallowFetch(t *testing.T) {
+	for _, onto := range [][]string{
+		{"rebase", "-q", "refs/remotes/origin/main"},
+		{"merge", "-q", "--allow-unrelated-histories", "-m", "merge main", "refs/remotes/origin/main"},
+	} {
+		t.Run(onto[0], func(t *testing.T) {
+			r := newPushRig(t, gitdirtest.Self())
+			r.l.Git(t, r.wt, "checkout", "-q", "-b", "work")
+			r.runtimeCommit(t, "work.txt")
+			seed := filepath.Join(r.l.Root, "seed")
+			for _, file := range []string{"a.txt", "b.txt", "c.txt"} {
+				r.commitIn(t, seed, file)
+			}
+			r.l.Git(t, seed, "push", "-q", r.remote, "main")
+			r.l.Git(t, r.wt, "fetch", "-q", "--depth=1", "file://"+r.remote, "+refs/heads/main:refs/remotes/origin/main")
+			if _, err := os.Stat(filepath.Join(r.wt, ".git", "shallow")); err != nil {
+				t.Fatalf("the runtime's repository is not shallow (%v), so this case proves nothing", err)
+			}
+			r.l.Git(t, r.wt, onto...)
+			tip := r.l.Git(t, r.wt, "rev-parse", "HEAD")
+
+			_, _, err := r.push("work")
+
+			if err != nil {
+				t.Errorf("push = %v, want the branch pushed", err)
+			}
+			if got := r.remoteRef("refs/heads/work"); got != tip {
+				t.Errorf("the remote's work = %q, want %s", got, tip)
+			}
+			if got := r.l.Git(t, r.h.layout.Store("widgets").GitDir, "rev-parse", "--is-shallow-repository"); got != "false" {
+				t.Errorf("the private repository's is-shallow-repository = %s, want false", got)
+			}
+		})
+	}
+}
+
+// TestPush_AHistoryNothingCompletesIsRefused: the runtime builds its
+// branch on a pull request's head it fetched without its history, which is
+// on none of origin's branches. The push is refused and says why, and the
+// remote keeps what it had: neither the branch, nor what an earlier push
+// of the same name read.
+func TestPush_AHistoryNothingCompletesIsRefused(t *testing.T) {
 	r := newPushRig(t, gitdirtest.Self())
 	first := r.runtimeCommit(t, "one.txt")
 	if _, _, err := r.push("main"); err != nil {
@@ -302,10 +408,14 @@ func TestPush_AShallowHistoryIsRefused(t *testing.T) {
 	}
 	r.l.Git(t, r.remote, "update-ref", "refs/heads/main", first+"~1")
 	base := r.remoteRef("refs/heads/main")
-	cut := r.runtimeCommit(t, "two.txt")
-	if err := os.WriteFile(filepath.Join(r.wt, ".git", "shallow"), []byte(cut+"\n"), 0o644); err != nil {
-		t.Fatalf("write .git/shallow: %v", err)
+	seed := filepath.Join(r.l.Root, "seed")
+	for _, file := range []string{"a.txt", "b.txt", "c.txt"} {
+		r.commitIn(t, seed, file)
 	}
+	r.l.Git(t, seed, "push", "-q", r.remote, "main:refs/pull/1/head")
+	r.l.Git(t, r.wt, "fetch", "-q", "--depth=1", "file://"+r.remote, "refs/pull/1/head")
+	r.l.Git(t, r.wt, "checkout", "-q", "-B", "main", "FETCH_HEAD")
+	r.runtimeCommit(t, "two.txt")
 
 	_, _, err := r.push("main")
 
@@ -313,7 +423,7 @@ func TestPush_AShallowHistoryIsRefused(t *testing.T) {
 		t.Errorf("push = %v, want a refusal saying the history of main is shallow", err)
 	}
 	if got := r.remoteRef("refs/heads/main"); got != base {
-		t.Errorf("the remote's main = %s, want it left at %s: the push sent an earlier read of the branch", got, base)
+		t.Errorf("the remote's main = %s, want it left at %s", got, base)
 	}
 }
 
