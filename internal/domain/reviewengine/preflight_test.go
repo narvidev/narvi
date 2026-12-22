@@ -27,6 +27,9 @@ func TestPreflight(t *testing.T) {
 		{name: "the head in upper case", mutate: func(_ *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput) {
 			r.CheckedOutCommit = strings.ToUpper(head)
 		}, err: reviewengine.ErrRunRecordCommit},
+		{name: "the head and one character more", mutate: func(_ *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput) {
+			r.CheckedOutCommit = head + "0"
+		}, err: reviewengine.ErrRunRecordCommit},
 		{name: "a bundle with no head refuses every record", head: "-", err: reviewengine.ErrRunRecordCommit},
 		{name: "the structure", mutate: func(_ *testing.T, r *reviewengine.RunRecord, _ *reviewpost.VerdictInput) {
 			dropPass(r, reviewengine.PassPrimary)

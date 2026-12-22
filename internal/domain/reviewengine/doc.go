@@ -22,7 +22,8 @@
 //
 // It also holds the bundle's limits, the bounds the composer cuts a
 // ReviewEngineBundle to and an engine refuses a bundle past
-// (verdictwire.ValidateBundle checks them on the wire type), and Preflight,
+// (verdictwire.ValidateBundle checks them on the wire type), ModelProblem,
+// the one check on a model's name in a bundle and in a record, and Preflight,
 // the part of the reading a host runs on its own record before posting it:
 // the commit, the structure and the agreement, never the digest or the
 // relay's ledger, which only the ingest knows.

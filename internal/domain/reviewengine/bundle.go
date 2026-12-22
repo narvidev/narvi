@@ -8,26 +8,21 @@ import (
 // The bundle's limits (technical plan §26.4, D-15). A ReviewEngineBundle is
 // bounded in Go, never by schema keywords: the contracts' keyword set has
 // neither maxLength nor maxItems. The composer cuts each text and list to
-// its bound and records what it dropped, and an engine refuses a
-// bundle past any of them (verdictwire.ValidateBundle). A text's length is
-// its bytes as carried, a list's its entries; MaxBundleBytes bounds every
-// text with no bound of its own. A model id and an effort take
-// MaxModelBytes, a run record's model's bound, so a model the bundle names
-// can always be stated back.
+// its bound and records what it dropped, a branch name, a model id and an
+// effort excepted: cut, each would name another one, so a bundle that needs
+// a longer one is not composed. An engine refuses a bundle past any of them
+// (verdictwire.ValidateBundle). A text's length is its bytes as carried, a
+// list's its entries. A model id and an effort take MaxModelBytes. The
+// whole bundle's bound is the wire's, verdictwire.MaxBundleBytes.
 const (
-	// MaxBundleBytes caps the whole bundle as encoding/json encodes it:
-	// 8 MiB, what a host reads at most.
-	MaxBundleBytes = 8 << 20
-
 	// MaxDiffBytes caps diff.text at the fetch's own cap, 4 MiB
 	// (githubapi.MaxPRDiffResponseBytes, held equal by a test), so a diff
-	// the control plane fetched always fits, its cut flagged as the fetch
-	// flagged it.
+	// the control plane fetched is within its bound as fetched, its cut
+	// flagged as the fetch flagged it.
 	MaxDiffBytes = 4 << 20
 
 	// MaxRefBytes caps a branch name: base.ref, stack.ultimateBaseRef and
-	// conventions.defaultBranch.ref. A branch name is never cut: a bundle
-	// whose branch is longer is not composed.
+	// conventions.defaultBranch.ref. Never cut.
 	MaxRefBytes = 255
 
 	// MaxTitleBytes caps pullRequest.title, and MaxPullRequestBodyBytes
@@ -54,11 +49,14 @@ const (
 	MaxFalsePositiveReasonBytes = 4 << 10
 
 	// MaxArchDecisions caps archDecisions at the most a prompt is ever
-	// shown (knowledge.MaxInjected), and MaxArchDecisionFieldBytes each
+	// shown (knowledge.MaxInjected). MaxArchDecisionFieldBytes caps each
 	// entry's decision, rejected alternative and convention conformance at
-	// the verdict's own bound on them (reviewpost.MaxArchDecisionFieldBytes).
+	// 8000 bytes, the most a stored one takes: a verdict posts at most
+	// reviewpost.MaxArchDecisionFieldBytes, 2000, and the composer reads
+	// what reviewpost.SanitizeDigest stored, each '<' and '>' then 4 bytes.
+	// So a stored decision is never cut.
 	MaxArchDecisions          = knowledge.MaxInjected
-	MaxArchDecisionFieldBytes = reviewpost.MaxArchDecisionFieldBytes
+	MaxArchDecisionFieldBytes = 4 * reviewpost.MaxArchDecisionFieldBytes
 
 	// MaxConventionsFiles caps conventions.files: the root AGENTS.md and
 	// CLAUDE.md. MaxConventionsFileBytes caps each file's content, cut at a

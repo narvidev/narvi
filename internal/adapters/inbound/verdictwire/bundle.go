@@ -6,12 +6,24 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+	"github.com/narvidev/narvi/internal/platform"
 )
+
+// MaxBundleBytes caps a whole bundle as encoding/json encodes it:
+// platform.MaxPromptFrameBytes, 32 MiB, the bound a review's prompt has
+// today, so the two move together. Encoding grows text: '<', '>', '&' and
+// most control characters take six bytes each, so a diff at its own bound
+// takes at most 24 MiB and never passes this one by itself. When every text
+// and list is within its bound and only the whole is past this one, nothing
+// more is cut: the bundle is refused and the attempt is not composed, as a
+// prompt over its frame fails its turn.
+const MaxBundleBytes = platform.MaxPromptFrameBytes
 
 // ErrBundleInvalid wraps every refusal of a review engine bundle by
 // ValidateBundle. Its message names the field and the bound, never a value
@@ -19,21 +31,35 @@ import (
 var ErrBundleInvalid = errors.New("invalid review engine bundle")
 
 var (
-	bundleHeadPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	answeredIDPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	bundleCommitPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	answeredIDPattern   = regexp.MustCompile(`^[0-9a-f]{12}$`)
 )
 
 // ValidateBundle refuses a bundle an engine must not run on (technical plan
-// §26.4, D-15): a mode other than reviewengine.ModeWhole, a depth other
-// than light or deep, a head or an already-answered id off its pattern, a
-// text or a list past its bound (reviewengine's bundle limits), or a bundle
-// past reviewengine.MaxBundleBytes as encoding/json encodes it. The composer
-// cuts to the bounds before it stores a bundle; an engine runs
-// this before anything else and refuses the attempt on an error. The other
-// patterns, enums and minimums are the generated decoder's, as for every
-// contract; the head and the ids are checked here too because a run record's
-// commit and a verdict's findingOutcomes are matched on them, whoever built
-// the bundle. The first refusal is returned, wrapping ErrBundleInvalid.
+// §26.4, D-15). The composer runs it on the value it built, before it
+// stores it; an engine runs it on the value it decoded, before anything
+// else, and refuses the attempt on an error. A bundle it passes for the
+// composer decodes, and passes it again, on the engine's side.
+//
+// It checks, in this order, and returns the first refusal, wrapping
+// ErrBundleInvalid:
+//   - the mode, reviewengine.ModeWhole alone, and the depth, light or deep;
+//   - the head, and base.sha and stack.ultimateBaseSha when they are not
+//     null: 40 lowercase hexadecimal characters. The generated decoder
+//     checks no pattern on a nullable field;
+//   - each model by reviewengine.ModelProblem, a run record's own check;
+//   - each list: present, never nil, which encodes as the null the contract
+//     refuses, and within its bound;
+//   - each text: within its bound, in bytes, and valid UTF-8, since
+//     encoding/json replaces each invalid byte by three and a text within
+//     its bound here could be past it once decoded;
+//   - each already-answered id, which a verdict's findingOutcomes are
+//     matched on;
+//   - the encoded bundle against MaxBundleBytes, then decoded again with
+//     the generated type, which checks the rest of the contract: the
+//     required texts, the other patterns, the enums and the minimums. That
+//     refusal names no field, because the decoder's error can quote a
+//     value.
 func ValidateBundle(b restdtos.ReviewEngineBundle) error {
 	if string(b.Mode) != reviewengine.ModeWhole {
 		return bundleInvalid("mode", "not a mode this engine runs")
@@ -43,124 +69,157 @@ func ValidateBundle(b restdtos.ReviewEngineBundle) error {
 	default:
 		return bundleInvalid("depth", "neither light nor deep")
 	}
-	if !bundleHeadPattern.MatchString(b.Head) {
-		return bundleInvalid("head", "not 40 lowercase hexadecimal characters")
+	if err := checkBundleCommits(b); err != nil {
+		return err
 	}
-	if err := checkBundleTexts(b); err != nil {
+	if err := checkBundleModels(b); err != nil {
 		return err
 	}
 	if err := checkBundleLists(b); err != nil {
 		return err
 	}
+	for _, t := range bundleTexts(b) {
+		if t.limit != 0 && len(t.value) > t.limit {
+			return bundleInvalid(t.field, fmt.Sprintf("over %d bytes", t.limit))
+		}
+		if !utf8.ValidString(t.value) {
+			return bundleInvalid(t.field, "not valid UTF-8")
+		}
+	}
+	for i, f := range b.AlreadyAnswered {
+		if !answeredIDPattern.MatchString(f.Id) {
+			return bundleInvalid(fmt.Sprintf("alreadyAnswered[%d].id", i), "not 12 lowercase hexadecimal characters")
+		}
+	}
 	encoded, err := json.Marshal(b)
 	if err != nil {
 		return bundleInvalid("the bundle", "does not encode as JSON")
 	}
-	if len(encoded) > reviewengine.MaxBundleBytes {
-		return fmt.Errorf("%w: the bundle encodes past %d bytes", ErrBundleInvalid, reviewengine.MaxBundleBytes)
+	if len(encoded) > MaxBundleBytes {
+		return bundleInvalid("the bundle", fmt.Sprintf("encodes past %d bytes", MaxBundleBytes))
+	}
+	var decoded restdtos.ReviewEngineBundle
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		return bundleInvalid("the bundle", "the contract's decoder refuses it")
 	}
 	return nil
 }
 
-// boundedText is one of a bundle's texts and its bound.
+// checkBundleCommits checks the head, and the two commits that may be null.
+func checkBundleCommits(b restdtos.ReviewEngineBundle) error {
+	commits := []struct {
+		field string
+		sha   *string
+	}{{"head", &b.Head}, {"base.sha", b.Base.Sha}}
+	if b.Stack != nil {
+		commits = append(commits, struct {
+			field string
+			sha   *string
+		}{"stack.ultimateBaseSha", b.Stack.UltimateBaseSha})
+	}
+	for _, c := range commits {
+		if c.sha != nil && !bundleCommitPattern.MatchString(*c.sha) {
+			return bundleInvalid(c.field, "not 40 lowercase hexadecimal characters")
+		}
+	}
+	return nil
+}
+
+// checkBundleModels checks each model's name.
+func checkBundleModels(b restdtos.ReviewEngineBundle) error {
+	if why := reviewengine.ModelProblem(b.Models.Primary.Model); why != "" {
+		return bundleInvalid("models.primary.model", why)
+	}
+	if c := b.Models.CounterReviewer; c != nil {
+		if why := reviewengine.ModelProblem(c.Model); why != "" {
+			return bundleInvalid("models.counterReviewer.model", why)
+		}
+	}
+	return nil
+}
+
+// checkBundleLists checks that each list is present and within its bound.
+func checkBundleLists(b restdtos.ReviewEngineBundle) error {
+	for _, l := range []struct {
+		field  string
+		absent bool
+		n      int
+		limit  int
+	}{
+		{"alreadyAnswered", b.AlreadyAnswered == nil, len(b.AlreadyAnswered), reviewengine.MaxAnsweredFindings},
+		{"falsePositivePatterns", b.FalsePositivePatterns == nil, len(b.FalsePositivePatterns), reviewengine.MaxFalsePositivePatterns},
+		{"archDecisions", b.ArchDecisions == nil, len(b.ArchDecisions), reviewengine.MaxArchDecisions},
+		{"conventions.files", b.Conventions.Files == nil, len(b.Conventions.Files), reviewengine.MaxConventionsFiles},
+	} {
+		if l.absent {
+			return bundleInvalid(l.field, "absent, not an empty list")
+		}
+		if l.n > l.limit {
+			return bundleInvalid(l.field, fmt.Sprintf("over %d entries", l.limit))
+		}
+	}
+	return nil
+}
+
+// boundedText is one of a bundle's texts and its bound in bytes, 0 for a
+// text only the whole bundle's bound holds.
 type boundedText struct {
 	field string
 	value string
 	limit int
 }
 
-// checkBundleTexts checks the bundle's single texts against their bounds,
-// in the schema's order.
-func checkBundleTexts(b restdtos.ReviewEngineBundle) error {
+// bundleTexts lists every free text of b, in the schema's order. The other
+// strings are the models (checkBundleModels), the ids, the commits, and the
+// enums and blob ids the generated decoder checks.
+func bundleTexts(b restdtos.ReviewEngineBundle) []boundedText {
 	texts := []boundedText{
 		{"base.ref", b.Base.Ref, reviewengine.MaxRefBytes},
-		{"models.primary.model", b.Models.Primary.Model, reviewengine.MaxModelBytes},
 		{"models.primary.effort", stringField(b.Models.Primary.Effort), reviewengine.MaxModelBytes},
+		{"pullRequest.repository", b.PullRequest.Repository, 0},
+		{"pullRequest.title", b.PullRequest.Title, reviewengine.MaxTitleBytes},
+		{"pullRequest.body", b.PullRequest.Body, reviewengine.MaxPullRequestBodyBytes},
+		{"request.text", b.Request.Text, reviewengine.MaxRequestTextBytes},
 	}
-	if b.Models.CounterReviewer != nil {
-		texts = append(texts, boundedText{"models.counterReviewer.model", b.Models.CounterReviewer.Model, reviewengine.MaxModelBytes})
-	}
-	texts = append(texts,
-		boundedText{"pullRequest.title", b.PullRequest.Title, reviewengine.MaxTitleBytes},
-		boundedText{"pullRequest.body", b.PullRequest.Body, reviewengine.MaxPullRequestBodyBytes},
-		boundedText{"request.text", b.Request.Text, reviewengine.MaxRequestTextBytes},
-	)
 	if b.Diff != nil {
 		texts = append(texts, boundedText{"diff.text", b.Diff.Text, reviewengine.MaxDiffBytes})
 	}
 	if b.Stack != nil {
 		texts = append(texts, boundedText{"stack.ultimateBaseRef", b.Stack.UltimateBaseRef, reviewengine.MaxRefBytes})
 	}
-	texts = append(texts, boundedText{"conventions.defaultBranch.ref", b.Conventions.DefaultBranch.Ref, reviewengine.MaxRefBytes})
-	for _, t := range texts {
-		if len(t.value) > t.limit {
-			return overBytes(t.field, t.limit)
-		}
-	}
-	return nil
-}
-
-// checkBundleLists checks each list's length, then each entry's texts.
-func checkBundleLists(b restdtos.ReviewEngineBundle) error {
-	if len(b.AlreadyAnswered) > reviewengine.MaxAnsweredFindings {
-		return overEntries("alreadyAnswered", reviewengine.MaxAnsweredFindings)
-	}
 	for i, f := range b.AlreadyAnswered {
 		field := fmt.Sprintf("alreadyAnswered[%d]", i)
-		switch {
-		case !answeredIDPattern.MatchString(f.Id):
-			return bundleInvalid(field+".id", "not 12 lowercase hexadecimal characters")
-		case len(f.FilePath) > reviewengine.MaxAnsweredPathBytes:
-			return overBytes(field+".filePath", reviewengine.MaxAnsweredPathBytes)
-		case len(f.Description) > reviewengine.MaxAnsweredTextBytes:
-			return overBytes(field+".description", reviewengine.MaxAnsweredTextBytes)
-		case len(stringField(f.Rebuttal)) > reviewengine.MaxAnsweredTextBytes:
-			return overBytes(field+".rebuttal", reviewengine.MaxAnsweredTextBytes)
-		}
-	}
-	if len(b.FalsePositivePatterns) > reviewengine.MaxFalsePositivePatterns {
-		return overEntries("falsePositivePatterns", reviewengine.MaxFalsePositivePatterns)
+		texts = append(texts,
+			boundedText{field + ".kind", f.Kind, 0},
+			boundedText{field + ".filePath", f.FilePath, reviewengine.MaxAnsweredPathBytes},
+			boundedText{field + ".description", f.Description, reviewengine.MaxAnsweredTextBytes},
+			boundedText{field + ".rebuttal", stringField(f.Rebuttal), reviewengine.MaxAnsweredTextBytes},
+		)
 	}
 	for i, p := range b.FalsePositivePatterns {
-		if len(p.Reason) > reviewengine.MaxFalsePositiveReasonBytes {
-			return overBytes(fmt.Sprintf("falsePositivePatterns[%d].reason", i), reviewengine.MaxFalsePositiveReasonBytes)
-		}
-	}
-	if len(b.ArchDecisions) > reviewengine.MaxArchDecisions {
-		return overEntries("archDecisions", reviewengine.MaxArchDecisions)
+		texts = append(texts, boundedText{fmt.Sprintf("falsePositivePatterns[%d].reason", i), p.Reason, reviewengine.MaxFalsePositiveReasonBytes})
 	}
 	for i, d := range b.ArchDecisions {
 		field := fmt.Sprintf("archDecisions[%d]", i)
-		switch {
-		case len(d.Decision) > reviewengine.MaxArchDecisionFieldBytes:
-			return overBytes(field+".decision", reviewengine.MaxArchDecisionFieldBytes)
-		case len(d.RejectedAlternative) > reviewengine.MaxArchDecisionFieldBytes:
-			return overBytes(field+".rejectedAlternative", reviewengine.MaxArchDecisionFieldBytes)
-		case len(d.ConventionConformance) > reviewengine.MaxArchDecisionFieldBytes:
-			return overBytes(field+".conventionConformance", reviewengine.MaxArchDecisionFieldBytes)
-		}
+		texts = append(texts,
+			boundedText{field + ".decision", d.Decision, reviewengine.MaxArchDecisionFieldBytes},
+			boundedText{field + ".rejectedAlternative", d.RejectedAlternative, reviewengine.MaxArchDecisionFieldBytes},
+			boundedText{field + ".conventionConformance", d.ConventionConformance, reviewengine.MaxArchDecisionFieldBytes},
+		)
 	}
-	if len(b.Conventions.Files) > reviewengine.MaxConventionsFiles {
-		return overEntries("conventions.files", reviewengine.MaxConventionsFiles)
-	}
+	texts = append(texts, boundedText{"conventions.defaultBranch.ref", b.Conventions.DefaultBranch.Ref, reviewengine.MaxRefBytes})
 	for i, f := range b.Conventions.Files {
-		if len(f.Content) > reviewengine.MaxConventionsFileBytes {
-			return overBytes(fmt.Sprintf("conventions.files[%d].content", i), reviewengine.MaxConventionsFileBytes)
-		}
+		field := fmt.Sprintf("conventions.files[%d]", i)
+		texts = append(texts,
+			boundedText{field + ".path", f.Path, 0},
+			boundedText{field + ".content", f.Content, reviewengine.MaxConventionsFileBytes},
+		)
 	}
-	return nil
+	return texts
 }
 
 func bundleInvalid(field, why string) error {
 	return fmt.Errorf("%w: %s: %s", ErrBundleInvalid, field, why)
-}
-
-func overBytes(field string, limit int) error {
-	return fmt.Errorf("%w: %s: over %d bytes", ErrBundleInvalid, field, limit)
-}
-
-func overEntries(field string, limit int) error {
-	return fmt.Errorf("%w: %s: over %d entries", ErrBundleInvalid, field, limit)
 }
 
 // ServerFactsFromBundle is the server's facts for a verdict an engine run
