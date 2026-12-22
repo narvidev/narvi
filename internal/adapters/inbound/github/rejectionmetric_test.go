@@ -38,3 +38,16 @@ func TestHandler_RejectionsAreCounted(t *testing.T) {
 		})
 	}
 }
+
+// TestHandlePullRequestClosed_AMalformedPayloadIsCounted: a signed delivery
+// of a closed pull request that cannot be decoded is refused and counted
+// like any other.
+func TestHandlePullRequestClosed_AMalformedPayloadIsCounted(t *testing.T) {
+	rec := httptest.NewRecorder()
+	metrictest.Moved(t, "webhook_rejected_total", metrictest.Attrs{"provider": "github", "reason": "malformed"}, func() {
+		handlePullRequestClosed(t.Context(), rec, []byte(`{"action":"closed","pull_request":"not-an-object"}`), nil, nil, nil, nil, nil, nil)
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}

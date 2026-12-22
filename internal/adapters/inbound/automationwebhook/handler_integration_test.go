@@ -415,3 +415,20 @@ func TestNewHandler_RefusalsAreCounted(t *testing.T) {
 		})
 	}
 }
+
+// TestNewHandler_ATokenThatCannotBeCheckedIsAFailure: with the lookup
+// failing, a good token is answered 500, which a caller sends again, and is
+// not counted as a refusal; no token at all is still 401.
+func TestNewHandler_ATokenThatCannotBeCheckedIsAFailure(t *testing.T) {
+	rig := newTestRig(t)
+	auto, token := rig.createWebhookAutomation(t, sqlcgen.AutomationStatusActive)
+	rig.pool.Close()
+	metrictest.Moved(t, "webhook_rejected_total", nil, func() {
+		if got := rig.doPost(t, auto.ID.String(), token); got != http.StatusInternalServerError {
+			t.Errorf("status = %d, want %d", got, http.StatusInternalServerError)
+		}
+	})
+	if got := rig.doPost(t, auto.ID.String(), ""); got != http.StatusUnauthorized {
+		t.Errorf("without a token, status = %d, want %d", got, http.StatusUnauthorized)
+	}
+}

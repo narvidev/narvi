@@ -81,6 +81,7 @@ func bearerTokenFromHeader(r *http.Request) (string, bool) {
 //     OR the matched automation's own id does not equal the path's
 //     {automationID} (never distinguished in the response -- both read as
 //     "unauthorized", never leaking which one it was) -> 401.
+//     The lookup itself failing says nothing of the token -> 500.
 //  4. Matched automation's own trigger_type is not 'webhook' -> 401 (this
 //     token mechanism only ever exists for a webhook-triggered
 //     automation; a non-webhook automation has no webhook_token_hash to
@@ -118,13 +119,16 @@ func NewHandler(automations *postgres.AutomationStore, invocations *postgres.Aut
 		}
 
 		row, err := automations.GetByWebhookTokenHash(ctx, platform.HashToken(token))
-		if err != nil {
-			if !errors.Is(err, pgx.ErrNoRows) {
-				logger.Error("automationwebhook: get automation by webhook token hash failed", "error", err)
-			} else {
-				platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookBadToken)
-			}
+		if errors.Is(err, pgx.ErrNoRows) {
+			platform.CountWebhookRejected(ctx, platform.WebhookAutomation, platform.WebhookBadToken)
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			// The token was not checked, so it is not refused: 500, which
+			// tells the caller to send the call again.
+			logger.Error("automationwebhook: get automation by webhook token hash failed", "error", err)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		if row.ID != automationID || row.TriggerType != sqlcgen.AutomationTriggerTypeWebhook {

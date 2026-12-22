@@ -52,8 +52,8 @@ const (
 	WebhookBadToken WebhookRejection = "token"
 	// WebhookTooLarge: a body over the route's limit, never read whole.
 	WebhookTooLarge WebhookRejection = "too_large"
-	// WebhookMalformed: a body that cannot be read or decoded, or a
-	// delivery that names no id.
+	// WebhookMalformed: a body that cannot be read or decoded or lacks what
+	// its event must name, or a delivery that names no id.
 	WebhookMalformed WebhookRejection = "malformed"
 	// WebhookPaused: the automation the token names is paused.
 	WebhookPaused WebhookRejection = "paused"
@@ -91,7 +91,7 @@ var (
 	webhookRejectedTotal = sync.OnceValue(func() metric.Int64Counter {
 		c, err := otel.Meter(refusalMeterName).Int64Counter(
 			"webhook_rejected_total",
-			metric.WithDescription("Webhook deliveries refused without being handled (technical plan §51.4), by provider (github, slack, linear, automation) and reason: signature (none, or one the secret does not make), timestamp (signed, outside its window), token (an automation's bearer token missing or not its own), too_large, malformed (unreadable, undecodable or naming no delivery id), paused (the automation is paused). A delivery this control plane failed to handle is no refusal: it is a 5xx on http.server.request.duration."),
+			metric.WithDescription("Webhook deliveries refused without being handled (technical plan §51.4), by provider (github, slack, linear, automation) and reason: signature (none, or one the secret does not make), timestamp (signed, outside its window), token (an automation's bearer token missing or not its own), too_large, malformed (unreadable, undecodable, lacking what its event must name, or naming no delivery id), paused (the automation is paused). A delivery this control plane failed to handle is no refusal: it is a 5xx on http.server.request.duration."),
 			metric.WithUnit("{delivery}"),
 		)
 		logCounterError("webhook_rejected_total", err)

@@ -38,6 +38,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 const testWebhookSecret = "test-github-webhook-secret"
@@ -1045,7 +1046,10 @@ func TestGitHubIntegration_FailedFirstAttemptReleasesClaimForRedelivery(t *testi
 	// First attempt: correctly signed, but the body is not valid JSON --
 	// parseMention fails after the claim already succeeded.
 	malformedBody := []byte("not valid json")
-	first := postWebhook(t, rig, malformedBody, deliveryID)
+	var first int
+	metrictest.Moved(t, "webhook_rejected_total", metrictest.Attrs{"provider": "github", "reason": "malformed"}, func() {
+		first = postWebhook(t, rig, malformedBody, deliveryID)
+	})
 	if first != http.StatusBadRequest {
 		t.Fatalf("first (malformed) delivery status = %d, want %d", first, http.StatusBadRequest)
 	}
