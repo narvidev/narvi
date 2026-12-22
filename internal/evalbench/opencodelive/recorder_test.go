@@ -23,7 +23,7 @@ const (
 func lightPayload(summary string) string {
 	return `{"riskLevel":"low","premise":"ok","blastRadius":[],"filesChanged":1,"testsCoverage":"adequate","docsDrift":"none",` +
 		`"proposedShippable":"auto","summary":"` + summary + `","digest":{"summary":"d","descriptionAdequacy":"ok","adequacyExplanation":"e"},` +
-		`"factCheck":"done","factCheckKilled":0,"findings":[{"severity":"high","filePath":"a/b.go","line":5,"description":"x","source":"primary"}]}`
+		`"factCheck":"done","factCheckKilled":0,"findings":[{"severity":"high","filePath":"a/b.go","line":5,"description":"x","source":"primary","defectClass":"error_path","repairScope":"local"}]}`
 }
 
 func testRecorder(spent float64) *recorder {

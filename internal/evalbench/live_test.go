@@ -935,7 +935,7 @@ func assertNoKey(t *testing.T, dir, key string) int {
 // the credential, and the run fails after writing the set and the report.
 func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
 	finding := func(description string) []byte {
-		return validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + description + `","source":"primary"}`)
+		return validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + description + `","source":"primary","defectClass":"error_path","repairScope":"local"}`)
 	}
 	l, out := liveBench(t, "", "a1-case", "a2-case", "a3-case", "a4-case", "a5-case", "a6-case", "a7-case", "a8-case")
 	ex := &fakeExecutor{runtime: "opencode", secrets: [][]byte{nil, []byte(testKey)}, cases: map[string]fakeCase{
@@ -975,7 +975,7 @@ func TestRunLive_CredentialInAnOutputIsDropped(t *testing.T) {
 // unpriced step, its deadline) fails the run too; the case reads the
 // stop's reason, and nothing written holds the credential.
 func TestRunLive_CredentialInAStoppedCaseFailsTheRun(t *testing.T) {
-	leaky := fakeCase{waitForEnd: true, verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + testKey + `","source":"primary"}`),
+	leaky := fakeCase{waitForEnd: true, verdict: validPayload(`{"severity":"high","filePath":"a/b.go","line":5,"description":"` + testKey + `","source":"primary","defectClass":"error_path","repairScope":"local"}`),
 		err: errors.New("stopped with " + testKey)}
 	for _, tc := range []struct {
 		name  string
