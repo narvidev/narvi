@@ -91,6 +91,15 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 			}
 			f.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadKind(*r.CouldNotReadKind), Reference: reference}
 		}
+		// §26.1: the latest publication's class, with the list version it
+		// was named under (both set or both NULL, migrations/000219's
+		// CHECK), its scope and a pattern's locator; "" and 0 for NULL.
+		f.DefectClass = review.DefectClass(stringOrEmpty(r.DefectClass))
+		if r.DefectClassVersion != nil {
+			f.DefectClassVersion = int(*r.DefectClassVersion)
+		}
+		f.RepairScope = review.RepairScope(stringOrEmpty(r.RepairScope))
+		f.RepairLocator = stringOrEmpty(r.RepairLocator)
 		out = append(out, reviewpost.StoredFinding{
 			Finding:        f,
 			Status:         reviewpost.FindingStatus(r.Status),

@@ -425,6 +425,13 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 		// (§22.1.2's amendment): the outcomes stated for findings the
 		// already-answered block listed.
 		`"findingOutcomes"`, `"id"`, `"outcome"`, `"fixed"`,
+		// (§26.1): a finding's defect class, repair scope and locator,
+		// with every class and scope the server accepts.
+		`"defectClass"`, `"repairScope"`, `"repairLocator"`,
+		`"local"`, `"pattern"`, `"rethink"`,
+	}
+	for _, c := range review.DefectClasses(review.DefectClassListVersion) {
+		fieldsAndEnums = append(fieldsAndEnums, `"`+string(c)+`"`)
 	}
 	for _, want := range fieldsAndEnums {
 		if !strings.Contains(got, want) {
@@ -474,6 +481,12 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 	additionsFactCheckKilled := restdtos.PostReviewVerdictRequestAdditionsFactCheckKilled(new(int))
 	*additionsFactCheckKilled = 1
 	findingOutcomes := restdtos.PostReviewVerdictRequestFindingOutcomes{{Id: "0123456789ab", Outcome: "fixed"}}
+	defectClass := restdtos.PostedFindingDefectClass(new(string))
+	*defectClass = string(review.DefectClassErrorPath)
+	repairScope := restdtos.PostedFindingRepairScope(new(string))
+	*repairScope = string(review.RepairScopePattern)
+	repairLocator := restdtos.PostedFindingRepairLocator(new(string))
+	*repairLocator = "grep -rn 'Close()' internal/"
 	example := restdtos.PostReviewVerdictRequest{
 		FindingOutcomes:          &findingOutcomes,
 		BlastRadius:              []restdtos.PostReviewVerdictRequestBlastRadiusElem{restdtos.PostReviewVerdictRequestBlastRadiusElemAuth},
@@ -486,12 +499,15 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 		AdditionsFactCheckKilled: additionsFactCheckKilled,
 		Findings: []restdtos.PostedFinding{
 			{
-				Description:  "example finding",
-				FilePath:     "internal/foo/bar.go",
-				Line:         findingLine,
-				Severity:     restdtos.PostedFindingSeverityMedium,
-				SuggestedFix: findingSuggestedFix,
-				Source:       findingSource,
+				Description:   "example finding",
+				FilePath:      "internal/foo/bar.go",
+				Line:          findingLine,
+				Severity:      restdtos.PostedFindingSeverityMedium,
+				SuggestedFix:  findingSuggestedFix,
+				Source:        findingSource,
+				DefectClass:   defectClass,
+				RepairScope:   repairScope,
+				RepairLocator: repairLocator,
 			},
 		},
 		Premise:           restdtos.PostReviewVerdictRequestPremiseOk,
@@ -523,6 +539,7 @@ func TestRenderTurnPrompt_VerdictToolJSONShapeMatchesContract(t *testing.T) {
 		`"factCheck"`, `"factCheckKilled"`, `"counterReview"`, `"contestedPoints"`,
 		`"source"`, `"additionsFactCheck"`, `"additionsFactCheckKilled"`,
 		`"findingOutcomes"`, `"id"`, `"outcome"`,
+		`"defectClass"`, `"repairScope"`, `"repairLocator"`,
 	} {
 		if !strings.Contains(string(raw), wantKey) {
 			t.Errorf("marshaled restdtos.PostReviewVerdictRequest = %s, want it to contain key %q", raw, wantKey)

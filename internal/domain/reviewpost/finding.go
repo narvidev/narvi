@@ -259,6 +259,19 @@ type FindingInput struct {
 	// reference is non-blank and at most MaxCouldNotReadReferenceBytes.
 	// Never part of identity.
 	CouldNotRead *CouldNotRead
+
+	// DefectClass, RepairScope and RepairLocator (§26.1) are what fails,
+	// from the closed, versioned list of review.DefectClass, how wide the
+	// fix must be, and for a pattern the search or symbol that finds every
+	// place. "" when the payload names none. Checked by
+	// ValidateVerdictInput (validateRepairFields), never by
+	// ValidateFindingInput: a finding the server builds (the handoff
+	// sentinel's) carries none. Never part of identity, and read by
+	// nothing that decides a standing, a count, the verdict's class or a
+	// merge.
+	DefectClass   review.DefectClass
+	RepairScope   review.RepairScope
+	RepairLocator string
 }
 
 // Finding is FindingInput plus the ONE thing FindingInput can never carry:
@@ -296,6 +309,20 @@ type Finding struct {
 	// (StoredFinding.Standing). Never part of identity: like severity, it
 	// follows the finding's latest publication.
 	CouldNotRead *CouldNotRead
+
+	// DefectClass is FindingInput.DefectClass, "" when none, and
+	// DefectClassVersion the class-list version it was named under (0
+	// when no class): the version the posting turn's prompt carried, or
+	// the current one for a class posted from a turn whose prompt carried
+	// none. RepairScope is FindingInput.RepairScope, "" when none, and
+	// RepairLocator its locator, sanitized, kept only for a pattern
+	// (BuildFindings). Like severity, all four follow the finding's latest
+	// publication; none is part of identity, and nothing that decides a
+	// standing, a count, the verdict's class or a merge reads them.
+	DefectClass        review.DefectClass
+	DefectClassVersion int
+	RepairScope        review.RepairScope
+	RepairLocator      string
 
 	// StartLine/EndLine are §22.1.1's own content-anchored position --
 	// computed server-side by MatchPosition (position.go), or by the

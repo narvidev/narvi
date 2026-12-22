@@ -11,9 +11,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "input_validation",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/domain/mcpclient/registration.go",
       "line": 80,
+      "repairScope": "local",
       "severity": "high",
       "source": "primary"
     }
