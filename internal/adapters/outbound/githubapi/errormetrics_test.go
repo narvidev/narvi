@@ -9,9 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -49,16 +49,83 @@ func TestOperationName(t *testing.T) {
 	}
 }
 
-// pathVerb is a formatting verb in a path's format string.
-var pathVerb = regexp.MustCompile(`%[sd]`)
+// adapterOperations is what each function of this adapter and of the GitHub
+// App client that builds a request path asks the code host for, in the order
+// it builds them.
+var adapterOperations = map[string][]string{
+	"AddLabels":                          {"add_labels"},
+	"CreateBranch":                       {"create_branch"},
+	"CreateCheckRun":                     {"create_check_run"},
+	"CreateCommitStatus":                 {"create_status"},
+	"CreatePR":                           {"create_pull_request"},
+	"CreateReview":                       {"create_review"},
+	"GetCompareDiff":                     {"compare_commits"},
+	"GetPRBody":                          {"get_pull_request"},
+	"GetPullRequest":                     {"get_pull_request"},
+	"GetPullRequestDiff":                 {"get_pull_request"},
+	"IsAncestor":                         {"compare_commits"},
+	"ListCheckRunsForRef":                {"list_check_runs"},
+	"ListLabels":                         {"list_labels"},
+	"ListMergedBetween":                  {"compare_commits"},
+	"MergePR":                            {"merge_pull_request"},
+	"MintInstallationToken":              {"get_app_installation", "mint_installation_token"},
+	"PostIssueComment":                   {"create_comment"},
+	"RegisterPRStack":                    {"register_stack"},
+	"RemoveLabel":                        {"remove_label"},
+	"RepoPermissions":                    {"get_repository"},
+	"ResolveAppID":                       {"get_app"},
+	"ResolveBranchSHA":                   {"get_repository", "get_commit"},
+	"ResolveContractsFingerprint":        {"get_contents"},
+	"UpdateCheckRun":                     {"update_check_run"},
+	"UpdateFileContent":                  {"put_contents"},
+	"UpdatePRBody":                       {"update_pull_request"},
+	"branchRequiresApprovingReview":      {"get_branch_protection"},
+	"fetchCIConclusion":                  {"get_combined_status", "list_check_runs"},
+	"fetchCIConclusionLive":              {"get_combined_status", "list_check_runs"},
+	"fetchChangedFilePaths":              {"list_pull_request_files"},
+	"fetchChangedPathPrefixes":           {"list_pull_request_files"},
+	"fetchFileContent":                   {"get_contents"},
+	"fetchHadManualConflictResolution":   {"list_pull_request_commits"},
+	"fetchHasApprovingReview":            {"list_reviews"},
+	"fetchMergedPRDetail":                {"get_pull_request"},
+	"fetchOpenPRDetail":                  {"get_pull_request"},
+	"fetchReverts":                       {"search_issues"},
+	"fetchReviewDecision":                {"list_reviews"},
+	"fetchStatusPosters":                 {"list_statuses"},
+	"findExistingOpenPR":                 {"list_pull_requests"},
+	"requiredChecksFromBranchProtection": {"get_branch"},
+	"requiredChecksFromRulesets":         {"get_branch_rules"},
+	"resolveCodeOwnerTeam":               {"list_team_members"},
+	"resolveCodeOwnerUser":               {"get_user"},
+	"resolveLoginByID":                   {"get_user"},
+	"searchOpenPRs":                      {"search_issues"},
+}
 
-// TestEveryPathNamesAnOperation reads the sources of this adapter and of
-// the GitHub App client and fails on a request path no operation covers, so
-// a new endpoint is named before it is counted as "other".
-func TestEveryPathNamesAnOperation(t *testing.T) {
+// helperMethods is the method each of the adapter's request helpers sends.
+var helperMethods = map[string]string{
+	"doGet": http.MethodGet, "doPost": http.MethodPost, "doPut": http.MethodPut, "doPatch": http.MethodPatch,
+}
+
+var (
+	// pathVerb is a formatting verb in a path's format string.
+	pathVerb = regexp.MustCompile(`%[sd]`)
+	// apiPath is a format string that is a path of the API.
+	apiPath = regexp.MustCompile(`^(%s)?/(repos|app|apps|search|user|users|orgs)/`)
+)
+
+// TestEveryRequestNamesItsOperation reads the sources of this adapter and
+// of the GitHub App client, and names each request they build, by the method
+// it is sent with and its path, as the transport does: it must be the
+// operation adapterOperations says the function asks for. So a new endpoint
+// is named before it is counted as "other", and none is counted as another.
+func TestEveryRequestNamesItsOperation(t *testing.T) {
 	t.Parallel()
 
-	seen := 0
+	// The git push client's two and the App's own read build no format
+	// string: TestOperationName and controlplane's
+	// TestGitHubAppClientCountsErrors name them.
+	named := map[string]bool{"git_push_refs": true, "git_push": true, "get_app": true}
+	seen := map[string]bool{}
 	for _, dir := range []string{".", "../githubapp"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil || len(files) == 0 {
@@ -68,52 +135,81 @@ func TestEveryPathNamesAnOperation(t *testing.T) {
 			if strings.HasSuffix(file, "_test.go") {
 				continue
 			}
-			src, err := os.ReadFile(file)
+			parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			fset := token.NewFileSet()
-			parsed, err := parser.ParseFile(fset, file, src, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ast.Inspect(parsed, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok || len(call.Args) == 0 {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "Sprintf" {
-					return true
-				}
-				lit, ok := call.Args[0].(*ast.BasicLit)
+			for _, decl := range parsed.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
 				if !ok {
-					return true
+					continue
 				}
-				format, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					return true
+				paths, methods := requestsBuiltIn(fn)
+				if len(paths) == 0 {
+					continue
 				}
-				format = strings.TrimPrefix(format, "%s/")
-				if format = "/" + strings.TrimPrefix(format, "/"); !regexp.MustCompile(`^/(repos|app|apps|search|user|users|orgs)/`).MatchString(format) {
-					return true
+				if len(methods) != len(paths) {
+					t.Errorf("%s: %s builds %d request paths and names %d methods: this test cannot pair them", file, fn.Name.Name, len(paths), len(methods))
+					continue
 				}
-				seen++
-				path, _, _ := strings.Cut(pathVerb.ReplaceAllString(format, "x"), "?")
-				for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
-					if operationName(method, path) != opOther {
-						return true
-					}
+				seen[fn.Name.Name] = true
+				var got []string
+				for i, path := range paths {
+					got = append(got, operationName(methods[i], path))
+					named[got[i]] = true
 				}
-				t.Errorf("%s: no operation names %s: add it to operations", fset.Position(lit.Pos()), path)
-				return true
-			})
+				if want := adapterOperations[fn.Name.Name]; !slices.Equal(got, want) {
+					t.Errorf("%s: %s asks for %v, counted as %v: name it in operations and in adapterOperations", file, fn.Name.Name, want, got)
+				}
+			}
 		}
 	}
-	// The adapter alone builds more than thirty.
-	if seen < 30 {
-		t.Fatalf("read %d request paths, want at least 30: the scan no longer sees them", seen)
+	for fn := range adapterOperations {
+		if !seen[fn] {
+			t.Errorf("no function %s builds a request path: drop it from adapterOperations, or the scan no longer sees it", fn)
+		}
 	}
+	for _, op := range operations {
+		if !named[op.name] {
+			t.Errorf("operation %s names no request the adapter makes", op.name)
+		}
+	}
+}
+
+// requestsBuiltIn is the API paths fn formats, each verb a segment, and the
+// methods fn sends requests with, both in source order.
+func requestsBuiltIn(fn *ast.FuncDecl) (paths, methods []string) {
+	ast.Inspect(fn, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.SelectorExpr:
+			if pkg, ok := n.X.(*ast.Ident); ok && pkg.Name == "http" && strings.HasPrefix(n.Sel.Name, "Method") {
+				methods = append(methods, strings.ToUpper(strings.TrimPrefix(n.Sel.Name, "Method")))
+			}
+		case *ast.CallExpr:
+			sel, ok := n.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if method := helperMethods[sel.Sel.Name]; method != "" {
+				methods = append(methods, method)
+			}
+			if sel.Sel.Name != "Sprintf" || len(n.Args) == 0 {
+				return true
+			}
+			lit, ok := n.Args[0].(*ast.BasicLit)
+			if !ok {
+				return true
+			}
+			format, err := strconv.Unquote(lit.Value)
+			if err != nil || !apiPath.MatchString(format) {
+				return true
+			}
+			path, _, _ := strings.Cut(strings.TrimPrefix(format, "%s"), "?")
+			paths = append(paths, pathVerb.ReplaceAllString(path, "x"))
+		}
+		return true
+	})
+	return paths, methods
 }
 
 // TestCountErrors: each failure moves github_api_errors_total once under
@@ -209,6 +305,170 @@ func TestCountErrors_NoAnswer(t *testing.T) {
 			metrictest.Moved(t, "github_api_errors_total", tc.want, func() {
 				if _, err := CountErrors(failingTransport{cause}).RoundTrip(req); !errors.Is(err, cause) {
 					t.Errorf("err = %v, want the transport's own", err)
+				}
+			})
+		})
+	}
+}
+
+// brokenBody yields some bytes, then fails.
+type brokenBody struct {
+	io.Reader
+	err error
+}
+
+func (b *brokenBody) Read(p []byte) (int, error) {
+	if n, err := b.Reader.Read(p); err == nil {
+		return n, nil
+	}
+	return 0, b.err
+}
+
+// TestCountErrors_TheCallersBody: a request whose own body breaks off, or
+// goes over the limit it is read under, while it is sent is no failure of
+// the code host; one the code host cuts short is, though its body is then
+// left unread.
+func TestCountErrors_TheCallersBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Hang-Up") == "" {
+			_, _ = io.Copy(io.Discard, r.Body)
+			return
+		}
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer srv.Close()
+	client := &http.Client{Transport: CountErrors(http.DefaultTransport)}
+	for _, tc := range []struct {
+		name   string
+		body   io.Reader
+		hangUp bool
+		want   metrictest.Attrs
+	}{
+		{"sent whole", io.MultiReader(strings.NewReader("a pack")), false, nil},
+		{"breaks off", &brokenBody{strings.NewReader("half a pack"), io.ErrUnexpectedEOF}, false, nil},
+		{"goes over its limit", http.MaxBytesReader(nil, io.NopCloser(strings.NewReader("a long pack")), 4), false, nil},
+		{"the code host hangs up", io.LimitReader(zeros{}, 64<<20), true, metrictest.Attrs{"op": "git_push", "class": "server_error"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, srv.URL+"/acme/widgets.git/git-receive-pack", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.ContentLength = -1
+			if tc.hangUp {
+				req.Header.Set("X-Hang-Up", "yes")
+			}
+			sent := req.Body
+			metrictest.Moved(t, "github_api_errors_total", tc.want, func() {
+				resp, err := client.Do(req)
+				if wantErr := tc.name != "sent whole"; (err != nil) != wantErr {
+					t.Errorf("err = %v, want a failure: %v", err, wantErr)
+				}
+				if err == nil {
+					_ = resp.Body.Close()
+				}
+			})
+			if req.Body != sent {
+				t.Error("the transport changed the request it was given")
+			}
+		})
+	}
+}
+
+// TestTrackedBody_AReadAfterItsCloseIsNoFailure: the transport closes a body
+// when the request is over, and what a read still under way then answers did
+// not end it.
+func TestTrackedBody_AReadAfterItsCloseIsNoFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, closed := range []bool{false, true} {
+		req, err := http.NewRequest(http.MethodPost, "https://code.example.test/acme/widgets.git/git-receive-pack", &brokenBody{strings.NewReader(""), errors.New("read on a closed body")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body := trackBody(req)
+		if closed {
+			_ = body.Close()
+		}
+		if _, err := body.Read(make([]byte, 1)); err == nil {
+			t.Fatal("the read succeeded")
+		}
+		if got := body.failed(); got == closed {
+			t.Errorf("closed first %v: failed() = %v", closed, got)
+		}
+	}
+}
+
+// zeros is an endless body.
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) { return len(p), nil }
+
+// refusedResponse answers a 403 with body.
+type refusedResponse struct {
+	header http.Header
+	body   io.ReadCloser
+}
+
+func (r refusedResponse) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusForbidden, Header: r.header, Body: r.body}, nil
+}
+
+// leavingBody is a response body whose reader's caller leaves midway. It
+// remembers that it was closed.
+type leavingBody struct {
+	leave  context.CancelFunc
+	closed bool
+}
+
+func (b *leavingBody) Read([]byte) (int, error) {
+	if b.leave == nil {
+		return 0, io.EOF
+	}
+	b.leave()
+	return 0, context.Canceled
+}
+
+func (b *leavingBody) Close() error { b.closed = true; return nil }
+
+// TestCountErrors_A403ReadHalfway: a caller that leaves while a 403's body
+// is read leaves it unknown which 403 it was, so none is counted, unless its
+// headers already said a limit was reached. The body handed on still closes
+// the one that came.
+func TestCountErrors_A403ReadHalfway(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header http.Header
+		leaves bool
+		want   metrictest.Attrs
+	}{
+		{"read whole", http.Header{}, false, metrictest.Attrs{"op": "get_repository", "class": "authentication"}},
+		{"the caller left", http.Header{}, true, nil},
+		{"the caller left, the headers had said", http.Header{"Retry-After": {"60"}}, true, metrictest.Attrs{"op": "get_repository", "class": "rate_limited"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			body := &leavingBody{}
+			if tc.leaves {
+				body.leave = cancel
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://code.example.test/repos/acme/widgets", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			metrictest.Moved(t, "github_api_errors_total", tc.want, func() {
+				resp, err := CountErrors(refusedResponse{tc.header, body}).RoundTrip(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := resp.Body.Close(); err != nil || !body.closed {
+					t.Errorf("closing the body handed on: err %v, the one that came closed %v", err, body.closed)
 				}
 			})
 		})

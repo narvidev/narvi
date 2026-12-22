@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -139,7 +140,7 @@ func matchSegments(pattern, segments []string) bool {
 var githubAPIErrorsTotal = sync.OnceValue(func() metric.Int64Counter {
 	c, err := otel.Meter(githubMeterName).Int64Counter(
 		"github_api_errors_total",
-		metric.WithDescription("Requests to the code host that failed (technical plan §51.4), by op (one closed list: the operation asked for, other when it is not named) and class: rate_limited, server_error (a 5xx, or no answer), authentication (a 401, or a 403 that is no rate limit), other (any other 4xx, ordinary ones among them: a file that does not exist, a branch that already does). A request the caller gave up on is not counted, nor a write shadow mode suppressed. Never a repository, a path or a user."),
+		metric.WithDescription("Requests to the code host that failed (technical plan §51.4), by op (one closed list: the operation asked for, other when it is not named) and class: rate_limited, server_error (a 5xx, or no answer), authentication (a 401, or a 403 that is no rate limit), other (any other 4xx, ordinary ones among them: a file that does not exist, a branch that already does). A request the caller gave up on, or whose own body broke off while it was sent, is not counted, nor a write shadow mode suppressed. Never a repository, a path or a user."),
 		metric.WithUnit("{request}"),
 	)
 	if err != nil {
@@ -159,7 +160,13 @@ type errorCountingTransport struct {
 }
 
 func (t errorCountingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.next.RoundTrip(req)
+	sent, body := trackBody(req)
+	resp, err := t.next.RoundTrip(sent)
+	if err != nil && body.failed() {
+		// The request's own body broke off, or went over its limit, while it
+		// was being sent: nothing the code host did.
+		return resp, err
+	}
 	if class := errorClass(req.Context(), resp, err); class != "" {
 		githubAPIErrorsTotal().Add(req.Context(), 1, metric.WithAttributes(
 			attribute.String("op", operationName(req.Method, req.URL.EscapedPath())),
@@ -169,12 +176,52 @@ func (t errorCountingTransport) RoundTrip(req *http.Request) (*http.Response, er
 	return resp, err
 }
 
+// trackBody returns req with a body that remembers whether reading it
+// failed, and that body: nil for a request with no body, or with one held
+// in memory (GetBody is set), which cannot fail and which net/http sends
+// with its headers only when it recognizes its type.
+func trackBody(req *http.Request) (*http.Request, *trackedBody) {
+	if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
+		return req, nil
+	}
+	body := &trackedBody{ReadCloser: req.Body}
+	// A RoundTripper does not change the request it is given: a copy.
+	sent := req.WithContext(req.Context())
+	sent.Body = body
+	return sent, body
+}
+
+// trackedBody is a request body relayed as its caller sends it. The
+// transport reads it on a goroutine of its own.
+type trackedBody struct {
+	io.ReadCloser
+	closed, broke atomic.Bool
+}
+
+func (b *trackedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	// A read that fails once the transport has closed the body failed
+	// because the request was already over.
+	if err != nil && err != io.EOF && !b.closed.Load() {
+		b.broke.Store(true)
+	}
+	return n, err
+}
+
+func (b *trackedBody) Close() error {
+	b.closed.Store(true)
+	return b.ReadCloser.Close()
+}
+
+// failed reports whether reading the body is what ended the request.
+func (b *trackedBody) failed() bool { return b != nil && b.broke.Load() }
+
 // errorClass is the class of what a request came back with, "" when it did
-// not fail.
+// not fail, or when its caller left before that was known.
 func errorClass(ctx context.Context, resp *http.Response, err error) string {
+	callerLeft := func() bool { return errors.Is(ctx.Err(), context.Canceled) }
 	if err != nil {
-		// The caller left: the code host failed nothing.
-		if errors.Is(ctx.Err(), context.Canceled) {
+		if callerLeft() {
 			return ""
 		}
 		return errorClassServer
@@ -187,8 +234,13 @@ func errorClass(ctx context.Context, resp *http.Response, err error) string {
 	case status == http.StatusTooManyRequests:
 		return errorClassRateLimited
 	case status == http.StatusForbidden:
-		if isRateLimitedResponse(resp, peekBody(resp)) {
+		message, err := peekBody(resp)
+		switch {
+		case isRateLimitedResponse(resp, message):
 			return errorClassRateLimited
+		case err != nil && callerLeft():
+			// Half a message does not say which 403 this is.
+			return ""
 		}
 		return errorClassAuthentication
 	case status == http.StatusUnauthorized:
@@ -201,18 +253,19 @@ func errorClass(ctx context.Context, resp *http.Response, err error) string {
 // peekBodyBytes bounds what peekBody reads: an error envelope's message.
 const peekBodyBytes = 8 << 10
 
-// peekBody returns the start of resp's body and leaves the body to be read
-// whole, from its first byte, by whoever is next.
-func peekBody(resp *http.Response) string {
+// peekBody returns the start of resp's body, and the error reading it met,
+// and leaves the body to be read whole, from its first byte, by whoever is
+// next.
+func peekBody(resp *http.Response) (string, error) {
 	if resp.Body == nil {
-		return ""
+		return "", nil
 	}
 	// A read that fails here fails the same way for the next reader, who
 	// is the one to report it.
-	start, _ := io.ReadAll(io.LimitReader(resp.Body, peekBodyBytes))
+	start, err := io.ReadAll(io.LimitReader(resp.Body, peekBodyBytes))
 	resp.Body = struct {
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(start), resp.Body), resp.Body}
-	return string(start)
+	return string(start), err
 }
