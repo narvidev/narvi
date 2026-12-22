@@ -13,6 +13,12 @@
 // handler may read afterwards (VerdictInput.CounterReviewCorroborated,
 // VerdictInput.AdditionsTrace) is left at its zero value here, which is
 // what the handler itself leaves when it reads no trace.
+//
+// A review engine run returns a run record (technical plan §26.4, D-15)
+// whose verdict is today's payload byte for byte: DecodeRunRecord hands
+// that member's raw bytes to Decode, ToRunRecord converts the rest into
+// reviewengine.RunRecord for the reading, and RunRecordStatus maps the
+// reading's refusals to their HTTP statuses (runrecord.go).
 package verdictwire
 
 import (
