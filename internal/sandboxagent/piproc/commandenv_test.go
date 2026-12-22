@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 func TestCommandEnv_Golden(t *testing.T) {
@@ -17,6 +20,7 @@ func TestCommandEnv_Golden(t *testing.T) {
 	want := `# Written by the sandbox agent before pi starts; every bash pi runs reads it through BASH_ENV.
 if [ -z "${NARVI_PI_COMMAND_ENV:-}" ]; then
 export NARVI_PI_COMMAND_ENV=1
+unset AI_GATEWAY_API_KEY BASETEN_API_KEY CEREBRAS_API_KEY DEEPSEEK_API_KEY FIREWORKS_API_KEY GROQ_API_KEY HF_TOKEN MINIMAX_API_KEY MINIMAX_CN_API_KEY MISTRAL_API_KEY MOONSHOT_API_KEY OPENROUTER_API_KEY TOGETHER_API_KEY XAI_API_KEY XIAOMI_API_KEY
 export API_TOKEN='s3cr'\''et'
 export https_proxy='http://proxy:3128'
 export MULTI='a
@@ -62,8 +66,12 @@ func TestCommandEnv_Refuses(t *testing.T) {
 }
 
 // TestCommandEnv_BashReadsIt runs the file the way pi's commands do, a bash
-// started with BASH_ENV naming it: every value arrives byte for byte, the
-// provider keys are gone, and a nested bash keeps what a script changed.
+// started with BASH_ENV naming it: every value arrives byte for byte, pi's
+// own provider keys are gone, each provider's in pi's generated catalogue;
+// an entry under a variable the credential table reserves is gone too,
+// while one under an admitted provider's (HF_TOKEN, from a sandbox
+// secret) reaches the command until the credential table reserves it;
+// and a nested bash keeps what a script changed.
 func TestCommandEnv_BashReadsIt(t *testing.T) {
 	bash, err := exec.LookPath("/bin/bash")
 	if err != nil {
@@ -78,14 +86,34 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 	for _, name := range []string{"QUOTE", "https_proxy", "LINES2"} {
 		entries = append(entries, name+"="+values[name])
 	}
+	// keyEnv is pi's own environment, one key per provider pi takes one
+	// for, as piruntime.Env sets them.
+	var keyEnv, keyNames []string
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if name, ok := piruntime.KeyEnvName(p.ID); ok {
+			keyEnv = append(keyEnv, name+"=key-of-"+p.ID)
+			keyNames = append(keyNames, name)
+		}
+	}
+	if len(keyNames) < 4 {
+		t.Fatalf("only %d providers with a key variable in pi's catalogue", len(keyNames))
+	}
+	entries = append(entries, "HF_TOKEN=a-sandbox-secret", "ANTHROPIC_API_KEY=an-entry")
+	entered := map[string]string{"HF_TOKEN": "a-sandbox-secret"}
 	path := filepath.Join(t.TempDir(), "command-env.sh")
 	if err := WriteCommandEnv(path, "/home/runtime", entries, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
-	run := func(script string) string {
+	// bare is the file for a session with no entry, where no entry can
+	// mask a key variable left set.
+	bare := filepath.Join(t.TempDir(), "command-env.sh")
+	if err := WriteCommandEnv(bare, "/home/runtime", nil, testOwnership()); err != nil {
+		t.Fatal(err)
+	}
+	runWith := func(file, script string) string {
 		t.Helper()
 		cmd := exec.Command(bash, "-c", script)
-		cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "TMPDIR=/run/narvi/pi/tmp", "BASH_ENV=" + path, "ANTHROPIC_API_KEY=sk-ant", "OPENAI_API_KEY=sk-oai", "GEMINI_API_KEY=g"}
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "TMPDIR=/run/narvi/pi/tmp", "BASH_ENV=" + file}, keyEnv...)
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
@@ -93,13 +121,26 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 		}
 		return out.String()
 	}
+	run := func(script string) string {
+		t.Helper()
+		return runWith(path, script)
+	}
 	for name, want := range values {
 		if got := run(`printf %s "$` + name + `"`); got != want {
 			t.Errorf("$%s = %q, want %q", name, got, want)
 		}
 	}
-	if got := run(`printf '%s|%s|%s' "${ANTHROPIC_API_KEY-unset}" "${OPENAI_API_KEY-unset}" "${GEMINI_API_KEY-unset}"`); got != "unset|unset|unset" {
-		t.Errorf("a command sees a provider key: %q", got)
+	for _, name := range keyNames {
+		want, ok := entered[name]
+		if !ok {
+			want = "unset"
+		}
+		if got := run(`printf %s "${` + name + `-unset}"`); got != want {
+			t.Errorf("a command's %s = %q, want %q", name, got, want)
+		}
+		if got := runWith(bare, `printf %s "${`+name+`-unset}"`); got != "unset" {
+			t.Errorf("with no entry, a command sees pi's key %s: %q", name, got)
+		}
 	}
 	if got := run(`printf %s "$HOME"`); got != "/home/runtime" {
 		t.Errorf("a command's HOME = %q, want the runtime's home", got)

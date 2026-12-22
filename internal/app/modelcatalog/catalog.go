@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
@@ -122,9 +123,11 @@ func copyModel(m Model) Model {
 	return cp
 }
 
-// PiCatalogue is pi's generated catalogue (snapshot.json): the models the
-// pinned pi-ai package bundles for the three providers Narvi delivers a key
-// for, chat models only (§45.3; its shape is recorded in docs/DECISIONS.md).
+// PiCatalogue is pi's generated catalogue (snapshot.json): the chat models
+// the pinned pi-ai package bundles for the providers pi runs a model of
+// (piruntime/catalog/generate.mjs: the three Narvi delivers a key for,
+// openai-codex, and the providers opened on 2026-12-18), §45.3; its shape
+// is recorded in docs/DECISIONS.md.
 type PiCatalogue struct {
 	Source    PiSource     `json:"source"`
 	Providers []PiProvider `json:"providers"`
@@ -141,11 +144,18 @@ type PiSource struct {
 // PiProvider is one provider and its models, sorted by id. API is the one
 // API pi serves every chat model of the provider through
 // ("anthropic-messages", "google-generative-ai", "openai-responses"): the
-// api a models-file entry for a model added in Settings names (technical plan §45.3).
+// api a models-file entry for a model added in Settings names (technical
+// plan §45.3). It is nil for a provider whose chat models use two or more
+// APIs: its generated models run, each on its own, and which one a model
+// added in Settings would speak is unknown. KeyEnvNames is the environment
+// variables pi-ai reads the provider's API key from, in the order it reads
+// them (its findEnvKeys), nil for a provider it reads none for
+// (openai-codex): piruntime's key table is held to it.
 type PiProvider struct {
-	ID     string    `json:"id"`
-	API    string    `json:"api"`
-	Models []PiModel `json:"models"`
+	ID          string    `json:"id"`
+	API         *string   `json:"api"`
+	KeyEnvNames []string  `json:"keyEnvNames"`
+	Models      []PiModel `json:"models"`
 }
 
 // PiModel is one pi chat model. Variants are pi's thinking levels for the
@@ -204,7 +214,11 @@ func mustParsePiSnapshot() PiCatalogue {
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {
-		out.Providers[i] = PiProvider{ID: p.ID, API: p.API, Models: make([]PiModel, len(p.Models))}
+		out.Providers[i] = PiProvider{ID: p.ID, KeyEnvNames: slices.Clone(p.KeyEnvNames), Models: make([]PiModel, len(p.Models))}
+		if p.API != nil {
+			api := *p.API
+			out.Providers[i].API = &api
+		}
 		for j, m := range p.Models {
 			out.Providers[i].Models[j] = copyPiModel(m)
 		}
@@ -292,11 +306,12 @@ func PiModelOf(provider, id string) (model PiModel, ok bool) {
 
 // PiProviderAPI returns the API pi serves provider's chat models through,
 // as the generated catalogue records it; ok is false for a provider it
-// does not hold.
+// does not hold, and for one whose chat models use two or more APIs (a
+// nil API), so no caller reads one API for it.
 func PiProviderAPI(provider string) (api string, ok bool) {
 	for _, p := range piParsed.Providers {
-		if p.ID == provider {
-			return p.API, true
+		if p.ID == provider && p.API != nil {
+			return *p.API, true
 		}
 	}
 	return "", false

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -212,16 +213,12 @@ func TestPiCatalog_EveryModelIsWellFormed(t *testing.T) {
 	t.Parallel()
 
 	c := PiCatalog()
-	var ids []string
-	for _, p := range c.Providers {
-		ids = append(ids, p.ID)
-	}
-	// The three Narvi delivers an API key for, and openai-codex, a linked
-	// ChatGPT account's models (docs/DECISIONS.md).
-	if want := []string{"anthropic", "google", "openai", "openai-codex"}; !slices.Equal(ids, want) {
-		t.Fatalf("providers = %v, want %v", ids, want)
-	}
-	for _, p := range c.Providers {
+	for i, p := range c.Providers {
+		// Sorted and unique; which providers is
+		// TestPiCatalogue_AdmittedProviders'.
+		if i > 0 && c.Providers[i-1].ID >= p.ID {
+			t.Errorf("provider %s follows %s: providers must be sorted by id and listed once", p.ID, c.Providers[i-1].ID)
+		}
 		if len(p.Models) == 0 {
 			t.Errorf("%s has no model", p.ID)
 		}
@@ -414,16 +411,27 @@ func TestPiCatalog_ReturnsDefensiveCopy(t *testing.T) {
 		{"provider", func(c *PiCatalogue) { c.Providers[0].ID = "MUTATED" }},
 		{"model", func(c *PiCatalogue) { c.Providers[0].Models[0].ID = "MUTATED" }},
 		{"variants", func(c *PiCatalogue) { c.Providers[0].Models[0].Variants[0] = "MUTATED" }},
+		{"api", func(c *PiCatalogue) { *c.Providers[0].API = "MUTATED" }},
+		{"keyEnvNames", func(c *PiCatalogue) { c.Providers[0].KeyEnvNames[0] = "MUTATED" }},
 		{"cost", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Input = -1 }},
 		{"tiers", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Tiers[0].Input = -1 }},
 	}
-	want := PiCatalog()
+	// want is a serialized copy, so it shares no pointer with the
+	// package's data: a copy that aliases one would alias want too.
+	want, err := json.Marshal(PiCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, e := range edits {
 		t.Run(e.name, func(t *testing.T) {
 			t.Parallel()
 			c := PiCatalog()
 			e.edit(&c)
-			if got := PiCatalog(); !reflect.DeepEqual(got, want) {
+			got, err := json.Marshal(PiCatalog())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
 				t.Errorf("mutating a returned catalogue's %s leaked into a later PiCatalog() call", e.name)
 			}
 		})
@@ -441,12 +449,45 @@ func piModelIn(c *PiCatalogue, id string) *PiModel {
 	panic("no model " + id)
 }
 
-// TestPiCatalog_EveryProviderNamesOneChatAPI: every provider of the
-// generated catalogue records the one API pi serves its chat models
-// through (the generator fails on a provider using two), which a
-// models-file entry for a model added in Settings names (technical plan §45.3);
-// PiProviderAPI reads it, and knows no other provider.
-func TestPiCatalog_EveryProviderNamesOneChatAPI(t *testing.T) {
+// admittedProviders are the providers OpenCode ran on a key from a sandbox
+// secret that the owner's decision of 2026-12-18 opens to pi
+// (docs/DECISIONS.md), by pi-ai's ids, each with the one API pi serves its
+// chat models through, "" for a provider whose chat models use two. Of the
+// 18 the decision names, ant-ling and meta are not here: the pinned
+// OpenCode's bundled catalogue lists neither (criterion (2)); nor is zai,
+// whose models pi-ai serves from its coding plan's endpoint, a person's
+// subscription (criterion (4)), as zai-coding-cn's.
+var admittedProviders = map[string]string{
+	"baseten":           "openai-completions",
+	"cerebras":          "openai-completions",
+	"deepseek":          "openai-completions",
+	"fireworks":         "",
+	"groq":              "openai-completions",
+	"huggingface":       "openai-completions",
+	"minimax":           "anthropic-messages",
+	"minimax-cn":        "anthropic-messages",
+	"mistral":           "mistral-conversations",
+	"moonshotai":        "openai-completions",
+	"openrouter":        "",
+	"together":          "openai-completions",
+	"vercel-ai-gateway": "anthropic-messages",
+	"xai":               "openai-responses",
+	"xiaomi":            "openai-completions",
+}
+
+// TestPiCatalogue_AdmittedProviders: the generated catalogue holds exactly
+// the three Narvi delivers an API key for, openai-codex (a linked ChatGPT
+// account's models) and the admitted providers, never one the decision
+// leaves out (amazon-bedrock, moonshotai-cn beside moonshotai, the
+// subscription plans, zai among them, ant-ling and meta). Each records
+// pi-ai's key variables, but openai-codex, whose credential is the ChatGPT
+// link; and the one API pi serves its chat models through, which a
+// models-file entry for a model added in Settings names (technical plan
+// §45.3), and PiProviderAPI reads it; a provider whose chat models use two
+// APIs (fireworks, openrouter) records none, so PiProviderAPI answers none
+// for it, while its generated models are listed all the same.
+// PiProviderAPI knows no other provider.
+func TestPiCatalogue_AdmittedProviders(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]string{
@@ -457,18 +498,31 @@ func TestPiCatalog_EveryProviderNamesOneChatAPI(t *testing.T) {
 		// account's models are served from.
 		"openai-codex": "openai-codex-responses",
 	}
+	maps.Copy(want, admittedProviders)
 	got := map[string]string{}
 	for _, p := range PiCatalog().Providers {
-		got[p.ID] = p.API
+		got[p.ID] = ""
+		if p.API != nil {
+			got[p.ID] = *p.API
+			if *p.API == "" {
+				t.Errorf("%s records an empty API, want its API or null", p.ID)
+			}
+		}
 		api, ok := PiProviderAPI(p.ID)
-		if !ok || api != p.API {
-			t.Errorf("PiProviderAPI(%s) = %q, %v; want %q, true", p.ID, api, ok, p.API)
+		if ok != (p.API != nil) || (ok && api != *p.API) {
+			t.Errorf("PiProviderAPI(%s) = %q, %v; want the recorded API, and none when it records none", p.ID, api, ok)
+		}
+		if (len(p.KeyEnvNames) == 0) != (p.ID == "openai-codex") {
+			t.Errorf("%s records key variables %v; want pi-ai's, and none for openai-codex alone", p.ID, p.KeyEnvNames)
+		}
+		if len(p.Models) == 0 || !Lists(agentruntime.Pi, p.ID+"/"+p.Models[0].ID) {
+			t.Errorf("%s's generated models are not listed", p.ID)
 		}
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("the providers' chat APIs are %v, want %v", got, want)
+		t.Errorf("the providers and their chat APIs are\n  %v\nwant\n  %v", got, want)
 	}
-	for _, provider := range []string{"", "otherlab", "Anthropic"} {
+	for _, provider := range []string{"", "otherlab", "Anthropic", "amazon-bedrock", "moonshotai-cn", "zai", "zai-coding-cn", "ant-ling", "meta"} {
 		if api, ok := PiProviderAPI(provider); ok {
 			t.Errorf("PiProviderAPI(%q) = %q, true; want no API", provider, api)
 		}

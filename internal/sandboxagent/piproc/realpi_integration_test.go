@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
@@ -796,6 +797,83 @@ func TestRealPi_SecretsReachCommandsOnly(t *testing.T) {
 	}
 	if n := connections(); n != 0 {
 		t.Errorf("pi's provider calls reached the proxy %d times", n)
+	}
+}
+
+// TestRealPi_AdmittedProviderKeyReachesPi: a key for a provider opened on
+// 2026-12-18 (docs/DECISIONS.md) reaches pi under pi-ai's own variable,
+// and every model request carries it, with no credential table entry and
+// no Narvi code past piproc; the commands pi runs never see it, though
+// its variable is one a sandbox secret may still take until the credential
+// table reserves it, while a sandbox secret under another
+// admitted provider's variable (HF_TOKEN) reaches them, as before pi took
+// a key under it. minimax's chat models speak the Anthropic messages API,
+// which the fake serves.
+func TestRealPi_AdmittedProviderKeyReachesPi(t *testing.T) {
+	const provider, key, secret = "minimax", "mm-secret-key", "narvi-hf-secret"
+	variable, ok := piruntime.KeyEnvName(provider)
+	if !ok {
+		t.Fatalf("piruntime's key table has no variable for %s", provider)
+	}
+	var model string
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID == provider && p.API != nil && *p.API == "anthropic-messages" && len(p.Models) > 0 {
+			model = p.Models[0].ID
+		}
+	}
+	if model == "" {
+		t.Fatalf("pi's generated catalogue serves no %s model through the Anthropic messages API", provider)
+	}
+	fake := pitest.NewAnthropic(t, func(n int, _ pitest.Request) []map[string]any {
+		if n == 0 {
+			return pitest.ToolReply("bash", map[string]any{"command": "env | sort"})
+		}
+		return pitest.TextReply("done")
+	})
+	layout := pitest.RealLayout(t)
+	pin := pitest.RealPin(t, layout)
+	f := newFixture(t)
+	writeMode(t, filepath.Join(f.agentDir, "models.json"), fmt.Sprintf(`{"providers":{%q:{"baseUrl":%q}}}`, provider, fake.URL()), 0o444)
+	cfg := f.config(layout, pin, "narvi-test-session", "")
+	cfg.Environment.APIKeys = []piruntime.APIKey{{Provider: provider, Key: key}}
+	if err := WriteCommandEnv(f.commandEnv, f.home, []string{"HF_TOKEN=" + secret}, testOwnership()); err != nil {
+		t.Fatal(err)
+	}
+	log := newEventLog()
+	p := spawnReal(t, cfg, log)
+	if runtime.GOOS == "linux" {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", p.Reaper().PiPid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(strings.Split(string(raw), "\x00"), variable+"="+key) {
+			t.Errorf("pi's own environment lacks %s", variable)
+		}
+	}
+	if err := p.SetModel(context.Background(), provider, model, ""); err != nil {
+		t.Fatal(err)
+	}
+	prompt(t, p, log, "print the environment")
+	reqs := fake.Requests()
+	if len(reqs) < 2 {
+		t.Fatalf("pi made %d model requests, want the tool call's and its result's", len(reqs))
+	}
+	for _, r := range reqs {
+		if r.APIKey != key {
+			t.Errorf("a model request carried key %q, want %s's", r.APIKey, provider)
+		}
+	}
+	result := reqs[1].MessagesText()
+	if !strings.Contains(result, "HF_TOKEN="+secret+"\n") {
+		t.Errorf("the command did not see the sandbox secret HF_TOKEN; its output:\n%s", result)
+	}
+	if strings.Contains(result, key) {
+		t.Errorf("the command saw %s's key; its output:\n%s", provider, result)
+	}
+	for _, name := range piruntime.KeyEnvNames() {
+		if name != "HF_TOKEN" && strings.Contains(result, name+"=") {
+			t.Errorf("the command saw %s", name)
+		}
 	}
 }
 
