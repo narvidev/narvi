@@ -1,10 +1,42 @@
 package gitdirtest_test
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 )
+
+// TestLayout_GitStartsNoAutomaticMaintenance: a commit and a fetch, the
+// commands a test's setup and controls run, start no `git maintenance
+// run --auto`, whose detached process would come and go under a tree a
+// test snapshots. It runs as any user: the layout's own git is the test
+// process's.
+func TestLayout_GitStartsNoAutomaticMaintenance(t *testing.T) {
+	l := gitdirtest.NewLayout(t, gitdirtest.Self())
+	origin := filepath.Join(l.Root, "origin")
+	l.Git(t, l.Root, "init", "-q", "-b", "main", origin)
+	repo := filepath.Join(l.Root, "repo")
+	l.Git(t, l.Root, "init", "-q", "-b", "main", repo)
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+
+	l.Git(t, origin, "commit", "-q", "--allow-empty", "-m", "one")
+	l.Git(t, repo, "fetch", "-q", origin, "+refs/heads/*:refs/remotes/origin/*")
+
+	got, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("read the trace: %v", err)
+	}
+	if !strings.Contains(string(got), "fetch") {
+		t.Fatalf("the trace holds no fetch, so this test proves nothing:\n%s", got)
+	}
+	if strings.Contains(string(got), "maintenance run") {
+		t.Errorf("the layout's git started an automatic maintenance:\n%s", got)
+	}
+}
 
 // TestTwoUID_GuardFailsWhenRequired pins Require's rule: a test that
 // needs two uids runs only on Linux as root, skips elsewhere, and fails
