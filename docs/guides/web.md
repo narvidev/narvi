@@ -1508,11 +1508,12 @@ request's review: the environment's server replaces the global one of the
 same name, and the instructions follow the agent's own, global ones first.
 A server whose secret the session does not have is left out of that
 sandbox, and the session's first turn says so, naming the server and the
-secret. A server that fails to start is named in a warning too, with the
-first line of its error, any secret value in it hidden behind the secret's
-name. A turn's text starting with `/mcp` reaches the agent as written. A
-plan-mode turn calls no MCP server. An edit reaches the next sandbox a
-session boots.
+secret. A server that fails to start is named in a warning too, with its
+state and a cause Narvi knows (its command was not found, it answered HTTP
+403, it asks for a sign-in), never the text of its error, which may quote
+what the server wrote. A turn's text starting with `/mcp` reaches the
+agent as written. A plan-mode turn calls no MCP server. An edit reaches
+the next sandbox a session boots.
 
 ```json narvi-command
 {"name": "Get the global agent config", "route": "GET /api/agent-config"}

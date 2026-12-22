@@ -24,7 +24,7 @@
 // declared once pi's own handler waited for them: the sandbox agent logs
 // each configured server's state from it, a server's name and a count,
 // never a value. A server with none failed, is still connecting or offers
-// none; pi's notice, which the sandbox agent relays, says which.
+// none; pi's notice, which the sandbox agent reads, says which.
 //
 // It is the one file of the extension that imports pi's package: pi
 // resolves that import to itself, the pinned package, never to another

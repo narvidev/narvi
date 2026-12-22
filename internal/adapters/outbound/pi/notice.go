@@ -1,9 +1,9 @@
 package pi
 
 import (
-	"context"
 	"encoding/json"
-	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -15,15 +15,156 @@ import (
 // line of the error) or need a sign-in, and, when the first run waited
 // for them in vain, that some are still connecting. The loader reports
 // each server's declared tools before every run, under mcpStatusKey.
+//
+// A notice's text is never repeated, neither to the session nor in the
+// sandbox log: an error's first line is often what the server answered.
+// What is told of a server is its configured name, its state, and a cause,
+// both from the closed lists below, in Narvi's own words (readNotice).
 const (
 	// mcpStatusKey is the loader's status key (STATUS_KEY in mcp.ts).
 	mcpStatusKey = "narvi.mcp"
-	// mcpFixHint ends pi's report of the servers that need attention. A
-	// sandbox has no /mcp (mcp.ts), so the session is not told to run it.
-	mcpFixHint = "\nRun /mcp to fix."
 	// maxHeldNotices bounds the notices a process holds for its next turn.
 	maxHeldNotices = 8
 )
+
+// mcpState is what a notice says of one configured server.
+type mcpState string
+
+const (
+	mcpFailed      mcpState = "failed to start"
+	mcpNeedsSignIn mcpState = "asks for a sign-in, which no one can do in a sandbox: check the credential its headers carry"
+	mcpToolsLeft   mcpState = "is connected, but some of its tools are not offered: model providers refuse their parameters' names"
+)
+
+// mcpCause is why a server failed to start.
+type mcpCause string
+
+const (
+	causeNoCommand     mcpCause = "its command, or the interpreter it names, was not found"
+	causeNotExecutable mcpCause = "its command may not be run by the agent's user"
+	causeClosed        mcpCause = "it ended, or closed the connection, before it was ready"
+	causeTimeout       mcpCause = "it did not answer in time"
+	causeUnreachable   mcpCause = "it could not be reached over the network"
+	causeUnauthorized  mcpCause = "it answered that the request is not authorized (HTTP 401)"
+	causeForbidden     mcpCause = "it refused the request (HTTP 403)"
+	causeNotFound      mcpCause = "nothing answers at its url (HTTP 404)"
+	causeClientError   mcpCause = "it refused the request (an HTTP 4xx status)"
+	causeServerError   mcpCause = "it answered with an error of its own (an HTTP 5xx status)"
+	causeVersion       mcpCause = "it speaks no version of MCP that pi supports"
+	// causeOther is every other error: its text is not repeated.
+	causeOther mcpCause = "its error is not repeated here, since it may quote what the server wrote"
+)
+
+// The forms pi and its MCP client write an error in (pi-mcp's transports,
+// protocol/jsonrpc.js and client.js, and Node's spawn), read from the
+// start of the text. A server's own JSON-RPC error is its message alone,
+// so one written in such a form is read as that cause: it can name a wrong
+// cause, never a text of its own.
+var (
+	mcpSpawnError = regexp.MustCompile(`^spawn .* (ENOENT|EACCES)$`)
+	mcpHTTPError  = regexp.MustCompile(`^MCP HTTP request failed with status ([0-9]{3})(?::|$)`)
+	mcpTimedOut   = regexp.MustCompile(`^MCP request timed out after [0-9]+ms$`)
+)
+
+// causeOf is the cause text, an error's first line, names.
+func causeOf(text string) mcpCause {
+	if m := mcpSpawnError.FindStringSubmatch(text); m != nil {
+		if m[1] == "ENOENT" {
+			return causeNoCommand
+		}
+		return causeNotExecutable
+	}
+	if m := mcpHTTPError.FindStringSubmatch(text); m != nil {
+		switch status := m[1]; {
+		case status == "401":
+			return causeUnauthorized
+		case status == "403":
+			return causeForbidden
+		case status == "404":
+			return causeNotFound
+		case status[0] == '4':
+			return causeClientError
+		case status[0] == '5':
+			return causeServerError
+		}
+		return causeOther
+	}
+	switch {
+	case mcpTimedOut.MatchString(text):
+		return causeTimeout
+	case text == "fetch failed":
+		return causeUnreachable
+	case text == "MCP server requires authentication":
+		return causeUnauthorized
+	case text == "MCP connection closed", text == "connection closed during setup", text == "write EPIPE":
+		return causeClosed
+	case strings.HasPrefix(text, "MCP server selected unsupported protocol version "),
+		strings.HasPrefix(text, "MCP server supports none of this client's protocol versions: "):
+		return causeVersion
+	}
+	return causeOther
+}
+
+// mcpReport is what a notice says of one configured server.
+type mcpReport struct {
+	server string
+	state  mcpState
+	// cause is set when state is mcpFailed.
+	cause mcpCause
+}
+
+func (r mcpReport) String() string {
+	text := "MCP server " + r.server + " " + string(r.state)
+	if r.cause != "" {
+		text += ": " + string(r.cause)
+	}
+	return text
+}
+
+// The notices that name no server, as Narvi says them.
+const (
+	noticeConnecting   = "some MCP servers are still connecting; their tools become available once connected"
+	noticeLoadFailed   = "the support for MCP servers failed to load: no MCP server is available"
+	noticeUnrecognized = "a problem with the MCP servers was reported in a form the sandbox does not recognize; the sandbox log has each server's state"
+)
+
+// readNotice is what pi's notice message says of servers, the configured
+// ones: a report per server it names, at most one each, or, when it names
+// none, one of the fixed texts above. Nothing it returns holds any of
+// message but a configured server's name.
+func readNotice(message string, servers []string) (reports []mcpReport, general string) {
+	switch {
+	case strings.HasPrefix(message, "MCP servers are still connecting"):
+		return nil, noticeConnecting
+	case strings.HasPrefix(message, "MCP failed to load: "):
+		return nil, noticeLoadFailed
+	}
+	seen := map[string]bool{}
+	for line := range strings.Lines(message) {
+		// The line's end is kept: a server's error may be empty, and pi then
+		// writes nothing after "failed: ".
+		server, said, ok := strings.Cut(strings.TrimLeft(strings.TrimSuffix(line, "\n"), " "), ": ")
+		if !ok || seen[server] || !slices.Contains(servers, server) {
+			continue
+		}
+		r := mcpReport{server: server}
+		if text, failed := strings.CutPrefix(said, "failed: "); failed {
+			r.state, r.cause = mcpFailed, causeOf(text)
+		} else if said == "needs sign-in" {
+			r.state = mcpNeedsSignIn
+		} else if strings.HasSuffix(said, " only reachable from codemode (parameter names providers reject)") {
+			r.state = mcpToolsLeft
+		} else {
+			continue
+		}
+		seen[server] = true
+		reports = append(reports, r)
+	}
+	if len(reports) == 0 {
+		return nil, noticeUnrecognized
+	}
+	return reports, ""
+}
 
 // uiRecord handles an extension_ui_request of l's that is a notice or
 // the MCP loader's status, true when it was one; a dialog is the
@@ -32,7 +173,6 @@ func (a *Adapter) uiRecord(l *live, raw json.RawMessage) bool {
 	var r struct {
 		Method     string  `json:"method"`
 		Message    string  `json:"message"`
-		NotifyType string  `json:"notifyType"`
 		StatusKey  string  `json:"statusKey"`
 		StatusText *string `json:"statusText"`
 	}
@@ -41,7 +181,7 @@ func (a *Adapter) uiRecord(l *live, raw json.RawMessage) bool {
 	}
 	switch {
 	case r.Method == "notify":
-		a.notice(l, r.Message, r.NotifyType)
+		a.notice(l, r.Message)
 		return true
 	case r.Method == "setStatus" && r.StatusKey == mcpStatusKey:
 		if r.StatusText != nil && l.sub == nil {
@@ -52,24 +192,28 @@ func (a *Adapter) uiRecord(l *live, raw json.RawMessage) bool {
 	return false
 }
 
-// notice is one notice of l's: logged with every sandbox secret value
-// redacted (piruntime.MCP.Redact), and told the turn running on l, or held
-// for the next one l runs when none is, since pi reports a server's
-// failure once its servers settled, which may be before the turn that
-// started the process is on it, or after that turn ended. A sub-agent's
-// process takes its primary's servers, so its notices are logged only.
-func (a *Adapter) notice(l *live, message, level string) {
-	text := a.cfg.MCP.Redact(message)
-	logLevel := slog.LevelInfo
-	if level == "warning" || level == "error" {
-		logLevel = slog.LevelWarn
+// notice is one notice of l's, as readNotice reads it: logged, and told
+// the turn running on l, or held for the next one l runs when none is,
+// since pi reports a server's failure once its servers settled, which may
+// be before the turn that started the process is on it, or after that turn
+// ended. A sub-agent's process takes its primary's servers, so its notices
+// are logged only.
+func (a *Adapter) notice(l *live, message string) {
+	reports, warning := readNotice(message, a.cfg.MCP.Servers)
+	if len(reports) == 0 {
+		a.log.Warn("pi: "+warning, "subAgent", l.sub != nil)
+	} else {
+		told := make([]string, 0, len(reports))
+		for _, r := range reports {
+			a.log.Warn("pi: an MCP server needs attention", "server", r.server, "state", string(r.state), "cause", string(r.cause), "subAgent", l.sub != nil)
+			told = append(told, r.String())
+		}
+		warning = strings.Join(told, "; ")
 	}
-	a.log.Log(context.Background(), logLevel, "pi: a notice from pi's MCP support",
-		"level", level, "subAgent", l.sub != nil, "text", capText(text, maxWarningText))
 	if l.sub != nil {
 		return
 	}
-	warning := "pi: " + capText(strings.TrimSuffix(text, mcpFixHint), maxWarningText)
+	warning = capText("pi: "+warning+".", maxWarningText)
 	a.mu.Lock()
 	ts := a.turn
 	if ts == nil || ts.on != l {
@@ -94,7 +238,7 @@ func (l *live) hold(warning string) {
 
 // mcpServerStates logs each configured server's state as the loader's
 // status reports it, when it changed: connected with its tools declared,
-// or none declared, which pi's notice explains. Names and counts only.
+// or none declared, which the notice explains. Names and counts only.
 func (a *Adapter) mcpServerStates(l *live, status string) {
 	a.mu.Lock()
 	same := l.mcpStatus == status
@@ -107,14 +251,14 @@ func (a *Adapter) mcpServerStates(l *live, status string) {
 		Tools map[string]int `json:"tools"`
 	}
 	if json.Unmarshal([]byte(status), &st) != nil {
-		a.log.Warn("pi: the MCP loader's status is not one it writes", "status", capText(status, maxWarningText))
+		a.log.Warn("pi: the MCP loader's status is not one it writes")
 		return
 	}
 	for _, server := range a.cfg.MCP.Servers {
 		if n := st.Tools[server]; n > 0 {
 			a.log.Info("pi: MCP server connected", "server", server, "tools", n)
 		} else {
-			a.log.Warn("pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (pi's notice says which)", "server", server)
+			a.log.Warn("pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (a notice says which)", "server", server)
 		}
 	}
 }

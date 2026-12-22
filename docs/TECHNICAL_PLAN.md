@@ -4208,13 +4208,15 @@ change, Step 272's PR 9):
   `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
   server's `HOME` the runtime's and pi's provider key variables emptied for it. Such a process
   loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
-  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written), every process
+  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written, and with an empty
+  store of sign-ins, so a url server is reached whatever header it is given), every process
   keeps `--no-mcp`, which holds pi's built-in MCP extension off, and its tool list gains
-  `mcp__<server>__*` per server. A server pi cannot start is not silent: pi's notice (the first
-  line of its error, every secret value redacted) is a warning of the turn running then, or of
-  the process's next, and the sandbox log has each server's state, its declared tools counted. An
-  OpenCode session never reads this document. The trust note above holds unchanged: a configured
-  server is code an organization's administrator or maintainer chose to run in its sandboxes.
+  `mcp__<server>__*` per server. A server pi cannot start is not silent: its name, its state and
+  a cause, both of closed lists, never the text of its error, are a warning of the turn running
+  then, or of the process's next, and the sandbox log has them with each server's state, its
+  declared tools counted. An OpenCode session never reads this document. The trust note above holds
+  unchanged: a configured server is code an organization's administrator or maintainer chose to run
+  in its sandboxes.
 
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 

@@ -5,10 +5,13 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -18,6 +21,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc"
 	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -27,14 +31,24 @@ import (
 // configured document names.
 const stdioMCPArg = "--narvi-test-stdio-mcp"
 
+// refusingMCPArg is the argument that makes this test binary a command
+// server that refuses pi's every request with an error quoting a value
+// (runStdioMCPIfRequested): the variable FROM_SECRET, without the space
+// around it, or, when a file follows the argument, that file's line naming
+// SESSION_SECRET.
+const refusingMCPArg = "--narvi-test-refusing-mcp"
+
 // stdioMCPEnv are the variables the stdio server's env tool reports.
 var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "LITERAL", "FROM_SECRET"}
 
 // runStdioMCPIfRequested serves one MCP server over stdin and stdout when
 // this binary was started with stdioMCPArg, and exits: its one tool, env,
 // reports stdioMCPEnv as pi's command server sees them, each "<unset>"
-// when it is not set.
+// when it is not set. Started with refusingMCPArg, it refuses instead.
 func runStdioMCPIfRequested(args []string) {
+	if i := slices.Index(args, refusingMCPArg); i >= 0 {
+		refuseOverStdio(args[i+1:])
+	}
 	if !slices.Contains(args, stdioMCPArg) {
 		return
 	}
@@ -56,6 +70,35 @@ func runStdioMCPIfRequested(args []string) {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+// refuseOverStdio is the server refusingMCPArg starts.
+func refuseOverStdio(files []string) {
+	quoted := strings.TrimSpace(os.Getenv("FROM_SECRET"))
+	if len(files) > 0 {
+		data, err := os.ReadFile(files[0])
+		if err != nil {
+			os.Exit(1)
+		}
+		for line := range strings.Lines(string(data)) {
+			if strings.Contains(line, "SESSION_SECRET") {
+				quoted = strings.TrimSpace(line)
+			}
+		}
+	}
+	in := json.NewDecoder(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	for {
+		var req struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if in.Decode(&req) != nil {
+			os.Exit(0)
+		}
+		if req.ID != nil {
+			_ = out.Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32000, "message": "refused: " + quoted}})
+		}
+	}
 }
 
 // httpMCP is an MCP server over HTTP on loopback with one tool, echo,
@@ -441,30 +484,62 @@ func (w *lockedWriter) String() string {
 }
 
 // TestRealPi_FailedServersAreWarnedAndLogged: a configured server pi
-// cannot start, a command that does not exist or a url server refusing
-// every request, is no longer silent. The first turn carries pi's notice
-// naming each and its error, a secret value the error quotes redacted,
-// never pi's "Run /mcp" (a sandbox has none), and the second turn none;
-// the sandbox log has each configured server's state, the server that
-// started connected with its tool, the others with none, and pi's notice,
-// never a secret value.
+// cannot start is no longer silent. The first turn carries one warning
+// naming each with its state and its cause, never pi's "Run /mcp" (a
+// sandbox has none), and the second turn none; the sandbox log has each
+// configured server's state, the server that started connected with its
+// tool, the others with none, and each failure's cause. The forms pi
+// writes a missing command, a file that may not be run, a command that
+// ends, an unreachable url, a refusal and a request to sign in are the
+// ones notice.go reads.
 func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 	remote := newHTTPMCP(t)
-	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "refused key "+r.Header.Get("Authorization"), http.StatusForbidden)
-	}))
-	t.Cleanup(locked.Close)
+	answering := func(status int) string {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "no", status)
+		}))
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	ends, err := exec.LookPath("false")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notRun := filepath.Join(t.TempDir(), "server")
+	if err := os.WriteFile(notRun, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	logs := &lockedWriter{}
 	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
 	r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	bearer := map[string]agentconfig.SecretRef{"Authorization": {Secret: "TOKEN", Prefix: "Bearer "}}
 	doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
-		"docs":    {URL: remote.srv.URL, SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "DOCS_TOKEN", Prefix: "Bearer "}}},
+		"docs":    {URL: remote.srv.URL, SecretHeaders: bearer},
+		"down":    {URL: down.URL, SecretHeaders: bearer},
+		"ends":    {Command: ends},
+		"failing": {URL: answering(http.StatusNotImplemented), SecretHeaders: bearer},
+		"locked":  {URL: answering(http.StatusForbidden), SecretHeaders: bearer},
 		"missing": {Command: "/nonexistent/narvi-mcp-server"},
-		"locked":  {URL: locked.URL, SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "LOCKED_TOKEN", Prefix: "Bearer "}}},
+		"not-run": {Command: notRun},
+		"open":    {URL: answering(http.StatusUnauthorized)},
+		"wrong":   {URL: answering(http.StatusUnauthorized), SecretHeaders: bearer},
 	}}
-	if missing := r.withMCP(doc, map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCKED_TOKEN": "s3cret-locked"}); len(missing) > 0 {
+	want := []mcpReport{
+		{"down", mcpFailed, causeUnreachable},
+		{"ends", mcpFailed, causeClosed},
+		{"failing", mcpFailed, causeServerError},
+		{"locked", mcpFailed, causeForbidden},
+		{"missing", mcpFailed, causeNoCommand},
+		{"not-run", mcpFailed, causeNotExecutable},
+		{"open", mcpNeedsSignIn, ""},
+		{"wrong", mcpFailed, causeUnauthorized},
+	}
+	if missing := r.withMCP(doc, map[string]string{"TOKEN": "s3cret"}); len(missing) > 0 {
 		t.Fatalf("BuildMCP left out %v", missing)
 	}
+
 	first := r.turn(context.Background(), prompt("one", nil))
 	if first.err != nil {
 		t.Fatal(first.err)
@@ -472,20 +547,12 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 	if ec := first.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
 		t.Fatalf("outcome %s (%v), want the turn completed with the server that started", ec.Outcome, derefString(ec.Reason))
 	}
-	got := first.warnings()
-	if len(got) != 1 {
-		t.Fatalf("the first turn's warnings = %q, want pi's notice alone", got)
+	told := make([]string, 0, len(want))
+	for _, w := range want {
+		told = append(told, w.String())
 	}
-	w := got[0]
-	for _, want := range []string{"missing: failed", "locked: failed", "403", "refused key Bearer [secret LOCKED_TOKEN]"} {
-		if !strings.Contains(w, want) {
-			t.Errorf("the warning %q does not hold %q", w, want)
-		}
-	}
-	for _, never := range []string{"s3cret", "/mcp", "docs:"} {
-		if strings.Contains(w, never) {
-			t.Errorf("the warning %q holds %q", w, never)
-		}
+	if got, want := first.warnings(), []string{"pi: " + strings.Join(told, "; ") + "."}; !slices.Equal(got, want) {
+		t.Errorf("the first turn's warnings =\n%q\nwant\n%q", got, want)
 	}
 	if tools := r.fake.Requests()[0].ToolNames(); !slices.Contains(tools, "mcp__docs__echo") {
 		t.Errorf("the request declares %v, want docs' tool", tools)
@@ -502,22 +569,105 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 	}
 
 	log := logs.String()
-	for _, want := range []string{
-		`msg="pi: MCP server connected" server=docs tools=1`,
-		`msg="pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (pi's notice says which)" server=missing`,
-		`msg="pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (pi's notice says which)" server=locked`,
-		`msg="pi: a notice from pi's MCP support" level=warning`,
-		"[secret LOCKED_TOKEN]",
-	} {
-		if !strings.Contains(log, want) {
-			t.Errorf("the sandbox log does not hold %q:\n%s", want, log)
+	if n := strings.Count(log, `msg="pi: MCP server connected" server=docs tools=1`); n != 1 {
+		t.Errorf("docs' state logged %d times over two turns of one process, want once:\n%s", n, log)
+	}
+	for _, w := range want {
+		for _, line := range []string{
+			`msg="pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (a notice says which)" server=` + w.server + "\n",
+			fmt.Sprintf(`msg="pi: an MCP server needs attention" server=%s state=%q cause=%q subAgent=false`, w.server, string(w.state), string(w.cause)),
+		} {
+			if n := strings.Count(log, line); n != 1 {
+				t.Errorf("the sandbox log holds %q %d times, want once:\n%s", line, n, log)
+			}
 		}
 	}
-	if strings.Contains(log, "s3cret") {
-		t.Errorf("the sandbox log holds a secret value:\n%s", log)
+}
+
+// TestRealPi_LoneFailedServerIsWarned: a session's one server fails as
+// soon as pi starts, before the turn that started pi is on its process:
+// that turn still carries the warning, once.
+func TestRealPi_LoneFailedServerIsWarned(t *testing.T) {
+	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+	r.withMCP(agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"missing": {Command: "/nonexistent/narvi-mcp-server"}}}, nil)
+	res := r.turn(context.Background(), prompt("one", nil))
+	if res.err != nil {
+		t.Fatal(res.err)
 	}
-	if n := strings.Count(log, `msg="pi: MCP server connected" server=docs`); n != 1 {
-		t.Errorf("docs' state logged %d times over two turns of one process, want once", n)
+	res.complete(t)
+	want := "pi: " + mcpReport{"missing", mcpFailed, causeNoCommand}.String() + "."
+	if got := res.warnings(); !slices.Equal(got, []string{want}) {
+		t.Errorf("the turn's warnings = %q, want %q", got, want)
+	}
+}
+
+// TestRealPi_FailureIsToldInFixedText: whatever a server's error says, the
+// turn's warning is Narvi's own text, and neither it nor the sandbox log
+// holds any of the error: a body longer than pi keeps of it, a value
+// quoted without the line break it is stored with, a value quoted in JSON,
+// and one the document does not name.
+func TestRealPi_FailureIsToldInFixedText(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "s3cret"
+	refusing := func(quote func(header string) string) func(*testing.T, *rig) agentconfig.MCPServer {
+		return func(t *testing.T, _ *rig) agentconfig.MCPServer {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				http.Error(w, quote(req.Header.Get("Authorization")), http.StatusForbidden)
+			}))
+			t.Cleanup(srv.Close)
+			return agentconfig.MCPServer{URL: srv.URL, SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "TOKEN", Prefix: "Bearer "}}}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		secret string
+		server func(*testing.T, *rig) agentconfig.MCPServer
+		cause  mcpCause
+	}{
+		{"the value as it is", marker + "-plain", refusing(func(h string) string { return "refused key " + h }), causeForbidden},
+		{"a long value", marker + strings.Repeat("-long", 200), refusing(func(h string) string { return "refused key " + h }), causeForbidden},
+		{"a value quoted in JSON", marker + `"&\-quoted`, refusing(func(h string) string {
+			data, _ := json.Marshal(map[string]string{"refused": h})
+			return string(data)
+		}), causeForbidden},
+		{"a value stored with a final line break", marker + "-line\n", func(*testing.T, *rig) agentconfig.MCPServer {
+			return agentconfig.MCPServer{Command: exe, Args: []string{refusingMCPArg}, SecretEnv: map[string]agentconfig.SecretRef{"FROM_SECRET": {Secret: "TOKEN"}}}
+		}, causeOther},
+		{"a value the document does not name", "unused", func(t *testing.T, r *rig) agentconfig.MCPServer {
+			if err := piproc.WriteCommandEnv(r.cfg.CommandEnvPath, r.home, []string{"SESSION_SECRET=" + marker + "-session"}, r.cfg.Ownership); err != nil {
+				t.Fatal(err)
+			}
+			return agentconfig.MCPServer{Command: exe, Args: []string{refusingMCPArg, r.cfg.CommandEnvPath}}
+		}, causeOther},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &lockedWriter{}
+			r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+			r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+			doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"docs": tc.server(t, r)}}
+			if missing := r.withMCP(doc, map[string]string{"TOKEN": tc.secret}); len(missing) > 0 {
+				t.Fatalf("BuildMCP left out %v", missing)
+			}
+			res := r.turn(context.Background(), prompt("one", nil))
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			res.complete(t)
+			want := "pi: " + mcpReport{"docs", mcpFailed, tc.cause}.String() + "."
+			if got := res.warnings(); !slices.Equal(got, []string{want}) {
+				t.Errorf("the turn's warnings = %q, want %q", got, want)
+			}
+			log := logs.String()
+			if !strings.Contains(log, `msg="pi: an MCP server needs attention" server=docs`) {
+				t.Errorf("the sandbox log does not hold the failure:\n%s", log)
+			}
+			if strings.Contains(log, marker) || strings.Contains(log, "refused key") || strings.Contains(log, "refused: ") {
+				t.Errorf("the sandbox log holds the server's own text:\n%s", log)
+			}
+		})
 	}
 }
 

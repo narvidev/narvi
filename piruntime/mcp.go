@@ -56,24 +56,6 @@ type MCP struct {
 	File []byte
 	// Servers are the servers File names, sorted.
 	Servers []string
-	// placed are the sandbox secrets whose values File holds, the longest
-	// value first: what Redact hides.
-	placed []placedSecret
-}
-
-// placedSecret is a sandbox secret, by name, whose value a server's env
-// or header holds.
-type placedSecret struct{ name, value string }
-
-// Redact is text with every sandbox secret value m's servers are given
-// replaced by `[secret NAME]`. What pi says of a server (the first line of
-// its error, which may quote what the server wrote) reaches the sandbox
-// log and the session through it: a server's failure never shows a value.
-func (m MCP) Redact(text string) string {
-	for _, s := range m.placed {
-		text = strings.ReplaceAll(text, s.value, "[secret "+s.name+"]")
-	}
-	return text
 }
 
 // Unresolved is a server BuildMCP leaves out: a secret one of its values
@@ -160,19 +142,13 @@ func BuildMCP(in MCPInput) (MCP, []Unresolved, error) {
 	}
 	file := mcpFile{MCPServers: map[string]mcpServer{}}
 	var unresolved []Unresolved
-	placed := map[string]string{}
 	for _, name := range in.Document.ServerNames() {
-		server, secrets, missing := buildServer(name, in.Document.MCPServers[name], in.Secrets, in.RuntimeHome)
+		server, missing := buildServer(name, in.Document.MCPServers[name], in.Secrets, in.RuntimeHome)
 		if missing != nil {
 			unresolved = append(unresolved, *missing)
 			continue
 		}
 		file.MCPServers[name] = server
-		for _, secret := range secrets {
-			if value := in.Secrets[secret]; value != "" {
-				placed[secret] = value
-			}
-		}
 	}
 	if len(file.MCPServers) == 0 {
 		return MCP{}, unresolved, nil
@@ -186,23 +162,12 @@ func BuildMCP(in MCPInput) (MCP, []Unresolved, error) {
 		servers = append(servers, name)
 	}
 	slices.Sort(servers)
-	out := MCP{File: append(data, '\n'), Servers: servers}
-	for name, value := range placed {
-		out.placed = append(out.placed, placedSecret{name: name, value: value})
-	}
-	slices.SortFunc(out.placed, func(a, b placedSecret) int {
-		if d := len(b.value) - len(a.value); d != 0 {
-			return d
-		}
-		return strings.Compare(a.name, b.name)
-	})
-	return out, unresolved, nil
+	return MCP{File: append(data, '\n'), Servers: servers}, unresolved, nil
 }
 
-// buildServer is one document server as pi reads it, with the sandbox
-// secrets it is given by name, or why it is left out.
-func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string, home string) (mcpServer, []string, *Unresolved) {
-	var given []string
+// buildServer is one document server as pi reads it, or why it is left
+// out.
+func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string, home string) (mcpServer, *Unresolved) {
 	out := mcpServer{Command: s.Command, Args: slices.Clone(s.Args), URL: s.URL, Exposure: "direct"}
 	if s.Kind() == agentconfig.KindCommand {
 		out.Env = map[string]string{"HOME": EscapeValue(home)}
@@ -217,14 +182,13 @@ func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string
 			value, ok := ref.Resolve(secrets)
 			switch {
 			case !ok:
-				return mcpServer{}, nil, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "this session does not have"}
+				return mcpServer{}, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "this session does not have"}
 			case strings.ContainsRune(value, 0):
-				return mcpServer{}, nil, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "holds a NUL character, not allowed in an environment variable"}
+				return mcpServer{}, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "holds a NUL character, not allowed in an environment variable"}
 			}
 			out.Env[key] = EscapeValue(value)
-			given = append(given, ref.Secret)
 		}
-		return out, given, nil
+		return out, nil
 	}
 	if len(s.Headers)+len(s.SecretHeaders) > 0 {
 		out.Headers = make(map[string]string, len(s.Headers)+len(s.SecretHeaders))
@@ -237,14 +201,13 @@ func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string
 		value, ok := ref.Resolve(secrets)
 		switch {
 		case !ok:
-			return mcpServer{}, nil, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "this session does not have"}
+			return mcpServer{}, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "this session does not have"}
 		case strings.ContainsAny(value, "\x00\r\n"):
-			return mcpServer{}, nil, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "holds a NUL character or a line break, not allowed in a header"}
+			return mcpServer{}, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "holds a NUL character or a line break, not allowed in a header"}
 		}
 		out.Headers[key] = EscapeValue(value)
-		given = append(given, ref.Secret)
 	}
-	return out, given, nil
+	return out, nil
 }
 
 // EscapeValue is value as pi reads an env or header value of mcp.json
