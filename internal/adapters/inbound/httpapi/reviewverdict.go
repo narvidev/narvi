@@ -303,7 +303,7 @@ func PostReviewVerdict(
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, verdictwire.MaxBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, verdictwire.MaxBodyBytes)
 		// verdictwire is the one parsing path for a posted verdict, body
 		// cap included: the review bench (internal/evalbench, §21.5)
 		// replays its recorded payloads through the same Decode and

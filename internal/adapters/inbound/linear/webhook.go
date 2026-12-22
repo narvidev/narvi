@@ -321,7 +321,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		rawBody, err := io.ReadAll(r.Body)
 		if err != nil {
 			var maxBytesErr *http.MaxBytesError

@@ -198,7 +198,7 @@ func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 		if limit <= 0 {
 			limit = GitPushMaxRequestBytes
 		}
-		var body io.Reader = http.MaxBytesReader(w, r.Body, limit)
+		var body io.Reader = platform.MaxBytesReader(w, r.Body, limit)
 		switch enc := r.Header.Get("Content-Encoding"); enc {
 		case "":
 		case "gzip":
@@ -209,7 +209,7 @@ func GitPushReceivePack(d GitPushDeps) http.HandlerFunc {
 				return
 			}
 			defer func() { _ = gz.Close() }()
-			body = http.MaxBytesReader(w, gz, limit)
+			body = platform.MaxBytesReader(w, gz, limit)
 		default:
 			logger.Warn("httpapi: git push: refusing: an unsupported content encoding", "content_encoding", enc)
 			http.Error(w, "unsupported content encoding", http.StatusBadRequest)

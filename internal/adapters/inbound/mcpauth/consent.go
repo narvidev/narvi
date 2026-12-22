@@ -275,7 +275,7 @@ func (s *Server) ConsentDecision(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusForbidden, "Request refused", "This decision did not come from this deployment's own consent page.")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxConsentFormBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxConsentFormBytes)
 	if err := r.ParseForm(); err != nil {
 		s.renderError(w, r, http.StatusBadRequest, "This decision could not be read", "The form was malformed.")
 		return

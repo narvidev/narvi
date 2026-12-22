@@ -1356,7 +1356,7 @@ func (deps Deps) authorizeExistingSessionReply(ctx context.Context, logger *slog
 // Slack's own signature is computed over the exact raw bytes, so this
 // must happen before any JSON decoding attempt (see doc.go's own step 1).
 func readBoundedBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError

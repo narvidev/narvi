@@ -387,7 +387,7 @@ func CreateSession(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *p
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 
 		var req restdtos.CreateSessionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
