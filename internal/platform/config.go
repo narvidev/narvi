@@ -1061,8 +1061,10 @@ func (e *InvalidPiDefaultModelError) Error() string {
 // exactly what the sandbox's decode would. It also refuses a model whose
 // provider pi's declaration does not run (agentruntime.CheckModel's
 // provider arms): a provider the generated catalogue lists before Narvi's
-// credential table holds it (docs/DECISIONS.md), on which a turn naming no
-// model would otherwise start with no credential Narvi delivers.
+// credential table holds it (docs/DECISIONS.md). A turn naming no model
+// is checked on the default (agentruntime.EffectiveModel), so with such a
+// default every one would be refused provider_not_run; refusing at boot
+// says so once, instead of on every turn.
 func validatePiDefaultModel(model string, required bool) error {
 	if model == "" {
 		if required {
@@ -1084,7 +1086,7 @@ func validatePiDefaultModel(model string, required bool) error {
 	}
 	pi, _ := agentruntime.Declared(agentruntime.Pi)
 	if _, refused := agentruntime.CheckModel(pi, agentruntime.ModelFacts{Model: model, Listed: true}); refused {
-		return &InvalidPiDefaultModelError{Value: model, Reason: fmt.Sprintf("pi does not run its provider %q yet, so a turn naming no model would start on a provider no credential Narvi delivers reaches", provider)}
+		return &InvalidPiDefaultModelError{Value: model, Reason: fmt.Sprintf("pi does not run its provider %q yet, so every turn naming no model would be refused", provider)}
 	}
 	return nil
 }
