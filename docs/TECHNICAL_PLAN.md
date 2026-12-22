@@ -3073,6 +3073,35 @@ rebuttal records being one of that confirmation's baselines (§22.1.2): a rebutt
 confirmed is no longer dismissed. The decisions are recorded in
 `docs/DECISIONS.md`.
 
+**A finding names its defect class and how wide its fix must be (amendment, Step 269).** The
+cheapest fix answers the cited line, so the same cause elsewhere returns in the next round under a
+new identity. Every finding the reviewer reports medium or high now names what fails, a class from a
+closed list versioned in `internal/domain/review` (version 1: `input_validation`, `error_path`,
+`concurrency_ordering`, `authorization_identity`, `resource_bounds`, `data_integrity`,
+`contract_compatibility`, `test_only`, each defined in the instruction by its failure), and a repair
+scope: `local` (the cited place), `pattern` (every place the same cause shows, with a locator, a
+search or a symbol, that finds them) or `rethink` (the approach itself). A `coverage` finding is
+`test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
+verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
+unconstrained strings on the wire, so a later list may drop or split a class, checked by
+`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
+(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
+which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+when that prompt carried the list, a value outside either list on any finding, a sentinel finding
+classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
+the list still posts without them. `ValidateFindingInput` never asks for either, since it also
+checks the findings the server builds, the handoff sentinel's included. A finding's class, with the
+list version it was named under, its scope and a pattern's locator follow its latest publication in
+`review_findings` (migration `000219`), and each verdict's history row (§21.5) records the class,
+its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
+to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
+finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
+eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
+reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
+same pull request whose fix landed, last raised before it was first raised, has the same class, the
+comment naming that finding and the head its fix reached; a last part shows both in the Code review
+view. The decisions are recorded in `docs/DECISIONS.md`.
+
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
 (`PostReviewVerdictRequest.summary`) is stored nowhere, `review_verdicts` having no column for it,
@@ -5837,16 +5866,22 @@ empty-handed), and kernel-level escalation is the substrate's concern (the provi
 layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
-the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-the generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
+the runtime can change under it.** Everything sandbox-agent writes into the workspace (the
+generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
 only because sandbox-agent, as root, re-owns the tree to the runtime's uid
-(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository just before its hooks run or its `services.yml` commands start
-(both run as the runtime, §6.4), and over the whole workspace after boot, before the first prompt.
-Every local git command sandbox-agent runs in a repository runs as the runtime, on the runtime's own
-`.git` (`gitdir.Runtime`), so it writes nothing the runtime could not; a boot or checkout fetch runs
-on sandbox-agent's private repository (`gitdir.EnsureStore`) and reaches the runtime's tree through
-a publish whose receiving end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either.
+(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per repository
+just before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and
+over the whole workspace after boot, before the first prompt. Every local git command sandbox-agent
+runs in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it
+writes nothing the runtime could not; a boot or checkout fetch runs on sandbox-agent's private
+repository (`gitdir.EnsureStore`) and reaches the runtime's tree through a publish whose receiving
+end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either. A cold boot builds each
+repository the same way (`gitclone.CloneAll`): sandbox-agent fetches origin's branches and tags into
+the private repository, creates the repository's directory with `mkdirat` relative to the workspace
+(refusing a name that already exists, a symlink included) and hands it to the runtime through a
+descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
+branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
+cloned repository is sandbox-agent's, so it needs no re-own.
 The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
@@ -13019,6 +13054,22 @@ naming the ChatGPT link, before the kind arm: at the dispatch gate, the automati
 and every entry that runs the check. Pull request 7b delivers the token and removes the flag and
 the refusal (§29.6's amendment).
 
+**Amendment (2026-12-21, Step 272's pull request 7e, docs/DECISIONS.md): the providers OpenCode
+ran on a key from a sandbox secret join pi's catalogue.** Fifteen providers, by pi-ai's ids, join
+the generated catalogue beside the three and `openai-codex`: those the owner opened on 2026-12-18
+(one deployment key in one variable, an endpoint fixed in pi's data, a priced chat model, never a
+person's subscription seat) that the pinned OpenCode's bundled catalogue also lists, less `zai`,
+whose models pi-ai serves from a subscription plan's endpoint. A provider whose chat models use two
+APIs records `api` null (`fireworks`, `openrouter`): its generated models run, each on its own API,
+and no model added in Settings speaks a guessed one. Every provider records the variables pi-ai
+reads its key from (`keyEnvNames`), and each admitted provider's, pi-ai's own, joins `piruntime`'s
+one key table, held to that record, which both the sandbox agent's key delivery and the command
+environment file read: pi's own key never reaches the commands pi runs, while a sandbox secret
+under an admitted provider's variable still does until pull request 7f reserves those names. pi's
+declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
+`NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
+pi declares them (pull request 7f).
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -14782,6 +14833,25 @@ summed per model on the Analytics screen; a burst of sessions each under its cap
 - **One instrument per meaning.** Step 292's projection adds its attributes (purpose, trigger) to
   these two instruments rather than register a second of the same meaning; §46.5's attribute list
   bounds them both.
+
+As shipped (pull request 3). **Ends:** every write that ends a turn goes through the session actor's
+one recorder of `turns.status` (`turnWriter.End`, `internal/app/sessionactor/turnstatus.go`), which
+refuses an edge the turn machine does not have; the recorder's other method refuses a terminal
+status, so no end escapes the count. The count is added only after the transaction commits: an
+attempt that fails to commit counts nothing. `reason` is `turn.EndMetricReason`: `none`, the four
+failure reasons, and the three end reasons of a queued turn that never ran (`context_moved`,
+`spend_cap`, `no_progress`), which `never_started` would otherwise have hidden among the failures.
+`timeout` is what the machine calls it: the deadline, and also a turn given up on once processing,
+such as a prompt that never reached its sandbox. `runtime` is the one the turn was dispatched to,
+`none` for a turn never dispatched, `other` for a name this release does not know. **Spend:** counted
+by the record that claimed the step, so a replay adds nothing; `model` is the model the control plane
+knows the turn ran on, read against its runtime's own catalogue (`modelcatalog.MetricModel`), which
+bounds OpenCode's too although that runtime may run a model its catalogue does not list. **Alerts:**
+`TurnFailureShareHigh` on a share above 20% over 30 minutes with at least 10 ended turns, for each of
+`failed`, `timeout` and `never_started`; `SpendRateHigh` on an hour above three times the trailing
+week's hourly average and at least 10 US dollars. Both are chosen thresholds, both `warning`, both
+backed by `docs/runbooks/turn-ends-and-spend.md`; `turns-and-delivery` gains a panel for each
+instrument. No collector was run.
 
 ### 51.4 Requests, refusals and outbound errors are counted, and requests traced
 

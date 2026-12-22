@@ -21,9 +21,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "authorization_identity",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/adapters/inbound/mcpauth/refresh.go",
       "line": 124,
+      "repairScope": "local",
       "severity": "medium",
       "source": "primary"
     }

@@ -609,11 +609,14 @@ func PostReviewVerdict(
 		// reviewDepth. The severity-rubric version (§26.1) is read off both
 		// the dispatched turn's prompt and the attributed one's
 		// (turnSeverityRubric): a follow-up posts the severities a reminded
-		// review already fixed.
+		// review already fixed. The class-list version (§26.1) is read off
+		// the dispatched turn's prompt alone (turnDefectClassList): the
+		// payload follows the verdict block that prompt rendered.
 		input := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{
 			ReviewDepth:      reviewDepth,
 			SourceInstructed: dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt),
 			SeverityRubric:   turnSeverityRubric(dispatchedTurn, attributed),
+			DefectClassList:  turnDefectClassList(dispatchedTurn),
 		})
 
 		// (§26.4/§7.1, extended by §26.6's amendment): post-hoc sub-task
@@ -969,6 +972,13 @@ func PostReviewVerdict(
 				// turn (queries/reviewfindings.sql), and this is the
 				// head that reopened it.
 				LastSeenHeadSha: nonEmptyColumn(verdictHeadSHA),
+				// §26.1: what fails, with the class list it was named
+				// under, how wide the fix must be and a pattern's locator,
+				// as this publication named them (NULL when none).
+				DefectClass:        nonEmptyColumn(string(f.DefectClass)),
+				DefectClassVersion: defectClassVersionColumn(f.DefectClassVersion),
+				RepairScope:        nonEmptyColumn(string(f.RepairScope)),
+				RepairLocator:      nonEmptyColumn(f.RepairLocator),
 			}); upsertErr != nil {
 				logger.Error("httpapi: review-verdict: upsert review finding failed", "error", upsertErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
@@ -1383,6 +1393,28 @@ func couldNotReadReferenceColumn(c *reviewpost.CouldNotRead) *string {
 	}
 	reference := c.Reference
 	return &reference
+}
+
+// defectClassVersionColumn is a finding's class-list version as its
+// nullable column: NULL when it names no class (version 0).
+func defectClassVersionColumn(v int) *int32 {
+	if v <= 0 {
+		return nil
+	}
+	n := int32(v)
+	return &n
+}
+
+// turnDefectClassList is the class-list version the dispatched turn's
+// stored prompt carried (§26.1), 0 when it has none: the payload follows
+// the verdict block the dispatched turn rendered, a reminder's included
+// (it re-renders that block), so its classes are read under that list,
+// and a medium or high finding must name one only when that prompt asked.
+func turnDefectClassList(dispatched sqlcgen.Turn) int {
+	if dispatched.Prompt == nil {
+		return 0
+	}
+	return review.PromptDefectClassListVersion(*dispatched.Prompt)
 }
 
 // turnSeverityRubric is the severity-rubric version a verdict's findings

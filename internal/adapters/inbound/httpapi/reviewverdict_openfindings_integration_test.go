@@ -60,6 +60,13 @@ func findingJSON(severity, path, description string) string {
 	return `{"severity": "` + severity + `", "filePath": "` + path + `", "description": ` + jsonString(description) + `, "source": "primary"}`
 }
 
+// classedFindingJSON is findingJSON naming a defect class and a repair
+// scope (§26.1), as a reviewer whose turn's prompt carried the class list
+// posts a medium or high finding.
+func classedFindingJSON(severity, path, description string) string {
+	return strings.TrimSuffix(findingJSON(severity, path, description), "}") + `, "defectClass": "error_path", "repairScope": "local"}`
+}
+
 // seedHeadTurn seeds the processing turn a verdict is attributed to, with a
 // head sha (so the review_verdicts row and the review-check outbox row are
 // written) and a review context stamped at policyVersion.
@@ -367,7 +374,7 @@ func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
 	hash := reviewpost.ComputeFindingIdentity(nil, "internal/queue/queue.go", "Name the shutdown timeout.")
 	post := func(severity string) restdtos.PostReviewVerdictResponse {
 		t.Helper()
-		body := openFindingsVerdictJSON("low", "["+findingJSON(severity, "internal/queue/queue.go", "Name the shutdown timeout.")+"]", "")
+		body := openFindingsVerdictJSON("low", "["+classedFindingJSON(severity, "internal/queue/queue.go", "Name the shutdown timeout.")+"]", "")
 		status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, body)
 		if status != http.StatusCreated {
 			t.Fatalf("post at %s: status = %d, want %d", severity, status, http.StatusCreated)
@@ -432,7 +439,7 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	}
 	seedRubricHeadTurn(ctx, t, rig, session.ID, "sha-could-not-read")
 
-	finding := `{"severity": "high", "filePath": "internal/client/client.go", "description": "The client retries a call the dependency does not make idempotent.", "source": "primary", "couldNotRead": {"kind": "dependency_source", "reference": "example.com/client@v1.4.0 <pkg>"}}`
+	finding := `{"severity": "high", "filePath": "internal/client/client.go", "description": "The client retries a call the dependency does not make idempotent.", "source": "primary", "couldNotRead": {"kind": "dependency_source", "reference": "example.com/client@v1.4.0 <pkg>"}, "defectClass": "concurrency_ordering", "repairScope": "local"}`
 	status, resp := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, openFindingsVerdictJSON("low", "["+finding+"]", ""))
 	if status != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
@@ -443,7 +450,7 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	body := latestVerdictOutboxBody(ctx, t, rig, session.ID)
 	for _, want := range []string{
 		"    - findings resting on what the reviewer could not read `1 high` (needs_human)\n",
-		"- [general/high] `internal/client/client.go`: The client retries a call the dependency does not make idempotent. _(rests on `example.com/client@v1.4.0 &lt;pkg&gt;`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+		"- [general/high] `internal/client/client.go`: The client retries a call the dependency does not make idempotent.\n  - _(rests on `example.com/client@v1.4.0 <pkg>`, a dependency's source, which the reviewer could not read; a person decides)_\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("posted body missing %q:\n%s", want, body)

@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
@@ -126,6 +127,15 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 		if err != nil {
 			return fmt.Errorf("sessionactor: record unpriced step: %w", err)
 		}
+		if recorded > 0 {
+			// The record that claimed the step: counted once it commits,
+			// never again for a replay, which records nothing.
+			runtime, _, err := a.processingTurnSpendFacts(ctx, tx)
+			if err != nil {
+				return err
+			}
+			a.oweUnpricedStep(runtime)
+		}
 		switch recorded {
 		case 0:
 			// A replay of a step already recorded, priced or not, or no
@@ -150,6 +160,16 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 	if err != nil {
 		return fmt.Errorf("sessionactor: record step cost: %w", err)
 	}
+	if affected > 0 {
+		// The record that claimed the step: its cost is counted on
+		// turn_spend_usd_total once it commits, and a replay, which records
+		// nothing, adds nothing there either (technical plan §51.3).
+		runtime, model, err := a.processingTurnSpendFacts(ctx, tx)
+		if err != nil {
+			return err
+		}
+		a.oweTurnSpend(*usd, runtime, model)
+	}
 	if affected == 0 {
 		// Either this stepId was already counted (a reconnect replay --
 		// the intended, healthy path) or the session has no turn in
@@ -160,4 +180,18 @@ func (a *Actor) recordStepFinishCost(ctx context.Context, tx pgx.Tx, raw json.Ra
 			"step_id", evt.StepId)
 	}
 	return nil
+}
+
+// processingTurnSpendFacts reads, inside tx, the runtime and the model of
+// the turn a step's cost was just recorded on: the session's one
+// processing turn, whose row that record locked. The model is the one the
+// control plane knows the turn ran on (agentruntime.Offer.EffectiveModel:
+// the turn's own, or its runtime's default). An error is a read that
+// failed, which has already doomed tx.
+func (a *Actor) processingTurnSpendFacts(ctx context.Context, tx pgx.Tx) (runtime *string, model string, err error) {
+	row, err := a.stores.turn.WithTx(tx).GetProcessingTurnForSession(ctx, a.sessionID)
+	if err != nil {
+		return nil, "", fmt.Errorf("sessionactor: read the turn a step's cost was recorded on: %w", err)
+	}
+	return row.RuntimeName, a.runtimeOffer.EffectiveModel(agentruntime.Name(stringOrEmpty(row.RuntimeName)), stringOrEmpty(row.ModelID)), nil
 }

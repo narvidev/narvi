@@ -354,7 +354,7 @@ func TestResilience_Scenario24_PrivateForkWithoutTheApp_ReviewedAtItsRecordedHea
 
 	// The agent boots from it: the base repository, at the ref's tip.
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-	results, err := gitclone.CloneAll(ctx, supervisor.New(), layout, checkoutRuntimeOf(layout), nil, repos, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
+	results, err := gitclone.CloneAll(ctx, supervisor.New(), layout, checkoutRuntimeOf(layout), repos, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("boot clone = %+v, %v", results, err)
 	}

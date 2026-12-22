@@ -314,3 +314,52 @@ func TestDecode_CouldNotRead(t *testing.T) {
 		})
 	}
 }
+
+// TestDecode_DefectClassAndRepairScope pins the wire half of §26.1: the
+// three fields decode into the finding as sent, absent and null alike to
+// none; the decoder refuses no value (the schema names no enum), so a class
+// or a scope outside the lists, and a pattern without a locator, reach
+// ValidateVerdictInput, which refuses them with its own message; and the
+// class-list version is the server's fact, carried from ServerFacts.
+func TestDecode_DefectClassAndRepairScope(t *testing.T) {
+	body := func(field string) string {
+		return strings.Replace(happyBody, `"factCheck": "done",`, `"findings": [{"severity": "high", "filePath": "a.go", "description": "d", "source": "primary"`+field+`}],
+		"factCheck": "done",`, 1)
+	}
+	tests := []struct {
+		name         string
+		field        string
+		listed       int
+		wantClass    review.DefectClass
+		wantScope    review.RepairScope
+		wantLocator  string
+		wantValidate error
+	}{
+		{"all three carried", `, "defectClass": "resource_bounds", "repairScope": "pattern", "repairLocator": "rg -n Spawn"`, 1, review.DefectClassResourceBounds, review.RepairScopePattern, "rg -n Spawn", nil},
+		{"absent, instructed", ``, 1, "", "", "", reviewpost.ErrMissingDefectClass},
+		{"null, instructed", `, "defectClass": null, "repairScope": null, "repairLocator": null`, 1, "", "", "", reviewpost.ErrMissingDefectClass},
+		{"absent, from a turn rendered before the list", ``, 0, "", "", "", nil},
+		{"a class outside the list reaches the domain", `, "defectClass": "logic", "repairScope": "local"`, 1, "logic", review.RepairScopeLocal, "", reviewpost.ErrInvalidDefectClass},
+		{"a scope outside the three reaches the domain", `, "defectClass": "error_path", "repairScope": "global"`, 1, review.DefectClassErrorPath, "global", "", reviewpost.ErrInvalidRepairScope},
+		{"a pattern without a locator", `, "defectClass": "error_path", "repairScope": "pattern"`, 1, review.DefectClassErrorPath, review.RepairScopePattern, "", reviewpost.ErrPatternWithoutLocator},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := verdictwire.Decode(strings.NewReader(body(tc.field)))
+			if err != nil {
+				t.Fatalf("Decode() = %v, want no decode refusal", err)
+			}
+			in := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true, DefectClassList: tc.listed})
+			if in.DefectClassList != tc.listed {
+				t.Errorf("DefectClassList = %d, want the server's %d", in.DefectClassList, tc.listed)
+			}
+			f := in.Findings[0]
+			if f.DefectClass != tc.wantClass || f.RepairScope != tc.wantScope || f.RepairLocator != tc.wantLocator {
+				t.Errorf("finding = %q %q %q, want %q %q %q", f.DefectClass, f.RepairScope, f.RepairLocator, tc.wantClass, tc.wantScope, tc.wantLocator)
+			}
+			if err := reviewpost.ValidateVerdictInput(in); !errors.Is(err, tc.wantValidate) || (tc.wantValidate == nil && err != nil) {
+				t.Errorf("ValidateVerdictInput() = %v, want %v", err, tc.wantValidate)
+			}
+		})
+	}
+}

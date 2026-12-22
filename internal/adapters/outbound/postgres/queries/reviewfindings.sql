@@ -83,6 +83,13 @@
 -- 000205) follow the latest publication, like severity: both set when it
 -- named what the reviewer could not read, both NULL when it named nothing.
 --
+-- defect_class, defect_class_version, repair_scope and repair_locator
+-- (§26.1, migrations/000219) follow the latest publication, like severity:
+-- what fails, the class list it was named under, how wide the fix must be
+-- and a pattern's locator, NULL when the publication named none (a
+-- server-built finding, or a turn whose prompt predates the class list).
+-- Nothing that decides a standing, a count, a class or a merge reads them.
+--
 -- inserted (§21.5, migrations/000207) is true exactly when this call created
 -- the row, the "(xmax = 0) AS inserted" idiom of
 -- queries/automationinvocations.sql: the verdict endpoint records it as the
@@ -93,14 +100,16 @@ INSERT INTO review_findings (
     reported_source, addition_check, live_seen_at,
     severity_rubric, rubric_blocking,
     could_not_read_kind, could_not_read_reference,
-    last_seen_head_sha
+    last_seen_head_sha,
+    defect_class, defect_class_version, repair_scope, repair_locator
 )
 VALUES ($1, $2, $3, sqlc.narg('sentinel_kind'), $4, $5, sqlc.narg('line'), $6, sqlc.narg('suggested_fix'),
     sqlc.narg('reported_source'), sqlc.narg('addition_check'),
     CASE WHEN sqlc.arg('live_reported')::bool THEN now() END,
     sqlc.arg('severity_rubric'), sqlc.arg('rubric_blocking'),
     sqlc.narg('could_not_read_kind'), sqlc.narg('could_not_read_reference'),
-    sqlc.narg('last_seen_head_sha'))
+    sqlc.narg('last_seen_head_sha'),
+    sqlc.narg('defect_class'), sqlc.narg('defect_class_version'), sqlc.narg('repair_scope'), sqlc.narg('repair_locator'))
 ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
     status = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN 'open' ELSE review_findings.status END,
@@ -113,7 +122,11 @@ DO UPDATE SET last_seen_at = now(),
     severity_rubric = EXCLUDED.severity_rubric,
     rubric_blocking = review_findings.rubric_blocking OR EXCLUDED.rubric_blocking,
     could_not_read_kind = EXCLUDED.could_not_read_kind,
-    could_not_read_reference = EXCLUDED.could_not_read_reference
+    could_not_read_reference = EXCLUDED.could_not_read_reference,
+    defect_class = EXCLUDED.defect_class,
+    defect_class_version = EXCLUDED.defect_class_version,
+    repair_scope = EXCLUDED.repair_scope,
+    repair_locator = EXCLUDED.repair_locator
 RETURNING sqlc.embed(review_findings), (xmax = 0)::bool AS inserted;
 
 -- name: GetReviewFinding :one

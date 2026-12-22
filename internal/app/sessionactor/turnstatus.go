@@ -14,9 +14,13 @@ import (
 )
 
 // turnWriter is the one way this package writes a turn's status: every
-// write that leaves a turn completed, failed or cancelled is noted on the
-// actor, so transact wakes the re-review debounce in the same transaction
-// as that write (wakeReviewRetriggerIfTurnEnded, technical plan §24.9).
+// write that leaves a turn completed, failed or cancelled goes through End,
+// which checks it against the machine's edge, notes it on the actor, so
+// transact wakes the re-review debounce in the same transaction as that
+// write (wakeReviewRetriggerIfTurnEnded, technical plan §24.9), and owes
+// its count on turn_end_total once that transaction commits (technical
+// plan §51.3, turnend.go). UpdateStatus carries the writes that end
+// nothing and refuses a terminal status.
 // While a turn of a review session is open the debounce holds
 // (reviewretrigger.go); every way a turn ends today goes through here.
 // TestTurnStatusWritesGoThroughTheRecorder keeps every status write the Go
@@ -58,16 +62,43 @@ func (a *Actor) turnWrites(tx pgx.Tx) turnWriter {
 	return turnWriter{a: a, s: a.stores.turn.WithTx(tx)}
 }
 
-// UpdateStatus is postgres.TurnStore.UpdateStatus, noted: a write that
-// commits a terminal status sets turnEnded, which transact reads before it
-// commits. turn.IsTerminal is the deny list every reader of an open turn
+// UpdateStatus is postgres.TurnStore.UpdateStatus for a write that ends
+// nothing: a dispatch, a start, a re-send's re-stamp. A terminal status is
+// refused, written by End alone, so no end escapes its wake-up or its
+// count. turn.IsTerminal is the deny list every reader of an open turn
 // shares, so a status added to the machine later is never read as an end.
 func (w turnWriter) UpdateStatus(ctx context.Context, arg sqlcgen.UpdateTurnStatusParams) (sqlcgen.Turn, error) {
-	row, err := w.s.UpdateStatus(ctx, arg)
-	if err == nil && turn.IsTerminal(turn.State(row.Status)) {
-		w.a.turnEnded = true
+	if turn.IsTerminal(turn.State(arg.Status)) {
+		return sqlcgen.Turn{}, fmt.Errorf("sessionactor: turn %s: the terminal status %s is written by End, never UpdateStatus", arg.ID.String(), arg.Status)
 	}
-	return row, err
+	return w.s.UpdateStatus(ctx, arg)
+}
+
+// End is postgres.TurnStore.UpdateStatus for a write that ends the turn
+// through the machine's edge from from by trig: the edge must exist and
+// land on arg.Status, a terminal state, or nothing is written. Once
+// written, it sets turnEnded, which transact reads before it commits, and
+// owes turn_end_total the end, counted once that commit succeeds: the
+// outcome is the state reached, the reason turn.EndMetricReason's (the
+// turn's own end reason when it carries one), the runtime the one the
+// turn was dispatched to.
+func (w turnWriter) End(ctx context.Context, arg sqlcgen.UpdateTurnStatusParams, from turn.State, trig turn.Trigger) (sqlcgen.Turn, error) {
+	to, err := turn.Transition(from, trig)
+	if err != nil {
+		return sqlcgen.Turn{}, fmt.Errorf("sessionactor: end turn %s: %w", arg.ID.String(), err)
+	}
+	if !turn.IsTerminal(to) || string(to) != string(arg.Status) {
+		return sqlcgen.Turn{}, fmt.Errorf("sessionactor: end turn %s: the edge from %s by %s reaches %s, not the status %s written", arg.ID.String(), from, trig, to, arg.Status)
+	}
+	row, err := w.s.UpdateStatus(ctx, arg)
+	if err != nil {
+		return row, err
+	}
+	w.a.turnEnded = true
+	if reason, ok := turn.EndMetricReason(from, trig, row.EndReason); ok {
+		w.a.oweTurnEnd(string(to), reason, row.RuntimeName)
+	}
+	return row, nil
 }
 
 // wakeReviewRetriggerIfTurnEnded is the wake-up a turn's end owes a held
