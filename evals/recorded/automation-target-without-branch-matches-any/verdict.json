@@ -21,9 +21,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "input_validation",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/domain/automation/dispatch.go",
       "line": 173,
+      "repairScope": "local",
       "severity": "medium",
       "source": "primary"
     },

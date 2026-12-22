@@ -158,7 +158,7 @@ import (
 // before. Every later reviewer field sits under a heading of its own, so
 // none can place a line in the header list.
 //
-// # A finding is one line, and the server's note on it stays visible
+// # A finding's description is one line, and the server's note stays visible
 //
 // The findings appendix carries server-decided text: the "Findings"
 // heading, the unverified additions' heading with their count, and the
@@ -171,9 +171,13 @@ import (
 // paragraph that copies the server's, and no code fence -- a fence opens
 // only at the start of a line -- so an unclosed one cannot swallow the
 // note after it, or the rest of the comment. A backtick run left open on
-// the line stays literal text, since nothing the server appends after it
-// contains a backtick to close it. A description with no line break
-// renders byte for byte as before.
+// the line stays literal text, since nothing the server appends to that
+// line contains a backtick to close it: a note that does (a pattern's
+// locator, a could-not-read reference, an unknown stored status) goes on a
+// nested item of its own, under the finding. A code span never crosses
+// from one item to another, so this holds whatever the description
+// contains. A description with no line break, under a note with no code
+// span, renders byte for byte as before.
 //
 // # (§45.2): a counter-review that was not cross-family
 //
@@ -293,13 +297,13 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 			if f.Source == FindingSourceCounterReview {
 				note = checkedAdditionNote
 			}
-			b.WriteString(renderFindingLine(f, note+findings.notCountedNote(f)))
+			b.WriteString(renderFindingLine(f, note+repairNote(f)+findings.notCountedNote(f)))
 		}
 	}
 	if len(unverified) > 0 {
 		fmt.Fprintf(&b, "\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))
 		for _, f := range unverified {
-			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+findings.notCountedNote(f)))
+			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+repairNote(f)+findings.notCountedNote(f)))
 		}
 	}
 	// §26.1: the open findings earlier verdicts reported, which the
@@ -356,10 +360,16 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 }
 
 // renderFindingLine renders one finding as its appendix bullet, then
-// note (server text, "" for none) after its description. The description's
-// line breaks are folded to spaces, so the finding is exactly one line and
-// nothing in it can begin a line of its own (RenderVerdictComment's "A
-// finding is one line").
+// note ("" for none, else starting with a space) after its description. The
+// description's line breaks are folded to spaces, so it is exactly one line
+// and nothing in it can begin a line of its own (RenderVerdictComment's "A
+// finding's description is one line").
+//
+// A note holding a code span is rendered on a nested item instead: on the
+// description's own line, a backtick the description leaves open would pair
+// with the one opening the span, and the text meant to be inside it would
+// be read as markdown. Working out which backticks of the description are
+// open is not enough, since a link or a URL can take one in.
 //
 // §22.1.1: StartLine/EndLine (server-computed, content-anchored --
 // position.go) are the ONLY position ever rendered here once they exist.
@@ -376,6 +386,9 @@ func renderFindingLine(f Finding, note string) string {
 	}
 	description := escapeFindingDescription(foldLineBreaks(f.Description))
 	filePath := escapeFilePathForCodeSpan(f.FilePath)
+	if strings.Contains(note, "`") {
+		note = "\n  -" + note
+	}
 	switch {
 	case f.StartLine != 0 && f.StartLine == f.EndLine:
 		return fmt.Sprintf("- [%s/%s] `%s:%d`: %s%s\n", kind, f.Severity, filePath, f.StartLine, description, note)
@@ -467,10 +480,47 @@ func carriedOverNote(f StoredFinding) string {
 	if f.Status == FindingStatusFixRecorded {
 		note += " _(a fix was recorded and has not reached the head; still counted)_"
 	}
+	note += repairNote(f.Finding)
 	if f.Standing() == StandingCouldNotRead {
 		note += couldNotReadNote(f.CouldNotRead)
 	}
 	return note
+}
+
+// storedAngleBracketDecoder undoes the one escaping SanitizeWhyLine applies
+// to stored reviewer text ('<' and '>' as entities, escapeFindingDescription).
+var storedAngleBracketDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">")
+
+// storedTextInCodeSpan renders stored reviewer text that names something
+// to search or read (a pattern's locator, a could-not-read reference)
+// inside a code span, as it was written. Such text is stored with '<' and
+// '>' entity-escaped, which a code span shows literally: a locator such as
+// `rg -n '<-done'` would read `&lt;-done` and, copied, find nothing. A code
+// span is inert, so the brackets are restored; escapeFilePathForCodeSpan
+// still replaces backticks and folds line breaks, so nothing in the text
+// can close the span or start a line of its own, and renderFindingLine
+// keeps the span off the description's line, so nothing before it can take
+// its opening backtick. A literal "&lt;" the
+// reviewer typed reads as "<": the one ambiguity of decoding stored text.
+func storedTextInCodeSpan(s string) string {
+	return escapeFilePathForCodeSpan(storedAngleBracketDecoder.Replace(s))
+}
+
+// repairNote says how wide a finding's fix must be (§26.1) when it reaches
+// past the cited place: every place the same cause shows, with the
+// locator that finds them, or the approach itself. A local finding, or one
+// naming no scope, gets none. The locator is reviewer text, stored
+// sanitized, and shown in a code span that nothing in it can close or
+// break.
+func repairNote(f Finding) string {
+	switch f.RepairScope {
+	case review.RepairScopePattern:
+		return " _(repair every place the same cause shows: `" + storedTextInCodeSpan(f.RepairLocator) + "`)_"
+	case review.RepairScopeRethink:
+		return " _(repair: rethink the approach, not this place)_"
+	default:
+		return ""
+	}
 }
 
 // notCountedNote marks a reported finding outside the author's blocking
@@ -504,7 +554,7 @@ func couldNotReadNote(c *CouldNotRead) string {
 	if c == nil {
 		return ""
 	}
-	return " _(rests on `" + escapeFilePathForCodeSpan(c.Reference) + "`, " + couldNotReadKindLabel(c.Kind) + ", which the reviewer could not read; a person decides)_"
+	return " _(rests on `" + storedTextInCodeSpan(c.Reference) + "`, " + couldNotReadKindLabel(c.Kind) + ", which the reviewer could not read; a person decides)_"
 }
 
 // couldNotReadKindLabel names a CouldNotReadKind in the comment's words.
@@ -627,7 +677,7 @@ var lineBreakFolder = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
 // foldLineBreaks keeps a one-line reviewer field on the one line it is
 // rendered on -- the header's adequacy explanation (RenderVerdictComment's
 // "The header's reviewer text cannot open a list item there") and each
-// finding's description in the appendix ("A finding is one line"): with
+// finding's description in the appendix ("A finding's description is one line"): with
 // no line break left, nothing in it can begin a line, so nothing in it can
 // open a list item, a heading or a code fence.
 func foldLineBreaks(s string) string {

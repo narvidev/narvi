@@ -3073,6 +3073,35 @@ rebuttal records being one of that confirmation's baselines (§22.1.2): a rebutt
 confirmed is no longer dismissed. The decisions are recorded in
 `docs/DECISIONS.md`.
 
+**A finding names its defect class and how wide its fix must be (amendment, Step 269).** The
+cheapest fix answers the cited line, so the same cause elsewhere returns in the next round under a
+new identity. Every finding the reviewer reports medium or high now names what fails, a class from a
+closed list versioned in `internal/domain/review` (version 1: `input_validation`, `error_path`,
+`concurrency_ordering`, `authorization_identity`, `resource_bounds`, `data_integrity`,
+`contract_compatibility`, `test_only`, each defined in the instruction by its failure), and a repair
+scope: `local` (the cited place), `pattern` (every place the same cause shows, with a locator, a
+search or a symbol, that finds them) or `rethink` (the approach itself). A `coverage` finding is
+`test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
+verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
+unconstrained strings on the wire, so a later list may drop or split a class, checked by
+`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
+(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
+which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+when that prompt carried the list, a value outside either list on any finding, a sentinel finding
+classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
+the list still posts without them. `ValidateFindingInput` never asks for either, since it also
+checks the findings the server builds, the handoff sentinel's included. A finding's class, with the
+list version it was named under, its scope and a pattern's locator follow its latest publication in
+`review_findings` (migration `000219`), and each verdict's history row (§21.5) records the class,
+its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
+to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
+finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
+eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
+reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
+same pull request whose fix landed, last raised before it was first raised, has the same class, the
+comment naming that finding and the head its fix reached; a last part shows both in the Code review
+view. The decisions are recorded in `docs/DECISIONS.md`.
+
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
 (`PostReviewVerdictRequest.summary`) is stored nowhere, `review_verdicts` having no column for it,
