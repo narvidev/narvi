@@ -256,7 +256,8 @@ type Summary struct {
 	RatedByLevel map[Level]int
 	// Answered and Failed count the rating calls by how they ended;
 	// AnsweredLate the answers that came after the decision's deadline,
-	// recorded and never applied.
+	// recorded and never applied (a call that failed after it is a
+	// failure, never an answer).
 	Answered, Failed, AnsweredLate int
 	// CostUSD is the priced calls' total, UnpricedCalls the calls that
 	// ended with no price.
@@ -299,11 +300,11 @@ func Summarize(sessions []ReadoutSession) Summary {
 		switch s.Answer {
 		case RatingAnswered:
 			out.Answered++
+			if s.Late {
+				out.AnsweredLate++
+			}
 		case RatingFailed:
 			out.Failed++
-		}
-		if s.Late {
-			out.AnsweredLate++
 		}
 		if s.Answer != "" {
 			if s.CostUSD != nil {

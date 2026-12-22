@@ -239,4 +239,26 @@ func TestSummarize(t *testing.T) {
 	if empty.Sessions != 0 || empty.LatencyMedianMS != nil || empty.LatencyP95MS != nil {
 		t.Fatalf("Summarize(nil) = %+v, want nothing counted and no latency", empty)
 	}
+
+	// A call that failed after the decision's deadline (the rating timed
+	// out long after the grace) is a failure, never a late answer.
+	failedLate := modelrouter.Summarize([]modelrouter.ReadoutSession{
+		{Reason: modelrouter.ReasonRatingLate, Answer: modelrouter.RatingFailed, Late: true, LatencyMS: ms(10000), Level: "L", Pick: defPick},
+		{Reason: modelrouter.ReasonRated, Answer: modelrouter.RatingAnswered, LatencyMS: ms(100), Level: "XS", Pick: xsPick},
+	})
+	if failedLate.Answered != 1 || failedLate.Failed != 1 || failedLate.AnsweredLate != 0 {
+		t.Fatalf("a late failure: Answered %d, Failed %d, AnsweredLate %d; want 1, 1, 0", failedLate.Answered, failedLate.Failed, failedLate.AnsweredLate)
+	}
+
+	// latencies 1 to 20 ms: the median by nearest rank is the tenth, the
+	// 95th percentile the nineteenth, where the 90th would be the
+	// eighteenth.
+	twenty := make([]modelrouter.ReadoutSession, 0, 20)
+	for i := int64(1); i <= 20; i++ {
+		twenty = append(twenty, modelrouter.ReadoutSession{Reason: modelrouter.ReasonRated, Answer: modelrouter.RatingAnswered, LatencyMS: ms(i), Level: "XS", Pick: xsPick})
+	}
+	ranked := modelrouter.Summarize(twenty)
+	if ranked.LatencyMedianMS == nil || *ranked.LatencyMedianMS != 10 || ranked.LatencyP95MS == nil || *ranked.LatencyP95MS != 19 {
+		t.Fatalf("20 latencies: median %v, p95 %v; want 10, 19", ranked.LatencyMedianMS, ranked.LatencyP95MS)
+	}
 }
