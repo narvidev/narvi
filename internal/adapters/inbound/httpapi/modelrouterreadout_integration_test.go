@@ -22,6 +22,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
@@ -466,6 +467,9 @@ func TestModelRouterLabel(t *testing.T) {
 	invalid := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rating_invalid", answer: "answered", latency: ptrInt64(5),
 		raw: `{"XS": 0.5, "S": 0.5, "M": 0.5, "L": 0, "XL": 0}`, level: "L", pickModel: "anthropic/claude-live-1", pickEffort: "medium", pickSource: "level"})
 	neverConsidered := rig.createSession(ctx, t)
+	contended := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rated", answer: "answered", latency: ptrInt64(100),
+		raw: `{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}`, level: "XS", pickModel: "anthropic/claude-fable-5", pickEffort: "low", pickSource: "level",
+		label: "S", labelledBy: admin.ID})
 
 	label := func(t *testing.T, id, body, token string) routerResponse {
 		t.Helper()
@@ -489,9 +493,12 @@ func TestModelRouterLabel(t *testing.T) {
 		if len(audits) != 1 || audits[0]["from"] != nil || audits[0]["to"] != "M" {
 			t.Fatalf("audit rows %v, want one from null to M", audits)
 		}
-		var by pgtype.UUID
+		var by, actor pgtype.UUID
 		if err := rig.pool.QueryRow(ctx, `SELECT labelled_by FROM session_routing WHERE session_id = $1`, rated.ID).Scan(&by); err != nil || by != admin.ID {
 			t.Fatalf("labelled_by %v (err %v), want the administrator", by, err)
+		}
+		if err := rig.pool.QueryRow(ctx, `SELECT actor_user_id FROM audit_log WHERE action = 'model_router.session_labelled' AND resource_id = $1`, rated.ID.String()).Scan(&actor); err != nil || actor != admin.ID {
+			t.Fatalf("the audit row's actor %v (err %v), want the administrator", actor, err)
 		}
 	})
 	t.Run("the same label writes nothing", func(t *testing.T) {
@@ -525,6 +532,68 @@ func TestModelRouterLabel(t *testing.T) {
 		}
 		if other.Routing == nil || other.Routing.Rated || other.Routing.Label != nil {
 			t.Fatalf("routing %s, want not rated and unlabelled", readoutJSON(t, other.Routing))
+		}
+		// A distribution is stored, but not one the router can read: the
+		// session cannot be labelled, and its read says so.
+		var unreadable restdtos.Session
+		if status := rig.doJSON(t, http.MethodGet, "/api/sessions/"+invalid.ID.String(), nil, &unreadable, adminToken); status != http.StatusOK {
+			t.Fatalf("GET session status %d, want 200", status)
+		}
+		if unreadable.Routing == nil || unreadable.Routing.Rated {
+			t.Fatalf("routing %s, want not rated: its stored distribution does not sum to one", readoutJSON(t, unreadable.Routing))
+		}
+	})
+
+	t.Run("a label waits for the row's lock and names the label committed before it", func(t *testing.T) {
+		// Another transaction holds the row, relabelling it L: the request
+		// waits for it, then reads L, not the S it replaced.
+		tx, err := rig.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, `UPDATE session_routing SET label_level = 'L', labelled_at = now() WHERE session_id = $1`, contended.ID); err != nil {
+			t.Fatalf("hold the row: %v", err)
+		}
+		var g errgroup.Group
+		var status int
+		g.Go(func() error {
+			req, err := http.NewRequest(http.MethodPut, rig.server.URL+"/api/model-router/sessions/"+contended.ID.String()+"/label", strings.NewReader(`{"level": "XL"}`))
+			if err != nil {
+				return err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(&http.Cookie{Name: platform.AuthSessionCookieName, Value: adminToken})
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				return err
+			}
+			status = resp.StatusCode
+			return resp.Body.Close()
+		})
+		waited := false
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var n int
+			if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%session_routing%'`).Scan(&n); err != nil {
+				t.Fatalf("read the waits: %v", err)
+			}
+			if n > 0 {
+				waited = true
+				break
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			t.Fatalf("release the row: %v", err)
+		}
+		if err := g.Wait(); err != nil || status != http.StatusOK {
+			t.Fatalf("the label: status %d (err %v), want 200", status, err)
+		}
+		if !waited {
+			t.Fatal("the label never waited for the row's lock")
+		}
+		audits := labelAuditRows(ctx, t, rig, contended.ID)
+		if len(audits) != 1 || audits[0]["from"] != "L" || audits[0]["to"] != "XL" {
+			t.Fatalf("audit rows %v, want one from L, the label committed while it waited, to XL", audits)
 		}
 	})
 
@@ -589,6 +658,62 @@ func TestModelRouterLabel(t *testing.T) {
 	if after := routerRunDigests(ctx, t, rig); after != before {
 		t.Fatal("a label changed a decision or a turn")
 	}
+}
+
+// TestModelRouterLabel_AuditInTheSameTransaction: the label and its audit
+// row commit together. An audit insert that fails fails the request and
+// leaves the label as it was; a commit that fails leaves no audit row, so
+// the row is never written outside the label's transaction.
+func TestModelRouterLabel_AuditInTheSameTransaction(t *testing.T) {
+	setup := func(t *testing.T) (testRig, string, sqlcgen.Session) {
+		rig := newTestRig(t)
+		ctx := context.Background()
+		seedServeTestModels(ctx, t, rig)
+		_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+		p := saveRouterVersion(t, rig, token, routerParams)
+		session := seedRouting(ctx, t, rig, routingSeed{version: p, reason: "rated", answer: "answered", latency: ptrInt64(100),
+			raw: `{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}`, level: "XS", pickModel: "anthropic/claude-fable-5", pickEffort: "low", pickSource: "level"})
+		return rig, token, session
+	}
+	unlabelled := func(ctx context.Context, t *testing.T, rig testRig, session sqlcgen.Session) {
+		t.Helper()
+		var level *string
+		if err := rig.pool.QueryRow(ctx, `SELECT label_level FROM session_routing WHERE session_id = $1`, session.ID).Scan(&level); err != nil || level != nil {
+			t.Fatalf("label %v (err %v), want none written", level, err)
+		}
+		if audits := labelAuditRows(ctx, t, rig, session.ID); len(audits) != 0 {
+			t.Fatalf("audit rows %v, want none", audits)
+		}
+	}
+	t.Run("the audit insert fails", func(t *testing.T) {
+		rig, token, session := setup(t)
+		ctx := context.Background()
+		failAuditInserts(ctx, t, rig, "model_router.session_labelled")
+		if res := routerDo(t, rig, http.MethodPut, "/api/model-router/sessions/"+session.ID.String()+"/label", []byte(`{"level": "M"}`), token); res.Code != http.StatusInternalServerError {
+			t.Fatalf("label with a failing audit: status %d, want 500", res.Code)
+		}
+		unlabelled(ctx, t, rig, session)
+	})
+	t.Run("the commit fails", func(t *testing.T) {
+		rig, token, session := setup(t)
+		ctx := context.Background()
+		for _, stmt := range []string{
+			`CREATE OR REPLACE FUNCTION model_router_label_test_fail_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected commit failure'; END $$`,
+			`CREATE CONSTRAINT TRIGGER model_router_label_test_fail_commit AFTER UPDATE ON session_routing DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION model_router_label_test_fail_commit()`,
+		} {
+			if _, err := rig.pool.Exec(ctx, stmt); err != nil {
+				t.Fatalf("inject the commit failure: %v", err)
+			}
+		}
+		t.Cleanup(func() {
+			_, _ = rig.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS model_router_label_test_fail_commit ON session_routing`)
+			_, _ = rig.pool.Exec(context.Background(), `DROP FUNCTION IF EXISTS model_router_label_test_fail_commit()`)
+		})
+		if res := routerDo(t, rig, http.MethodPut, "/api/model-router/sessions/"+session.ID.String()+"/label", []byte(`{"level": "M"}`), token); res.Code != http.StatusInternalServerError {
+			t.Fatalf("label whose commit fails: status %d, want 500", res.Code)
+		}
+		unlabelled(ctx, t, rig, session)
+	})
 }
 
 // TestModelRouterReadout_Bounds: past its bounds the readout counts the
