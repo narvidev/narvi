@@ -154,7 +154,7 @@ func routerSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, params
 // none.
 func readRouting(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) (sqlcgen.SessionRouting, bool) {
 	t.Helper()
-	row, err := narvipg.NewSessionRoutingStore(pool).Get(ctx, sessionID, 3600)
+	row, err := narvipg.NewSessionRoutingStore(pool).Get(ctx, sessionID, 3600, 3600)
 	if err != nil {
 		return sqlcgen.SessionRouting{}, false
 	}
@@ -345,8 +345,15 @@ func TestModelRouter_OffCallsAndWritesNothing(t *testing.T) {
 
 // TestModelRouter_ExclusionsAreRecorded: a session the router does not
 // route is decided at once, naming why, with no rating call; its turn
-// records why it does not follow a pick, and runs as on main.
+// records why it does not follow a pick, and runs as on main, its choice
+// of model or effort kept, in shadow and in enforcing alike.
 func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
+	for _, mode := range []modelrouter.Mode{modelrouter.ModeShadow, modelrouter.ModeEnforcing} {
+		t.Run(string(mode), func(t *testing.T) { exclusionsAreRecorded(t, mode) })
+	}
+}
+
+func exclusionsAreRecorded(t *testing.T, mode modelrouter.Mode) {
 	for _, tc := range []struct {
 		name       string
 		runtime    agentruntime.Name
@@ -387,10 +394,10 @@ func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
 			ctx := context.Background()
 			pool := newTestPool(t)
 			if tc.noVersion {
-				setRouter(ctx, t, pool, modelrouter.ModeShadow, nil)
+				setRouter(ctx, t, pool, mode, nil)
 			} else {
 				p := routerParams()
-				setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+				setRouter(ctx, t, pool, mode, &p)
 			}
 			var params sqlcgen.CreateSessionParams
 			if tc.params != nil {
@@ -428,8 +435,11 @@ func TestModelRouter_ExclusionsAreRecorded(t *testing.T) {
 			if !held && (got.RouterReason == nil || *got.RouterReason != string(tc.wantTurn)) || got.RouterPickModel != nil {
 				t.Fatalf("turn record = reason %v, pick %v; want %s, no pick", orNil(got.RouterReason), orNil(got.RouterPickModel), tc.wantTurn)
 			}
-			if got.ModelID != nil && tc.wantTurn != modelrouter.TurnExplicitChoice {
-				t.Fatalf("the turn's model became %v; want none, as on main", *got.ModelID)
+			if orNil(got.ModelID) != orNil(turnParams.ModelID) || orNil(got.Effort) != orNil(turnParams.Effort) || (got.RouterApplied != nil && *got.RouterApplied) {
+				t.Fatalf("the turn's model %s, effort %s, applied %v; want the turn's own %s, %s, as on main", orNil(got.ModelID), orNil(got.Effort), got.RouterApplied, orNil(turnParams.ModelID), orNil(turnParams.Effort))
+			}
+			if !held && orNil(got.RouterMode) != string(mode) {
+				t.Fatalf("the turn's record mode = %s, want %s", orNil(got.RouterMode), mode)
 			}
 		})
 	}
@@ -738,18 +748,34 @@ func TestModelRouter_SessionThatRanBeforeIsNeverConsidered(t *testing.T) {
 }
 
 // TestModelRouter_RedispatchKeepsThePick (S11): a turn re-enqueued on a new
-// gen is sent again naming no model, and keeps the record its first
-// dispatch wrote.
+// gen is sent again as its first dispatch sent it, naming no model in
+// shadow and the pick in enforcing, the trigger's flip since included, and
+// keeps the record its first dispatch wrote.
 func TestModelRouter_RedispatchKeepsThePick(t *testing.T) {
+	for _, tc := range []struct {
+		mode        modelrouter.Mode
+		model, flip string
+	}{
+		{mode: modelrouter.ModeShadow},
+		{mode: modelrouter.ModeEnforcing, model: xsPickModel, flip: string(modelrouter.ModeShadow)},
+	} {
+		t.Run(string(tc.mode), func(t *testing.T) { redispatchKeepsThePick(t, tc.mode, tc.model, modelrouter.Mode(tc.flip)) })
+	}
+}
+
+func redispatchKeepsThePick(t *testing.T, mode modelrouter.Mode, model string, flip modelrouter.Mode) {
 	ctx := context.Background()
 	pool := newTestPool(t)
 	p := routerParams()
-	setRouter(ctx, t, pool, modelrouter.ModeShadow, &p)
+	setRouter(ctx, t, pool, mode, &p)
 	sessionID, first := routerSession(ctx, t, pool, sqlcgen.CreateSessionParams{}, agentruntime.Pi)
 	llm := &routerLLM{answer: xsAnswer}
 	rig := newRouterRig(ctx, t, pool, sessionID, llm, platform.DefaultTimeouts())
 	settle(ctx, t, rig.actor)
-	assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+	waitDispatched(ctx, t, pool, first.ID)
+	if sent := promptSentFor(ctx, t, pool, rig.commander, first.ID); orNil(sent.Model) != orEmptyNil(model) {
+		t.Fatalf("the first dispatch sent model %s, want %s", orNil(sent.Model), orEmptyNil(model))
+	}
 	waitDecided(ctx, t, pool, sessionID)
 	var before sqlcgen.Turn
 	waitUntil(t, 10*time.Second, func() bool {
@@ -769,11 +795,21 @@ func TestModelRouter_RedispatchKeepsThePick(t *testing.T) {
 	}
 	markRepoHooksCapable(ctx, t, pool, sessionID)
 	stateGenRuntime(ctx, t, pool, sessionID, string(agentruntime.Pi))
+	if flip != "" {
+		flipRouter(ctx, t, pool, flip)
+	}
 	sent := rig.commander.callCount()
 	settle(ctx, t, rig.actor)
 	waitUntil(t, 10*time.Second, func() bool { return rig.commander.callCount() > sent })
 
-	after := assertRunsAsOnMain(ctx, t, pool, rig, first.ID)
+	var resent sentModel
+	if err := json.Unmarshal(rig.commander.lastPayload(), &resent); err != nil || orNil(resent.Model) != orEmptyNil(model) {
+		t.Fatalf("the re-sent prompt named model %s (err %v), want %s, as its first dispatch", orNil(resent.Model), err, orEmptyNil(model))
+	}
+	after, err := narvipg.NewTurnStore(pool).Get(ctx, first.ID)
+	if err != nil || orNil(after.ModelID) != orEmptyNil(model) {
+		t.Fatalf("the re-sent turn's model = %s (err %v), want %s", orNil(after.ModelID), err, orEmptyNil(model))
+	}
 	if orNil(after.RouterMode) != orNil(before.RouterMode) || orNil(after.RouterReason) != orNil(before.RouterReason) ||
 		orNil(after.RouterPickModel) != orNil(before.RouterPickModel) || orNil(after.RouterPickEffort) != orNil(before.RouterPickEffort) ||
 		orNil(after.RouterRanModel) != orNil(before.RouterRanModel) || after.RouterParametersID != before.RouterParametersID {

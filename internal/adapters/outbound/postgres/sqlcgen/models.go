@@ -2201,17 +2201,18 @@ type PlanDocument struct {
 }
 
 type PlatformSetting struct {
-	ID                       int16              `json:"id"`
-	AutonomyFrozen           bool               `json:"autonomy_frozen"`
-	AutonomyFrozenAt         pgtype.Timestamptz `json:"autonomy_frozen_at"`
-	AutonomyFrozenBy         pgtype.UUID        `json:"autonomy_frozen_by"`
-	AutonomyFreezeReason     *string            `json:"autonomy_freeze_reason"`
-	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
-	ModelRouterMode          string             `json:"model_router_mode"`
-	ModelRouterModeChangedAt pgtype.Timestamptz `json:"model_router_mode_changed_at"`
-	ModelRouterModeChangedBy pgtype.UUID        `json:"model_router_mode_changed_by"`
-	ModelRouterModeReason    *string            `json:"model_router_mode_reason"`
-	ModelRouterParametersID  pgtype.UUID        `json:"model_router_parameters_id"`
+	ID                        int16              `json:"id"`
+	AutonomyFrozen            bool               `json:"autonomy_frozen"`
+	AutonomyFrozenAt          pgtype.Timestamptz `json:"autonomy_frozen_at"`
+	AutonomyFrozenBy          pgtype.UUID        `json:"autonomy_frozen_by"`
+	AutonomyFreezeReason      *string            `json:"autonomy_freeze_reason"`
+	UpdatedAt                 pgtype.Timestamptz `json:"updated_at"`
+	ModelRouterMode           string             `json:"model_router_mode"`
+	ModelRouterModeChangedAt  pgtype.Timestamptz `json:"model_router_mode_changed_at"`
+	ModelRouterModeChangedBy  pgtype.UUID        `json:"model_router_mode_changed_by"`
+	ModelRouterModeReason     *string            `json:"model_router_mode_reason"`
+	ModelRouterParametersID   pgtype.UUID        `json:"model_router_parameters_id"`
+	ModelRouterModeGeneration int64              `json:"model_router_mode_generation"`
 }
 
 type PlatformSwitchOff struct {
@@ -2311,6 +2312,7 @@ type RepoSetting struct {
 	LiveEgressPromotedAt       pgtype.Timestamptz `json:"live_egress_promoted_at"`
 	DemotionSweepPendingAt     pgtype.Timestamptz `json:"demotion_sweep_pending_at"`
 	SessionSpendCapUsd         pgtype.Numeric     `json:"session_spend_cap_usd"`
+	RequestStoreEnabled        bool               `json:"request_store_enabled"`
 }
 
 type ReviewCheckRun struct {
@@ -2540,6 +2542,16 @@ type Sandbox struct {
 	ModelsFileGen                  *int32               `json:"models_file_gen"`
 }
 
+type SandboxGenCredential struct {
+	SessionID     pgtype.UUID             `json:"session_id"`
+	Gen           int32                   `json:"gen"`
+	Provider      string                  `json:"provider"`
+	CredentialID  pgtype.UUID             `json:"credential_id"`
+	Scope         ProviderCredentialScope `json:"scope"`
+	FirstServedAt pgtype.Timestamptz      `json:"first_served_at"`
+	LastServedAt  pgtype.Timestamptz      `json:"last_served_at"`
+}
+
 type SandboxHistory struct {
 	ID                         pgtype.UUID        `json:"id"`
 	SessionID                  pgtype.UUID        `json:"session_id"`
@@ -2627,6 +2639,7 @@ type SessionRouting struct {
 	PickEffort             *string            `json:"pick_effort"`
 	PickSource             *string            `json:"pick_source"`
 	DefaultCause           *string            `json:"default_cause"`
+	ModeGeneration         int64              `json:"mode_generation"`
 }
 
 type SessionTimer struct {
@@ -2725,6 +2738,21 @@ type Turn struct {
 	RouterPickEffort          *string               `json:"router_pick_effort"`
 	RouterParametersID        pgtype.UUID           `json:"router_parameters_id"`
 	RouterRanModel            *string               `json:"router_ran_model"`
+	RequestStore              bool                  `json:"request_store"`
+	RequestStoreRepos         []string              `json:"request_store_repos"`
+	RequestStoreBytes         int64                 `json:"request_store_bytes"`
+}
+
+type TurnRequestSegment struct {
+	TurnID     pgtype.UUID        `json:"turn_id"`
+	Digest     string             `json:"digest"`
+	Chunk      int32              `json:"chunk"`
+	Chunks     int32              `json:"chunks"`
+	KeyID      string             `json:"key_id"`
+	Nonce      []byte             `json:"nonce"`
+	Ciphertext []byte             `json:"ciphertext"`
+	Bytes      int32              `json:"bytes"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
 }
 
 type TurnStepCost struct {
@@ -2756,6 +2784,18 @@ type TurnStepManifest struct {
 	PayloadSha256    *string            `json:"payload_sha256"`
 	PayloadBytes     *int64             `json:"payload_bytes"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+}
+
+type TurnStepRequest struct {
+	SessionID    pgtype.UUID        `json:"session_id"`
+	StepID       string             `json:"step_id"`
+	TurnID       pgtype.UUID        `json:"turn_id"`
+	State        string             `json:"state"`
+	KeyID        *string            `json:"key_id"`
+	Nonce        []byte             `json:"nonce"`
+	Sealed       []byte             `json:"sealed"`
+	RequestBytes *int64             `json:"request_bytes"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 }
 
 type User struct {
