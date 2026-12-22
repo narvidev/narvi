@@ -56,7 +56,8 @@ type PassReading struct {
 // the class through BuildVerdict's own substitution. A pass reads ran on
 // one answered call under its sub-token, where the trace asks for a
 // sub-agent that completed: a host that states a pass ran after one
-// answered call and a failure is read as having run.
+// answered call and a failure is read as having run, which can lift the
+// class from needs_human to auto when that pass is the counter-review.
 type Reading struct {
 	Passes []PassReading
 	// CounterReviewCorroborated: on the deep path with counterReview done,
