@@ -26,6 +26,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -37,6 +38,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -48,12 +50,18 @@ type agentConfigDeliveryResponse struct {
 	Environment json.RawMessage `json:"environment,omitempty"`
 }
 
+// PRClaimReader reads the pull request claim naming a session, as
+// postgres.GitHubPRSessionStore does: pgx.ErrNoRows when none names it.
+type PRClaimReader interface {
+	GetBySessionID(ctx context.Context, sessionID pgtype.UUID) (sqlcgen.GithubPrSession, error)
+}
+
 // AgentConfigDelivery backs POST /sessions/{sessionID}/agent-config (this
 // file's top comment).
 func AgentConfigDelivery(
 	sessions *postgres.SessionStore,
 	sandboxes *postgres.SandboxStore,
-	prSessions *postgres.GitHubPRSessionStore,
+	prSessions PRClaimReader,
 	configs *postgres.AgentConfigStore,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

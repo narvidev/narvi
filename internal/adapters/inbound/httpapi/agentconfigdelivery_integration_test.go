@@ -5,10 +5,17 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
 
@@ -24,7 +31,17 @@ type agentConfigDeliveryResp struct {
 
 func postAgentConfig(t *testing.T, r testRig, sessionID, bearer, gen string) (int, agentConfigDeliveryResp) {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, r.server.URL+"/sessions/"+sessionID+"/agent-config", strings.NewReader(``))
+	status, body := postAgentConfigTo(t, r.server.URL, sessionID, bearer, gen)
+	var got agentConfigDeliveryResp
+	_ = json.Unmarshal(body, &got)
+	return status, got
+}
+
+// postAgentConfigTo posts to baseURL's route and returns the status and
+// the body as sent.
+func postAgentConfigTo(t *testing.T, baseURL, sessionID, bearer, gen string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, baseURL+"/sessions/"+sessionID+"/agent-config", strings.NewReader(``))
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
@@ -39,9 +56,11 @@ func postAgentConfig(t *testing.T, r testRig, sessionID, bearer, gen string) (in
 		t.Fatalf("do request: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var got agentConfigDeliveryResp
-	_ = json.NewDecoder(resp.Body).Decode(&got)
-	return resp.StatusCode, got
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the body: %v", err)
+	}
+	return resp.StatusCode, body
 }
 
 const (
@@ -198,5 +217,45 @@ func assertSameJSON(t *testing.T, what string, got json.RawMessage, want string)
 	wb, _ := json.Marshal(w)
 	if string(gb) != string(wb) {
 		t.Errorf("%s = %s, want %s", what, gb, wb)
+	}
+}
+
+// failingClaims is a claim read that fails with an error other than "no
+// claim", as a lost connection or a timeout does.
+type failingClaims struct{}
+
+func (failingClaims) GetBySessionID(context.Context, pgtype.UUID) (sqlcgen.GithubPrSession, error) {
+	return sqlcgen.GithubPrSession{}, errors.New("connection reset by peer")
+}
+
+// TestAgentConfigDelivery_ClaimReadFailsClosed: a claim read that fails
+// is a 500 that carries neither document, both being stored, never read
+// as "no claim", which would deliver them to what may be a review session.
+func TestAgentConfigDelivery_ClaimReadFailsClosed(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	session := rig.createSessionWithReposAndEnvironment(ctx, t, agentConfigDeliveryRepos, true)
+	createSandboxWithToken(ctx, t, rig, session.ID, agentConfigDeliveryToken)
+	if _, err := rig.agentConfigs.Upsert(ctx, nil, []byte(globalAgentConfig)); err != nil {
+		t.Fatalf("store the global document: %v", err)
+	}
+	id := session.EnvironmentID.String()
+	if _, err := rig.agentConfigs.Upsert(ctx, &id, []byte(environmentAgentConfig)); err != nil {
+		t.Fatalf("store the environment's document: %v", err)
+	}
+	router := chi.NewRouter()
+	router.Post("/sessions/{sessionID}/agent-config",
+		httpapi.AgentConfigDelivery(rig.sessions, rig.sandboxes, failingClaims{}, rig.agentConfigs))
+	srv := httptest.NewServer(router)
+	t.Cleanup(srv.Close)
+
+	status, body := postAgentConfigTo(t, srv.URL, session.ID.String(), agentConfigDeliveryToken, "1")
+	if status != http.StatusInternalServerError {
+		t.Errorf("status = %d, want %d", status, http.StatusInternalServerError)
+	}
+	for _, document := range []string{"mcpServers", "instructions", "global", "environment"} {
+		if strings.Contains(string(body), document) {
+			t.Errorf("the answer %s carries %q, want neither document", body, document)
+		}
 	}
 }
