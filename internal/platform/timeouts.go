@@ -869,10 +869,12 @@ type Timeouts struct {
 	// additions), so — per those additions' own precedent — plain fields
 	// with sensible defaults, not wired into a fake invariant link.
 
-	// RepoCloneTimeout bounds how long a single `git clone` invocation
-	// (internal/sandboxagent/gitclone.CloneAll) may run before
-	// sandbox-agent kills it. Not specified in the plan; chosen
-	// generously as 5m since a large repo's initial clone can be slow.
+	// RepoCloneTimeout bounds each step of a cold boot's clone
+	// (internal/sandboxagent/gitclone.CloneAll) before sandbox-agent
+	// kills it: the fetch of the whole history into the private store,
+	// its publish into the runtime's repository, and each local step
+	// after them. Not specified in the plan; chosen generously as 5m
+	// since a large repo's initial clone can be slow.
 	RepoCloneTimeout time.Duration
 
 	// CredentialFetchTimeout bounds a single credential-helper call to CP

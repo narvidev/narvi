@@ -5837,16 +5837,22 @@ empty-handed), and kernel-level escalation is the substrate's concern (the provi
 layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
-the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-the generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
+the runtime can change under it.** Everything sandbox-agent writes into the workspace (the
+generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
 only because sandbox-agent, as root, re-owns the tree to the runtime's uid
-(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository just before its hooks run or its `services.yml` commands start
-(both run as the runtime, §6.4), and over the whole workspace after boot, before the first prompt.
-Every local git command sandbox-agent runs in a repository runs as the runtime, on the runtime's own
-`.git` (`gitdir.Runtime`), so it writes nothing the runtime could not; a boot or checkout fetch runs
-on sandbox-agent's private repository (`gitdir.EnsureStore`) and reaches the runtime's tree through
-a publish whose receiving end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either.
+(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per repository
+just before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and
+over the whole workspace after boot, before the first prompt. Every local git command sandbox-agent
+runs in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it
+writes nothing the runtime could not; a boot or checkout fetch runs on sandbox-agent's private
+repository (`gitdir.EnsureStore`) and reaches the runtime's tree through a publish whose receiving
+end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either. A cold boot builds each
+repository the same way (`gitclone.CloneAll`): sandbox-agent fetches origin's branches and tags into
+the private repository, creates the repository's directory with `mkdirat` relative to the workspace
+(refusing a name that already exists, a symlink included) and hands it to the runtime through a
+descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
+branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
+cloned repository is sandbox-agent's, so it needs no re-own.
 The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
