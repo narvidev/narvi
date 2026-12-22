@@ -67,6 +67,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -80,6 +81,22 @@ import (
 // SandboxSecret DTO reports in place of its real value -- mirrors
 // maskedProviderCredentialValue exactly.
 const maskedSandboxSecretValue = "••••••••"
+
+// The audit_log names of a sandbox secret's writes (technical plan §51.2):
+// resource sandbox_secret/<id>, the detail naming the secret's scope, its
+// scope target and its name, never its value.
+const (
+	auditResourceTypeSandboxSecret = "sandbox_secret"
+	auditActionSandboxSecretCreate = "sandbox_secret.created"
+	auditActionSandboxSecretUpdate = "sandbox_secret.updated"
+	auditActionSandboxSecretDelete = "sandbox_secret.deleted"
+)
+
+// sandboxSecretAuditDetail is a sandbox secret write's audit detail: the
+// row's scope, scope target and name. The value is never read here.
+func sandboxSecretAuditDetail(row sqlcgen.SandboxSecret) map[string]any {
+	return scopeTargetDetail(map[string]any{"name": row.Name}, string(row.Scope), row.ScopeTargetID)
+}
 
 // parseSandboxSecretID parses chi's own "secretID" URL path param as a
 // UUID -- mirrors parseProviderCredentialID's own identical shape.
@@ -136,13 +153,17 @@ func getSandboxSecretInScope(ctx context.Context, store *postgres.SandboxSecretS
 // storage table a caller ultimately uses it for.
 func createSandboxSecret(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.SandboxSecretStore, tokenEncryptionKey []byte,
+	pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte,
 	action authz.Action, scope sqlcgen.SandboxSecretScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
 		return
 	}
 	scopeTargetID, ok := resolveScope(w, r)
+	if !ok {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
 	if !ok {
 		return
 	}
@@ -178,7 +199,13 @@ func createSandboxSecret(
 		return
 	}
 
-	created, err := store.Create(ctx, scope, scopeTargetID, req.Name, encrypted)
+	tx, ok := beginAuditedWrite(w, r, pool, "create sandbox secret")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	created, err := store.WithTx(tx).Create(ctx, scope, scopeTargetID, req.Name, encrypted)
 	if err != nil {
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "a secret with this name already exists at this scope -- update it instead")
@@ -186,6 +213,9 @@ func createSandboxSecret(
 		}
 		logger.Error("httpapi: create sandbox secret failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionSandboxSecretCreate, auditResourceTypeSandboxSecret, created.ID.String(), sandboxSecretAuditDetail(created)) {
 		return
 	}
 
@@ -225,7 +255,7 @@ func listSandboxSecrets(
 // updateSandboxSecretValue is the shared core PUT (rotate) handler body.
 func updateSandboxSecretValue(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.SandboxSecretStore, tokenEncryptionKey []byte,
+	pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte,
 	action authz.Action, scope sqlcgen.SandboxSecretScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
@@ -233,6 +263,10 @@ func updateSandboxSecretValue(
 	}
 	scopeTargetID, scopeOK := resolveScope(w, r)
 	if !scopeOK {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -272,10 +306,19 @@ func updateSandboxSecretValue(
 		return
 	}
 
-	updated, err := store.UpdateValue(ctx, id, encrypted)
+	tx, ok := beginAuditedWrite(w, r, pool, "update sandbox secret")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	updated, err := store.WithTx(tx).UpdateValue(ctx, id, encrypted)
 	if err != nil {
 		logger.Error("httpapi: update sandbox secret failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionSandboxSecretUpdate, auditResourceTypeSandboxSecret, updated.ID.String(), sandboxSecretAuditDetail(updated)) {
 		return
 	}
 
@@ -285,7 +328,7 @@ func updateSandboxSecretValue(
 // deleteSandboxSecret is the shared core DELETE handler body.
 func deleteSandboxSecret(
 	w http.ResponseWriter, r *http.Request,
-	store *postgres.SandboxSecretStore,
+	pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore,
 	action authz.Action, scope sqlcgen.SandboxSecretScope, resolveScope scopeTargetResolver,
 ) {
 	if !authorize(w, r, action, authz.Resource{}) {
@@ -293,6 +336,10 @@ func deleteSandboxSecret(
 	}
 	scopeTargetID, scopeOK := resolveScope(w, r)
 	if !scopeOK {
+		return
+	}
+	actor, ok := authenticatedUserID(w, r)
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -303,7 +350,15 @@ func deleteSandboxSecret(
 		return
 	}
 
-	if _, err := getSandboxSecretInScope(ctx, store, id, scope, scopeTargetID); err != nil {
+	tx, ok := beginAuditedWrite(w, r, pool, "delete sandbox secret")
+	if !ok {
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	txStore := store.WithTx(tx)
+
+	existing, err := getSandboxSecretInScope(ctx, txStore, id, scope, scopeTargetID)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "sandbox secret not found")
 			return
@@ -313,9 +368,17 @@ func deleteSandboxSecret(
 		return
 	}
 
-	if _, err := store.Delete(ctx, id); err != nil {
+	affected, err := txStore.Delete(ctx, id)
+	if err != nil {
 		logger.Error("httpapi: delete sandbox secret failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if affected == 0 {
+		writeError(w, http.StatusNotFound, "sandbox secret not found")
+		return
+	}
+	if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionSandboxSecretDelete, auditResourceTypeSandboxSecret, existing.ID.String(), sandboxSecretAuditDetail(existing)) {
 		return
 	}
 
@@ -327,10 +390,10 @@ func deleteSandboxSecret(
 // CreateRepoSandboxSecret backs POST /api/repos/{owner}/{repo}/
 // sandbox-secrets -- see this file's own top doc comment for the full
 // route table and RBAC rationale.
-func CreateRepoSandboxSecret(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func CreateRepoSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		createSandboxSecret(w, r, store, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
+		createSandboxSecret(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
 	}
 }
 
@@ -344,19 +407,19 @@ func ListRepoSandboxSecrets(store *postgres.SandboxSecretStore, prSessions *post
 
 // UpdateRepoSandboxSecretValue backs PUT /api/repos/{owner}/{repo}/
 // sandbox-secrets/{secretID} -- rotates the encrypted value only.
-func UpdateRepoSandboxSecretValue(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func UpdateRepoSandboxSecretValue(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateSandboxSecretValue(w, r, store, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
+		updateSandboxSecretValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
 	}
 }
 
 // DeleteRepoSandboxSecret backs DELETE /api/repos/{owner}/{repo}/
 // sandbox-secrets/{secretID}.
-func DeleteRepoSandboxSecret(store *postgres.SandboxSecretStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func DeleteRepoSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	resolveScope := repoScopeTarget(prSessions)
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteSandboxSecret(w, r, store, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
+		deleteSandboxSecret(w, r, pool, store, auditLog, authz.ActionManageRepoSecrets, sqlcgen.SandboxSecretScopeRepo, resolveScope)
 	}
 }
 
@@ -364,9 +427,9 @@ func DeleteRepoSandboxSecret(store *postgres.SandboxSecretStore, prSessions *pos
 
 // CreateEnvironmentSandboxSecret backs POST /api/environments/
 // {environmentID}/sandbox-secrets.
-func CreateEnvironmentSandboxSecret(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func CreateEnvironmentSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		createSandboxSecret(w, r, store, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
+		createSandboxSecret(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
 	}
 }
 
@@ -381,17 +444,17 @@ func ListEnvironmentSandboxSecrets(store *postgres.SandboxSecretStore) http.Hand
 // UpdateEnvironmentSandboxSecretValue backs PUT /api/environments/
 // {environmentID}/sandbox-secrets/{secretID} -- rotates the encrypted
 // value only.
-func UpdateEnvironmentSandboxSecretValue(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func UpdateEnvironmentSandboxSecretValue(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateSandboxSecretValue(w, r, store, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
+		updateSandboxSecretValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
 	}
 }
 
 // DeleteEnvironmentSandboxSecret backs DELETE /api/environments/
 // {environmentID}/sandbox-secrets/{secretID}.
-func DeleteEnvironmentSandboxSecret(store *postgres.SandboxSecretStore) http.HandlerFunc {
+func DeleteEnvironmentSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteSandboxSecret(w, r, store, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
+		deleteSandboxSecret(w, r, pool, store, auditLog, authz.ActionManageEnvSecrets, sqlcgen.SandboxSecretScopeEnvironment, environmentScopeTarget)
 	}
 }
 
@@ -402,9 +465,9 @@ func DeleteEnvironmentSandboxSecret(store *postgres.SandboxSecretStore) http.Han
 // requires scope_target_id NULL).
 
 // CreateGlobalSandboxSecret backs POST /api/sandbox-secrets.
-func CreateGlobalSandboxSecret(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func CreateGlobalSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		createSandboxSecret(w, r, store, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
+		createSandboxSecret(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
 	}
 }
 
@@ -417,15 +480,15 @@ func ListGlobalSandboxSecrets(store *postgres.SandboxSecretStore) http.HandlerFu
 
 // UpdateGlobalSandboxSecretValue backs PUT /api/sandbox-secrets/{secretID}
 // -- rotates the encrypted value only.
-func UpdateGlobalSandboxSecretValue(store *postgres.SandboxSecretStore, tokenEncryptionKey []byte) http.HandlerFunc {
+func UpdateGlobalSandboxSecretValue(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore, tokenEncryptionKey []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		updateSandboxSecretValue(w, r, store, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
+		updateSandboxSecretValue(w, r, pool, store, auditLog, tokenEncryptionKey, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
 	}
 }
 
 // DeleteGlobalSandboxSecret backs DELETE /api/sandbox-secrets/{secretID}.
-func DeleteGlobalSandboxSecret(store *postgres.SandboxSecretStore) http.HandlerFunc {
+func DeleteGlobalSandboxSecret(pool *pgxpool.Pool, store *postgres.SandboxSecretStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		deleteSandboxSecret(w, r, store, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
+		deleteSandboxSecret(w, r, pool, store, auditLog, authz.ActionManageGlobalSecrets, sqlcgen.SandboxSecretScopeGlobal, globalScopeTarget)
 	}
 }

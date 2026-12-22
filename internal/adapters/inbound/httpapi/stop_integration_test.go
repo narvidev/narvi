@@ -276,7 +276,7 @@ func newStopRig(t *testing.T, cfg stopRigConfig) *stopRig {
 	// Mounted as controlplane/serve.go mounts it.
 	router.Route("/api/workflow-runs", func(api chi.Router) {
 		api.Use(auth.Middleware(r.userSessions, r.users))
-		api.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(pool, r.sessions, r.turns, r.participants, r.workflows, narvipg.NewSlackThreadSessionStore(pool), narvipg.NewLinearAgentSessionStore(pool), r.prSessions, narvipg.NewOutboxStore(pool, false), r.registry, turnguard.New(pool, nil, false), false))
+		api.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(pool, r.sessions, r.turns, r.participants, r.workflows, narvipg.NewSlackThreadSessionStore(pool), narvipg.NewLinearAgentSessionStore(pool), r.prSessions, narvipg.NewOutboxStore(pool, false), r.auditLog, r.registry, turnguard.New(pool, nil, false), false))
 	})
 	r.server = httptest.NewServer(router)
 	t.Cleanup(r.server.Close)

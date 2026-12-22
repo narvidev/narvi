@@ -38,11 +38,13 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -121,6 +123,22 @@ func GetPreviewConfig(repoSettings *postgres.RepoSettingsStore, prSessions *post
 	}
 }
 
+// previewDispatchKeyChange is what a preview config write did to the
+// dispatch key, as its repo_settings.updated row records it: "replaced"
+// when the request carried a key, "cleared" when it carried an empty one,
+// "unchanged" when it carried none. The key is a credential: the row never
+// holds it, a hash, a prefix or a length (technical plan §51.2).
+func previewDispatchKeyChange(provided bool, key *string) string {
+	switch {
+	case !provided:
+		return "unchanged"
+	case key == nil:
+		return "cleared"
+	default:
+		return "replaced"
+	}
+}
+
 // PutPreviewConfig backs PUT /api/repos/{owner}/{repo}/preview-config:
 // 403 if the caller fails authz.ActionConfigurePreviewLinks (admin
 // only); 404 if {owner}/{repo} is not known to this deployment; 400 for
@@ -140,16 +158,17 @@ func GetPreviewConfig(repoSettings *postgres.RepoSettingsStore, prSessions *post
 // clear convention -- postgres.RepoSettingsStore.UpsertPreviewConfig
 // itself does no interpretation of its own (its own doc comment), taking
 // the already-resolved (dispatchKeyProvided, dispatchKey) pair verbatim.
-func PutPreviewConfig(repoSettings *postgres.RepoSettingsStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
+func PutPreviewConfig(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStore, auditLog *postgres.AuditLogStore, prSessions *postgres.GitHubPRSessionStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		logger := platform.Logger(ctx)
-
 		if !authorize(w, r, authz.ActionConfigurePreviewLinks, authz.Resource{}) {
 			return
 		}
 
 		repoFullName, ok := resolveKnownRepo(w, r, prSessions)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -180,10 +199,14 @@ func PutPreviewConfig(repoSettings *postgres.RepoSettingsStore, prSessions *post
 			// signal, stored as SQL NULL.
 		}
 
-		settings, err := repoSettings.UpsertPreviewConfig(ctx, repoFullName, req.EndpointTemplate, req.OrgSlug, dispatchKeyProvided, dispatchKey)
-		if err != nil {
-			logger.Error("httpapi: upsert preview config failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
+		settings, ok := auditedRepoSettingsWrite(w, r, pool, repoSettings, auditLog, actor, repoFullName,
+			[]string{repoSettingPreviewEndpointTemplate, repoSettingPreviewOrgSlug},
+			map[string]any{repoSettingPreviewDispatchKey: previewDispatchKeyChange(dispatchKeyProvided, dispatchKey)},
+			func(ctx context.Context, store *postgres.RepoSettingsStore) error {
+				_, err := store.UpsertPreviewConfig(ctx, repoFullName, req.EndpointTemplate, req.OrgSlug, dispatchKeyProvided, dispatchKey)
+				return err
+			})
+		if !ok {
 			return
 		}
 

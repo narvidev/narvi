@@ -18,8 +18,9 @@ import (
 // on the runtime's tree (technical plan §30.5): ls-remote and each fetch
 // run as sandbox-agent on the store, and what a fetch brought reaches the
 // runtime's tree through a publish, gitdir.Transfer from the store to the
-// tree, whose receiving end runs as the runtime. Sandbox-agent's git opens
-// the store and nothing else, whatever the runtime planted in its tree.
+// tree, whose receiving end runs as the runtime -- a cold boot's whole
+// history included (cloneOne). Sandbox-agent's git opens the store and
+// nothing else, whatever the runtime planted in its tree.
 
 // seedRefspecs fill an empty store from the runtime's tree: its branches
 // and its copy of origin's, kept apart from what a network fetch writes
@@ -57,38 +58,47 @@ func OpenStore(ctx context.Context, sup *supervisor.Supervisor, layout gitdir.La
 }
 
 // storeGitStep runs `git <args...>` as sandbox-agent on store, in store,
-// bounded by timeout, and returns its trimmed stdout. A non-zero exit is an
-// error wrapping errGitStepExit and carrying the end of git's stderr, so a
-// failed fetch says why (an authentication refusal, a missing ref, ...).
-// Its environment is this process's own plus GIT_ALLOW_PROTOCOL
-// (githarden.Env): the credential helper git re-execs reads the session
-// config from it.
+// bounded by timeout, and returns its trimmed stdout (sandboxAgentGit).
 func storeGitStep(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, args []string, timeout, stopGrace time.Duration) (string, error) {
+	out, err := sandboxAgentGit(ctx, sup, store.GitDir, store.Args(args...), timeout, stopGrace)
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", gitStepName(args), err)
+	}
+	return out, nil
+}
+
+// sandboxAgentGit runs git with argv as sandbox-agent, in dir, a directory
+// of its own outside the workspace, bounded by timeout, and returns its
+// trimmed stdout. A non-zero exit is an error wrapping errGitStepExit and
+// carrying the end of git's stderr, so a failed fetch says why (an
+// authentication refusal, a missing ref, ...). Its environment is this
+// process's own plus GIT_ALLOW_PROTOCOL (githarden.Env): the credential
+// helper git re-execs reads the session config from it.
+func sandboxAgentGit(ctx context.Context, sup *supervisor.Supervisor, dir string, argv []string, timeout, stopGrace time.Duration) (string, error) {
 	var stdout, stderr bytes.Buffer
-	name := gitStepName(args)
 	proc, err := sup.Spawn(supervisor.Spec{
 		Path:   "git",
-		Args:   store.Args(args...),
-		Dir:    store.GitDir,
+		Args:   argv,
+		Dir:    dir,
 		Env:    githarden.Env(nil),
 		Stdout: &stdout,
 		Stderr: &stderr,
 	})
 	if err != nil {
-		return "", fmt.Errorf("git %s: spawn: %w", name, err)
+		return "", fmt.Errorf("spawn: %w", err)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, waitErr := proc.Wait(runCtx)
 	if waitErr != nil {
 		_ = proc.Stop(ctx, stopGrace)
-		return "", fmt.Errorf("git %s: did not complete within %s: %w", name, timeout, waitErr)
+		return "", fmt.Errorf("did not complete within %s: %w", timeout, waitErr)
 	}
 	if result.Err != nil {
-		return "", fmt.Errorf("git %s: %w", name, result.Err)
+		return "", result.Err
 	}
 	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: %w (%d): %s", name, errGitStepExit, result.ExitCode, stderrTail(stderr.String()))
+		return "", fmt.Errorf("%w (%d): %s", errGitStepExit, result.ExitCode, stderrTail(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

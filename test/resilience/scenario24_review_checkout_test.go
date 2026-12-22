@@ -352,7 +352,7 @@ func newScenario24Rig(ctx context.Context, t *testing.T) *scenario24Rig {
 	// The boot: a review session's repo carries the pull request's ref, so
 	// the workspace is the base repository at the ref's tip.
 	rig.layout = gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-	results, err := gitclone.CloneAll(ctx, supervisor.New(), rig.layout, checkoutRuntimeOf(rig.layout), nil,
+	results, err := gitclone.CloneAll(ctx, supervisor.New(), rig.layout, checkoutRuntimeOf(rig.layout),
 		[]sessionconfig.SessionConfigReposElem{rig.repo}, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("boot clone = %+v, %v", results, err)

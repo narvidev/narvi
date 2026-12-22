@@ -26,8 +26,11 @@ const storeFetchRefspec = "+refs/heads/*:refs/remotes/origin/*"
 // snapshot or an earlier binary never survives. core.sharedRepository
 // 0600 makes git create the store's own files owner-only; hooks are
 // pointed at nothing, no reflog is kept (nobody reads root's), and no
-// automatic gc or maintenance runs inside a boot step. repoURL fills
-// remote.origin.url.
+// automatic gc or maintenance runs inside a boot step. A fetch never
+// writes refs/remotes/origin/HEAD (followRemoteHEAD=never, which a git
+// older than 2.48 ignores): a cold boot points the runtime's at origin's
+// default branch itself, and the store's would reach it as a plain ref.
+// repoURL fills remote.origin.url.
 func storeConfig(repoURL string) [][2]string {
 	return [][2]string{
 		{"core.repositoryformatversion", "0"},
@@ -40,6 +43,7 @@ func storeConfig(repoURL string) [][2]string {
 		{"maintenance.auto", "false"},
 		{"remote.origin.url", repoURL},
 		{"remote.origin.fetch", storeFetchRefspec},
+		{"remote.origin.followRemoteHEAD", "never"},
 	}
 }
 

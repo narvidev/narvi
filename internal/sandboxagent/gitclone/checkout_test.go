@@ -96,7 +96,7 @@ func clonedBase(t *testing.T, o *pullRefOrigin) (gitdir.Layout, sessionconfig.Se
 	t.Helper()
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	repo := sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil,
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout),
 		[]sessionconfig.SessionConfigReposElem{repo}, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
@@ -504,7 +504,7 @@ func TestCloneAll_PullRef_ForkHeadBranchIsNeverCloned(t *testing.T) {
 	branch, ref := "feature", testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: &branch, Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
 	}
@@ -530,7 +530,7 @@ func TestCloneAll_PullRef_UnfetchableRefChecksOutTheHeadBranch(t *testing.T) {
 	branch, ref := testHeadBranch, "refs/pull/99/head"
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: &branch, Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want the head branch checked out", results, err)
 	}
@@ -567,7 +567,7 @@ func TestCloneAll_PullRef_UnfetchableRefFailsClosed(t *testing.T) {
 			ref := "refs/pull/99/head"
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: tc.branch, Ref: &ref}}
 
-			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 			if err == nil || len(results) != 1 || results[0].Err == nil {
 				t.Fatalf("CloneAll() = %+v, %v, want the primary repo failed", results, err)
 			}
@@ -586,7 +586,7 @@ func TestCloneAll_PullRef_InvalidRefRejectedBeforeAnySpawn(t *testing.T) {
 	ref := "--upload-pack=touch /tmp/pwned"
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: "https://example.invalid/widgets.git", Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil || len(results) != 1 || results[0].Err == nil || results[0].Dir != "" {
 		t.Fatalf("CloneAll() = %+v, %v, want the primary repo refused before any directory or spawn", results, err)
 	}
@@ -603,7 +603,7 @@ func TestSyncAll_PullRef_WarmBootDiscardsThePreviousTurnsEdits(t *testing.T) {
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	ref := testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -878,7 +878,7 @@ func TestSyncAll_PullRef_ClearsAPreviousTurnsSkipWorktreeState(t *testing.T) {
 			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v", results, err)
 			}
 			dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -1168,7 +1168,7 @@ func bootAfterPreviousTurn(t *testing.T, tc previousTurnCase) {
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	ref := testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -1298,7 +1298,7 @@ func TestSyncAll_PullRef_APathLeftOutsideTheScopeFailsTheRepo(t *testing.T) {
 	ref := testPullRef
 	scope := []string{"/pr.txt"}
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, scope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, scope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	plantUnremovable(t, filepath.Join(layout.WorkspaceDir, "widgets"))
@@ -1517,7 +1517,7 @@ func TestCloneAll_PullRef_DeletesWhatTheHeadStoppedTracking(t *testing.T) {
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
 
-			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, scope, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, scope, testCloneTimeout, testStopGrace)
 			if err != nil || len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
 			}
@@ -1552,7 +1552,7 @@ func TestSyncAll_PullRef_DeletesWhatTheHeadStoppedTracking(t *testing.T) {
 			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v", results, err)
 			}
 			dir := filepath.Join(layout.WorkspaceDir, "widgets")
