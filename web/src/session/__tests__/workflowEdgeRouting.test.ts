@@ -488,6 +488,15 @@ describe('edgeGeometry -- the cases a second look turned up', () => {
     expectApart([step('s1', 1, [['blocked', 's3'], ['needs_fix', 's4']]), step('s2', 2), step('s3', 3, [['blocked', 's1'], ['ok', 's5']]), step('s4', 4), step('s5', 5, [['needs_fix', 's2']])], rowOf([135, 135, 135, 347, 135]))
     expect(routingWork.fallbacks).toBe(0)
   })
+  it('a row of five whose third card holds a seven-line prompt, seven edges: every edge clear, none falling back', () => {
+    // prompts of 1, 1, 7, 3 and 4 lines. blocked from the fourth step back
+    // to the first clears on neither side within ARC_REACH of its span: it
+    // clears further out (searchFar), not under the third card
+    routingWork.fallbacks = 0
+    const steps = [step('s1', 1, [['blocked', 's4']]), step('s2', 2, [['ok', 's5'], ['needs_fix', 's5'], ['blocked', 's3']]), step('s3', 3, [['needs_fix', 's5']]), step('s4', 4, [['blocked', 's1']]), step('s5', 5, [['blocked', 's3']])]
+    expectApart(steps, rowOf([135, 135, 347, 219, 240]))
+    expect(routingWork.fallbacks).toBe(0)
+  })
   it('bows as far as it takes to pass a card, past its own span and 40 more', () => {
     // an edge back between cards side by side, under which a narrow card
     // 240 high stands: it clears below that card, on its own side, at a bow
@@ -559,8 +568,8 @@ const rows = family('row', 300, 1, (rnd) => {
   const n = 2 + Math.floor(rnd() * 3)
   return { family: '', steps: randomEdges(rnd, n, 0.4), boxes: rowOf(Array.from({ length: n }, () => height(rnd))) }
 })
-const columns = family('column', 250, 2, (rnd) => {
-  const n = 2 + Math.floor(rnd() * 3)
+/** columnOf stacks n cards, 80 to 300 apart. */
+function columnOf(rnd: () => number, n: number): Record<string, CanvasBox> {
   let y = 0
   const boxes: Record<string, CanvasBox> = {}
   for (let i = 0; i < n; i++) {
@@ -568,6 +577,11 @@ const columns = family('column', 250, 2, (rnd) => {
     boxes[`s${i + 1}`] = card(0, y, h)
     y += h + 80 + rnd() * 220
   }
+  return boxes
+}
+const columns = family('column', 250, 2, (rnd) => {
+  const n = 2 + Math.floor(rnd() * 3)
+  const boxes = columnOf(rnd, n)
   return { family: '', steps: randomEdges(rnd, n, 0.4), boxes }
 })
 const fives = family('row of five', 250, 3, (rnd) => ({ family: '', steps: randomEdges(rnd, 5, 0.35), boxes: rowOf(Array.from({ length: 5 }, () => height(rnd))) }))
@@ -579,6 +593,9 @@ const dense = family('dense row of five', 300, 5, (rnd) => {
     if (all.length >= 5 && STATUSES.every((s) => all.some((e) => e.onStatus === s))) return { family: '', steps, boxes: rowOf([height(rnd), 135 + rnd() * 215, 250 + rnd() * 100, 135 + rnd() * 215, height(rnd)]) }
   }
 })
+/** full: rows and columns of five with all three statuses wired on every step, the most edges five steps take. Each seed's cases hold some that clear only past ARC_REACH (searchFar). */
+const fullRows = family('full row of five', 300, 6, (rnd) => ({ family: '', steps: randomEdges(rnd, 5, 1), boxes: rowOf(Array.from({ length: 5 }, () => height(rnd))) }))
+const fullColumns = family('full column of five', 300, 8, (rnd) => ({ family: '', steps: randomEdges(rnd, 5, 1), boxes: columnOf(rnd, 5) }))
 const dragged = family('dragged', 300, 4, (rnd) => {
   const n = 2 + Math.floor(rnd() * 4)
   const placed: CanvasBox[] = []
@@ -630,8 +647,9 @@ const rate = (t: Tally, k: keyof Tally) => `${k} ${((100 * t[k]) / Math.max(1, t
 
 describe('definitionGeometry -- a seeded property test over every layout family', () => {
   // the layouts the editor makes: rows as autoPositionForOrder lays them
-  // out, columns, rows of five, dense rows of five with tall middle cards
-  for (const cases of [rows, columns, fives, dense]) {
+  // out, columns, rows of five, dense rows of five with tall middle cards,
+  // rows and columns of five with every status of every step wired
+  for (const cases of [rows, columns, fives, dense, fullRows, fullColumns]) {
     it(`${cases[0].family}s: ${cases.length} definitions, no rule broken and no lane falling back`, () => {
       const t = tally()
       routingWork.fallbacks = 0
@@ -654,7 +672,7 @@ describe('definitionGeometry -- a seeded property test over every layout family'
     // keeps the route with the fewest breaches: labels stay off each other,
     // and the defects stay at today's count, not the base curve's
     expect(t.labelOverLabel, 'labels over labels').toBe(0)
-    expect(kinds.reduce((n, k) => n + t[k], 0), 'defects, every kind').toBeLessThanOrEqual(17)
+    expect(kinds.reduce((n, k) => n + t[k], 0), 'defects, every kind').toBeLessThanOrEqual(13)
   })
 
   it('routes a definition the same whatever order its steps and edges were added in', () => {
@@ -748,7 +766,7 @@ describe('createRouter -- a drag routes again only the groups it touches, as def
     }
     return { differ, groups, kept: routingWork.reused / Math.max(1, groups) }
   }
-  for (const [cases, count, seed] of [[rows, 30, 11], [columns, 25, 12], [fives, 25, 13], [dense, 20, 14], [dragged, 30, 15]] as const) {
+  for (const [cases, count, seed] of [[rows, 30, 11], [columns, 25, 12], [fives, 25, 13], [dense, 20, 14], [fullRows, 10, 16], [fullColumns, 10, 17], [dragged, 30, 15]] as const) {
     it(`${cases[0].family}s: every step of a drag routes as from scratch`, () => {
       const { differ, groups, kept } = walk(cases.slice(0, count), seed, 14)
       console.log(`${cases[0].family}s dragged: ${groups} groups, ${(100 * kept).toFixed(1)} % kept, ${differ.length} routed otherwise`)
@@ -771,6 +789,45 @@ describe('createRouter -- a drag routes again only the groups it touches, as def
     const differ = [...want].filter(([id, g]) => !same(got.get(id)!, g)).map(([id]) => id)
     expect(differ).toEqual([])
   })
+  // moves whose only trace in what an edge's routing read is how far its
+  // search may bow: no lookup comes near the moved card, before or after,
+  // but it, or the label or line of an edge it takes along, set that limit
+  // or sets it now (untouched's two bounds: an arc's, a loop's)
+  const bounds: { name: string; edge: string; steps: WorkflowStepDefinition[]; boxes: Record<string, CanvasBox>; moved: Record<string, CanvasBox> }[] = [
+    {
+      name: 'a card moved to where it sets how far an arc may bow',
+      edge: 's2:needs_fix:s3',
+      steps: [step('s1', 1), step('s2', 2, [['needs_fix', 's3']]), step('s3', 3)],
+      boxes: { s1: card(-59, 43, 306), s2: card(329, -115, 253), s3: card(560, 90, 322) },
+      moved: { s1: card(256, 492, 306) },
+    },
+    {
+      name: 'a card and the label of its edge moved from where the label set how far an arc may bow',
+      edge: 's3:blocked:s1',
+      steps: [step('s1', 1), step('s2', 2), step('s3', 3, [['needs_fix', 's2'], ['blocked', 's1']])],
+      boxes: { s1: card(172, -123, 209), s2: card(520, 451, 342), s3: card(258, 39, 170) },
+      moved: { s2: card(289, 380, 179) },
+    },
+    {
+      name: 'a card and its loop moved from where the loop set how far another loop may grow',
+      edge: 's3:blocked:s3',
+      steps: [step('s1', 1), step('s2', 2, [['blocked', 's2']]), step('s3', 3, [['needs_fix', 's3'], ['blocked', 's3']])],
+      boxes: { s1: card(471, 266, 138), s2: card(202, 34, 243), s3: card(299, 402, 156) },
+      moved: { s2: card(188, 45, 243) },
+    },
+  ]
+  for (const c of bounds) {
+    it(`${c.name}: routes as from scratch`, () => {
+      const edges = stepsToEdges(c.steps)
+      const [before, after] = [new Map(Object.entries(c.boxes)), new Map(Object.entries({ ...c.boxes, ...c.moved }))]
+      const route = createRouter()
+      const first = route(before, edges).get(c.edge)!.path
+      const got = route(after, edges)
+      const want = definitionGeometry(after, edges)
+      expect(want.get(c.edge)!.path, 'the move changes the edge\'s route').not.toBe(first)
+      for (const [id, g] of want) expect(got.get(id), id).toEqual(g)
+    })
+  }
   it('the long form of 12 steps, each card dragged in four directions: as from scratch, most groups kept', () => {
     const { cards, edges } = formOf('long', 12)
     const route = createRouter()

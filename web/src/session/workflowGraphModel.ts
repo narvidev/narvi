@@ -314,7 +314,7 @@ function outermost(c: readonly Point[], n: Point): Point {
     .reduce((best, p) => (dot(p, n) > dot(best, n) ? p : best))
 }
 
-/** routingWork counts the work routing does, which a test bounds on a fixed definition: the point-against-box checks it makes and the points of curves it works out. It counts too the lanes that found no clearing route and fell back (none on the layouts the editor makes), and what a router kept from its last routing once a card moved: whole groups (reused) and single probes of a search (probesKept). */
+/** routingWork counts the work routing does, which a test bounds on a fixed definition: the point-against-box checks it makes and the points of curves it works out. It counts too the lanes that found no clearing route and fell back (a test holds that at none on seeded rows and columns of up to five steps; cards dragged into each other's way can still get there), and what a router kept from its last routing once a card moved: whole groups (reused) and single probes of a search (probesKept). */
 export const routingWork = { checks: 0, samples: 0, fallbacks: 0, reused: 0, probesKept: 0 }
 
 /** within is whether p lies within d of b, counted in routingWork. */
@@ -540,12 +540,13 @@ interface Laid {
   placedAs?: { line: number; chunks: Chunk[]; box: Box }
 }
 
-/** A candidate route for a lane: the curve at a bow, the side its label goes (n), and the largest bow its search tries (worked out only when the search goes past a bow of 0). */
+/** A candidate route for a lane: the curve at a bow, the side its label goes (n), the largest bow its search tries (worked out only when the search goes past a bow of 0), and, for an arc, the largest bow searchFar tries. */
 interface Candidate {
   curveAt: (bow: number) => Point[]
   n: Point
   straight: boolean
   limit: () => number
+  far?: () => number
 }
 
 /** once is f, worked out the first time it is asked for. */
@@ -685,45 +686,77 @@ function searchBow(c: Candidate, text: string, clears: (l: Laid) => boolean, sce
   for (let bow = BOW_STEP; low < c.limit(); bow = bow < BOW_LINEAR ? bow + BOW_STEP : bow * 2) {
     const high = Math.min(bow, c.limit())
     laid = at(high)
-    if (clears(laid)) {
-      let [lo, hi, best] = [low, high, laid]
-      while (hi - lo > 1) {
-        const mid = (lo + hi) / 2
-        const m = at(mid)
-        if (clears(m)) [hi, best] = [mid, m]
-        else lo = mid
-      }
-      return best
-    }
+    if (clears(laid)) return narrow(at, low, laid, clears)
     low = high
   }
   return undefined
 }
 
+/** narrow is the smallest bow that clears between low, which does not, and laid, which does, to a unit. */
+function narrow(at: (bow: number) => Laid, low: number, laid: Laid, clears: (l: Laid) => boolean): Laid {
+  let [lo, hi, best] = [low, laid.bow, laid]
+  while (hi - lo > 1) {
+    const mid = (lo + hi) / 2
+    const m = at(mid)
+    if (clears(m)) [hi, best] = [mid, m]
+    else lo = mid
+  }
+  return best
+}
+
+/**
+ * searchFar searches every arc again from where searchBow stopped, every
+ * FAR_STEP up to its far limit, and gives the one that clears at the
+ * smallest bow: this far out, the box the canvas frames grows with the bow,
+ * so that counts more than the side. It runs only for a lane none of whose
+ * candidates cleared, so a lane that clears within ARC_REACH keeps the
+ * route it has.
+ */
+function searchFar(candidates: readonly Candidate[], text: string, clears: (l: Laid) => boolean, scene: Scene): Laid | undefined {
+  let best: Laid | undefined
+  for (const c of candidates) {
+    const at = (bow: number) => layOut(c, bow, text)
+    if (!c.far || endsBlocked(at(0), scene)) continue
+    for (let low = c.limit(); low < c.far(); low += FAR_STEP) {
+      const laid = at(Math.min(low + FAR_STEP, c.far()))
+      if (!clears(laid)) continue
+      const found = narrow(at, low, laid, clears)
+      if (!best || found.bow < best.bow) best = found
+      break
+    }
+  }
+  return best
+}
+
 /**
  * layGroup lays out the edges from one step to the same step, its lanes in
  * order. Each lane takes its first candidate route (in the route's order of
- * preference) that clears at some bow, at the smallest such bow; a lane
- * that clears on no candidate (cards touching or overlapping) takes the
- * route it tried with the fewest breaches among those that clear the same
- * step's earlier lanes, so its own lanes never overlap.
+ * preference) that clears at some bow, at the smallest such bow; when none
+ * does, the arc that clears further out (searchFar). A lane that clears on
+ * neither (cards touching or overlapping) takes the route it tried within
+ * its candidates' limits with the fewest breaches among those that clear
+ * the same step's earlier lanes, so its own lanes never overlap.
  */
 function layGroup(lanes: readonly string[], scene: Scene, placed: Placed, candidatesFor: (k: number, mine: readonly Laid[]) => Candidate[], probe?: Probing): Laid[] {
   const mine: Laid[] = []
   for (let k = 0; k < lanes.length; k++) {
     const candidates = candidatesFor(k, mine)
-    // every route tried, for the fallback
-    const tried: Laid[] = []
     const clears = (l: Laid) => {
-      tried.push(l)
       const check = () => clearOf(l, scene, placed, mine)
       return probe ? probe(l, mine, check) : check()
     }
+    // every route tried within the candidates' limits, for the fallback
+    const tried: Laid[] = []
+    const tries = (l: Laid) => {
+      tried.push(l)
+      return clears(l)
+    }
     let laid: Laid | undefined
     for (const c of candidates) {
-      laid = searchBow(c, lanes[k], clears, scene)
+      laid = searchBow(c, lanes[k], tries, scene)
       if (laid) break
     }
+    laid ??= searchFar(candidates, lanes[k], clears, scene)
     if (!laid) {
       routingWork.fallbacks++
       const scored = tried.map((l) => ({ l, b: breaches(l, scene, placed, mine) }))
@@ -760,9 +793,9 @@ function limitFor(n: Point, ends: readonly Point[], base: number, scene: Scene, 
  * (a0, a3 its ends') and at x0 + (x3 - x0)(3t^2 - 2t^3) across, whatever
  * O: for each obstacle, the O that puts the arc past it wherever the arc
  * runs across it follows. An obstacle across an end no bow passes, and one
- * near an end only a bow out of proportion does: the limit stops at
- * ARC_REACH past the arc's own span, where the search fails on this side
- * and the next side, or the fallback, takes the lane.
+ * near an end only a bow out of proportion does: arc stops the search at
+ * ARC_REACH past the arc's own span, where this side fails and the next
+ * takes the lane, and searchFar at FAR_REACH past it.
  */
 function arcLimit(n: Point, start: Point, end: Point, scene: Scene, placed: Placed, mine: readonly Laid[], text: string): number {
   const tangent = { x: Math.abs(n.y), y: Math.abs(n.x) }
@@ -773,7 +806,7 @@ function arcLimit(n: Point, start: Point, end: Point, scene: Scene, placed: Plac
   for (const b of othersAll(scene)) needed = Math.max(needed, arcNeed(arc, b, cardGap))
   for (const b of [...placed.labels.all.map((l) => l.box), ...mine.map((m) => m.label), ...placed.lineBoxes]) needed = Math.max(needed, arcNeed(arc, b, otherGap))
   reading?.arcs.push({ arc, cardGap, otherGap, value: needed })
-  return Math.min(Math.abs(arc.x3 - arc.x0) + ARC_REACH, Math.max(0, Math.ceil(needed - Math.max(arc.a0, arc.a3) - BACK_EDGE_BOW) + BOW_STEP))
+  return Math.max(0, Math.ceil(needed - Math.max(arc.a0, arc.a3) - BACK_EDGE_BOW) + BOW_STEP)
 }
 
 /** ArcSpan is an arc as arcLimit measures it: its side's normal n and the tangent across it, its ends along n (a0, a3) and across (x0, x3). */
@@ -804,6 +837,10 @@ function arcNeed(arc: ArcSpan, b: Box, gap: number): number {
 
 /** ARC_REACH is how much further than its own span an arc may bow before its side gives way to another. */
 const ARC_REACH = 360
+
+/** FAR_REACH is how much further than its own span an arc may bow when no candidate clears within ARC_REACH, before the fallback takes the lane; FAR_STEP is how far apart the bows tried on the way are. */
+const FAR_REACH = 2000
+const FAR_STEP = 64
 
 /** The sides an arc takes away from the edges back: above a row, right of a column (the edges back take the other: below, left). */
 const UP = { x: 0, y: -1 }
@@ -860,7 +897,9 @@ function arc(s: CanvasBox, t: CanvasBox, n: Point, k: number, mine: readonly Lai
     const out = Math.max(dot(start, n), dot(end, n)) + BACK_EDGE_BOW + bow
     return [start, along(start, n, out - dot(start, n)), along(end, n, out - dot(end, n)), end]
   }
-  return { curveAt, n, straight: false, limit: once(() => arcLimit(n, start, end, scene, placed, mine, text)) }
+  const needed = once(() => arcLimit(n, start, end, scene, placed, mine, text))
+  const span = Math.abs(dot(end, tangent) - dot(start, tangent))
+  return { curveAt, n, straight: false, limit: () => Math.min(needed(), span + ARC_REACH), far: () => Math.min(needed(), span + FAR_REACH) }
 }
 
 /**
@@ -1050,7 +1089,7 @@ function movedCards(before: ReadonlyMap<string, CanvasBox>, cards: ReadonlyMap<s
   return changes
 }
 
-/** noteMoved adds to changes every lane of a group routed again that does not lie where it lay: its label, its line's chunks and its line, before and after. A group routed for the first time adds all of its lanes. */
+/** noteMoved adds to changes every lane of a group routed again that does not lie where it lay: its label, its line's chunks and its line, before and after. Only cards moved since, so it has the lanes it had. */
 function noteMoved(before: readonly Laid[] | undefined, laid: readonly Laid[], changes: Changes) {
   const add = (l: Laid) => {
     changes.labels.push(l.label)
@@ -1063,7 +1102,6 @@ function noteMoved(before: readonly Laid[] | undefined, laid: readonly Laid[], c
     if (was) add(was)
     add(l)
   })
-  for (const was of before?.slice(laid.length) ?? []) add(was)
 }
 
 /**
