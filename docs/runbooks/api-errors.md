@@ -28,14 +28,27 @@ load its data.
 - The `ERROR` lines of the same `correlation_id` name the failure. The
   answer never does.
 
-503 is not in the alert. It is what a surface answers when it is turned off
-or was never configured, and what a sandbox is told when another replica
-holds its session.
+- With Postgres gone, a request that carries a session cookie is answered 500
+  on every route: the session cannot be read. One without a cookie is still
+  answered 401.
+- A request whose client left while it was served is counted with the status
+  its handler wrote to nobody, often a 500. A burst of them follows slowness,
+  not a defect.
+
+503 is not in the alert, because it is mostly an answer given on purpose: a
+surface that is turned off or was never configured, a session another replica
+holds, a request its client gave up on. Three failures are answered 503 too:
+
+| What failed | Where it shows |
+|---|---|
+| The code host did not answer whether a person may read a repository, so a session is not created | `GitHubAPIErrorsHigh` ([github-api-errors.md](github-api-errors.md)) |
+| Postgres did not answer a repository gate | this alert: the same outage answers 500 elsewhere |
+| The single sign-on provider did not answer | **no alert**. The `control-plane` dashboard's requests by route, 503 on `/auth/oidc/login` and `/auth/oidc/callback`, and an `ERROR` line that says `oidc` and `discovery failed` |
 
 ## Remediation
 
-1. **Every route at once.** Postgres: `GET /health` answers 503 when it
-   cannot be reached, and [control-plane.md](control-plane.md) reads the
+1. **Every route at once.** Postgres: `GET /health`, which is not in the
+   alert, answers 503 when it cannot be reached, and [control-plane.md](control-plane.md) reads the
    query pool. Then the last deploy.
 2. **One route.** Read its `ERROR` lines. A route that calls the code host
    or the sandbox provider fails with it:
@@ -48,4 +61,6 @@ holds its session.
 ## Resilience scenario
 
 None in §9.3. What the instrument and the span carry, and that a panic is
-counted, is tested in `internal/platform` (`httptelemetry_test.go`).
+counted, is tested in `internal/platform` (`httptelemetry_test.go`); that
+this alert's own condition fires on the production router once Postgres is cut
+off, in `controlplane` (`databaseoutage_integration_test.go`).

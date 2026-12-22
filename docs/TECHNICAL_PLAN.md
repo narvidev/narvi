@@ -14867,9 +14867,14 @@ panic into a 500, so a panic is counted. `otelhttp` describes a request with its
 `Host`, `User-Agent` and client address, and one route holds a credential in its path
 (`/auth/identity-link/{nonce}`), so it is given an empty request, carrying the method and the protocol
 alone, and the handler the real one. A span then holds the method, the route's pattern, the status
-and `correlation_id`; `http.server.request.duration` the first three, a metric view dropping anything
-else a later version of the library records. The status is the code, not its class: it is as bounded,
-and the alert needs it. An incoming `traceparent` is not read. With no collector configured no span is
+and `correlation_id`; `http.server.request.duration` the first three, a metric view keeping any other
+key off its series (what a view drops still leaves on a sampled request's exemplar, today the scheme
+and the protocol). The status is the code, not its class: it is as bounded, and the alert needs it.
+The metric may hold as many series as its three closed lists make (`platform.MaxRoutePatterns`), where
+the SDK's own limit would fold the last to appear, an outage's 500s, into one with no route. An
+incoming `traceparent` is not read. A handler limits a body with `platform.MaxBytesReader`:
+`net/http`'s own no longer knows the server's writer once a middleware has wrapped it, and an answer
+to a body over its limit then waits for the rest of it. With no collector configured no span is
 sampled, since the stdout exporter would write one JSON document per request. **Refusals:** each
 counter's reasons are constants beside it (`internal/platform/refusalmetrics.go`,
 `internal/adapters/inbound/wshub/metrics.go`). **Outbound:** `github_api_errors_total` is counted in
@@ -14879,7 +14884,10 @@ comes from a closed table of method and path shape
 test. The outbox's `channel` is `slack`, `linear`, `github`, `rwx`, `storage` or `unknown`, every one
 recorded at each tick so a gauge returns to zero. **Workflows:** an escalation is counted once its
 transaction commits. **Alerts**, all `warning` with chosen thresholds: `APIServerErrorShareHigh`,
-5xx other than 503 above 5% over 10 minutes with at least 20 requests, `/health` left out;
+5xx other than 503 above 5% over 10 minutes with at least 20 requests, `/health` left out. A session
+that cannot be read answers 500 for it (`auth.Authenticate`), never the 401 of a signed-out person, so
+a database outage is a share of server errors. The failures answered 503 are left out with the
+refusals: a silent code host has `GitHubAPIErrorsHigh`, a silent single sign-on provider no alert;
 `WebhookSignatureRejectedHigh`, 10 signature rejections of one provider in an hour;
 `GitHubAPIErrorsHigh`, 20 `rate_limited` or `server_error` in 15 minutes. The other counters are read
 on the `security` and `turns-and-delivery` dashboards.

@@ -29,7 +29,9 @@ opened, or auto-merge waits, across repositories.
   `outbox_dead_letter_total{channel="github"}` say whether posts are only
   late or already given up on.
 
-A write that shadow mode suppressed never left, and is not counted.
+A write that shadow mode suppressed never left, and is not counted. Nor is a
+request its caller gave up on, or a push whose own stream broke off or went
+over its limit on the way from the sandbox: the code host failed nothing.
 
 ## Remediation
 

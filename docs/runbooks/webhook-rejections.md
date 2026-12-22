@@ -24,8 +24,12 @@ refused before anything was made of it.
 | `timestamp` | a true signature on a delivery outside its time window: a replay, or a clock that is off |
 | `token` | an automation's own webhook called with no token, or one that is not its own |
 | `too_large` | a body over the route's limit |
-| `malformed` | a body that cannot be decoded, or a delivery that names no id |
+| `malformed` | a body that cannot be decoded or lacks what its event must name, or a delivery that names no id |
 | `paused` | the automation the token names is paused |
+
+A delivery that could not be checked, because Postgres did not answer, is no
+rejection: it is answered 500 and read by
+[api-errors.md](api-errors.md).
 
 A few `signature` rejections are anyone on the internet trying a public
 endpoint. A changed secret rejects every delivery of its provider: the
