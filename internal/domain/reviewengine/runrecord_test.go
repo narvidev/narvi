@@ -225,6 +225,9 @@ func TestValidateRunRecord(t *testing.T) {
 		{name: "a model with a zero-width space", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\u200bopus")
 		}, field: "passes[0] (primary).model"},
+		{name: "a model with a no-break space", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\u00a0opus")
+		}, field: "passes[0] (primary).model"},
 		{name: "a model that is not UTF-8", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\xff")
 		}, field: "passes[0] (primary).model"},
