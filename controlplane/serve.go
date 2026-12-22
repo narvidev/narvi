@@ -2733,7 +2733,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// ApplySuggestion decrypts the ACTING (authenticated) maintainer's
 		// own GitHub token, never the session creator's.
 		r.Post("/{sessionID}/review/findings/{identityHash}/rebut", httpapi.RebutReviewFinding(sessionStore, githubPRSessionStore, reviewVerdictDeps, reviewFindingStore, auditLogStore))
-		r.Post("/{sessionID}/review/findings/{identityHash}/apply-suggestion", httpapi.ApplySuggestion(sessionStore, githubPRSessionStore, reviewFindingStore, identityStore, sourceControl, cfg.TokenEncryptionKey, cfg.Timeouts))
+		r.Post("/{sessionID}/review/findings/{identityHash}/apply-suggestion", httpapi.ApplySuggestion(pool, sessionStore, githubPRSessionStore, reviewFindingStore, auditLogStore, identityStore, sourceControl, cfg.TokenEncryptionKey, cfg.Timeouts))
 		// review (§26.1's merge readout, §12.2 item 2) -- the code-review
 		// view's own read model, see httpapi/reviewreadout.go's own doc
 		// comment. sourceControl/findingRelocationResolver/cfg.GitHubOutbound
@@ -2778,7 +2778,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// runs, see httpapi/workflowruns.go's own doc comment.
 	router.Route("/api/workflow-runs", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(pool, sessionStore, turnStore, participantStore, workflowStore, slackThreadSessionStore, linearAgentSessionStore, githubPRSessionStore, outboxStore, registry, sessionGuard, cfg.EpistemicCheckDefault))
+		r.Post("/{runId}/steps/{stepRunId}/decide", httpapi.DecideWorkflowStep(pool, sessionStore, turnStore, participantStore, workflowStore, slackThreadSessionStore, linearAgentSessionStore, githubPRSessionStore, outboxStore, auditLogStore, registry, sessionGuard, cfg.EpistemicCheckDefault))
 		r.Get("/{runId}", httpapi.GetWorkflowRun(sessionStore, workflowStore))
 	})
 
@@ -2797,15 +2797,15 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/workflow-definitions", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.ListWorkflowDefinitions(workflowStore))
-		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore, sessionStore))
+		r.Post("/", httpapi.CreateWorkflowDefinition(pool, workflowStore, sessionStore, auditLogStore))
 		r.Get("/{id}", httpapi.GetWorkflowDefinition(workflowStore))
-		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore, sessionStore))
-		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(pool, workflowStore))
+		r.Put("/{id}", httpapi.PutWorkflowDefinition(pool, workflowStore, sessionStore, auditLogStore))
+		r.Delete("/{id}", httpapi.DeleteWorkflowDefinition(pool, workflowStore, auditLogStore))
 	})
 	router.Route("/api/workflow-bindings", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.ListWorkflowBindings(workflowStore))
-		r.Put("/", httpapi.PutWorkflowBinding(pool, workflowStore))
+		r.Put("/", httpapi.PutWorkflowBinding(pool, workflowStore, auditLogStore))
 	})
 
 	// /api/repos/{owner}/{repo}/settings ("server-side verdict",
@@ -2817,7 +2817,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/repos/{owner}/{repo}/settings", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetRepoSettings(repoSettingsStore, reviewVerdictDeps, githubPRSessionStore))
-		r.Put("/", httpapi.PutRepoSettings(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutRepoSettings(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/preview-config (§4.1.2 amendment): a
@@ -2830,7 +2830,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/repos/{owner}/{repo}/preview-config", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetPreviewConfig(repoSettingsStore, githubPRSessionStore))
-		r.Put("/", httpapi.PutPreviewConfig(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutPreviewConfig(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/shadow-ledger[/activate] (§30.6/§30.8/§30.9):
@@ -2888,11 +2888,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// row 6, just to reach it).
 	router.Route("/api/repos/{owner}/{repo}/auto-approval-settings", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutAutoApprovalSettings(repoSettingsStore, reviewVerdictDeps, githubPRSessionStore))
+		r.Put("/", httpapi.PutAutoApprovalSettings(pool, repoSettingsStore, auditLogStore, reviewVerdictDeps, githubPRSessionStore))
 	})
 	router.Route("/api/repos/{owner}/{repo}/auto-merge", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutAutoMergeToggle(repoSettingsStore, reviewVerdictDeps, githubPRSessionStore))
+		r.Put("/", httpapi.PutAutoMergeToggle(pool, repoSettingsStore, auditLogStore, reviewVerdictDeps, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/auto-retrigger-review (§24.5): a
@@ -2901,7 +2901,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// comment.
 	router.Route("/api/repos/{owner}/{repo}/auto-retrigger-review", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutAutoRetriggerReviewToggle(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutAutoRetriggerReviewToggle(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/description-autofix (§26.2): a
@@ -2910,7 +2910,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// PutDescriptionAutofixToggle doc comment.
 	router.Route("/api/repos/{owner}/{repo}/description-autofix", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutDescriptionAutofixToggle(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutDescriptionAutofixToggle(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/review-depth (§26.3): a further,
@@ -2918,7 +2918,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// httpapi/reposettings.go's own PutReviewDepthConfig doc comment.
 	router.Route("/api/repos/{owner}/{repo}/review-depth", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutReviewDepthConfig(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutReviewDepthConfig(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/review-cost-budget (§26.7): a
@@ -2926,7 +2926,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// httpapi/reposettings.go's own PutReviewCostBudget doc comment.
 	router.Route("/api/repos/{owner}/{repo}/review-cost-budget", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Put("/", httpapi.PutReviewCostBudget(repoSettingsStore, githubPRSessionStore))
+		r.Put("/", httpapi.PutReviewCostBudget(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/session-spend-cap (§40.1): an
@@ -3015,24 +3015,24 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// sandbox agent fetching one).
 	router.Route("/api/repos/{owner}/{repo}/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateRepoProviderCredential(providerCredentialStore, cfg.TokenEncryptionKey, githubPRSessionStore))
+		r.Post("/", httpapi.CreateRepoProviderCredential(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey, githubPRSessionStore))
 		r.Get("/", httpapi.ListRepoProviderCredentials(providerCredentialStore, githubPRSessionStore))
-		r.Put("/{credentialID}", httpapi.UpdateRepoProviderCredentialValue(providerCredentialStore, cfg.TokenEncryptionKey, githubPRSessionStore))
-		r.Delete("/{credentialID}", httpapi.DeleteRepoProviderCredential(providerCredentialStore, githubPRSessionStore))
+		r.Put("/{credentialID}", httpapi.UpdateRepoProviderCredentialValue(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey, githubPRSessionStore))
+		r.Delete("/{credentialID}", httpapi.DeleteRepoProviderCredential(pool, providerCredentialStore, auditLogStore, githubPRSessionStore))
 	})
 	router.Route("/api/environments/{environmentID}/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateEnvironmentProviderCredential(providerCredentialStore, cfg.TokenEncryptionKey))
+		r.Post("/", httpapi.CreateEnvironmentProviderCredential(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey))
 		r.Get("/", httpapi.ListEnvironmentProviderCredentials(providerCredentialStore))
-		r.Put("/{credentialID}", httpapi.UpdateEnvironmentProviderCredentialValue(providerCredentialStore, cfg.TokenEncryptionKey))
-		r.Delete("/{credentialID}", httpapi.DeleteEnvironmentProviderCredential(providerCredentialStore))
+		r.Put("/{credentialID}", httpapi.UpdateEnvironmentProviderCredentialValue(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey))
+		r.Delete("/{credentialID}", httpapi.DeleteEnvironmentProviderCredential(pool, providerCredentialStore, auditLogStore))
 	})
 	router.Route("/api/provider-credentials", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateGlobalProviderCredential(providerCredentialStore, cfg.TokenEncryptionKey))
+		r.Post("/", httpapi.CreateGlobalProviderCredential(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey))
 		r.Get("/", httpapi.ListGlobalProviderCredentials(providerCredentialStore))
-		r.Put("/{credentialID}", httpapi.UpdateGlobalProviderCredentialValue(providerCredentialStore, cfg.TokenEncryptionKey))
-		r.Delete("/{credentialID}", httpapi.DeleteGlobalProviderCredential(providerCredentialStore))
+		r.Put("/{credentialID}", httpapi.UpdateGlobalProviderCredentialValue(pool, providerCredentialStore, auditLogStore, cfg.TokenEncryptionKey))
+		r.Delete("/{credentialID}", httpapi.DeleteGlobalProviderCredential(pool, providerCredentialStore, auditLogStore))
 	})
 
 	// /api/repos/{owner}/{repo}/sandbox-secrets,
@@ -3046,24 +3046,24 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// schema-only carve-out for that scope.
 	router.Route("/api/repos/{owner}/{repo}/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateRepoSandboxSecret(sandboxSecretStore, cfg.TokenEncryptionKey, githubPRSessionStore))
+		r.Post("/", httpapi.CreateRepoSandboxSecret(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey, githubPRSessionStore))
 		r.Get("/", httpapi.ListRepoSandboxSecrets(sandboxSecretStore, githubPRSessionStore))
-		r.Put("/{secretID}", httpapi.UpdateRepoSandboxSecretValue(sandboxSecretStore, cfg.TokenEncryptionKey, githubPRSessionStore))
-		r.Delete("/{secretID}", httpapi.DeleteRepoSandboxSecret(sandboxSecretStore, githubPRSessionStore))
+		r.Put("/{secretID}", httpapi.UpdateRepoSandboxSecretValue(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey, githubPRSessionStore))
+		r.Delete("/{secretID}", httpapi.DeleteRepoSandboxSecret(pool, sandboxSecretStore, auditLogStore, githubPRSessionStore))
 	})
 	router.Route("/api/environments/{environmentID}/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateEnvironmentSandboxSecret(sandboxSecretStore, cfg.TokenEncryptionKey))
+		r.Post("/", httpapi.CreateEnvironmentSandboxSecret(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey))
 		r.Get("/", httpapi.ListEnvironmentSandboxSecrets(sandboxSecretStore))
-		r.Put("/{secretID}", httpapi.UpdateEnvironmentSandboxSecretValue(sandboxSecretStore, cfg.TokenEncryptionKey))
-		r.Delete("/{secretID}", httpapi.DeleteEnvironmentSandboxSecret(sandboxSecretStore))
+		r.Put("/{secretID}", httpapi.UpdateEnvironmentSandboxSecretValue(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey))
+		r.Delete("/{secretID}", httpapi.DeleteEnvironmentSandboxSecret(pool, sandboxSecretStore, auditLogStore))
 	})
 	router.Route("/api/sandbox-secrets", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
-		r.Post("/", httpapi.CreateGlobalSandboxSecret(sandboxSecretStore, cfg.TokenEncryptionKey))
+		r.Post("/", httpapi.CreateGlobalSandboxSecret(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey))
 		r.Get("/", httpapi.ListGlobalSandboxSecrets(sandboxSecretStore))
-		r.Put("/{secretID}", httpapi.UpdateGlobalSandboxSecretValue(sandboxSecretStore, cfg.TokenEncryptionKey))
-		r.Delete("/{secretID}", httpapi.DeleteGlobalSandboxSecret(sandboxSecretStore))
+		r.Put("/{secretID}", httpapi.UpdateGlobalSandboxSecretValue(pool, sandboxSecretStore, auditLogStore, cfg.TokenEncryptionKey))
+		r.Delete("/{secretID}", httpapi.DeleteGlobalSandboxSecret(pool, sandboxSecretStore, auditLogStore))
 	})
 
 	// /api/environments/{environmentID}/cloud-identity-bindings,
@@ -3136,8 +3136,8 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/environments/{environmentID}/cluster-binding", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetEnvironmentClusterBinding(clusterBindingStore))
-		r.Put("/", httpapi.PutEnvironmentClusterBinding(clusterBindingStore))
-		r.Delete("/", httpapi.DeleteEnvironmentClusterBinding(clusterBindingStore))
+		r.Put("/", httpapi.PutEnvironmentClusterBinding(pool, clusterBindingStore, auditLogStore))
+		r.Delete("/", httpapi.DeleteEnvironmentClusterBinding(pool, clusterBindingStore, auditLogStore))
 	})
 
 	// /api/environments/{environmentID}/opencode-config,
@@ -3153,14 +3153,14 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/environments/{environmentID}/opencode-config", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetEnvironmentOpenCodeConfig(openCodeConfigStore))
-		r.Put("/", httpapi.PutEnvironmentOpenCodeConfig(openCodeConfigStore))
-		r.Delete("/", httpapi.DeleteEnvironmentOpenCodeConfigHandler(openCodeConfigStore))
+		r.Put("/", httpapi.PutEnvironmentOpenCodeConfig(pool, openCodeConfigStore, auditLogStore))
+		r.Delete("/", httpapi.DeleteEnvironmentOpenCodeConfigHandler(pool, openCodeConfigStore, auditLogStore))
 	})
 	router.Route("/api/opencode-config", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetGlobalOpenCodeConfig(openCodeConfigStore))
-		r.Put("/", httpapi.PutGlobalOpenCodeConfig(openCodeConfigStore))
-		r.Delete("/", httpapi.DeleteGlobalOpenCodeConfigHandler(openCodeConfigStore))
+		r.Put("/", httpapi.PutGlobalOpenCodeConfig(pool, openCodeConfigStore, auditLogStore))
+		r.Delete("/", httpapi.DeleteGlobalOpenCodeConfigHandler(pool, openCodeConfigStore, auditLogStore))
 	})
 
 	// /api/agent-config, /api/environments/{environmentID}/agent-config

@@ -54,8 +54,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -134,6 +136,49 @@ func decodeOpenCodeConfigDocument(w http.ResponseWriter, r *http.Request) ([]byt
 	return []byte(req.Document), true
 }
 
+// The audit_log names of an OpenCode configuration's writes (technical
+// plan §51.2): resource opencode_config/<id>, the detail naming the scope,
+// for an environment's document the environment (scope_target), and the
+// names of the MCP servers the document declares (mcp_servers), as an agent
+// configuration's row names its servers. OpenCode's schema makes the keys
+// of the document's "mcp" object server names; nothing else of the
+// document, and no value under those keys, is read into the row.
+const (
+	auditResourceTypeOpenCodeConfig = "opencode_config"
+	auditActionOpenCodeConfigSet    = "opencode_config.set"
+	auditActionOpenCodeConfigDelete = "opencode_config.deleted"
+)
+
+// openCodeConfigAuditDetail is an OpenCode configuration write's audit
+// detail: the global scope when environmentID is nil, the environment's
+// otherwise, and the names of the MCP servers document declares (the
+// document written, or the one deleted).
+func openCodeConfigAuditDetail(environmentID *string, document []byte) map[string]any {
+	detail := map[string]any{"mcp_servers": openCodeMCPServerNames(document)}
+	if environmentID == nil {
+		return scopeTargetDetail(detail, "global", nil)
+	}
+	return scopeTargetDetail(detail, "environment", environmentID)
+}
+
+// openCodeMCPServerNames is the keys of document's "mcp" object, sorted:
+// the names OpenCode's schema gives the MCP servers, never what each one
+// holds. A document whose "mcp" is absent, or not an object, names none.
+func openCodeMCPServerNames(document []byte) []string {
+	var doc struct {
+		MCP map[string]json.RawMessage `json:"mcp"`
+	}
+	names := []string{}
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return names
+	}
+	for name := range doc.MCP {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // --- Environment-scoped route group: /api/environments/{environmentID}/opencode-config ---
 
 // GetEnvironmentOpenCodeConfig backs GET /api/environments/
@@ -168,12 +213,16 @@ func GetEnvironmentOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.Hand
 
 // PutEnvironmentOpenCodeConfig backs PUT /api/environments/
 // {environmentID}/opencode-config -- create-or-replace.
-func PutEnvironmentOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.HandlerFunc {
+func PutEnvironmentOpenCodeConfig(pool *pgxpool.Pool, store *postgres.OpenCodeConfigStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageEnvSecrets, authz.Resource{}) {
 			return
 		}
 		environmentID, ok := environmentIDFromRoute(w, r)
+		if !ok {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
 		if !ok {
 			return
 		}
@@ -184,10 +233,19 @@ func PutEnvironmentOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.Hand
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		row, err := store.UpsertEnvironment(ctx, environmentID, document)
+		tx, ok := beginAuditedWrite(w, r, pool, "upsert environment opencode config")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		row, err := store.WithTx(tx).UpsertEnvironment(ctx, environmentID, document)
 		if err != nil {
 			logger.Error("httpapi: upsert environment opencode config failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(&environmentID, row.Document)) {
 			return
 		}
 		writeJSON(w, http.StatusOK, openCodeConfigToDTO(row))
@@ -196,7 +254,7 @@ func PutEnvironmentOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.Hand
 
 // DeleteEnvironmentOpenCodeConfigHandler backs DELETE /api/environments/
 // {environmentID}/opencode-config.
-func DeleteEnvironmentOpenCodeConfigHandler(store *postgres.OpenCodeConfigStore) http.HandlerFunc {
+func DeleteEnvironmentOpenCodeConfigHandler(pool *pgxpool.Pool, store *postgres.OpenCodeConfigStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageEnvSecrets, authz.Resource{}) {
 			return
@@ -205,10 +263,31 @@ func DeleteEnvironmentOpenCodeConfigHandler(store *postgres.OpenCodeConfigStore)
 		if !ok {
 			return
 		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
+			return
+		}
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		affected, err := store.DeleteEnvironment(ctx, environmentID)
+		tx, ok := beginAuditedWrite(w, r, pool, "delete environment opencode config")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		txStore := store.WithTx(tx)
+
+		existing, err := txStore.GetEnvironment(ctx, environmentID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "no opencode config configured for this environment")
+				return
+			}
+			logger.Error("httpapi: get environment opencode config for delete failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		affected, err := txStore.DeleteEnvironment(ctx, environmentID)
 		if err != nil {
 			logger.Error("httpapi: delete environment opencode config failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -216,6 +295,9 @@ func DeleteEnvironmentOpenCodeConfigHandler(store *postgres.OpenCodeConfigStore)
 		}
 		if affected == 0 {
 			writeError(w, http.StatusNotFound, "no opencode config configured for this environment")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(&environmentID, existing.Document)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -248,9 +330,13 @@ func GetGlobalOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.HandlerFu
 }
 
 // PutGlobalOpenCodeConfig backs PUT /api/opencode-config -- create-or-replace.
-func PutGlobalOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.HandlerFunc {
+func PutGlobalOpenCodeConfig(pool *pgxpool.Pool, store *postgres.OpenCodeConfigStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageGlobalSecrets, authz.Resource{}) {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
 			return
 		}
 		document, ok := decodeOpenCodeConfigDocument(w, r)
@@ -260,10 +346,19 @@ func PutGlobalOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.HandlerFu
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		row, err := store.UpsertGlobal(ctx, document)
+		tx, ok := beginAuditedWrite(w, r, pool, "upsert global opencode config")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		row, err := store.WithTx(tx).UpsertGlobal(ctx, document)
 		if err != nil {
 			logger.Error("httpapi: upsert global opencode config failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigSet, auditResourceTypeOpenCodeConfig, row.ID.String(), openCodeConfigAuditDetail(nil, row.Document)) {
 			return
 		}
 		writeJSON(w, http.StatusOK, openCodeConfigToDTO(row))
@@ -271,15 +366,36 @@ func PutGlobalOpenCodeConfig(store *postgres.OpenCodeConfigStore) http.HandlerFu
 }
 
 // DeleteGlobalOpenCodeConfigHandler backs DELETE /api/opencode-config.
-func DeleteGlobalOpenCodeConfigHandler(store *postgres.OpenCodeConfigStore) http.HandlerFunc {
+func DeleteGlobalOpenCodeConfigHandler(pool *pgxpool.Pool, store *postgres.OpenCodeConfigStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorize(w, r, authz.ActionManageGlobalSecrets, authz.Resource{}) {
+			return
+		}
+		actor, ok := authenticatedUserID(w, r)
+		if !ok {
 			return
 		}
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		affected, err := store.DeleteGlobal(ctx)
+		tx, ok := beginAuditedWrite(w, r, pool, "delete global opencode config")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		txStore := store.WithTx(tx)
+
+		existing, err := txStore.GetGlobal(ctx)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "no global opencode config configured")
+				return
+			}
+			logger.Error("httpapi: get global opencode config for delete failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		affected, err := txStore.DeleteGlobal(ctx)
 		if err != nil {
 			logger.Error("httpapi: delete global opencode config failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -287,6 +403,9 @@ func DeleteGlobalOpenCodeConfigHandler(store *postgres.OpenCodeConfigStore) http
 		}
 		if affected == 0 {
 			writeError(w, http.StatusNotFound, "no global opencode config configured")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actor, auditActionOpenCodeConfigDelete, auditResourceTypeOpenCodeConfig, existing.ID.String(), openCodeConfigAuditDetail(nil, existing.Document)) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
