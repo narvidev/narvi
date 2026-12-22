@@ -32,7 +32,8 @@ export type SandboxEvent =
   | SubTaskFinish
   | PromptReceived
   | CheckoutResult
-  | StepManifest;
+  | StepManifest
+  | RequestSegment;
 
 /**
  * First event on a fresh WS connection, once the agent is ready to receive commands.
@@ -678,6 +679,12 @@ export interface StepManifest {
    * The request's size in bytes.
    */
   payloadBytes?: number | null;
+  /**
+   * Technical plan §52.4, contracts 1.69.0: the step's request laid out in parts, in order, on a turn whose prompt set requestStore: each labelled span of the request one part, each run of bytes between two spans a part of kind frame. Concatenated in order the parts are the request, whose sha256 and length are payloadSha256 and payloadBytes, both then set. The control plane records the layout, sealed, as the step's stored request once every segment it cites is held whole (each sent before this event as request_segment), and otherwise records why it is not stored. Absent on every other turn, on a step whose request was not cut into spans (segmented false), and when the manifest with it would pass the event bound: the step's request then reads not stored. A layout over 16385 parts, or announcing more than 64 MiB, is refused and the step reads not stored.
+   *
+   * @minItems 1
+   */
+  requestParts?: [RequestPart, ...RequestPart[]];
 }
 /**
  * Technical plan §52.3: one span of a step's request with one origin. Its kind is one of runtime_prompt, narvi_instructions, tool_declarations, skill_listing, skill_body, skill_file, instruction_file, adr, file, turn_prompt, tool_result, subagent_result, assistant, thinking or background; a pattern, not an enum, so a later kind is read, never refused.
@@ -731,4 +738,51 @@ export interface TraceAction {
    */
   heuristic?: boolean;
   digest?: string;
+}
+/**
+ * Technical plan §52.4, contracts 1.69.0: one part of a step's request, as step_manifest's requestParts lays it out: the segment it is, by the hex sha256 of its bytes and their length, and the span it holds. No text: a segment's bytes travel only in request_segment. A segment cited more than once is cited with one length.
+ */
+export interface RequestPart {
+  sha256: string;
+  /**
+   * The segment's length in bytes: at most 67108864 (64 MiB), which the control plane checks.
+   */
+  bytes: number;
+  /**
+   * The span's kind, as a TraceUnit's, or frame for the bytes between two spans. A pattern, not an enum: a later kind is read, never refused.
+   */
+  kind: string;
+  /**
+   * The span's identifier (a message's or a tool call's), when it has one; never on a frame part.
+   */
+  ref?: string;
+}
+/**
+ * Technical plan §52.4, contracts 1.69.0: one chunk of one segment of a step's request, on a turn whose prompt set requestStore (sent only then, so only to a control plane that consumes it). A segment is the bytes of one part of the request (step_manifest's requestParts), as the agent cut them at the spans' byte ranges; the turn sends each segment once, before the first step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer when the connection states a smaller read limit), so every frame stays under the event bound. The control plane consumes it into the turn's stored segments, encrypted, each (segment, chunk) held once per turn, a replay stored once; it never stores it in the session's events nor relays it to a page. Nothing is stored for a stale gen, for a prompt that is not the turn processing, for a turn that does not store, once one of the turn's repositories turned the store off, or past the turn's 64 MiB bound. Not critical: it carries no ackId, and a chunk lost leaves the steps citing its segment not stored (incomplete).
+ */
+export interface RequestSegment {
+  type: 'request_segment';
+  messageId: string;
+  sessionId: string;
+  gen: number;
+  /**
+   * The messageId of the prompt command whose turn this segment belongs to, the key the control plane joins it to its turn by (turns.dispatched_message_id): a chunk naming another prompt than the turn processing when it lands, a late replay of an ended turn's, is dropped.
+   */
+  promptMessageId: string;
+  /**
+   * The hex sha256 of the whole segment, every chunk's bytes in order.
+   */
+  sha256: string;
+  /**
+   * This chunk's place in the segment, from 0, below chunks.
+   */
+  chunk: number;
+  /**
+   * How many chunks the segment is sent in, the same on each of them: at most 129, a turn's 64 MiB bound in chunks of 512 KiB plus one, which the control plane checks.
+   */
+  chunks: number;
+  /**
+   * The chunk's bytes, in standard base64 with padding: at most 524288 bytes, 699052 characters, which the control plane checks before it decodes them.
+   */
+  data: string;
 }

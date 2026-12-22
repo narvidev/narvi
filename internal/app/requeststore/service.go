@@ -104,21 +104,45 @@ func (s *Service) SetEnabled(ctx context.Context, actor pgtype.UUID, repoFullNam
 	return change, err
 }
 
-// DecideTurn records, once, whether turnID stores its steps' requests:
-// only when a key is configured, the session holds at least one
-// repository, and every one of them (lower-case owner/repo) has the store
-// on. It returns the turn's decision, the one already recorded when the
-// turn was decided before.
+// DecideTurn decides, at a dispatch of turnID, whether it stores its
+// steps' requests: only when a key is configured, the session holds at
+// least one repository, and every one of them (lower-case owner/repo) has
+// the store on. A turn that stores records it, once, with the
+// repositories it read, and a later dispatch that finds them all on reads
+// that record back; it returns whether this dispatch's prompt asks the
+// agent to store.
+//
+// A dispatch that finds no key, no repository, or one repository off
+// writes nothing and takes no lock: a single read (none without a key),
+// so nothing a session runs changes while its store is off. The turn then
+// stays undecided (request_store false, its repositories NULL) and a later
+// dispatch of it (a re-send to a new gen) decides again. Only when every
+// repository reads on does it lock their settings and, if they are still
+// all on, record the decision, which every later dispatch reads back.
 func (s *Service) DecideTurn(ctx context.Context, turnID pgtype.UUID, repos []string) (bool, error) {
 	repos = normaliseRepos(repos)
+	if s.sealer == nil || len(repos) == 0 {
+		return false, nil
+	}
+	enabled, err := s.store.ReadRepos(ctx, repos)
+	if err != nil {
+		return false, fmt.Errorf("requeststore: read the opt-ins: %w", err)
+	}
+	if !allOn(repos, enabled) {
+		return false, nil
+	}
 	var decision bool
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		store := s.store.WithTx(tx)
 		enabled, err := store.LockRepos(ctx, repos)
 		if err != nil {
 			return fmt.Errorf("requeststore: read the opt-ins: %w", err)
 		}
-		decision = s.sealer != nil && allOn(repos, enabled)
+		// One turned off since the first look: nothing recorded either.
+		if !allOn(repos, enabled) {
+			return nil
+		}
+		decision = true
 		n, err := store.SetTurnDecision(ctx, turnID, decision, repos)
 		if err != nil {
 			return fmt.Errorf("requeststore: record the turn's decision: %w", err)

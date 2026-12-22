@@ -405,14 +405,112 @@ func TestDecideTurn(t *testing.T) {
 			if err != nil || got != tt.want {
 				t.Fatalf("DecideTurn = %v, %v; want %v", got, err, tt.want)
 			}
-			// Decided once: a second decision reads the first.
-			r.setRepo(t, "acme/off", true)
-			defer r.setRepo(t, "acme/off", false)
-			again, err := r.svc.DecideTurn(ctx, turn, []string{"acme/on", "acme/off"})
-			if err != nil || again != tt.want {
-				t.Fatalf("a second DecideTurn = %v, %v; want the first, %v", again, err, tt.want)
+			// A turn that stores records it with its repositories; one
+			// that does not writes nothing on its row.
+			recorded := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND request_store_repos IS NOT NULL`, turn)
+			if want := map[bool]int{true: 1, false: 0}[tt.want]; recorded != want {
+				t.Fatalf("%d decisions recorded on the turn, want %d", recorded, want)
+			}
+			// A storing turn's record is read back while its repositories
+			// stay on, whatever a later dispatch names.
+			if tt.want {
+				again, err := r.svc.DecideTurn(ctx, turn, tt.repos)
+				if err != nil || !again {
+					t.Fatalf("a second DecideTurn = %v, %v; want the first, true", again, err)
+				}
 			}
 		})
+	}
+}
+
+// TestDecideTurn_WritesNothingWhileTheStoreIsOff holds technical plan
+// §52.4's "nothing a session runs changes while the store is off": a
+// dispatch of a session whose repository is off, or of a deployment with
+// no key, neither writes the turn's row (its xmin unchanged) nor locks a
+// repository's setting (its xmax unchanged: a row lock writes it). A turn left
+// undecided decides at a later dispatch, once every repository is on; a
+// storing turn keeps its record.
+func TestDecideTurn_WritesNothingWhileTheStoreIsOff(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.setRepo(t, "acme/app", false)
+	r.setRepo(t, "acme/lib", true)
+	turn := r.turn(t, r.session(t), time.Time{})
+	before := r.count(t, `SELECT xmin::text::bigint FROM turns WHERE id = $1`, turn)
+	settingLock := `SELECT xmax::text::bigint FROM repo_settings WHERE repo_full_name = 'acme/lib'`
+	lockBefore := r.count(t, settingLock)
+
+	for _, svc := range []*requeststore.Service{r.svc, r.noKey} {
+		if got, err := svc.DecideTurn(ctx, turn, []string{"acme/app", "acme/lib"}); err != nil || got {
+			t.Fatalf("DecideTurn = %v, %v; want false", got, err)
+		}
+	}
+	if after := r.count(t, `SELECT xmin::text::bigint FROM turns WHERE id = $1`, turn); after != before {
+		t.Fatalf("the turn's row was written (xmin %d, then %d)", before, after)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND (request_store OR request_store_repos IS NOT NULL)`, turn); n != 0 {
+		t.Fatal("a turn that does not store recorded a decision")
+	}
+	if lockAfter := r.count(t, settingLock); lockAfter != lockBefore {
+		t.Fatalf("the decision locked a repository's setting while the store was off (xmax %d, then %d)", lockBefore, lockAfter)
+	}
+
+	// Turned on, the same turn decides at its next dispatch, and keeps it.
+	r.setRepo(t, "acme/app", true)
+	if got, err := r.svc.DecideTurn(ctx, turn, []string{"acme/app", "acme/lib"}); err != nil || !got {
+		t.Fatalf("DecideTurn once both are on = %v, %v; want true", got, err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND request_store AND request_store_repos = ARRAY['acme/app','acme/lib']`, turn); n != 1 {
+		t.Fatal("the storing decision is not recorded with its repositories")
+	}
+}
+
+// TestDecideTurn_ARepositoryTurnedOffWhileItDecides runs a decision
+// against a write that turns one of the session's repositories off after
+// the decision's first look read it on: the decision waits for the
+// setting's lock, reads it off, and records nothing, so a turn never
+// stores under a repository turned off before its decision committed.
+func TestDecideTurn_ARepositoryTurnedOffWhileItDecides(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	r.setRepo(t, "acme/app", true)
+	turn := r.turn(t, r.session(t), time.Time{})
+
+	off, err := r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = off.Rollback(ctx) }()
+	if _, err := off.Exec(ctx, `UPDATE repo_settings SET request_store_enabled = false WHERE repo_full_name = 'acme/app'`); err != nil {
+		t.Fatalf("turn the repository off, uncommitted: %v", err)
+	}
+	var offPID int32
+	if err := off.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&offPID); err != nil {
+		t.Fatalf("read the writer's backend: %v", err)
+	}
+
+	var g errgroup.Group
+	var decided bool
+	g.Go(func() error {
+		var err error
+		decided, err = r.svc.DecideTurn(ctx, turn, []string{"acme/app"})
+		return err
+	})
+	waited := waitForABackendBlockedBy(ctx, r, offPID)
+	commitErr := off.Commit(ctx)
+	decideErr := g.Wait()
+	switch {
+	case waited != nil:
+		t.Fatalf("the decision never waited on the setting's lock: %v", waited)
+	case commitErr != nil:
+		t.Fatalf("commit the setting: %v", commitErr)
+	case decideErr != nil:
+		t.Fatalf("DecideTurn: %v", decideErr)
+	case decided:
+		t.Fatal("DecideTurn = true for a repository turned off before it committed")
+	}
+	if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND (request_store OR request_store_repos IS NOT NULL)`, turn); n != 0 {
+		t.Fatal("a decision was recorded under a repository turned off")
 	}
 }
 

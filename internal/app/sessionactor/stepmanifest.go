@@ -20,6 +20,14 @@
 // A manifest that does not decode or does not validate is dropped and
 // logged, recording nothing, never failing the transact: a malformed
 // manifest is the agent's defect, and the turn it describes goes on.
+//
+// On a turn that stores its steps' requests (technical plan §52.4), the
+// manifest also carries the step's request layout (requestParts): once
+// the manifest is recorded, recordStepManifest hands it back, and the
+// caller records it through the request store after its transact has
+// committed (requeststore.go). The layout is never part of the manifest's
+// own row, nor its validation: a layout the store refuses leaves the
+// manifest recorded and the step's request not stored.
 
 package sessionactor
 
@@ -38,28 +46,43 @@ import (
 const stepManifestEventType = "step_manifest"
 
 // recordStepManifest records one step's manifest on the session's
-// processing turn, keyed, once per stepId.
-func (a *Actor) recordStepManifest(ctx context.Context, tx pgx.Tx, raw json.RawMessage) error {
+// processing turn, keyed, once per stepId. When it recorded the manifest
+// on a turn that stores its requests (technical plan §52.4,
+// requeststore.go), it returns what the request store records of the
+// step, for the caller to write once its transact has committed; nil
+// otherwise, a replayed manifest's included.
+func (a *Actor) recordStepManifest(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (*requestStep, error) {
 	var evt sandboxws.StepManifest
 	if err := json.Unmarshal(raw, &evt); err != nil {
 		a.logger.Warn("sessionactor: step_manifest failed schema decode; recording nothing", "error", err)
-		return nil
+		return nil, nil
 	}
 	m := manifestFromWire(evt)
 	if err := m.Validate(); err != nil {
 		a.logger.Warn("sessionactor: step_manifest refused; recording nothing", "step_id", evt.StepId, "error", err)
-		return nil
+		return nil, nil
 	}
 	keyed, keyID := decisiontrace.Key(m, a.traceKeyer)
-	recorded, err := a.stores.turn.WithTx(tx).RecordStepManifest(ctx, a.sessionID, keyed, keyID)
+	turns := a.stores.turn.WithTx(tx)
+	recorded, err := turns.RecordStepManifest(ctx, a.sessionID, keyed, keyID)
 	if err != nil {
-		return fmt.Errorf("sessionactor: record a step's manifest: %w", err)
+		return nil, fmt.Errorf("sessionactor: record a step's manifest: %w", err)
 	}
 	if recorded == 0 {
 		a.logger.Debug("sessionactor: step_manifest not recorded; already recorded or no turn processing",
 			"step_id", evt.StepId)
+		return nil, nil
 	}
-	return nil
+	if a.requestStore == nil {
+		return nil, nil
+	}
+	// The turn the manifest was just recorded on: the one processing,
+	// read in the same transaction under the session's lock.
+	turn, err := turns.GetProcessingTurnForSession(ctx, a.sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("sessionactor: read the turn a step's manifest was recorded on: %w", err)
+	}
+	return readRequestStep(turn, evt), nil
 }
 
 // manifestFromWire is the event's manifest as the domain reads it. Absent

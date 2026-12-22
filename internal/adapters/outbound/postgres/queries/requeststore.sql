@@ -31,6 +31,17 @@ WHERE lower(rs.repo_full_name) = ANY(sqlc.arg('repos')::text[])
 ORDER BY rs.repo_full_name
 FOR SHARE;
 
+-- name: ReadRepoRequestStores :many
+-- §52.4: the opt-in of each repository named (lower-case owner/repo),
+-- read without a lock: a dispatch's first look, which writes nothing and
+-- takes no lock when a repository is off, so a turn of a session whose
+-- store is off costs one read. Only when every one reads on does the
+-- dispatch take LockRepoRequestStores and record the decision.
+SELECT lower(rs.repo_full_name)::text AS repo, rs.request_store_enabled
+FROM repo_settings AS rs
+WHERE lower(rs.repo_full_name) = ANY(sqlc.arg('repos')::text[])
+ORDER BY rs.repo_full_name;
+
 -- name: SetTurnRequestStore :execrows
 -- §52.4: whether the turn stores its steps' requests, decided at its first
 -- dispatch, and the session's repositories then (lower-case owner/repo,

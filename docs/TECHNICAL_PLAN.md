@@ -15063,8 +15063,7 @@ manifests are delivered to the real consumer by
   providercredentialsdelivery.go`) records which credential row and scope it served each gen per
   provider, `sandbox_gen_credentials`; nothing records it today.
 
-**As built (Step 327's first pull request, the store; no dispatch decides a turn and no agent sends a
-segment yet, so nothing is stored in production).** Migration 000218 adds
+**As built (Step 327's first pull request, the store).** Migration 000218 adds
 `repo_settings.request_store_enabled` (false on every existing row), `turns.request_store`,
 `turns.request_store_repos` (the repositories the decision read, lowercased; NULL until decided) and
 `turns.request_store_bytes`, and the tables `turn_request_segments`, `turn_step_requests` and
@@ -15086,9 +15085,9 @@ never by the sha256 itself, which would let anyone holding the database confirm 
 segment. A segment arrives in chunks of at most `platform.MaxRequestSegmentChunkBytes` (512 KiB),
 each stored as it comes, a replayed chunk stored once; a turn holds at most
 `platform.MaxTurnRequestStoreBytes` (64 MiB), each chunk charged 256 bytes more for its row, and a
-step past it reads `not_stored: turn_budget`. The decision is taken once per turn
-(`DecideTurn`, `turns.request_store_repos` written once): a session with no repository never
-stores. Turning the store on is refused without the key (409); turning it off locks the
+step past it reads `not_stored: turn_budget`. The decision is recorded once per turn
+(`DecideTurn`, `turns.request_store_repos` written once), and only for a turn that stores (the
+second pull request, below): a session with no repository never stores. Turning the store on is refused without the key (409); turning it off locks the
 repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
 transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
 a chunk written while the store is turned off is either deleted with the rest or refused. A step's
@@ -15113,6 +15112,38 @@ records the credential row and scope it serves each gen per provider, once the c
 and before answering; a failed record answers 500 rather than serving an unrecorded credential, and
 the sandbox agent retries the fetch as it retries every delivery (`platform.Retry`, a transport error
 or a 5xx, `ProviderCredentialFetchMaxAttempts`), for OpenCode's spawn and before each pi turn.
+
+**As built (Step 327's second pull request, the transport; no agent sends a segment until pi's half,
+the third, so nothing is stored in production yet).** *The decision.* Every dispatch that sends a
+turn's prompt (a first send, a re-send to a new gen, a receipt's re-send after a same-gen reconnect)
+asks `DecideTurn` once the plan's transaction has committed, never inside it, from the session's
+repositories resolved as the rollout re-check resolves them (`reposource.CheckRepoHost`, then
+`ParseOwnerRepo`). A dispatch that finds no key, no repository, a repository that cannot be named, or
+one repository off writes nothing and takes no lock: one plain read of the settings, none without a
+key. Only when every repository reads on does it lock their settings and, if they are still all on,
+record the decision (`turns.request_store`, `turns.request_store_repos`), which later dispatches read
+back. So a turn that does not store stays undecided, and a later dispatch of it decides again; nothing
+a session runs changes while its store is off. A storing turn's prompt carries `requestStore: true`;
+every other prompt is the one built for it, byte for byte (contracts 1.69.0, MINOR).
+*The transport.* `request_segment` carries one chunk of one segment, at most
+`platform.MaxRequestSegmentChunkBytes` (512 KiB) of data in base64, named by the segment's sha256,
+its place and count (at most 129), and `promptMessageId`, the prompt whose turn it belongs to; the
+largest frame, its identifiers at their longest, is about 700,000 bytes, under the event bound. Not
+critical: no ack, and the agent's buffer replays it on a reconnect, stored once. The step's layout
+travels as `step_manifest.requestParts` (each part a segment's sha256, length, kind and ref, no text;
+the request's sha256 and length are `payloadSha256` and `payloadBytes`). The session actor reads both
+in the event's transaction, after the gen fence: the turn processing, its decision, and for a segment
+its prompt against `turns.dispatched_message_id`, so a chunk of an ended turn replayed later is
+dropped. It writes nothing there: once the transaction has committed it writes the chunk
+(`WriteChunk`) or the step (`WriteStep`, or `WriteStepNotSegmented` for a request recorded without
+spans) through the store, each in a transaction of the store's own that locks the session before the
+turn, as the actor does. Neither event reaches the session's events nor a page. A segment's data is
+bounded before it is decoded and its place and count before they are narrowed; a layout reaches the
+store only through `WriteStep`, which validates it (at most 64 MiB announced, one length per segment)
+before reading anything, so a layout citing one held segment past the bound records nothing and the
+step reads `not_received`. A turn that does not store, an actor with no store, a stale gen, another
+prompt's segment and a turn no longer processing store nothing; no store call is made for a turn that
+does not store. A manifest a layout cannot be recorded for stays recorded.
 
 ### 52.5 The influence measure
 
