@@ -205,6 +205,36 @@ func TestBuildMCP_EveryProviderKeyEmptied(t *testing.T) {
 	}
 }
 
+// TestBuildMCP_ProviderKeyTheDocumentGives: a command server gets the
+// provider key its document names, by a sandbox secret (one of the same
+// name included) or as a literal, under every variable pi may hold a key
+// in; every other such variable stays empty.
+func TestBuildMCP_ProviderKeyTheDocumentGives(t *testing.T) {
+	for _, name := range KeyEnvNames() {
+		for _, tc := range []struct {
+			form    string
+			server  agentconfig.MCPServer
+			secrets map[string]string
+		}{
+			{"a secret", agentconfig.MCPServer{Command: "c", SecretEnv: map[string]agentconfig.SecretRef{name: {Secret: "SERVER_KEY"}}}, map[string]string{"SERVER_KEY": "its-own"}},
+			{"a secret of the same name", agentconfig.MCPServer{Command: "c", SecretEnv: map[string]agentconfig.SecretRef{name: {Secret: name}}}, map[string]string{name: "its-own"}},
+			{"a literal", agentconfig.MCPServer{Command: "c", Env: map[string]string{name: "its-own"}}, nil},
+		} {
+			t.Run(name+" from "+tc.form, func(t *testing.T) {
+				doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"c": tc.server}}
+				got, unresolved, err := BuildMCP(MCPInput{Document: doc, Secrets: tc.secrets, RuntimeHome: "/home/runtime"})
+				if err != nil || len(unresolved) != 0 {
+					t.Fatalf("BuildMCP: unresolved %v, error %v", unresolved, err)
+				}
+				env := decodeMCP(t, got.File)["mcpServers"].(map[string]any)["c"].(map[string]any)["env"]
+				if want := commandServerEnv(map[string]string{"HOME": "/home/runtime", name: "its-own"}); !reflect.DeepEqual(env, want) {
+					t.Errorf("env = %v, want %v", env, want)
+				}
+			})
+		}
+	}
+}
+
 func TestBuildMCP_Unresolved(t *testing.T) {
 	doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
 		"a-missing-env":    {Command: "a", SecretEnv: map[string]agentconfig.SecretRef{"T": {Secret: "MISSING"}}},

@@ -126,7 +126,7 @@ type mcpServer struct {
 //   - a command server's environment: pi passes its own environment to
 //     the command, with the server's env on top, so the server's env
 //     starts with HOME set to the runtime's home and every provider key
-//     variable pi holds set empty, as the commands pi runs have them
+//     variable pi may hold set empty, as the commands pi runs have them
 //     unset (KeyEnvNames), and the document's values come after, so a
 //     server naming one of those variables gets its own value;
 //   - a server whose secret in.Secrets lacks, or whose secret's value is

@@ -4206,7 +4206,8 @@ change, Step 272's PR 9):
   by the runtime's group alone) into the agent directory of each build or sentinel-fix process and
   general sub-agent, never a plan-mode process or an explore sub-agent: every server exposed
   `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
-  server's `HOME` the runtime's and pi's provider key variables emptied for it. Such a process
+  server's `HOME` the runtime's and pi's provider key variables emptied for it, before the
+  document's own values, so a key the document gives it reaches it. Such a process
   loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
   `/mcp` command, so a prompt starting with `/mcp` reaches the model as written, and with an empty
   store of sign-ins, so a url server is reached whatever header it is given), every process

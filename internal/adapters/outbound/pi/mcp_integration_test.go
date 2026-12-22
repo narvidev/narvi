@@ -39,7 +39,7 @@ const stdioMCPArg = "--narvi-test-stdio-mcp"
 const refusingMCPArg = "--narvi-test-refusing-mcp"
 
 // stdioMCPEnv are the variables the stdio server's env tool reports.
-var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "LITERAL", "FROM_SECRET"}
+var stdioMCPEnv = []string{"HOME", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "MISTRAL_API_KEY", "GROQ_API_KEY", "LITERAL", "FROM_SECRET"}
 
 // runStdioMCPIfRequested serves one MCP server over stdin and stdout when
 // this binary was started with stdioMCPArg, and exits: its one tool, env,
@@ -199,8 +199,8 @@ func testMCPDocument(t *testing.T, url string) agentconfig.Document {
 // answer; every value reaches the server as written, pi's substitutions
 // never applied; a secret reference reaches it as the secret's value after
 // its prefix; the command server runs with the runtime's home and none of
-// pi's provider keys; no other MCP tool, codemode or resource tool is
-// declared.
+// pi's provider keys, but with the one its own document gives it; no other
+// MCP tool, codemode or resource tool is declared.
 func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 	remote := newHTTPMCP(t)
 	r := newRig(t, func(n int, _ pitest.Request) []map[string]any {
@@ -211,7 +211,9 @@ func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 		}
 		return pitest.TextReply("done")
 	})
-	if missing := r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCAL_TOKEN": "s3cret-local"}); len(missing) > 0 {
+	doc := testMCPDocument(t, remote.srv.URL)
+	doc.MCPServers["local-env"].SecretEnv["GROQ_API_KEY"] = agentconfig.SecretRef{Secret: "LOCAL_GROQ_KEY"}
+	if missing := r.withMCP(doc, map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCAL_TOKEN": "s3cret-local", "LOCAL_GROQ_KEY": "s3cret-groq"}); len(missing) > 0 {
 		t.Fatalf("BuildMCP left out %v", missing)
 	}
 	res := r.turn(context.Background(), prompt("call the tools", nil))
@@ -256,6 +258,8 @@ func TestRealPi_ConfiguredMCPServerToolRuns(t *testing.T) {
 		"ANTHROPIC_API_KEY": "",
 		"OPENAI_API_KEY":    "",
 		"GEMINI_API_KEY":    "",
+		"MISTRAL_API_KEY":   "",
+		"GROQ_API_KEY":      "s3cret-groq",
 		"LITERAL":           "!echo pwned",
 		"FROM_SECRET":       "$x=s3cret-local",
 	}
