@@ -288,6 +288,14 @@ func TestRealManifest_OpenNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest: %v", err)
 	}
+	schemas := map[string]any{}
+	for surface, raw := range in.HeadSchemaFiles {
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("parse %s: %v", surface, err)
+		}
+		schemas[surface] = doc
+	}
 	for _, list := range []struct {
 		name, keyword string
 		entries       []string
@@ -304,11 +312,7 @@ func TestRealManifest_OpenNodes(t *testing.T) {
 		}
 		for _, raw := range list.entries {
 			surface, pointer, _ := strings.Cut(raw, "#/")
-			var node any
-			if err := json.Unmarshal(in.HeadSchemaFiles[surface], &node); err != nil {
-				t.Errorf("%s: parse %s: %v", raw, surface, err)
-				continue
-			}
+			node := schemas[surface]
 			for _, token := range strings.Split(pointer, "/") {
 				obj, _ := node.(map[string]any)
 				node = obj[strings.NewReplacer("~1", "/", "~0", "~").Replace(token)]
