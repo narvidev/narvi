@@ -997,7 +997,8 @@ func looseRefs(t *testing.T, gitDir string) []string {
 // apply the same last step to the plain clone with plain git. Each fact
 // the publish or the checkout could drop is pinned: the tags (the store's
 // fetch needs --tags), origin/HEAD, the branch's tracking configuration
-// (`checkout -b` needs --track), and the packing of the refs.
+// (`checkout -b` needs --track), the packing of the refs, and a branch
+// taken over a tag of the same name.
 func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 	t.Parallel()
 	o := newPullRefOrigin(t)
@@ -1007,9 +1008,12 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 	// a fetch that only follows tags does not.
 	runGit(t, o.work, "tag", "orphan", o.s2)
 	runGit(t, o.work, "push", "-q", "origin", "v1", "light", "orphan")
+	// A name that is both a branch and a tag, on two commits: a clone
+	// --branch takes the branch.
+	runGit(t, o.work, "push", "-q", "origin", o.s2+":refs/heads/both", o.s3+":refs/tags/both")
 	danglingURL := newDanglingHeadOrigin(t)
 	emptyURL := newEmptyOrigin(t, "trunk")
-	branch, tag, ref := testHeadBranch, "v1", testPullRef
+	branch, tag, both, ref := testHeadBranch, "v1", "both", testPullRef
 
 	tests := []struct {
 		name      string
@@ -1023,6 +1027,7 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 		{name: "a named branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &branch}, cloneArgs: []string{"--branch", branch}},
 		{name: "origin's default branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}},
 		{name: "a tag named as the branch", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &tag}, cloneArgs: []string{"--branch", tag}},
+		{name: "a name both a branch and a tag", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Branch: &both}, cloneArgs: []string{"--branch", both}},
 		{name: "a pull request ref", repo: sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url, Ref: &ref}, after: [][]string{
 			{"fetch", "-q", "--no-tags", "origin", "+" + testPullRef + ":" + gitclone.PullHeadLocalRef},
 			{"sparse-checkout", "disable"},
