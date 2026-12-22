@@ -1418,7 +1418,7 @@ export interface PostEpistemicOutcomeResponse {
   turnId: string;
 }
 /**
- * What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords: the composer truncates to them and records what it dropped, and the engine refuses a bundle past them. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.
+ * What the control plane gives one run of the review engine (technical plan §26.4, D-15): everything a review attempt is assembled from, so that a run is a function of this bundle and two hosts that run the engine read the same input. Composed per attempt and served to the host under the attempt's credential; nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing stay in the engine's render. It holds no credential, no URL and no person's identifier, and is as confidential as the repository it reviews. Its size bounds are Go limits, not schema keywords, a text's in bytes: the composer cuts a text or a list to its bound, a text on a character boundary, and records what it dropped; a branch name, a model id and an effort are never cut, so an attempt that needs a longer one is not composed. The engine refuses a bundle past any of them, or past 32 MiB as a whole once encoded; nothing more is cut to meet that one. Every text is valid UTF-8. Every list is present, empty when there is nothing to carry, so 'none' and 'not composed' never look alike.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "ReviewEngineBundle".
@@ -1471,7 +1471,7 @@ export interface ReviewEngineBundle {
  */
 export interface ReviewEngineBase {
   /**
-   * The base branch's name.
+   * The base branch's name, bounded at 255 bytes; never cut.
    */
   ref: string;
   /**
@@ -1500,11 +1500,11 @@ export interface ReviewEngineModels {
  */
 export interface ReviewEngineModel {
   /**
-   * The model's id, resolved by the composer (a light review's model is the session's default).
+   * The model's id, resolved by the composer (a light review's model is the session's default). Printable text, bounded at 200 bytes, as a run record's model; never cut.
    */
   model: string;
   /**
-   * The reasoning effort, null for the model's default.
+   * The reasoning effort, null for the model's default. Bounded at 200 bytes; never cut.
    */
   effort: string | null;
 }
@@ -1516,7 +1516,7 @@ export interface ReviewEngineModel {
  */
 export interface ReviewEngineCounterReviewer {
   /**
-   * The counter-reviewer's model id.
+   * The counter-reviewer's model id, printable text, bounded at 200 bytes; never cut.
    */
   model: string;
   /**
@@ -1609,7 +1609,7 @@ export interface ReviewEngineStack {
    */
   size: number;
   /**
-   * The branch the bottom of the stack targets.
+   * The branch the bottom of the stack targets, bounded at 255 bytes; never cut.
    */
   ultimateBaseRef: string;
   /**
@@ -1677,10 +1677,16 @@ export interface ReviewEngineArchDecision {
    */
   pullRequest: number;
   /**
-   * Bounded at 2000 bytes, as each field below.
+   * The decision as it is stored, each '<' and '>' escaped. Bounded at 8000 bytes, the most a decision a verdict may post takes once stored.
    */
   decision: string;
+  /**
+   * As decision. Bounded at 8000 bytes.
+   */
   rejectedAlternative: string;
+  /**
+   * As decision. Bounded at 8000 bytes.
+   */
   conventionConformance: string;
 }
 /**
@@ -1703,6 +1709,9 @@ export interface ReviewEngineConventions {
  * via the `definition` "ReviewEngineBranch".
  */
 export interface ReviewEngineBranch {
+  /**
+   * The branch's name, bounded at 255 bytes; never cut.
+   */
   ref: string;
   sha: string;
 }
@@ -1844,7 +1853,7 @@ export interface ReviewRunPass {
    */
   reason?: string | null;
   /**
-   * The model the host states the pass ran on, printable text of at most 128 bytes (checked by the platform); informational.
+   * The model the host states the pass ran on, printable text of at most 200 bytes (checked by the platform); informational.
    */
   model?: string | null;
   /**

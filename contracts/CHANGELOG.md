@@ -58,6 +58,25 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   /api/model-router/sessions/{sessionID}/label`. Routes added: MINOR
   (row 41).
 
+## [1.69.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): the review engine bundle's
+  descriptions name every bound the platform checks in Go
+  (`verdictwire.ValidateBundle`), and what is never cut to meet one.
+  `ReviewEngineBundle`: the whole bundle at 32 MiB once encoded, every text
+  valid UTF-8 and cut on a character boundary. `ReviewEngineBase.ref`,
+  `ReviewEngineBranch.ref` and `ReviewEngineStack.ultimateBaseRef`: 255
+  bytes, never cut. `ReviewEngineModel.model` and `effort` and
+  `ReviewEngineCounterReviewer.model`: 200 bytes, never cut, a model
+  printable text. `ReviewEngineArchDecision`'s three texts: 8000 bytes, was
+  2000, the size a decision a verdict may post can take once stored.
+- Changed, description only (PATCH, row 35): `ReviewRunPass.model` is
+  printable text of at most 200 bytes, was 128, so any model a bundle names
+  can be stated back. No type, enum, pattern or bound of the schema
+  changed.
+
 ## [1.69.0]
 
 ### rest/v1/dtos.schema.json

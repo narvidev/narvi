@@ -15816,17 +15816,17 @@ func (j *ReviewEngineAnsweredFinding) UnmarshalJSON(value []byte) error {
 
 // An architecture decision an earlier review of the repository recorded.
 type ReviewEngineArchDecision struct {
-	// ConventionConformance corresponds to the JSON schema field
-	// "conventionConformance".
+	// As decision. Bounded at 8000 bytes.
 	ConventionConformance string `json:"conventionConformance" yaml:"conventionConformance" mapstructure:"conventionConformance"`
 
-	// Bounded at 2000 bytes, as each field below.
+	// The decision as it is stored, each '<' and '>' escaped. Bounded at 8000 bytes,
+	// the most a decision a verdict may post takes once stored.
 	Decision string `json:"decision" yaml:"decision" mapstructure:"decision"`
 
 	// The pull request whose review recorded it.
 	PullRequest int `json:"pullRequest" yaml:"pullRequest" mapstructure:"pullRequest"`
 
-	// RejectedAlternative corresponds to the JSON schema field "rejectedAlternative".
+	// As decision. Bounded at 8000 bytes.
 	RejectedAlternative string `json:"rejectedAlternative" yaml:"rejectedAlternative" mapstructure:"rejectedAlternative"`
 }
 
@@ -15862,7 +15862,7 @@ func (j *ReviewEngineArchDecision) UnmarshalJSON(value []byte) error {
 
 // The pull request's immediate base.
 type ReviewEngineBase struct {
-	// The base branch's name.
+	// The base branch's name, bounded at 255 bytes; never cut.
 	Ref string `json:"ref" yaml:"ref" mapstructure:"ref"`
 
 	// The commit the base branch resolved to when the diff was fetched, the diff's
@@ -15902,7 +15902,7 @@ func (j *ReviewEngineBase) UnmarshalJSON(value []byte) error {
 
 // A branch and the commit it was read at.
 type ReviewEngineBranch struct {
-	// Ref corresponds to the JSON schema field "ref".
+	// The branch's name, bounded at 255 bytes; never cut.
 	Ref string `json:"ref" yaml:"ref" mapstructure:"ref"`
 
 	// Sha corresponds to the JSON schema field "sha".
@@ -15982,10 +15982,13 @@ func (j *ReviewEngineBudget) UnmarshalJSON(value []byte) error {
 // nothing produces or reads one yet. Texts are carried raw: sanitizing and fencing
 // stay in the engine's render. It holds no credential, no URL and no person's
 // identifier, and is as confidential as the repository it reviews. Its size bounds
-// are Go limits, not schema keywords: the composer truncates to them and records
-// what it dropped, and the engine refuses a bundle past them. Every list is
-// present, empty when there is nothing to carry, so 'none' and 'not composed'
-// never look alike.
+// are Go limits, not schema keywords, a text's in bytes: the composer cuts a text
+// or a list to its bound, a text on a character boundary, and records what it
+// dropped; a branch name, a model id and an effort are never cut, so an attempt
+// that needs a longer one is not composed. The engine refuses a bundle past any of
+// them, or past 32 MiB as a whole once encoded; nothing more is cut to meet that
+// one. Every text is valid UTF-8. Every list is present, empty when there is
+// nothing to carry, so 'none' and 'not composed' never look alike.
 type ReviewEngineBundle struct {
 	// The findings an earlier review of this pull request reported that are still
 	// open, rebutted or recorded as fixed, oldest first: the reviewer is told not to
@@ -16147,7 +16150,7 @@ type ReviewEngineBundleStack struct {
 	// How many pull requests the stack holds.
 	Size int `json:"size" yaml:"size" mapstructure:"size"`
 
-	// The branch the bottom of the stack targets.
+	// The branch the bottom of the stack targets, bounded at 255 bytes; never cut.
 	UltimateBaseRef string `json:"ultimateBaseRef" yaml:"ultimateBaseRef" mapstructure:"ultimateBaseRef"`
 
 	// The commit that branch resolved to; null when unknown.
@@ -16321,7 +16324,8 @@ func (j *ReviewEngineConventions) UnmarshalJSON(value []byte) error {
 
 // The counter-review's model and how it was chosen.
 type ReviewEngineCounterReviewer struct {
-	// The counter-reviewer's model id.
+	// The counter-reviewer's model id, printable text, bounded at 200 bytes; never
+	// cut.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 
 	// 'opposed', a model of another family than the review's own; 'same_family', none
@@ -16511,15 +16515,18 @@ func (j *ReviewEngineInvocation) UnmarshalJSON(value []byte) error {
 
 // A model and the effort it runs at.
 type ReviewEngineModel struct {
-	// The reasoning effort, null for the model's default.
+	// The reasoning effort, null for the model's default. Bounded at 200 bytes; never
+	// cut.
 	Effort ReviewEngineModelEffort `json:"effort" yaml:"effort" mapstructure:"effort"`
 
 	// The model's id, resolved by the composer (a light review's model is the
-	// session's default).
+	// session's default). Printable text, bounded at 200 bytes, as a run record's
+	// model; never cut.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 }
 
-// The reasoning effort, null for the model's default.
+// The reasoning effort, null for the model's default. Bounded at 200 bytes; never
+// cut.
 type ReviewEngineModelEffort *string
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -16560,7 +16567,8 @@ type ReviewEngineModels struct {
 // The counter-review's model on the deep path; null on the light path, which runs
 // no counter-review.
 type ReviewEngineModelsCounterReviewer struct {
-	// The counter-reviewer's model id.
+	// The counter-reviewer's model id, printable text, bounded at 200 bytes; never
+	// cut.
 	Model string `json:"model" yaml:"model" mapstructure:"model"`
 
 	// 'opposed', a model of another family than the review's own; 'same_family', none
@@ -16669,7 +16677,7 @@ type ReviewEngineStack struct {
 	// How many pull requests the stack holds.
 	Size int `json:"size" yaml:"size" mapstructure:"size"`
 
-	// The branch the bottom of the stack targets.
+	// The branch the bottom of the stack targets, bounded at 255 bytes; never cut.
 	UltimateBaseRef string `json:"ultimateBaseRef" yaml:"ultimateBaseRef" mapstructure:"ultimateBaseRef"`
 
 	// The commit that branch resolved to; null when unknown.
@@ -18091,7 +18099,7 @@ type ReviewRunPass struct {
 	// counter-review); never more than inputFindings.
 	Killed ReviewRunPassKilled `json:"killed,omitempty,omitzero" yaml:"killed,omitempty" mapstructure:"killed,omitempty"`
 
-	// The model the host states the pass ran on, printable text of at most 128 bytes
+	// The model the host states the pass ran on, printable text of at most 200 bytes
 	// (checked by the platform); informational.
 	Model ReviewRunPassModel `json:"model,omitempty,omitzero" yaml:"model,omitempty" mapstructure:"model,omitempty"`
 
@@ -18129,7 +18137,7 @@ type ReviewRunPassInputSha256 *string
 // counter-review); never more than inputFindings.
 type ReviewRunPassKilled *int
 
-// The model the host states the pass ran on, printable text of at most 128 bytes
+// The model the host states the pass ran on, printable text of at most 200 bytes
 // (checked by the platform); informational.
 type ReviewRunPassModel *string
 

@@ -1743,7 +1743,9 @@ counter-review additions included, each marked by its row or its source; a verdi
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
-engine's run record (Steps 276 and 278).
+engine's run record: each `ReviewRunPass`'s `inputFindings`, `killed` and `added`, read by
+`reviewengine.ReadRunRecord` (Step 276), written by the engine (Step 278) and recorded at ingest
+(Step 281).
 
 **The primary fact-check run, read in the trace (amendment, Step 207).** For a verdict whose
 reviewer reported the primary fact-check run done, the verdict endpoint reads the turn's own
@@ -3493,7 +3495,14 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
 **Amendment (D-15, Phase 24):** the passes this section describes are run by the review engine, not
 orchestrated by the primary reviewer, each with a fixed instruction and its inputs passed as data
 (Step 278); whether a pass ran is stated by the engine's run record and checked at ingest against the
-relay's calls (Step 276), no longer corroborated from the persisted trace.
+relay's calls (Step 276), no longer corroborated from the persisted trace. The engine reads a
+`ReviewEngineBundle` and returns a `PostReviewRunRecordRequest`, both `$defs` of
+`contracts/rest/v1/dtos.schema.json`; the bundle is bounded in Go (`reviewengine`'s bundle limits,
+and `verdictwire.MaxBundleBytes`, the prompt frame's 32 MiB, for the whole), checked by
+`verdictwire.ValidateBundle` where it is composed and where it is run. `reviewengine.ReadRunRecord` reads a record against the
+attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step 283), and fills the
+three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
+with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
 
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
