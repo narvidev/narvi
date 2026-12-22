@@ -16,8 +16,8 @@ import (
 // same diff, would otherwise grade its own homework.
 //
 // G3 (round 5 review): every OpenEnums and OpenPatterns entry is qualified
-// by the surface it belongs to ("<surface path>#<json pointer>", e.g. "rest/v1/dtos.
-// schema.json#/$defs/Session/properties/status") -- see
+// by the surface it belongs to ("<surface path>#<json pointer>", e.g.
+// "rest/v1/dtos.schema.json#/$defs/Session/properties/status") -- see
 // OpenEnumSetForSurface's own doc comment for why an unqualified entry
 // used to leak a relaxation authored for one surface into any OTHER
 // surface with a same-named def.
@@ -62,16 +62,17 @@ func ParseManifest(data []byte) (Manifest, error) {
 }
 
 // openEntry is one parsed contracts/manifest.json "openEnums" or
-// "openPatterns" string, split into the surface it is qualified for and the in-document JSON
-// Pointer within that surface's own file.
+// "openPatterns" string, split into the surface it is qualified for and the
+// in-document JSON Pointer within that surface's own file.
 type openEntry struct {
 	surface string // e.g. "rest/v1/dtos.schema.json"
 	pointer string // e.g. "#/$defs/Session/properties/status" -- defPtr-shaped, leading "#"
 }
 
 // parseOpenEntry splits one raw string of list ("openEnums" or
-// "openPatterns") into its surface and pointer halves, per the qualified format COMPATIBILITY.md's own
-// "Relaxations" section documents: "<surface path>#<json pointer>". The
+// "openPatterns") into its surface and pointer halves, per the qualified
+// format COMPATIBILITY.md's own "Relaxations" section documents: "<surface
+// path>#<json pointer>". The
 // surface half must be non-empty (an entry cannot be "#/$defs/..." with
 // nothing before the "#" -- that is exactly the unqualified shape G3
 // closes), and the pointer half must itself be a well-formed

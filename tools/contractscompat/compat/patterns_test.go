@@ -29,9 +29,11 @@ func TestPatternRefusal(t *testing.T) {
 		{name: "anything", base: `^\d+$`, head: `^`},
 		{name: "an escaped dot", base: `^a\.b$`, head: `^a[.-]b$`},
 		{name: "a pattern no string matches", base: `a^`, head: `^b$`},
+		{name: "strings the old one never reaches cost nothing", base: `^a$`, head: `^([ab]*a[ab]{14}|a)$`},
 
 		{name: "the bound lowered", base: id, head: `^[a-z0-9][a-z0-9._:-]{0,126}$`, want: `it refuses "0` + strings.Repeat("-", 127) + `"`},
 		{name: "one character less in a class", base: id, head: `^[a-z0-9][a-z0-9._-]{0,127}$`, want: `it refuses "0:"`},
+		{name: "a hole in a class", base: `^[a-z]$`, head: `^[a-fh-z]$`, want: `it refuses "g"`},
 		{name: "wider here, narrower there", base: id, head: `^[A-Za-z0-9][A-Za-z0-9_:/-]*$`, want: `it refuses "0."`},
 		{name: "segments: an aggregator's id, no longer a trailing dash", base: `^[a-z][a-z-]*$`, head: `^[a-z]+(-[a-z]+)*$`, want: `it refuses "a-"`},
 		{name: "moved to another set", base: `^[a-z]+$`, head: `^[0-9]+$`, want: `it refuses "a"`},
@@ -232,6 +234,33 @@ func TestOpenPatterns(t *testing.T) {
 				t.Errorf("HasBreaking = %v, want %v: %+v", report.HasBreaking(), breaking, report.Findings)
 			}
 		})
+	}
+}
+
+// TestOpenPatterns_AtTheRoot: an entry opens a node outside $defs too.
+func TestOpenPatterns_AtTheRoot(t *testing.T) {
+	t.Parallel()
+	schema := func(pattern string) []byte {
+		doc := minimalFile("https://narvi.dev/t/v1/x.schema.json", map[string]any{})
+		doc["type"] = "object"
+		doc["properties"] = map[string]any{"name": schemaObj("type", "string", "pattern", pattern)}
+		return mustMarshalFile(t, doc)
+	}
+	for _, tt := range []struct {
+		name string
+		open map[string]bool
+		want Severity
+	}{
+		{"open", map[string]bool{"#/properties/name": true}, SeverityMinor},
+		{"closed", nil, SeverityMajor},
+	} {
+		findings, err := diffSurfaceDirected(DirectiveBySuffix, nil, schema(`^a$`), schema(`^[ab]$`), nil, tt.open)
+		if err != nil {
+			t.Fatalf("%s: diffSurfaceDirected: %v", tt.name, err)
+		}
+		if len(findings) != 1 || findings[0].RuleID != "22" || findings[0].Severity != tt.want {
+			t.Errorf("%s: findings = %+v, want one of rule 22, %s", tt.name, findings, tt.want)
+		}
 	}
 }
 
