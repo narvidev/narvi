@@ -10,6 +10,20 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.68.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `PostReviewRunRecordRequest`
+  no longer says that every key the schema does not list is ignored: in
+  the record's own object and in each pass, a key named twice, exactly or
+  in another case, or a listed key spelled in another case, refuses the
+  record (400), the verdict member being read as the verdict endpoint
+  reads it; `ReviewRunPass.model` is printable text of at most 128 bytes,
+  checked by the platform; `ReviewRunPass.status`'s `not_run` is a pass
+  stated as run with no answered model call the relay recorded under its
+  sub-token. No type, enum, pattern or bound of the schema changed.
+
 ## [1.68.0]
 
 ### rest/v1/dtos.schema.json

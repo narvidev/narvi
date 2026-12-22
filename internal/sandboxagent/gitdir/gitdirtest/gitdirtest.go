@@ -170,7 +170,11 @@ func NewLayout(t testing.TB, id Identity) Layout {
 			Chown(t, dir.path, id)
 		}
 	}
-	config := "[safe]\n\tdirectory = *\n[user]\n\tname = Two Uid Test\n\temail = twouid@example.invalid\n[init]\n\tdefaultBranch = main\n"
+	// maintenance.auto=false: a fetch or a commit of the test's own would
+	// otherwise leave a detached `git maintenance run --auto` behind it,
+	// whose objects/maintenance.lock comes and goes under a tree a
+	// snapshot is walking, or a planted target.
+	config := "[safe]\n\tdirectory = *\n[user]\n\tname = Two Uid Test\n\temail = twouid@example.invalid\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tauto = false\n"
 	if err := os.WriteFile(l.gitConfig, []byte(config), 0o644); err != nil {
 		t.Fatalf("write %s: %v", l.gitConfig, err)
 	}
@@ -193,10 +197,10 @@ func (l Layout) Dir(t testing.TB, name string) string {
 
 // Git runs git as the test process (root) in dir and returns its trimmed
 // stdout, failing the test on any error. Its environment names this
-// layout's global config (every directory is safe, a fixed identity), no
-// system config, and allows the file transport, which only a test's own
-// setup and controls use. It is never the environment of the code under
-// test.
+// layout's global config (every directory is safe, a fixed identity, no
+// automatic maintenance), no system config, and allows the file
+// transport, which only a test's own setup and controls use. It is never
+// the environment of the code under test.
 func (l Layout) Git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	out, err := l.TryGit(dir, args...)
