@@ -471,3 +471,65 @@ func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
 		t.Errorf("docs' state logged %d times over two turns of one process, want once", n)
 	}
 }
+
+// TestRealPi_SubAgentsTakeServersByType: a build turn's general sub-agent
+// is given the session's servers and calls one, and an explore sub-agent
+// is given none: its request declares no MCP tool.
+func TestRealPi_SubAgentsTakeServersByType(t *testing.T) {
+	for _, tc := range []struct {
+		typ      string
+		takesMCP bool
+	}{
+		{"general", true},
+		{"explore", false},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			remote := newHTTPMCP(t)
+			var mu sync.Mutex
+			subN, primaryN := 0, 0
+			r := newRig(t, func(_ int, req pitest.Request) []map[string]any {
+				mu.Lock()
+				defer mu.Unlock()
+				if isSubAgentRequest(req) {
+					subN++
+					if subN == 1 && tc.takesMCP {
+						return pitest.ToolReply("mcp__docs__echo", map[string]any{"text": "from-sub"})
+					}
+					return pitest.TextReply("SUB-DONE")
+				}
+				primaryN++
+				if primaryN == 1 {
+					return subAgentCall(tc.typ, "SUB-PROMPT")
+				}
+				return pitest.TextReply("PRIMARY-DONE")
+			})
+			r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"DOCS_TOKEN": "t", "LOCAL_TOKEN": "t"})
+			res := r.turn(context.Background(), prompt("delegate", nil))
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+				t.Fatalf("outcome %s (%v)", ec.Outcome, derefString(ec.Reason))
+			}
+			var sub []pitest.Request
+			for _, req := range r.fake.Requests() {
+				if isSubAgentRequest(req) {
+					sub = append(sub, req)
+				}
+			}
+			if len(sub) == 0 {
+				t.Fatal("no sub-agent request")
+			}
+			tools := sub[0].ToolNames()
+			declares := slices.ContainsFunc(tools, func(name string) bool { return strings.HasPrefix(name, "mcp__") })
+			if declares != tc.takesMCP {
+				t.Errorf("a %s sub-agent declares %v; want MCP tools %v", tc.typ, tools, tc.takesMCP)
+			}
+			if tc.takesMCP {
+				if len(sub) < 2 || !strings.Contains(sub[1].MessagesText(), "ECHO:from-sub") {
+					t.Errorf("the general sub-agent's call to mcp__docs__echo did not answer ECHO:from-sub")
+				}
+			}
+		})
+	}
+}
