@@ -182,6 +182,18 @@ jobs:
             exit 1
           fi
 
+      # The Go code sqlc generates from migrations/ and the query files must
+      # be the committed one: two PRs that each regenerated it can merge into
+      # code neither generated. sqlc is the release binary, its version and
+      # SHA-256 pinned in the Makefile.
+      - name: sqlc generated code drift
+        env:
+          SQLC_BIN_DIR: ${{ runner.temp }}/sqlc
+        run: |
+          set -euo pipefail
+          make sqlc-install
+          make sqlc-check SQLC="$SQLC_BIN_DIR/sqlc"
+
       # The extension's own tests, on the pinned Node, which strips their
       # types itself: the sentinel fix's path check, its glob matcher
       # against the vector table piruntime's Go tests read too, and the

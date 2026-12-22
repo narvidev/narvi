@@ -18,7 +18,11 @@
 // whose verdict is today's payload byte for byte: DecodeRunRecord hands
 // that member's raw bytes to Decode, ToRunRecord converts the rest into
 // reviewengine.RunRecord for the reading, and RunRecordStatus maps the
-// reading's refusals to their HTTP statuses (runrecord.go).
+// reading's refusals to their HTTP statuses (runrecord.go). The engine's
+// bundle is checked here too (bundle.go): ValidateBundle against
+// reviewengine's bundle limits, ServerFactsFromBundle for the facts a
+// verdict is read with, and PreflightRunRecord, the host's check of a run
+// record before it posts it.
 package verdictwire
 
 import (

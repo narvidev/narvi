@@ -20,7 +20,15 @@
 // as they are. The class is never read from a record: reviewpost computes
 // it at ingest.
 //
-// Nothing in production calls this package yet: the ingest that reads a
-// record, and the relay ledger it reads it against, come later in the
-// technical plan's §26.4 chain.
+// It also holds the bundle's limits, the bounds the composer cuts a
+// ReviewEngineBundle to and an engine refuses a bundle past
+// (verdictwire.ValidateBundle checks them on the wire type), ModelProblem,
+// the one check on a model's name in a bundle and in a record, and Preflight,
+// the part of the reading a host runs on its own record before posting it:
+// the commit, the structure and the agreement, never the digest or the
+// relay's ledger, which only the ingest knows.
+//
+// Nothing in production calls this package yet: the composer, the engine
+// and its host, the ingest that reads a record, and the relay ledger it
+// reads it against come later in the technical plan's §26.4 chain.
 package reviewengine
