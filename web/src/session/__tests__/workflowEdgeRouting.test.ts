@@ -11,8 +11,8 @@ import { describe, expect, it } from 'vitest'
 import type { WorkflowStepDefinition } from '@narvi/contracts/rest-dtos'
 
 import { WorkflowState } from '../../demo/workflows'
-import type { CanvasBox, EdgeRoute } from '../workflowGraphModel'
-import { autoPositionForOrder, BACK_EDGE_BOW, definitionBounds, definitionGeometry, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, framing, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
+import type { CanvasBox, EdgeGeometry, EdgeRoute } from '../workflowGraphModel'
+import { autoPositionForOrder, BACK_EDGE_BOW, createRouter, definitionBounds, definitionGeometry, EDGE_LABEL_GAP, edgeGeometry, edgeLabelSize, framing, routingWork, stepsToEdges, WORKFLOW_EDGE_TYPE } from '../workflowGraphModel'
 
 type Edges = [onStatus: string, toStepId: string][]
 
@@ -482,6 +482,22 @@ describe('edgeGeometry -- the cases a second look turned up', () => {
   it('a row of five whose end cards are 313 high: blocked from the first on to the last', () => {
     expectApart([step('s1', 1, [['blocked', 's5']]), step('s2', 2), step('s3', 3), step('s4', 4), step('s5', 5)], rowOf([313, 160, 160, 160, 313]))
   })
+  it('a dense row of five whose fourth card holds a seven-line prompt: every edge clear, none falling back', () => {
+    // prompts of 1, 1, 1, 7 and 1 lines: the fourth card 347 high
+    routingWork.fallbacks = 0
+    expectApart([step('s1', 1, [['blocked', 's3'], ['needs_fix', 's4']]), step('s2', 2), step('s3', 3, [['blocked', 's1'], ['ok', 's5']]), step('s4', 4), step('s5', 5, [['needs_fix', 's2']])], rowOf([135, 135, 135, 347, 135]))
+    expect(routingWork.fallbacks).toBe(0)
+  })
+  it('bows as far as it takes to pass a card, past its own span and 40 more', () => {
+    // an edge back between cards side by side, under which a narrow card
+    // 240 high stands: it clears below that card, on its own side, at a bow
+    // (about 370) past its own span (176) and 40 more
+    const boxes = { a: card(0, 0), b: card(260, 0), c: card(180, 160, 240, 70) }
+    const [d] = draw([step('a', 1), step('b', 2, [['needs_fix', 'a']]), step('c', 3)], boxes)
+    const [, c1] = controlPoints(d.path)
+    expect(c1.y - 120 - BACK_EDGE_BOW, d.path).toBeGreaterThan(176 + 40)
+    expect(Math.max(...d.line.map((p) => p.y)), d.path).toBeGreaterThan(400 + EDGE_LABEL_GAP)
+  })
   it('takes the smallest bow that clears, to a unit, not the next coarse step', () => {
     // an edge back whose arc has to pass under a third card between the
     // two: at the smallest bow, its line keeps a gap (and the half unit a
@@ -531,7 +547,8 @@ const STATUSES = ['ok', 'needs_fix', 'blocked']
 function randomEdges(rnd: () => number, n: number, p: number): WorkflowStepDefinition[] {
   return Array.from({ length: n }, (_, i) => step(`s${i + 1}`, i + 1, STATUSES.filter(() => rnd() < p).map((st) => [st, `s${1 + Math.floor(rnd() * n)}`])))
 }
-const height = (rnd: () => number) => 135 + rnd() * (315 - 135)
+/** height is a card's height over the demo's range: a one-line prompt's 135 to a seven-line prompt's 350. */
+const height = (rnd: () => number) => 135 + rnd() * (350 - 135)
 
 function family(name: string, count: number, seed: number, make: (rnd: () => number) => Case): Case[] {
   const rnd = mulberry32(seed)
@@ -554,6 +571,14 @@ const columns = family('column', 250, 2, (rnd) => {
   return { family: '', steps: randomEdges(rnd, n, 0.4), boxes }
 })
 const fives = family('row of five', 250, 3, (rnd) => ({ family: '', steps: randomEdges(rnd, 5, 0.35), boxes: rowOf(Array.from({ length: 5 }, () => height(rnd))) }))
+/** dense: rows of five with tall middle cards (prompts of up to seven lines), five edges or more and every status among them. */
+const dense = family('dense row of five', 300, 5, (rnd) => {
+  for (;;) {
+    const steps = randomEdges(rnd, 5, 0.55)
+    const all = steps.flatMap((st) => st.edges)
+    if (all.length >= 5 && STATUSES.every((s) => all.some((e) => e.onStatus === s))) return { family: '', steps, boxes: rowOf([height(rnd), 135 + rnd() * 215, 250 + rnd() * 100, 135 + rnd() * 215, height(rnd)]) }
+  }
+})
 const dragged = family('dragged', 300, 4, (rnd) => {
   const n = 2 + Math.floor(rnd() * 4)
   const placed: CanvasBox[] = []
@@ -604,20 +629,32 @@ const tally = (): Tally => ({ edges: 0, underCard: 0, labelOverCard: 0, labelOve
 const rate = (t: Tally, k: keyof Tally) => `${k} ${((100 * t[k]) / Math.max(1, t.edges)).toFixed(2)} %`
 
 describe('definitionGeometry -- a seeded property test over every layout family', () => {
-  for (const cases of [rows, columns, fives]) {
-    it(`${cases[0].family}s: ${cases.length} definitions, no rule broken`, () => {
+  // the layouts the editor makes: rows as autoPositionForOrder lays them
+  // out, columns, rows of five, dense rows of five with tall middle cards
+  for (const cases of [rows, columns, fives, dense]) {
+    it(`${cases[0].family}s: ${cases.length} definitions, no rule broken and no lane falling back`, () => {
       const t = tally()
+      routingWork.fallbacks = 0
       const failures = cases.flatMap((c, i) => defects(c, t).map((f) => `${c.family} #${i}: ${f}`))
+      console.log(`${cases[0].family}s: ${cases.length} definitions, ${t.edges} edges, ${failures.length} breaches, ${routingWork.fallbacks} lanes falling back`)
       expect(failures.slice(0, 5), `${failures.length} breaches over ${t.edges} edges`).toEqual([])
+      expect(routingWork.fallbacks, 'lanes that found no clearing route').toBe(0)
       expect(t.edges).toBeGreaterThan(cases.length)
     })
   }
-  it(`cards dragged anywhere, apart: ${dragged.length} definitions, every arrow into its target and every curve bounded`, () => {
+  it(`cards dragged anywhere, apart: ${dragged.length} definitions, every arrow into its target, every curve bounded, no label over a label`, () => {
     const t = tally()
+    routingWork.fallbacks = 0
     for (const c of dragged) defects(c, t)
-    console.log(`dragged layouts, ${dragged.length} definitions, ${t.edges} edges: ${(['underCard', 'labelOverCard', 'labelOverLabel', 'lineNearLabel', 'offOwnLine'] as const).map((k) => rate(t, k)).join(', ')}`)
+    const kinds = ['underCard', 'labelOverCard', 'labelOverLabel', 'lineNearLabel', 'offOwnLine'] as const
+    console.log(`dragged layouts, ${dragged.length} definitions, ${t.edges} edges, ${routingWork.fallbacks} lanes falling back: ${kinds.map((k) => `${rate(t, k)} (${t[k]})`).join(', ')}`)
     expect(t.arrow, 'arrows out of their target').toBe(0)
     expect(t.unbounded, 'unbounded curves').toBe(0)
+    // where no route clears (cards dragged into each other's way), the lane
+    // keeps the route with the fewest breaches: labels stay off each other,
+    // and the defects stay at today's count, not the base curve's
+    expect(t.labelOverLabel, 'labels over labels').toBe(0)
+    expect(kinds.reduce((n, k) => n + t[k], 0), 'defects, every kind').toBeLessThanOrEqual(17)
   })
 
   it('routes a definition the same whatever order its steps and edges were added in', () => {
@@ -659,24 +696,188 @@ describe('definitionGeometry -- a seeded property test over every layout family'
   })
 })
 
-describe('definitionGeometry -- within a frame', () => {
-  it('routes 40 steps of three statuses each within a frame', () => {
-    // a row of 40: each step on to the next, back to the one before, and a
-    // loop on itself, 118 edges; the median of nine runs. The budget is a
-    // frame, 16 ms, on a developer's machine; CI's machines are slower, so
-    // there it guards a regression at three frames
-    const steps = Array.from({ length: 40 }, (_, i) => step(`s${i + 1}`, i + 1, [...(i < 39 ? [['ok', `s${i + 2}`] as [string, string]] : []), ...(i > 0 ? [['needs_fix', `s${i}`] as [string, string]] : []), ['blocked', `s${i + 1}`]]))
-    const cards = new Map(Object.entries(rowOf(Array.from({ length: 40 }, (_, i) => 135 + ((i * 37) % 180)))))
-    const edges = stepsToEdges(steps)
-    definitionGeometry(cards, edges)
-    const times: number[] = []
-    for (let i = 0; i < 9; i++) {
-      const t0 = performance.now()
-      definitionGeometry(cards, edges)
-      times.push(performance.now() - t0)
+/**
+ * drag walks one card at a time of a definition across the canvas, as a
+ * drag does, from a seeded generator: a few small moves of one card, then
+ * another card's; now and then a jump anywhere (onto another card too) or
+ * a new height, as a card measured again has. It gives the cards at every
+ * step.
+ */
+function drag(boxes: Record<string, CanvasBox>, rnd: () => number, steps: number): Map<string, CanvasBox>[] {
+  const cards = new Map(Object.entries(boxes))
+  const ids = [...cards.keys()]
+  const out: Map<string, CanvasBox>[] = []
+  let id = ids[0]
+  for (let i = 0; i < steps; i++) {
+    if (i % 6 === 0) id = ids[Math.floor(rnd() * ids.length)]
+    const b = cards.get(id)!
+    const roll = rnd()
+    const next = roll < 0.08 ? { ...b, x: Math.round(rnd() * 1100), y: Math.round(rnd() * 800) } : roll < 0.12 ? { ...b, height: height(rnd) } : { ...b, x: b.x + Math.round(rnd() * 16 - 8), y: b.y + Math.round(rnd() * 16 - 8) }
+    cards.set(id, next)
+    out.push(new Map(cards))
+  }
+  return out
+}
+
+describe('createRouter -- a drag routes again only the groups it touches, as definitionGeometry routes them', () => {
+  const same = (a: EdgeGeometry, b: EdgeGeometry) => a.path === b.path && a.labelX === b.labelX && a.labelY === b.labelY && a.bounds.x === b.bounds.x && a.bounds.y === b.bounds.y && a.bounds.width === b.bounds.width && a.bounds.height === b.bounds.height
+  /**
+   * walk drags each case's cards and checks every step against
+   * definitionGeometry, and that an edge whose route did not move is handed
+   * the very geometry object it had (React draws it again only otherwise);
+   * it gives the groups routed and the share of them the router kept.
+   */
+  function walk(cases: readonly Case[], seed: number, steps: number) {
+    const rnd = mulberry32(seed)
+    const differ: string[] = []
+    let groups = 0
+    routingWork.reused = 0
+    for (const [n, c] of cases.entries()) {
+      const edges = stepsToEdges(c.steps)
+      const route = createRouter()
+      let last = route(new Map(Object.entries(c.boxes)), edges)
+      for (const [i, cards] of drag(c.boxes, rnd, steps).entries()) {
+        const got = route(cards, edges)
+        const want = definitionGeometry(cards, edges)
+        groups += new Set(edges.map((e) => `${e.source}>${e.target}`)).size
+        if (got.size !== want.size) differ.push(`${c.family} #${n} step ${i}: ${got.size} edges routed, not ${want.size}`)
+        for (const [id, g] of want) if (!got.has(id) || !same(got.get(id)!, g)) differ.push(`${c.family} #${n} step ${i}: ${id}`)
+        for (const [id, g] of got) if (last.has(id) && same(last.get(id)!, g) && last.get(id) !== g) differ.push(`${c.family} #${n} step ${i}: ${id} did not move, yet is a new object`)
+        last = got
+      }
     }
-    const median = times.sort((a, b) => a - b)[4]
-    console.log(`40 steps, ${edges.length} edges: median ${median.toFixed(2)} ms`)
-    expect(median).toBeLessThan(process.env.CI ? 48 : 16)
+    return { differ, groups, kept: routingWork.reused / Math.max(1, groups) }
+  }
+  for (const [cases, count, seed] of [[rows, 30, 11], [columns, 25, 12], [fives, 25, 13], [dense, 20, 14], [dragged, 30, 15]] as const) {
+    it(`${cases[0].family}s: every step of a drag routes as from scratch`, () => {
+      const { differ, groups, kept } = walk(cases.slice(0, count), seed, 14)
+      console.log(`${cases[0].family}s dragged: ${groups} groups, ${(100 * kept).toFixed(1)} % kept, ${differ.length} routed otherwise`)
+      expect(differ.slice(0, 5), `${differ.length} edges routed otherwise`).toEqual([])
+      expect(kept, 'groups kept').toBeGreaterThan(0.1)
+    })
+  }
+  it('keeps its own copy of the cards: a caller that changes its map after routing still gets the routes of the cards as they stand', () => {
+    const { cards, edges } = formOf('long', 6)
+    const live = new Map(cards)
+    const route = createRouter()
+    route(live, edges)
+    // step 3's card moved over step 2's loop, which is routed before any
+    // edge of step 3's and must now go round it
+    const [b2, b3] = [live.get('s2')!, live.get('s3')!]
+    live.set('s3', { ...b3, x: b2.x + b2.width - 40, y: b2.y - b3.height - 30 })
+    const got = route(new Map(live), edges)
+    const want = definitionGeometry(live, edges)
+    expect(want.get('s2:ok:s2')!.path, 'step 2\'s loop goes round the moved card').not.toBe(definitionGeometry(cards, edges).get('s2:ok:s2')!.path)
+    const differ = [...want].filter(([id, g]) => !same(got.get(id)!, g)).map(([id]) => id)
+    expect(differ).toEqual([])
+  })
+  it('the long form of 12 steps, each card dragged in four directions: as from scratch, most groups kept', () => {
+    const { cards, edges } = formOf('long', 12)
+    const route = createRouter()
+    route(cards, edges)
+    routingWork.reused = 0
+    let groups = 0
+    const differ: string[] = []
+    for (const id of ['s1', 's6', 's12']) {
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        for (let k = 1; k <= 6; k++) {
+          const moved = new Map(cards)
+          const b = cards.get(id)!
+          moved.set(id, { ...b, x: b.x + 5 * dx * k, y: b.y + 5 * dy * k })
+          const got = route(moved, edges)
+          groups += new Set(edges.map((e) => `${e.source}>${e.target}`)).size
+          for (const [e, g] of definitionGeometry(moved, edges)) if (!same(got.get(e)!, g)) differ.push(`${id} ${dx},${dy} ${k}: ${e}`)
+        }
+      }
+    }
+    console.log(`long form dragged: ${groups} groups, ${((100 * routingWork.reused) / groups).toFixed(1)} % kept`)
+    expect(differ.slice(0, 5)).toEqual([])
+    expect(routingWork.reused / groups, 'groups kept').toBeGreaterThan(0.3)
+  })
+})
+
+/** The two forms of a large definition: adjacent (each step on to the next, back to the one before, a loop on itself) and long (each step back to the first, on to the next, a loop on itself). */
+const FORMS = {
+  adjacent: (n: number) => Array.from({ length: n }, (_, i) => step(`s${i + 1}`, i + 1, [...(i < n - 1 ? [['ok', `s${i + 2}`] as [string, string]] : []), ...(i > 0 ? [['needs_fix', `s${i}`] as [string, string]] : []), ['blocked', `s${i + 1}`]])),
+  long: (n: number) => Array.from({ length: n }, (_, i) => step(`s${i + 1}`, i + 1, [...(i > 0 ? [['blocked', 's1'] as [string, string]] : []), ...(i < n - 1 ? [['needs_fix', `s${i + 2}`] as [string, string]] : []), ['ok', `s${i + 1}`]])),
+}
+const formOf = (form: keyof typeof FORMS, n: number) => ({ cards: new Map(Object.entries(rowOf(Array.from({ length: n }, (_, i) => 135 + ((i * 37) % 180))))), edges: stepsToEdges(FORMS[form](n)) })
+
+describe('definitionGeometry -- the work it does', () => {
+  // the work counted, not timed: the point-against-box checks routing the
+  // long form of 40 steps makes (6619 when written), under a ceiling the
+  // routing without its prefilter far exceeds
+  it('checks a line only against what lies near it', () => {
+    const { cards, edges } = formOf('long', 40)
+    routingWork.checks = 0
+    definitionGeometry(cards, edges)
+    console.log(`long form, 40 steps, ${edges.length} edges: ${routingWork.checks} checks`)
+    expect(routingWork.checks).toBeLessThan(12000)
+  })
+  // the points of curves worked out on the same definition (49993 when
+  // written): a candidate's line is sampled only where it comes near
+  // something, under a ceiling sampling every candidate in full (158399)
+  // far exceeds
+  it('samples a line only where it comes near something', () => {
+    const { cards, edges } = formOf('long', 40)
+    routingWork.samples = 0
+    definitionGeometry(cards, edges)
+    console.log(`long form, 40 steps, ${edges.length} edges: ${routingWork.samples} points sampled`)
+    expect(routingWork.samples).toBeLessThan(80000)
+  })
+  for (const form of ['adjacent', 'long'] as const) {
+    it(`routes 40 steps of three statuses each, ${form} form, and prints how long it takes`, () => {
+      // the median of nine runs, printed: the budget is a frame, 16 ms, on
+      // a developer's machine at rest (the PR gives the numbers). Wall time
+      // depends on the machine and its load, so the work is bounded by the
+      // counters above; this only stops a routing gone pathological
+      const { cards, edges } = formOf(form, 40)
+      definitionGeometry(cards, edges)
+      const times: number[] = []
+      for (let i = 0; i < 9; i++) {
+        const t0 = performance.now()
+        definitionGeometry(cards, edges)
+        times.push(performance.now() - t0)
+      }
+      const median = times.sort((a, b) => a - b)[4]
+      console.log(`${form} form, 40 steps, ${edges.length} edges: median ${median.toFixed(2)} ms`)
+      expect(median).toBeLessThan(400)
+    })
+  }
+})
+
+describe('createRouter -- routes again only when the geometry changes', () => {
+  const { cards, edges } = formOf('adjacent', 4)
+  const counted = () => {
+    let calls = 0
+    const route = createRouter(() => calls++)
+    return { route, calls: () => calls }
+  }
+  it('routes once for renders with the same boxes, a selection\'s new node objects included', () => {
+    const r = counted()
+    const first = r.route(cards, edges)
+    // a selection replaces the nodes: new objects, the same boxes
+    const again = r.route(new Map([...cards].map(([id, b]) => [id, { ...b }])), edges.map((e) => ({ ...e })))
+    expect(again).toBe(first)
+    expect(r.calls()).toBe(1)
+  })
+  it('keeps the last routes while a card is measured again, and routes when a box moves', () => {
+    const r = counted()
+    const first = r.route(cards, edges)
+    const unmeasured = new Map([...cards].map(([id, b], i) => [id, i === 0 ? { ...b, width: 0, height: 0 } : b]))
+    expect(r.route(unmeasured, edges)).toBe(first)
+    expect(r.calls()).toBe(1)
+    const moved = new Map([...cards].map(([id, b], i) => [id, i === 0 ? { ...b, y: b.y + 40 } : b]))
+    expect(r.route(moved, edges)).not.toBe(first)
+    expect(r.calls()).toBe(2)
+  })
+  it('keeps the geometry object of every edge a moved box leaves where it was, so only the edges it moves are redrawn', () => {
+    const r = counted()
+    const first = r.route(cards, edges)
+    const moved = r.route(new Map([...cards].map(([id, b]) => [id, id === 's4' ? { ...b, y: b.y + 40 } : b])), edges)
+    const kept = [...moved].filter(([id, g]) => g.path === first.get(id)!.path && g.labelX === first.get(id)!.labelX && g.labelY === first.get(id)!.labelY)
+    expect(kept.length, 'edges the move left alone').toBeGreaterThan(0)
+    expect(kept.length, 'edges the move took along').toBeLessThan(moved.size)
+    for (const [id, g] of moved) expect(g === first.get(id), id).toBe(kept.some(([k]) => k === id))
   })
 })
