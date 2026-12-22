@@ -75,6 +75,7 @@ GET /api/sessions/{sessionID}/release-manifest
 GET /api/sessions/{sessionID}/result
 GET /api/sessions/{sessionID}/review
 GET /api/sessions/{sessionID}/status
+GET /api/sessions/{sessionID}/steps/{stepID}/request
 GET /api/sessions/{sessionID}/turns
 GET /api/sessions/{sessionID}/turns/{turnID}/steps
 GET /api/sessions/{sessionID}/uploads/{uploadID}/content
@@ -201,6 +202,7 @@ PUT /api/repos/{owner}/{repo}/auto-retrigger-review
 PUT /api/repos/{owner}/{repo}/description-autofix
 PUT /api/repos/{owner}/{repo}/preview-config
 PUT /api/repos/{owner}/{repo}/provider-credentials/{credentialID}
+PUT /api/repos/{owner}/{repo}/request-store
 PUT /api/repos/{owner}/{repo}/review-cost-budget
 PUT /api/repos/{owner}/{repo}/review-depth
 PUT /api/repos/{owner}/{repo}/sandbox-secrets/{secretID}

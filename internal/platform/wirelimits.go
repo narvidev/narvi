@@ -187,3 +187,25 @@ const FetchHistoryMaxReplyBytes = 2 << 20
 // after a rollback, or a proxy that drops the header. It bounds what the
 // agent writes, never what it reads.
 const MaxFrameBytesHeader = "X-Max-Frame-Bytes"
+
+// MaxRequestSegmentChunkBytes bounds the data one request_segment event
+// carries (technical plan §52.4): a segment of a step's stored request
+// larger than this is sent in chunks of at most this many bytes. Base64
+// makes 512 KiB about 683 KiB, which leaves the event's envelope well under
+// MaxEventFrameBytes. An agent whose control plane states a smaller read
+// limit (MaxFrameBytesHeader absent: DefaultFrameReadLimitBytes) cuts its
+// chunks to fit that limit instead.
+const MaxRequestSegmentChunkBytes = 512 << 10
+
+// MaxTurnRequestStoreBytes bounds what one turn stores of its steps'
+// requests (technical plan §52.4): the plaintext of its chunks, each
+// charged RequestStoreChunkChargeBytes more. A chunk past it is not
+// stored, and every later step of the turn reads not stored, turn_budget.
+// 64 MiB, the plan's figure: some ninety 30-step turns of 0.7 MB.
+const MaxTurnRequestStoreBytes = 64 << 20
+
+// RequestStoreChunkChargeBytes is what each stored chunk counts against
+// MaxTurnRequestStoreBytes beyond its own bytes: a row's own weight, so a
+// turn of many tiny segments (the bytes between spans) is bounded in rows
+// as well as in bytes, at most 256 Ki rows a turn.
+const RequestStoreChunkChargeBytes = 256

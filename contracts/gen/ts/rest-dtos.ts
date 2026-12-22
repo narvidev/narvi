@@ -2350,6 +2350,10 @@ export interface RepoSettings {
    * §40.1: the session spend cap of every session that names this repository, in USD, at most two decimal places. A session whose recorded spend -- the sum of its dispatched turns' cost, a lower bound of the bill -- is at or past its cap takes no new turn, whoever asks; the turn already running is left to finish, so the spend can pass the cap by that one turn's cost. A session naming several repositories takes the strictest of their caps, and a session an automation created takes the automation's cap instead when the automation sets one (Automation.sessionSpendCapUsd). Null means no cap. Set, raised or cleared only through PUT /api/repos/{owner}/{repo}/session-spend-cap (authz.ActionSetSessionSpendCap, admin only, §13.3), audited as session_spend_cap.set. A change re-admits a session the cap refused only when this is the cap the session is held to -- no automation cap applies to it and no other repository of it sets a stricter one -- and the cap that then applies is above what the session has spent.
    */
   sessionSpendCapUsd: number | null;
+  /**
+   * §52.4: whether this repository keeps the exact provider request of each model step of its sessions, 14 days after the step's turn ended, encrypted at rest under a key derived from NARVI_TRACE_KEY. A session stores only when every repository it holds has it on, decided at each turn's dispatch. Off by default; turned on and off only through PUT /api/repos/{owner}/{repo}/request-store (authz.ActionConfigureRequestStore, admin and maintainer), audited as request_store.set; turning it on is refused while NARVI_TRACE_KEY is unset, and turning it off deletes the repository's stored requests in the same write. Set by every route that answers a repository's settings; optional so an older reader is not refused.
+   */
+  requestStoreEnabled?: boolean;
 }
 /**
  * Request body for PUT /api/repos/{owner}/{repo}/settings -- always the full, current desired state (never a partial patch), matching RepoSettings' own shape. sentinelAutofixEnabled (§8.2 is deliberately OPTIONAL, not required, exactly like every other additive field this schema has ever grown (e.g. CreateSessionRequest.buildModelId) -- an old caller that only ever knew about blockOnHighRisk keeps compiling/working unchanged; PutRepoSettings' own 'always the full desired state' semantics mean an old caller that omits this key simply (re)sets it to its own safe default (false) alongside whatever it DOES specify, never a partial-patch surprise. §21's own §21.2 fields (autoMergeEnabled/maxAutoApproveFilesChanged/sensitiveBlastRadiusTags) are DELIBERATELY NOT on this shared request: this endpoint's own handler requires EVERY permission its fields collectively need (PutRepoSettings' own doc comment, httpapi/reposettings.go), which would force a maintainer authorized only for the auto-approval-config row (§13.3 row 5) through this endpoint's admin-only gates (row 6) too -- see UpdateAutoApprovalSettingsRequest/UpdateAutoMergeToggleRequest below, each its own endpoint with its own single, correctly-scoped gate.
@@ -6662,4 +6666,78 @@ export interface BenchLiveRun {
      */
     note?: string;
   }[];
+}
+/**
+ * PUT /api/repos/{owner}/{repo}/request-store (technical plan §52.4): turns the repository's request store on or off. Gated by authz.ActionConfigureRequestStore (admin and maintainer). 409 when turning it on while NARVI_TRACE_KEY is unset. Turning it off deletes, in the same transaction as the write and its request_store.set audit row, the stored requests of every turn that stored under this repository. Answers the repository's settings (RepoSettings).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "UpdateRequestStoreRequest".
+ */
+export interface UpdateRequestStoreRequest {
+  /**
+   * true turns the store on, false off.
+   */
+  enabled: boolean;
+}
+/**
+ * GET /api/sessions/{sessionID}/steps/{stepID}/request (technical plan §52.4): the exact provider request of one model step, as the step sent it, reconstituted byte for byte from the turn's stored segments and checked against every segment's sha256 and the request's; or the state that says why it is not here. Behind the same gate as GET /api/sessions/{sessionID}: whoever may read the session may read its steps' requests; not audited, as no session read is. 404 when the session has no record of the step.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "StepRequestResponse".
+ */
+export interface StepRequestResponse {
+  /**
+   * The step's id, the key its manifest and its cost use.
+   */
+  stepId: string;
+  /**
+   * The turn the step was recorded on.
+   */
+  turnId: string;
+  /**
+   * stored: body holds the request. not_stored: never stored, reason says why. deleted: stored, then deleted when a repository of the session had its store turned off. expired: past its retention, 14 days after its turn ended. unreadable: stored, but not readable here, reason says why. A pattern, not an enum: a later value is read, never refused.
+   */
+  state: string;
+  /**
+   * Why the request is not stored or not readable. not_stored: store_off (a repository of the session had the store off, at the turn's dispatch or since), not_received (the turn stored, but no request came for this step), not_segmented (the step's request was not cut into spans), turn_budget (the turn had stored its 64 MiB), incomplete (a segment never arrived whole). unreadable: no_key (NARVI_TRACE_KEY is unset), key_rotated (sealed under another key), corrupt (a sealed value did not open, or the bytes did not match their digests). Null otherwise.
+   */
+  reason: string | null;
+  /**
+   * The request's sha256, the step manifest's payloadSha256; set when stored.
+   */
+  sha256: string | null;
+  /**
+   * The request's length in bytes; set when stored.
+   */
+  bytes: number | null;
+  /**
+   * The request's bytes, base64 (standard alphabet, padded); set when stored.
+   */
+  body: string | null;
+  /**
+   * The request's labelled spans, in order, as byte ranges of body's decoded bytes; the bytes between two spans are the request's frame. Empty unless stored.
+   */
+  spans: StepRequestSpan[];
+  /**
+   * When the request is deleted: 14 days after its turn ended. Null while the turn has not ended, and for a request not stored.
+   */
+  expiresAt: string | null;
+}
+/**
+ * One labelled span of a stored request (technical plan §52.2): the unit kind the extension gave it, its ref, and its byte range [start, end) in the request.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "StepRequestSpan".
+ */
+export interface StepRequestSpan {
+  /**
+   * The span's kind, as a step manifest's unit kinds read (runtime_prompt, tool_declarations, turn_prompt, tool_result, assistant, thinking, background, ...). A pattern, not an enum.
+   */
+  kind: string;
+  /**
+   * The span's reference: a system section's name, a tool's name, a call id; null when it has none.
+   */
+  ref: string | null;
+  start: number;
+  end: number;
 }

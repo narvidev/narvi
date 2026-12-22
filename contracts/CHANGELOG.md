@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.68.0]
+## [1.69.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -28,9 +28,17 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   the secret exists is read at delivery, where one the session does not
   have leaves its server out of that session, which is warned of it.
 - Added: `AgentConfigSecretReference`, `{ secret, prefix? }`.
+- Described: `AgentConfigMCPServer.command` and each of its `args` does
+  not start with `~`, which a runtime would read as a home directory (pi
+  reads it as its own, not the server's), and a server with
+  `secretHeaders` has an `https` url, or an `http` one to loopback
+  (`localhost`, 127.0.0.0/8, `::1`), so a secret never crosses the network
+  in clear. The server refuses either with a `400` naming where; the
+  sandbox agent leaves a stored document holding one out, with a warning.
+  A description changed: PATCH (row 35).
 - Two optional properties added to a definition a request and a response
   both reach, and one `$defs` entry added: MINOR (rows 2 and 32). Every
-  document stored before reads unchanged.
+  other document stored before reads unchanged.
 
 ### controlplane/testdata/routes.golden
 
@@ -41,6 +49,34 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   (row 41).
 
 No MCP tool's schema changed.
+
+## [1.68.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.4): `UpdateRequestStoreRequest`, `{ enabled }`,
+  the body of `PUT /api/repos/{owner}/{repo}/request-store`, which turns a
+  repository's request store on or off; `StepRequestResponse` and
+  `StepRequestSpan`, the answer of
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`: one model step's
+  exact provider request (`body`, base64, with its `sha256`, `bytes` and
+  labelled `spans`), or the `state` that says why it is not here
+  (`not_stored`, `deleted`, `expired`, `unreadable`) and its `reason`, and
+  `expiresAt`. `state`, `reason` and a span's `kind` are strings bound by a
+  pattern, not enums, so a later value is read, never refused. New `$defs`
+  entries grade MINOR (row 32).
+- Added: `RepoSettings.requestStoreEnabled`, optional, set by every route
+  that answers a repository's settings. A property added, not required:
+  MINOR (row 2).
+
+### controlplane/testdata/routes.golden
+
+- Added `PUT /api/repos/{owner}/{repo}/request-store`, behind sign-in and
+  `authz.ActionConfigureRequestStore` (admin and maintainer), and
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`, a session read.
+  A route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds these definitions.
 
 ## [1.67.0]
 
