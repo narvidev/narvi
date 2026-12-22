@@ -620,11 +620,11 @@ func (a *Actor) refusePendingTurn(ctx context.Context, tx pgx.Tx, sessionRow sql
 	if err != nil {
 		return fmt.Errorf("sessionactor: refuse turn %s at its checkout: %w", target.ID.String(), err)
 	}
-	if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+	if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 		ID:          target.ID,
 		Status:      sqlcgen.TurnStatus(to),
 		CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-	}); err != nil {
+	}, from, turn.TriggerAbandon); err != nil {
 		return fmt.Errorf("sessionactor: update turn status: %w", err)
 	}
 	workflowengine.OnTurnRefused(ctx, a.workflowDeps(tx), sessionRow, target.ID, refusal.reason)

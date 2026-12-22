@@ -13,8 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/integrations"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/rollout"
 	"github.com/narvidev/narvi/internal/platform"
@@ -1237,9 +1239,12 @@ func TestLoadSandboxBaseImage(t *testing.T) {
 // NARVI_PI_DEFAULT_MODEL (technical plan §45.3, docs/DECISIONS.md): unset
 // runs every new session on OpenCode and needs no model; pi
 // needs a default model pi's generated catalogue lists; a model, whenever
-// set, must be one a pi sandbox would boot with; a runtime this release
-// does not know is refused.
+// set, must be one a pi sandbox would boot with, of a provider pi runs,
+// openai-codex included, which runs on the openai credential's ChatGPT
+// link; a runtime this release does not know is refused.
 func TestLoadAgentRuntimeDefault(t *testing.T) {
+	notRun := piModelOfAnUndeclaredProvider(t)
+	linked := piModelOf(t, "openai-codex")
 	for _, tc := range []struct {
 		name        string
 		runtime     string
@@ -1252,11 +1257,14 @@ func TestLoadAgentRuntimeDefault(t *testing.T) {
 		{name: "unset is opencode, with no model", wantRuntime: agentruntime.OpenCode},
 		{name: "opencode explicitly", runtime: "opencode", wantRuntime: agentruntime.OpenCode},
 		{name: "pi with a listed model", runtime: "pi", model: "anthropic/claude-haiku-4-5", wantRuntime: agentruntime.Pi, wantModel: "anthropic/claude-haiku-4-5"},
+		{name: "pi with a listed model of a provider run on another's credential", runtime: "pi", model: linked, wantRuntime: agentruntime.Pi, wantModel: linked},
 		{name: "opencode with a listed pi model kept", runtime: "opencode", model: "openai/gpt-5.4", wantRuntime: agentruntime.OpenCode, wantModel: "openai/gpt-5.4"},
 		{name: "pi without a model", runtime: "pi", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "NARVI_PI_DEFAULT_MODEL is required when NARVI_AGENT_RUNTIME_DEFAULT=pi"},
 		{name: "pi with a model the catalogue does not list", runtime: "pi", model: "anthropic/claude-nonexistent-9", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "catalogue does not list it"},
 		{name: "pi with a model that is not provider/model", runtime: "pi", model: "claude-haiku-4-5", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "provider/model"},
 		{name: "opencode with an unlisted model set", model: "anthropic/claude-nonexistent-9", wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "catalogue does not list it"},
+		{name: "pi with a listed model of a provider pi does not run yet", runtime: "pi", model: notRun, wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "pi does not run its provider"},
+		{name: "opencode with a listed pi model of a provider pi does not run yet", model: notRun, wantErr: &platform.InvalidPiDefaultModelError{}, wantText: "pi does not run its provider"},
 		{name: "an unknown runtime", runtime: "nonesuch", wantErr: &platform.InvalidAgentRuntimeDefaultError{}, wantText: `NARVI_AGENT_RUNTIME_DEFAULT="nonesuch"`},
 		{name: "a runtime in the wrong case", runtime: "Pi", wantErr: &platform.InvalidAgentRuntimeDefaultError{}, wantText: `"Pi"`},
 	} {
@@ -1290,6 +1298,50 @@ func TestLoadAgentRuntimeDefault(t *testing.T) {
 			}
 		})
 	}
+}
+
+// piModelOf is a model pi's generated catalogue lists under provider,
+// whose id holds no slash, so SESSION_CONFIG's defaultModel shape admits
+// it.
+func piModelOf(t *testing.T, provider string) string {
+	t.Helper()
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID != provider {
+			continue
+		}
+		for _, m := range p.Models {
+			if !strings.Contains(m.ID, "/") {
+				return p.ID + "/" + m.ID
+			}
+		}
+	}
+	t.Fatalf("pi's generated catalogue lists no model without a slash under %s", provider)
+	return ""
+}
+
+// piModelOfAnUndeclaredProvider is a model pi's generated catalogue lists
+// under a provider pi's declaration does not hold, nor runs on another
+// provider's credential: one opened on 2026-12-18 (docs/DECISIONS.md),
+// before Narvi's credential table holds it. Its id holds no slash, so
+// SESSION_CONFIG's defaultModel shape admits it and only the provider
+// check can refuse it.
+func piModelOfAnUndeclaredProvider(t *testing.T) string {
+	t.Helper()
+	pi, _ := agentruntime.Declared(agentruntime.Pi)
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		_, declared := pi.Providers[providercredential.Provider(p.ID)]
+		_, linked := pi.CredentialOf[providercredential.Provider(p.ID)]
+		if declared || linked {
+			continue
+		}
+		for _, m := range p.Models {
+			if !strings.Contains(m.ID, "/") {
+				return p.ID + "/" + m.ID
+			}
+		}
+	}
+	t.Fatal("pi's generated catalogue lists no model without a slash under a provider pi does not run")
+	return ""
 }
 
 // TestLoadTokenEncryptionKey covers all three outcomes for

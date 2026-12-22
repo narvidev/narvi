@@ -33,6 +33,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [platform-switches.md](platform-switches.md) | `PlatformSwitchUnreadableAny` | none (see entry) |
 | [automerge-auth-dead-letter.md](automerge-auth-dead-letter.md) | `AutoMergeAuthDeadLetterAny` | none (see entry) |
 | [automation-dispatch-dropped.md](automation-dispatch-dropped.md) | `AutomationDispatchDroppedAny` | none (see entry) |
+| [turn-ends-and-spend.md](turn-ends-and-spend.md) | `TurnFailureShareHigh`, `SpendRateHigh` | none (see entry) |
 
 ## Cross-references, not duplicated here
 
