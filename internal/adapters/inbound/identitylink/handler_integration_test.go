@@ -233,6 +233,19 @@ func TestConsumeHandler_NotAuthenticated_RedirectsToLoginWithNext(t *testing.T) 
 	}
 }
 
+// TestConsumeHandler_SessionUnread_Fails: a visitor whose session cannot be
+// read is told it failed, and is not sent to sign in again.
+func TestConsumeHandler_SessionUnread_Fails(t *testing.T) {
+	rig := newTestRig(t)
+	_, sessionToken := rig.createAuthenticatedUser(context.Background(), t, "outage@example.com")
+	rig.pool.Close()
+
+	rec := doGet(t, rig.router, "/auth/identity-link/some-nonce", sessionToken)
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("Location") != "" {
+		t.Errorf("answered %d to %q, want %d and no redirect", rec.Code, rec.Header().Get("Location"), http.StatusInternalServerError)
+	}
+}
+
 // TestConsumeHandler_Authenticated_LinksIdentity proves the full,
 // real, DB-backed round trip: internal/app/identitylink.Resolve mints a
 // prompt, then a signed-in visitor clicking it links the identity to

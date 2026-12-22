@@ -181,8 +181,11 @@ func (s *Server) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Without a session, sign in first. A session that could not be read
+	// goes to the consent page, which reads it again before it shows or
+	// binds anything, and answers for the failure if it lasts.
 	target := consentURL(row.ID)
-	if _, ok := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r); !ok {
+	if _, err := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r); errors.Is(err, auth.ErrNoSession) {
 		target = signInURL(target)
 	}
 	w.Header().Set("Cache-Control", "no-store")

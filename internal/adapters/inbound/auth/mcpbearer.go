@@ -126,9 +126,7 @@ func RequireMCPBearer(tokens MCPAccessTokenLookup, cfg MCPBearerConfig) func(htt
 			}
 			if err != nil {
 				logger.Error("auth: mcp bearer: lookup failed", "error", err)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"internal error"}`))
+				writeInternalError(w)
 				return
 			}
 
