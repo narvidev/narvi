@@ -15,6 +15,7 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -365,8 +366,8 @@ func TestServerFactsFromBundle(t *testing.T) {
 		bundle restdtos.ReviewEngineBundle
 		want   verdictwire.ServerFacts
 	}{
-		{name: "light", bundle: lightBundle(), want: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true}},
-		{name: "deep", bundle: deepBundle(), want: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthDeep, SourceInstructed: true}},
+		{name: "light", bundle: lightBundle(), want: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthLight, SourceInstructed: true, DefectClassList: 1}},
+		{name: "deep", bundle: deepBundle(), want: verdictwire.ServerFacts{ReviewDepth: reviewtriage.DepthDeep, SourceInstructed: true, DefectClassList: 1}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -374,6 +375,27 @@ func TestServerFactsFromBundle(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestServerFactsFromBundle_ReadsAsThePromptWould: the facts the verdict
+// endpoint reads off a turn's stored prompt are, for the same review, the
+// ones taken from its bundle, on both paths and for the reminder.
+func TestServerFactsFromBundle_ReadsAsThePromptWould(t *testing.T) {
+	for _, b := range []restdtos.ReviewEngineBundle{lightBundle(), deepBundle()} {
+		deep := b.Depth == restdtos.ReviewEngineBundleDepthDeep
+		facts := verdictwire.ServerFactsFromBundle(b)
+		for name, prompt := range map[string]string{
+			"turn":     review.RenderTurnPrompt("review", review.PreFetchedContext{Diff: "+x", Title: "t", Body: "b", DeepPath: deep}),
+			"reminder": review.RenderVerdictReminderPrompt(deep),
+		} {
+			if got := review.PromptDefectClassListVersion(prompt); facts.DefectClassList != got {
+				t.Errorf("%s, %s: class list %d from the bundle, %d from the prompt", b.Depth, name, facts.DefectClassList, got)
+			}
+			if got := review.PromptInstructsFindingSource(prompt); facts.SourceInstructed != got {
+				t.Errorf("%s, %s: sources instructed %t from the bundle, %t from the prompt", b.Depth, name, facts.SourceInstructed, got)
+			}
+		}
 	}
 }
 
@@ -386,6 +408,7 @@ func TestServerFactsFromBundle_EveryFactIsClassified(t *testing.T) {
 	leftAtZero := map[string]string{ // "" for a fact the function sets
 		"ReviewDepth":      "",
 		"SourceInstructed": "",
+		"DefectClassList":  "",
 		"SeverityRubric":   "changes no check; the ingest reads it from the engine digest's manifest",
 	}
 	facts := reflect.ValueOf(verdictwire.ServerFactsFromBundle(deepBundle()))
@@ -432,6 +455,10 @@ func init() {
 func TestPreflightRunRecord(t *testing.T) {
 	withSourcelessFinding := strings.Replace(happyBody, `"factCheck": "done",`,
 		`"findings": [{"severity": "low", "filePath": "a.go", "description": "x"}], "factCheck": "done",`, 1)
+	withFinding := func(fields string) []byte {
+		return recordAround(lightPasses, []byte(strings.Replace(happyBody, `"factCheck": "done",`,
+			`"findings": [{"filePath": "a.go", "description": "x", "source": "primary", `+fields+`}], "factCheck": "done",`, 1)))
+	}
 	// A blank summary: the schema's minLength passes it, ValidateVerdictInput does not.
 	emptySummary := strings.Replace(happyBody, `"Looks good overall, one minor nit below."`, `"   "`, 1)
 	tests := []struct {
@@ -452,6 +479,11 @@ func TestPreflightRunRecord(t *testing.T) {
 		{name: "a deep payload without the deep digest", bundle: deepBundle(), body: recordAround(deepPasses, []byte(strings.Replace(happyBody, `"factCheck": "done",`, `"counterReview": "skipped", "factCheck": "done",`, 1))), err: reviewpost.ErrEmptyDigestArchDecisions},
 		{name: "an empty summary", bundle: lightBundle(), body: recordAround(lightPasses, []byte(emptySummary)), err: reviewpost.ErrEmptySummary},
 		{name: "a finding with no source: the engine always asks for one", bundle: lightBundle(), body: recordAround(lightPasses, []byte(withSourcelessFinding)), err: reviewpost.ErrInvalidFindingSource},
+		{name: "a medium finding with its class and scope", bundle: lightBundle(), body: withFinding(`"severity": "medium", "defectClass": "error_path", "repairScope": "local"`)},
+		{name: "a low finding with no class", bundle: lightBundle(), body: withFinding(`"severity": "low"`)},
+		{name: "a medium finding with no class: the engine always asks for one", bundle: lightBundle(), body: withFinding(`"severity": "medium", "repairScope": "local"`), err: reviewpost.ErrMissingDefectClass},
+		{name: "a medium finding with no scope", bundle: lightBundle(), body: withFinding(`"severity": "medium", "defectClass": "error_path"`), err: reviewpost.ErrMissingRepairScope},
+		{name: "a class outside the list", bundle: lightBundle(), body: withFinding(`"severity": "medium", "defectClass": "logic", "repairScope": "local"`), err: reviewpost.ErrInvalidDefectClass},
 		{name: "the commit before the payload", bundle: withHead(lightBundle(), bundleOther), body: recordAround(lightPasses, []byte(emptySummary)), err: reviewengine.ErrRunRecordCommit, status: 409},
 		{name: "the record before the payload", bundle: lightBundle(), body: recordAround(`[{"pass":"primary","status":"ran"}]`, []byte(emptySummary)), err: reviewengine.ErrRunRecordInvalid, status: 400},
 	}

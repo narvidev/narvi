@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
@@ -228,6 +229,13 @@ func bundleInvalid(field, why string) error {
 // stored on the attempt's turn. The depth is the bundle's. Sources are
 // always instructed: the engine's instruction asks every finding for one.
 //
+// The class list is the one this build renders into every review
+// instruction, the version review.PromptDefectClassListVersion reads back
+// from such a prompt, so a medium or high finding must name its class and
+// its scope here as at the verdict endpoint. An engine of another build may
+// carry another version, so the ingest takes that version too from the
+// engine digest's manifest.
+//
 // The severity rubric is 0 here, and the ingest must replace it with the
 // version the engine digest's manifest names. It changes no check
 // (reviewpost.VerdictInput.SeverityRubric), so the preflight does not need
@@ -239,6 +247,7 @@ func ServerFactsFromBundle(b restdtos.ReviewEngineBundle) ServerFacts {
 	return ServerFacts{
 		ReviewDepth:      reviewtriage.ReviewDepth(b.Depth),
 		SourceInstructed: true,
+		DefectClassList:  review.DefectClassListVersion,
 	}
 }
 
