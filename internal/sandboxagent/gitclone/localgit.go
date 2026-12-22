@@ -26,10 +26,11 @@ import (
 //     sandbox-agent on the repository's private store (storeGitStep, in
 //     store.go), with the per-invocation credential helper; what they
 //     bring reaches the runtime's tree through a publish, whose receiving
-//     end runs as the runtime.
-//
-// The cold clone itself (cloneOne) is the one other spawn, and the only
-// one whose target does not exist yet.
+//     end runs as the runtime. A cold boot's repository is built the same
+//     way (cloneOne, clone.go): the store's fetch, then the runtime's own
+//     init, publish and checkout. The one other network command is the
+//     bare clone that reads an empty repository's HEAD (probeRemoteHead),
+//     into a directory of sandbox-agent's own.
 
 // errGitStepExit marks a git step that ran and exited non-zero, as opposed
 // to one that could not be spawned or did not finish.
