@@ -891,7 +891,9 @@ type AgentConfigMCPServer struct {
 
 	// Sent with every request to a url server too, by name (an HTTP token), each
 	// value read at delivery from the sandbox secret its reference names. A header is
-	// in headers or in secretHeaders, never both, whatever its case.
+	// in headers or in secretHeaders, never both, whatever its case. A server with
+	// secretHeaders has an https url, or an http one to loopback (localhost,
+	// 127.0.0.0/8, ::1): a secret never crosses the network in clear.
 	SecretHeaders AgentConfigMCPServerSecretHeaders `json:"secretHeaders,omitempty,omitzero" yaml:"secretHeaders,omitempty" mapstructure:"secretHeaders,omitempty"`
 
 	// A url server's endpoint: an absolute http or https URL carrying no credentials.
@@ -913,7 +915,9 @@ type AgentConfigMCPServerSecretEnv map[string]AgentConfigSecretReference
 
 // Sent with every request to a url server too, by name (an HTTP token), each value
 // read at delivery from the sandbox secret its reference names. A header is in
-// headers or in secretHeaders, never both, whatever its case.
+// headers or in secretHeaders, never both, whatever its case. A server with
+// secretHeaders has an https url, or an http one to loopback (localhost,
+// 127.0.0.0/8, ::1): a secret never crosses the network in clear.
 type AgentConfigMCPServerSecretHeaders map[string]AgentConfigSecretReference
 
 // UnmarshalJSON implements json.Unmarshaler.

@@ -18,7 +18,8 @@
 // is not written in the document: secretEnv and secretHeaders name the
 // sandbox secret (§27.1) it is read from at delivery, so the document holds
 // the secret's name and never its value (docs/DECISIONS.md "Where an MCP
-// server's credential comes from").
+// server's credential comes from"), and secretHeaders are sent only over
+// https, or http to loopback.
 //
 // No I/O, no clock, no randomness (§11): Parse reads bytes it is given.
 package agentconfig
@@ -27,6 +28,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -382,7 +384,29 @@ func parseServer(raw json.RawMessage, where string) (MCPServer, error) {
 			return MCPServer{}, refuse(where+"."+keySecretHeaders+"."+name, "is in %s too, whatever the case: a header's value is literal or a secret's, not both", keyHeaders)
 		}
 	}
+	if len(server.SecretHeaders) > 0 && !private(server.URL) {
+		return MCPServer{}, refuse(where+"."+keySecretHeaders, "would cross the network in clear: a url server given a secret is https, or http on loopback")
+	}
 	return server, nil
+}
+
+// private reports whether a request to rawURL, one parseURL accepted, is
+// read by no one on the way: https, or http to a loopback host (localhost,
+// 127.0.0.0/8, ::1).
+func private(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	if u.Scheme == "https" {
+		return true
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 // The rules a name in env or secretEnv, and one in headers or

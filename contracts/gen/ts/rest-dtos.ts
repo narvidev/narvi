@@ -3216,7 +3216,7 @@ export interface AgentConfigMCPServer {
     [k: string]: string;
   };
   /**
-   * Sent with every request to a url server too, by name (an HTTP token), each value read at delivery from the sandbox secret its reference names. A header is in headers or in secretHeaders, never both, whatever its case.
+   * Sent with every request to a url server too, by name (an HTTP token), each value read at delivery from the sandbox secret its reference names. A header is in headers or in secretHeaders, never both, whatever its case. A server with secretHeaders has an https url, or an http one to loopback (localhost, 127.0.0.0/8, ::1): a secret never crosses the network in clear.
    */
   secretHeaders?: {
     [k: string]: AgentConfigSecretReference;

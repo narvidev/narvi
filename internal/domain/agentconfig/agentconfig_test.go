@@ -68,6 +68,17 @@ func TestParse_Accepts(t *testing.T) {
 			`{"mcpServers":{"s":{"command":"/opt/a~b","args":["a~","--home=~/x"]}}}`,
 			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "/opt/a~b", Args: []string{"a~", "--home=~/x"}}}},
 		},
+		{
+			"secret headers over https and loopback http",
+			`{"mcpServers":{"a":{"url":"http://127.0.0.1:8080","secretHeaders":{"X":{"secret":"T"}}},"b":{"url":"http://[::1]/mcp","secretHeaders":{"X":{"secret":"T"}}},"c":{"url":"http://LocalHost:9/","secretHeaders":{"X":{"secret":"T"}}},"d":{"url":"https://mcp.example.test","secretHeaders":{"X":{"secret":"T"}}},"e":{"url":"http://mcp.example.test","headers":{"X":"not a secret"}}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+				"a": {URL: "http://127.0.0.1:8080", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"b": {URL: "http://[::1]/mcp", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"c": {URL: "http://LocalHost:9/", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"d": {URL: "https://mcp.example.test", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"e": {URL: "http://mcp.example.test", Headers: map[string]string{"X": "not a secret"}},
+			}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,6 +186,9 @@ func TestParse_Refuses(t *testing.T) {
 		{"credentials in the url", `{"mcpServers":{"s":{"url":"https://user:pass@mcp.example.test"}}}`, "mcpServers.s.url", "carries no credentials"},
 		{"a header name with a space", `{"mcpServers":{"s":{"url":"https://h.test","headers":{"X Team":"a"}}}}`, "mcpServers.s.headers.X Team", "an HTTP token"},
 		{"a header value with a line break", `{"mcpServers":{"s":{"url":"https://h.test","headers":{"X":"a\r\nInjected: b"}}}}`, "mcpServers.s.headers.X", "line break"},
+		{"a secret header over http", `{"mcpServers":{"s":{"url":"http://mcp.example.test","secretHeaders":{"Authorization":{"secret":"T","prefix":"Bearer "}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
+		{"a secret header over http to a private address", `{"mcpServers":{"s":{"url":"http://10.0.0.7:8080","secretHeaders":{"X":{"secret":"T"}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
+		{"a secret header over http to a localhost subdomain", `{"mcpServers":{"s":{"url":"http://localhost.example.test","secretHeaders":{"X":{"secret":"T"}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
 
 		// A secret reference names a sandbox secret, and a value is
 		// literal or a secret's, never both.
