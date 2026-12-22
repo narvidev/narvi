@@ -45,8 +45,8 @@ const (
 
 // repoSettingsColumns reads each column a settings route writes, as its
 // audit detail shows it: a flag as a boolean, a number or text as itself or
-// null, a JSON list as the list, the preview endpoint template as its
-// scheme, host, port and path (auditURL). rwx_preview_dispatch_key is
+// null, a JSON list as the list, the preview endpoint template as auditURL
+// records a URL. rwx_preview_dispatch_key is
 // absent on purpose: it is a credential, and no reader of it exists here.
 var repoSettingsColumns = map[string]func(sqlcgen.RepoSetting) any{
 	repoSettingBlockOnHighRisk:        func(s sqlcgen.RepoSetting) any { return s.BlockOnHighRisk },

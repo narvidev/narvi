@@ -61,8 +61,8 @@ import (
 
 // The audit_log names of a cluster binding's writes (technical plan §51.2):
 // resource cluster_binding/<id>, the detail naming the environment, the
-// binding's name, its auth kind and its server URL's scheme, host, port and
-// path (auditURL). Its params and CA bundle are not read into the row.
+// binding's name, its auth kind and its server URL as auditURL records a
+// URL. Its params and CA bundle are not read into the row.
 const (
 	auditResourceTypeClusterBinding = "cluster_binding"
 	auditActionClusterBindingSet    = "cluster_binding.set"

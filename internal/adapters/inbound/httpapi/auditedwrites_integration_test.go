@@ -339,7 +339,7 @@ func repoSettingsCases() []auditedWriteCase {
 		{"review-cost-budget", sqlcgen.UserRoleAdmin, "review-cost-budget", `{"lightUsd":1.25,"deepUsd":10}`,
 			map[string]any{"review_cost_budget_light_usd": changed(nil, 1.25), "review_cost_budget_deep_usd": changed(nil, 10)}},
 		{"preview-config", sqlcgen.UserRoleAdmin, "preview-config", `{"endpointTemplate":"https://deploy:` + auditMarker + `@{{prNumber}}.preview.acme.dev/app?key=` + auditMarker + `","orgSlug":"acme","dispatchKey":"` + auditMarker + `"}`,
-			map[string]any{"rwx_preview_endpoint_template": changed(nil, "https://{{prNumber}}.preview.acme.dev/app"), "rwx_preview_org_slug": changed(nil, "acme"), "rwx_preview_dispatch_key": "replaced"}},
+			map[string]any{"rwx_preview_endpoint_template": changed(nil, "https://<unparsed>"), "rwx_preview_org_slug": changed(nil, "acme"), "rwx_preview_dispatch_key": "replaced"}},
 	}
 	var cases []auditedWriteCase
 	for _, rt := range routes {
@@ -733,5 +733,96 @@ func TestAuditedWrites_RepoSettingsPreviousIsReadUnderTheLock(t *testing.T) {
 				t.Fatalf("repo_settings.updated rows = %+v, want one by the acting user with detail %v: the value the other transaction committed is the previous one", got, want)
 			}
 		})
+	}
+}
+
+// TestAuditedWrites_URLPasswordSeparators: a '/', '?' or '#' in a URL's
+// password ends its host for url.Parse, which then rejects the URL (letters
+// before the separator) or reads the user name and the digits before it as
+// a host and port (digits or nothing before it). A cluster binding's server
+// URL and a preview endpoint template written either way are accepted, as
+// before, and recorded by their scheme and the unparsed marker alone,
+// previous and new value alike; no audit row holds the password.
+func TestAuditedWrites_URLPasswordSeparators(t *testing.T) {
+	const repo = "acme/audited-url"
+	const unparsed = "https://<unparsed>"
+	routes := []struct {
+		name   string
+		role   sqlcgen.UserRole
+		action string
+		write  func(ctx context.Context, t *testing.T, rig testRig, token, rawURL string)
+		want   func(previous bool) map[string]any
+	}{
+		{"cluster binding server URL", sqlcgen.UserRoleMaintainer, "cluster_binding.set",
+			func(ctx context.Context, t *testing.T, rig testRig, token, rawURL string) {
+				env := createEnvironment(ctx, t, rig)
+				body, err := json.Marshal(map[string]any{"name": "prod-eks", "authKind": "cloud", "serverUrl": rawURL, "caBundle": "ca-bundle-pem", "params": map[string]any{"cloud": "aws"}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rig.doJSON(t, http.MethodPut, "/api/environments/"+env.ID.String()+"/cluster-binding", body, nil, token); got != http.StatusOK {
+					t.Fatalf("PUT cluster-binding with server URL %q = %d, want 200", rawURL, got)
+				}
+			},
+			func(bool) map[string]any { return map[string]any{"server_url": unparsed} }},
+		{"preview endpoint template", sqlcgen.UserRoleAdmin, "repo_settings.updated",
+			func(ctx context.Context, t *testing.T, rig testRig, token, rawURL string) {
+				rig.markRepoKnown(ctx, t, repo)
+				body, err := json.Marshal(map[string]any{"endpointTemplate": rawURL, "orgSlug": "acme"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rig.doJSON(t, http.MethodPut, "/api/repos/"+repo+"/preview-config", body, nil, token); got != http.StatusOK {
+					t.Fatalf("PUT preview-config with endpoint template %q = %d, want 200", rawURL, got)
+				}
+			},
+			func(previous bool) map[string]any {
+				var was any
+				if previous {
+					was = unparsed
+				}
+				return map[string]any{"rwx_preview_endpoint_template": map[string]any{"previous": was, "value": unparsed}}
+			}},
+	}
+	for _, rt := range routes {
+		for _, sep := range []string{"/", "?", "#"} {
+			t.Run(rt.name+" "+sep, func(t *testing.T) {
+				ctx := context.Background()
+				rig := newTestRig(t)
+				user, token := createUserWithRole(ctx, t, rig, rt.role)
+				for i, password := range []string{"audit" + sep + auditMarker, "4242" + sep + auditMarker} {
+					rawURL := "https://admin:" + password + "@k8s.example.test:6443/base"
+					rt.write(ctx, t, rig, token, rawURL)
+					var got []auditedRow
+					for _, row := range auditedRows(ctx, t, rig) {
+						if row.action == rt.action {
+							got = append(got, row)
+						}
+					}
+					if len(got) != i+1 {
+						t.Fatalf("%d %s rows after %d writes, want %d", len(got), rt.action, i+1, i+1)
+					}
+					last := got[len(got)-1]
+					if last.actor != user.ID.String() {
+						t.Errorf("%s row actor = %q, want the acting user %q", rt.action, last.actor, user.ID.String())
+					}
+					for key, want := range rt.want(i > 0) {
+						if !reflect.DeepEqual(last.detail[key], want) {
+							t.Errorf("%s row %s = %v, want %v: the URL %q is recorded by its scheme and the unparsed marker alone", rt.action, key, last.detail[key], want, rawURL)
+						}
+					}
+				}
+				assertNoAuditMarker(ctx, t, rig)
+				for _, piece := range []string{"admin", "4242"} {
+					var n int
+					if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log a WHERE a.detail_json::text LIKE '%' || $1 || '%'`, piece).Scan(&n); err != nil {
+						t.Fatal(err)
+					}
+					if n != 0 {
+						t.Errorf("%d audit rows hold %q, a piece of the URL's user information, want none", n, piece)
+					}
+				}
+			})
+		}
 	}
 }

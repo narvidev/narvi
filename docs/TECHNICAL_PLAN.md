@@ -14731,8 +14731,11 @@ management writes, and Step 209 audits a default account's choice.
   makes names, as an agent configuration's row names its servers), never what each one holds; a
   repository setting's names each column the route writes with its previous and new value, read
   under the row's lock. A URL, a
-  cluster binding's server URL or the preview endpoint template, is recorded by its scheme, host,
-  port and path, never its user information, query or fragment, previous and new value alike.
+  cluster binding's server URL or the preview endpoint template, is recorded as `url.Parse` reads
+  it, by its scheme, host, port and path, never its user information, query or fragment, previous
+  and new value alike; one it rejects, one with no authority after its scheme, or one holding an `@`
+  past its authority, which can end user information whose password holds a `/`, `?` or `#`, is
+  recorded by its scheme and `<unparsed>` alone, no piece of it cut by hand. No write refuses it.
 - **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's
   value and finds it in no audit row.
 

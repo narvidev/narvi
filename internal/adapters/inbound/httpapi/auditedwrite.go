@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -55,31 +56,57 @@ func commitAuditedWrite(w http.ResponseWriter, r *http.Request, tx pgx.Tx, audit
 	return true
 }
 
-// auditURL is a URL as an audit row records it: its scheme, host, port and
-// path, never its user information, query or fragment, which can carry a
-// credential. It cuts the text rather than parse it, so a URL template's
-// placeholders, braces in the host included, are kept as written.
+// auditURLUnparsed stands in an audit row for the part of a URL auditURL
+// cannot read safely: '<' and '>' appear in no URL, so it reads as no host.
+const auditURLUnparsed = "<unparsed>"
+
+// auditURL is a URL as an audit row records it: the scheme, host, port and
+// path url.Parse reads in it, never its user information, query or
+// fragment, which can carry a credential. A URL url.Parse rejects, one with
+// a scheme but no authority, or one holding an '@' past its authority is
+// recorded by the scheme it opens with and auditURLUnparsed alone: such an
+// '@' can end user information whose password holds a '/', '?' or '#',
+// which url.Parse takes for the end of the host ("https://admin:12/pw@host"
+// parses as host "admin:12" and path "/pw@host"), and an opaque URL's
+// scheme can be a user name ("admin:pw@host"). No piece of the text is cut
+// by hand. A preview endpoint template, a host label such as "pr-{pr}",
+// parses as a path and is kept as written.
 func auditURL(raw string) string {
-	s := raw
-	if i := strings.IndexAny(s, "?#"); i >= 0 {
-		s = s[:i]
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "" && u.Host == "") || strings.Contains(u.Path+u.RawQuery+u.Fragment, "@") {
+		if scheme := auditURLScheme(raw); scheme != "" {
+			return scheme + "://" + auditURLUnparsed
+		}
+		return auditURLUnparsed
 	}
-	prefix, rest := "", s
-	switch {
-	case strings.Contains(s, "://"):
-		i := strings.Index(s, "://") + len("://")
-		prefix, rest = s[:i], s[i:]
-	case strings.HasPrefix(s, "//"):
-		prefix, rest = "//", s[len("//"):]
+	var b strings.Builder
+	if u.Scheme != "" {
+		b.WriteString(u.Scheme + ":")
 	}
-	authority, path := rest, ""
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		authority, path = rest[:i], rest[i:]
+	if u.Host != "" || u.User != nil {
+		b.WriteString("//" + u.Host)
 	}
-	if i := strings.LastIndexByte(authority, '@'); i >= 0 {
-		authority = authority[i+1:]
+	b.WriteString(u.Path)
+	return b.String()
+}
+
+// auditURLScheme is the scheme raw opens with, lower-cased, when "://"
+// follows it (RFC 3986: a letter, then letters, digits, '+', '-' or '.'),
+// and "" otherwise: a word before a lone ':' can be a user name.
+func auditURLScheme(raw string) string {
+	scheme, _, ok := strings.Cut(raw, "://")
+	if !ok {
+		return ""
 	}
-	return prefix + authority + path
+	for i, c := range scheme {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z':
+		case i > 0 && ('0' <= c && c <= '9' || c == '+' || c == '-' || c == '.'):
+		default:
+			return ""
+		}
+	}
+	return strings.ToLower(scheme)
 }
 
 // scopeTargetDetail adds "scope" and, when the scope has one, "scope_target"

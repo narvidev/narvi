@@ -40,7 +40,7 @@ func TestRepoSettingsAuditDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldTemplate := "https://deploy:s3cret@{{prNumber}}.old.example.test/app?key=s3cret"
-	newTemplate := "https://{{prNumber}}.preview.example.test:8443/app#part"
+	newTemplate := "pr-{pr}"
 	previous := sqlcgen.RepoSetting{RepoFullName: "acme/widgets", RwxPreviewEndpointTemplate: &oldTemplate}
 	written := sqlcgen.RepoSetting{
 		RepoFullName:               "acme/widgets",
@@ -68,8 +68,8 @@ func TestRepoSettingsAuditDetail(t *testing.T) {
 			`{"max_auto_approve_files_changed":{"previous":null,"value":15},"sensitive_blast_radius_tags":{"previous":null,"value":["auth"]}}`},
 		{"text, a list that does not decode, and an amount", []string{repoSettingReviewDepthMode, repoSettingReviewDepthDeepPaths, repoSettingReviewCostBudgetLight}, nil,
 			`{"review_cost_budget_light_usd":{"previous":null,"value":1.25},"review_depth_deep_paths":{"previous":null,"value":null},"review_depth_mode":{"previous":null,"value":"always_deep"}}`},
-		{"a URL template, by its scheme, host, port and path", []string{repoSettingPreviewEndpointTemplate}, nil,
-			`{"rwx_preview_endpoint_template":{"previous":"https://{{prNumber}}.old.example.test/app","value":"https://{{prNumber}}.preview.example.test:8443/app"}}`},
+		{"an endpoint template, as auditURL records a URL", []string{repoSettingPreviewEndpointTemplate}, nil,
+			`{"rwx_preview_endpoint_template":{"previous":"https://<unparsed>","value":"pr-{pr}"}}`},
 		{"an extra entry", []string{repoSettingPreviewOrgSlug}, map[string]any{repoSettingPreviewDispatchKey: "replaced"},
 			`{"rwx_preview_dispatch_key":"replaced","rwx_preview_org_slug":{"previous":null,"value":null}}`},
 	}
