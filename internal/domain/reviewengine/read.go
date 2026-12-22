@@ -89,14 +89,8 @@ type Reading struct {
 // verdictwire.ToVerdictInput converted it; ValidateVerdictInput remains the
 // caller's, after it sets the slots, as today.
 func ReadRunRecord(rec RunRecord, in reviewpost.VerdictInput, at AttemptFacts, ledger RelayLedger) (Reading, error) {
-	if at.Head == "" {
-		return Reading{}, fmt.Errorf("%w: the attempt has no recorded head", ErrRunRecordCommit)
-	}
-	if rec.CheckedOutCommit != at.Head {
-		if commitPattern.MatchString(rec.CheckedOutCommit) {
-			return Reading{}, fmt.Errorf("%w: the record names %s, the attempt's head is %s", ErrRunRecordCommit, rec.CheckedOutCommit, at.Head)
-		}
-		return Reading{}, fmt.Errorf("%w: the record's commit is not 40 lowercase hexadecimal characters, the attempt's head is %s", ErrRunRecordCommit, at.Head)
+	if err := checkCommit(rec.CheckedOutCommit, at.Head); err != nil {
+		return Reading{}, err
 	}
 	if at.ExpectedDigest != "" && rec.EngineDigest != at.ExpectedDigest {
 		if digestPattern.MatchString(rec.EngineDigest) {
@@ -144,4 +138,41 @@ func ReadRunRecord(rec RunRecord, in reviewpost.VerdictInput, at AttemptFacts, l
 		reading.FactCheckCorroborated = &corroborated
 	}
 	return reading, nil
+}
+
+// checkCommit refuses a record's commit unless it is head, the attempt's,
+// and refuses every commit when head is "" (ErrRunRecordCommit). The
+// record's commit is named only when it is 40 lowercase hexadecimal
+// characters, never otherwise quoted.
+func checkCommit(commit, head string) error {
+	if head == "" {
+		return fmt.Errorf("%w: the attempt has no recorded head", ErrRunRecordCommit)
+	}
+	if commit != head {
+		if commitPattern.MatchString(commit) {
+			return fmt.Errorf("%w: the record names %s, the attempt's head is %s", ErrRunRecordCommit, commit, head)
+		}
+		return fmt.Errorf("%w: the record's commit is not 40 lowercase hexadecimal characters, the attempt's head is %s", ErrRunRecordCommit, head)
+	}
+	return nil
+}
+
+// Preflight is what a host checks of its own record before posting it,
+// against the bundle it ran on, whose head is the attempt's: the commit,
+// then ValidateRunRecord and CheckAgreement, in ReadRunRecord's order, so
+// the host meets the first refusal the ingest would give, the engine's
+// digest and the relay's ledger aside. The host knows neither the digest
+// the attempt expects nor the relay's count, so a record Preflight passes
+// can still be refused at ingest (ErrRunRecordEngine, ErrRelayUnread,
+// ErrPrimaryNotRelayed), and a pass is never read from it. in is the
+// payload as verdictwire.ToVerdictInput converted it with the bundle's
+// facts; ValidateVerdictInput is the caller's, after, as at ingest.
+func Preflight(rec RunRecord, in reviewpost.VerdictInput, head string) error {
+	if err := checkCommit(rec.CheckedOutCommit, head); err != nil {
+		return err
+	}
+	if err := ValidateRunRecord(rec, in.ReviewDepth); err != nil {
+		return err
+	}
+	return CheckAgreement(rec, in)
 }

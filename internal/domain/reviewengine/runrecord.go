@@ -137,8 +137,10 @@ const (
 	MaxPromptHashes = 64
 	// MaxPromptUnitNameBytes bounds one prompt unit's name.
 	MaxPromptUnitNameBytes = 64
-	// MaxModelBytes bounds the model a pass states it ran on.
-	MaxModelBytes = 128
+	// MaxModelBytes bounds a model's name, a bundle's or the one a pass
+	// states it ran on (ModelProblem): room for a provider, a slash and an
+	// added model's id of 128 characters.
+	MaxModelBytes = 200
 )
 
 var (
@@ -272,19 +274,31 @@ func validatePass(field string, p PassRecord, light bool) error {
 		return invalid(field+".status", "the primary pass did not run")
 	}
 	if p.Model != nil {
-		switch m := *p.Model; {
-		case m == "":
-			return invalid(field+".model", "empty")
-		case len(m) > MaxModelBytes:
-			return invalid(field+".model", fmt.Sprintf("over %d bytes", MaxModelBytes))
-		case !printable(m):
-			return invalid(field+".model", "not printable text")
+		if why := ModelProblem(*p.Model); why != "" {
+			return invalid(field+".model", why)
 		}
 	}
 	if p.InputSha256 != nil && !sha256HexPattern.MatchString(*p.InputSha256) {
 		return invalid(field+".inputSha256", "not 64 lowercase hexadecimal characters")
 	}
 	return validateCounts(field, p)
+}
+
+// ModelProblem says why name is not one a bundle or a run record may carry,
+// "" when it is: empty, over MaxModelBytes, or not printable text. One check
+// for both, so a model a bundle names can always be stated back by the pass
+// that ran on it. It never quotes name.
+func ModelProblem(name string) string {
+	switch {
+	case name == "":
+		return "empty"
+	case len(name) > MaxModelBytes:
+		return fmt.Sprintf("over %d bytes", MaxModelBytes)
+	case !printable(name):
+		return "not printable text"
+	default:
+		return ""
+	}
 }
 
 // printable reports whether s is valid UTF-8 made of printable runes
