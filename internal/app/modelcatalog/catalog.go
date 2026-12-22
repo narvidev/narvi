@@ -338,3 +338,40 @@ func Lists(name agentruntime.Name, model string) bool {
 		return false
 	}
 }
+
+// MetricUnlisted is the model a metric's attribute carries for a model
+// the runtime's catalogue does not list (technical plan §46.5, §51.3).
+const MetricUnlisted = "unlisted"
+
+// MetricModel is model, a "provider/model" id, as a metric's attribute
+// carries it: the id itself when name's own catalogue lists it, OpenCode's
+// embedded snapshot (Catalog) or pi's generated catalogue, and
+// MetricUnlisted otherwise, an empty model and a runtime this release does
+// not know included. A request can set a turn's model id as typed, so an
+// id no catalogue lists never becomes an attribute value (§46.5's rule).
+// Unlike Lists, OpenCode's catalogue is read as closed here: it bounds a
+// label, never what a session may run.
+func MetricModel(name agentruntime.Name, model string) string {
+	provider, id, ok := strings.Cut(model, "/")
+	if !ok {
+		return MetricUnlisted
+	}
+	switch name {
+	case agentruntime.OpenCode:
+		for _, p := range parsed {
+			if p.ID != provider {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.ID == id {
+					return model
+				}
+			}
+		}
+	case agentruntime.Pi:
+		if _, listed := PiDefaultLevel(provider, id); listed {
+			return model
+		}
+	}
+	return MetricUnlisted
+}

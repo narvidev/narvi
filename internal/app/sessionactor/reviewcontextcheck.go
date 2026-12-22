@@ -439,12 +439,12 @@ func (a *Actor) endContextMovedTurn(ctx context.Context, tx pgx.Tx, turns []sqlc
 		return fmt.Errorf("sessionactor: end review attempt %s whose context moved: %w", target.ID.String(), err)
 	}
 	endReason := turn.EndReasonContextMoved
-	if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+	if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 		ID:          target.ID,
 		Status:      sqlcgen.TurnStatus(to),
 		CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
 		EndReason:   &endReason,
-	}); err != nil {
+	}, from, turn.TriggerAbandon); err != nil {
 		return fmt.Errorf("sessionactor: update turn status: %w", err)
 	}
 	if turn.RequiresSyntheticExecutionComplete(turn.TriggerAbandon) {

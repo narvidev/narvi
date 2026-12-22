@@ -309,6 +309,20 @@ type opsMetrics struct {
 	// (unknown when the evidence was unreadable) and
 	// outcome=reminded|backstopped|reminder_dropped|answered|no_answer|unreadable.
 	artifactEnd metric.Int64Counter
+
+	// turnEnd is turn_end_total: one per turn that reached a terminal
+	// state, once its transaction has committed (technical plan §51.3,
+	// turnend.go), tagged outcome, reason and runtime.
+	turnEnd metric.Int64Counter
+
+	// turnSpend is turn_spend_usd_total: each priced step's cost, once
+	// the step's first record has committed (technical plan §51.3,
+	// stepcost.go), tagged runtime and model.
+	turnSpend metric.Float64Counter
+
+	// turnUnpricedSteps is turn_unpriced_steps_total: one per unpriced
+	// step, once its first record has committed, tagged runtime.
+	turnUnpricedSteps metric.Int64Counter
 }
 
 // newOpsMetrics constructs all five instruments against meter -- the SAME
@@ -569,8 +583,38 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_artifact_end_total counter: %w", err)
 	}
 
+	turnEnd, err := meter.Int64Counter(
+		"turn_end_total",
+		metric.WithDescription("Turns that reached a terminal state (technical plan §51.3), counted once the end has committed, whatever ended them. By outcome: completed, failed, cancelled. By reason: none (completed); context_moved, spend_cap or no_progress (a queued turn given up on for a reason of its own, which never ran); otherwise the failure reason its end implies: failed (the agent reported a failure), timeout (the turn's deadline, or a turn the control plane gave up on once processing, such as a prompt that never reached its sandbox), cancelled (a person's stop, or an end the agent reports as cancelled), never_started (given up on before it reached a sandbox). By runtime: the runtime the turn was dispatched to (opencode, pi), none for a turn never dispatched, other for a name this release does not know. Never a provider's message."),
+		metric.WithUnit("{turn}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_end_total counter: %w", err)
+	}
+
+	turnSpend, err := meter.Float64Counter(
+		"turn_spend_usd_total",
+		metric.WithDescription("Priced spend of turns, in US dollars (technical plan §51.3): each priced step's cost as §25.15 records it, added once the step's first record has committed, so a step a reconnect replays counts once. By runtime (opencode, pi, none, other) and by model: the model the turn ran on when the runtime's catalogue lists it, unlisted otherwise. An unpriced step adds nothing here; it counts on turn_unpriced_steps_total."),
+		metric.WithUnit("USD"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_spend_usd_total counter: %w", err)
+	}
+
+	turnUnpricedSteps, err := meter.Int64Counter(
+		"turn_unpriced_steps_total",
+		metric.WithDescription("Steps recorded as unpriced (technical plan §25.15, §51.3): tokens with a cost of zero or none, what a model with no price here reports, never counted as $0 on turn_spend_usd_total. Counted once the step's first record has committed, by runtime (opencode, pi, none, other)."),
+		metric.WithUnit("{step}"),
+	)
+	if err != nil {
+		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_unpriced_steps_total counter: %w", err)
+	}
+
 	return opsMetrics{
 		artifactEnd:           artifactEnd,
+		turnEnd:               turnEnd,
+		turnSpend:             turnSpend,
+		turnUnpricedSteps:     turnUnpricedSteps,
 		actorsLive:            actorsLive,
 		hydrations:            hydrations,
 		lockConnLost:          lockConnLost,

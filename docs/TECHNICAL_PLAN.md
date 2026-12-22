@@ -14783,6 +14783,25 @@ summed per model on the Analytics screen; a burst of sessions each under its cap
   these two instruments rather than register a second of the same meaning; §46.5's attribute list
   bounds them both.
 
+As shipped (pull request 3). **Ends:** every write that ends a turn goes through the session actor's
+one recorder of `turns.status` (`turnWriter.End`, `internal/app/sessionactor/turnstatus.go`), which
+refuses an edge the turn machine does not have; the recorder's other method refuses a terminal
+status, so no end escapes the count. The count is added only after the transaction commits: an
+attempt that fails to commit counts nothing. `reason` is `turn.EndMetricReason`: `none`, the four
+failure reasons, and the three end reasons of a queued turn that never ran (`context_moved`,
+`spend_cap`, `no_progress`), which `never_started` would otherwise have hidden among the failures.
+`timeout` is what the machine calls it: the deadline, and also a turn given up on once processing,
+such as a prompt that never reached its sandbox. `runtime` is the one the turn was dispatched to,
+`none` for a turn never dispatched, `other` for a name this release does not know. **Spend:** counted
+by the record that claimed the step, so a replay adds nothing; `model` is the model the control plane
+knows the turn ran on, read against its runtime's own catalogue (`modelcatalog.MetricModel`), which
+bounds OpenCode's too although that runtime may run a model its catalogue does not list. **Alerts:**
+`TurnFailureShareHigh` on a share above 20% over 30 minutes with at least 10 ended turns, for each of
+`failed`, `timeout` and `never_started`; `SpendRateHigh` on an hour above three times the trailing
+week's hourly average and at least 10 US dollars. Both are chosen thresholds, both `warning`, both
+backed by `docs/runbooks/turn-ends-and-spend.md`; `turns-and-delivery` gains a panel for each
+instrument. No collector was run.
+
 ### 51.4 Requests, refusals and outbound errors are counted, and requests traced
 
 §5.3 names traces; the tracer provider is installed (`internal/platform/otel.go`) and no span is
