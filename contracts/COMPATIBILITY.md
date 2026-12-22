@@ -388,12 +388,18 @@ Every relaxation is read from the **merge-base** copy of
   checker decides this over the two patterns themselves
   (`tools/contractscompat/compat/patterns.go`), not over sample values,
   which would miss any narrowing nobody thought to write down (a bound
-  lowered from 128 characters to 64). It compares only what every regular
-  expression dialect reads alike: a pattern holding `.` outside a class, an
-  escaped letter other than `\d`, `\D`, `\w` and `\W`, a POSIX or empty
-  class, or a group other than `(?:...)`, and a pair too large to walk,
-  stay MAJOR, saying so. Adding or removing the `pattern` keyword is still
-  rows 20 and 21.
+  lowered from 128 characters to 64). It compares only patterns written
+  with what ECMA-262 and Go's `regexp` are known to read alike: printable
+  ASCII, `^`, `$`, `|`, `\d`, `\D`, `\w`, `\W`, an escaped character that
+  has a meaning (`\.`), a class of these and of ranges, a group `(...)` or
+  `(?:...)`, and a repetition of one of them. A pattern holding anything
+  else (`.` outside a class, another escape, a character beyond ASCII, a
+  POSIX or empty class, a `(?` group other than `(?:...)`, a repeated
+  anchor) stays MAJOR, saying so, as does a pair too large to walk. That
+  bound counts steps, not time: a contrived pattern, hundreds of classes
+  repeated a thousand times, can take seconds before it is answered, where
+  the real ones take a millisecond. Adding or removing the `pattern`
+  keyword is still rows 20 and 21.
 - **`status: retired`** on a manifest surface row is what lets that row's
   schema file be deleted without the removal being MAJOR (rule 37) — and
   it, too, has to already say `retired` in the PR's OWN base, meaning the

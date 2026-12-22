@@ -29,6 +29,9 @@ func TestPatternRefusal(t *testing.T) {
 		{name: "anything", base: `^\d+$`, head: `^`},
 		{name: "an escaped dot", base: `^a\.b$`, head: `^a[.-]b$`},
 		{name: "a pattern no string matches", base: `a^`, head: `^b$`},
+		{name: "both cases written two ways", base: `^(?:a|A)$`, head: `^[Aa]$`},
+		{name: "the other case added", base: `^a$`, head: `^[Aa]$`},
+		{name: "everything the comparison reads", base: `^(?:a+?|\d{0}|\D{2,}|(\w|\W){1,2}?)\/\{[-a\-\]][^-][0-9\d-]$`, head: `^[\w\W]*$`},
 		{name: "strings the old one never reaches cost nothing", base: `^a$`, head: `^([ab]*a[ab]{14}|a)$`},
 
 		{name: "the bound lowered", base: id, head: `^[a-z0-9][a-z0-9._:-]{0,126}$`, want: `it refuses "0` + strings.Repeat("-", 127) + `"`},
@@ -40,17 +43,42 @@ func TestPatternRefusal(t *testing.T) {
 		{name: "an anchor added", base: `a`, head: `^a`, want: `it refuses "\x00a"`},
 		{name: "the end anchored", base: `^a`, head: `^a$`, want: `it refuses "a\x00"`},
 		{name: "the empty string refused", base: `^a*$`, head: `^a+$`, want: `it refuses ""`},
+		{name: "one case dropped", base: `^[Aa]$`, head: `^A$`, want: `it refuses "a"`},
+		{name: "one case dropped from an alternation", base: `^(?:v|V)[0-9]+$`, head: `^V[0-9]+$`, want: `it refuses "v0"`},
+		{name: "a range down to both cases of one letter", base: `^[a-z]$`, head: `^[Aa]$`, want: `it refuses "b"`},
 		{name: "beyond ASCII", base: `^[^a]$`, head: `^[\w\W]$`},
 		{name: "beyond ASCII, narrower", base: `^[^a]$`, head: `^[ -~]$`, want: `it refuses "\x00"`},
 
-		{name: "a dot in the old one", base: `^.$`, head: `^`, want: "the old pattern cannot be compared"},
-		{name: "a dot in the new one", base: `^a$`, head: `^.$`, want: "the new pattern cannot be compared"},
-		{name: "a space class", base: `^\s$`, head: `^`, want: `"\\s" is not read alike`},
-		{name: "a word boundary", base: `^a$`, head: `\ba`, want: `"\\b" is not read alike`},
-		{name: "a POSIX class", base: `^[[:alpha:]]$`, head: `^`, want: "is not read alike"},
-		{name: "an empty class", base: `^[]a]$`, head: `^`, want: "is not read alike"},
-		{name: "a flag", base: `^a$`, head: `(?i)^a$`, want: "is not read alike"},
-		{name: "a lookahead", base: `^a$`, head: `^(?=a)`, want: "is not read alike"},
+		{name: "a dot in the old one", base: `^.$`, head: `^`, want: `the old pattern cannot be compared: from ".$" on`},
+		{name: "a dot in the new one", base: `^a$`, head: `^.$`, want: `the new pattern cannot be compared: from ".$" on`},
+		{name: "a dot the parser merges into any character", base: `^[^a]$`, head: `^(?:.|[^a])$`, want: `from ".|[^a])$" on`},
+		{name: "a space class", base: `^\s$`, head: `^`, want: `from "\\s$" on`},
+		{name: "a space class in a class", base: `^a$`, head: `^[a\s]$`, want: `from "[a\\s]$" on`},
+		{name: "a word boundary", base: `^a$`, head: `\ba`, want: `from "\\ba" on`},
+		{name: "no word boundary", base: `^a$`, head: `\Ba`, want: `from "\\Ba" on`},
+		{name: "a control escape", base: `^a$`, head: `^[a\n]$`, want: `from "[a\\n]$" on`},
+		{name: "a line feed as it is", base: `^a$`, head: "^[a\n]$", want: `from "[a\n]$" on`},
+		{name: "a hexadecimal escape", base: `^a$`, head: `^\x61$`, want: `from "\\x61$" on`},
+		{name: "a Unicode class", base: `^a$`, head: `^\pL$`, want: `from "\\pL$" on`},
+		{name: "a text anchor", base: `^a$`, head: `\Aa$`, want: `from "\\Aa$" on`},
+		{name: "an octal escape", base: `^a$`, head: `^(a|\01)$`, want: `from "\\01)$" on`},
+		{name: "an escape of what has no meaning", base: `^-$`, head: `^\-$`, want: `from "\\-$" on`},
+		{name: "a character beyond the BMP", base: `^😀😀$`, head: `^😀{2}$`, want: `the old pattern cannot be compared: from "😀😀$" on`},
+		{name: "a character beyond ASCII in a class", base: `^a$`, head: `^[aé]$`, want: `from "[aé]$" on`},
+		{name: "a POSIX class", base: `^[[:alpha:]]$`, head: `^`, want: `from "[[:alpha:]]$" on`},
+		{name: "an empty class", base: `^[]a]$`, head: `^`, want: `from "[]a]$" on`},
+		{name: "a negated empty class", base: `^[^]a[b]$`, head: `^`, want: `from "[^]a[b]$" on`},
+		{name: "a range from a set", base: `^:$`, head: `^[\d--z]$`, want: `from "[\\d--z]$" on`},
+		{name: "a dash between a set and a character", base: `^a$`, head: `^[\w-z]$`, want: `from "[\\w-z]$" on`},
+		{name: "a dash after a range", base: `^a$`, head: `^[a-c-e]$`, want: `from "[a-c-e]$" on`},
+		{name: "a repeated start", base: `^a$`, head: `^?a$`, want: `from "?a$" on`},
+		{name: "a repeated end", base: `^a$`, head: `^a$*`, want: `from "*" on`},
+		{name: "a bound with a leading zero", base: `^a$`, head: `^a{01}$`, want: `from "{01}$" on`},
+		{name: "a bound with no minimum", base: `^a$`, head: `^a{,2}$`, want: `from "{,2}$" on`},
+		{name: "a repetition repeated", base: `^a$`, head: `^a{2}{3}$`, want: `from "{3}$" on`},
+		{name: "a bracket alone", base: `^a$`, head: `^a]?$`, want: `from "]?$" on`},
+		{name: "a flag", base: `^a$`, head: `(?i)^a$`, want: `from "?i)^a$" on`},
+		{name: "a lookahead", base: `^a$`, head: `^(?=a)`, want: `from "?=a)" on`},
 		{name: "no pattern at all", base: `^a$`, head: `^(a$`, want: "the new pattern cannot be compared"},
 		{name: "too many steps", base: `^[ab]*$`, head: `^([ab]*a[ab]{14}|[ab]*)$`, want: "steps to compare"},
 	}
@@ -66,12 +94,13 @@ func TestPatternRefusal(t *testing.T) {
 }
 
 // TestPatternRefusal_AgainstEveryShortString checks the walk against the
-// regular expressions themselves: over random pairs, it answers "" only
-// when no string of up to five characters is accepted by the old pattern
-// and refused by the new one, and the string it names otherwise is one.
+// regular expressions themselves: over every pair of atoms and over random
+// pairs, it answers "" only when no string of up to five characters is
+// accepted by the old pattern and refused by the new one, and the string it
+// names otherwise is one.
 func TestPatternRefusal_AgainstEveryShortString(t *testing.T) {
 	t.Parallel()
-	const alphabet = "ab/"
+	const alphabet = "aAb/"
 	words := []string{""}
 	for from := 0; len(words[from]) < 5; from++ {
 		for _, r := range alphabet {
@@ -79,7 +108,7 @@ func TestPatternRefusal_AgainstEveryShortString(t *testing.T) {
 		}
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
-	atoms := []string{"a", "b", "/", "[ab]", "[^a]", "[a/]", "[^/]"}
+	atoms := []string{"a", "A", "b", "/", "[Aa]", "[ab]", "[^a]", "[a/]", "[^/]", "[a-z]", "[A-Z]", "[^Aa]"}
 	suffixes := []string{"", "", "", "*", "+", "?", "{0,2}", "{2}"}
 	var gen func(depth int) string
 	gen = func(depth int) string {
@@ -103,12 +132,22 @@ func TestPatternRefusal_AgainstEveryShortString(t *testing.T) {
 		}
 		return p
 	}
-	proven, refused, tooLong := 0, 0, 0
+	var pairs [][2]string
+	for _, base := range atoms { // random pairs seldom differ by one atom alone
+		for _, head := range atoms {
+			pairs = append(pairs, [2]string{"^" + base + "$", "^" + head + "$"})
+		}
+	}
 	for range 400 {
 		base, head := anchored(), anchored()
 		if rng.IntN(2) == 0 { // an unrelated pair seldom widens
 			head = "(?:" + base + ")|(?:" + head + ")"
 		}
+		pairs = append(pairs, [2]string{base, head})
+	}
+	proven, refused, tooLong := 0, 0, 0
+	for _, pair := range pairs {
+		base, head := pair[0], pair[1]
 		b, h := regexp.MustCompile(base), regexp.MustCompile(head)
 		why := patternRefusal(base, head)
 		if why == "" {
@@ -264,8 +303,38 @@ func TestOpenPatterns_AtTheRoot(t *testing.T) {
 	}
 }
 
+// TestOpenPatterns_KeywordAddedOrRemoved: an opening is for a changed
+// pattern. Adding one to an open node, or removing it, is still MAJOR for
+// the side it breaks.
+func TestOpenPatterns_KeywordAddedOrRemoved(t *testing.T) {
+	t.Parallel()
+	with := defsOf("Name", schemaObj("type", "string", "pattern", `^a$`))
+	without := defsOf("Name", schemaObj("type", "string"))
+	open := map[string]bool{"#/$defs/Name": true}
+	for _, tt := range []struct {
+		name, rule string
+		base, head map[string]any
+		dir        Direction
+		want       Severity
+	}{
+		{"added, client to platform", "20", without, with, DirC2P, SeverityMajor},
+		{"added, platform to client", "20", without, with, DirP2C, SeverityMinor},
+		{"removed, platform to client", "21", with, without, DirP2C, SeverityMajor},
+		{"removed, client to platform", "21", with, without, DirC2P, SeverityMinor},
+	} {
+		findings, err := diffDef(tt.base, tt.head, "Name", tt.dir, nil, open)
+		if err != nil {
+			t.Fatalf("%s: diffDef: %v", tt.name, err)
+		}
+		if len(findings) != 1 || findings[0].RuleID != tt.rule || findings[0].Severity != tt.want {
+			t.Errorf("%s: findings = %+v, want one of rule %s, %s", tt.name, findings, tt.rule, tt.want)
+		}
+	}
+}
+
 // TestOpenPatterns_OneSurface: an entry opens the node of the surface it
-// names, never the same node of another surface.
+// names, never the same node of another surface, and each list opens its
+// own keyword alone.
 func TestOpenPatterns_OneSurface(t *testing.T) {
 	t.Parallel()
 	m := Manifest{OpenPatterns: []string{"a/v1/a.schema.json#/$defs/Name"}, OpenEnums: []string{"b/v1/b.schema.json#/$defs/Name"}}
@@ -274,6 +343,12 @@ func TestOpenPatterns_OneSurface(t *testing.T) {
 	}
 	if got := m.OpenPatternSetForSurface("b/v1/b.schema.json"); len(got) != 0 {
 		t.Errorf("b's open patterns = %v, want none", got)
+	}
+	if got := m.OpenEnumSetForSurface("a/v1/a.schema.json"); len(got) != 0 {
+		t.Errorf("a's open enums = %v, want none", got)
+	}
+	if got := m.OpenEnumSetForSurface("b/v1/b.schema.json"); !got["#/$defs/Name"] || len(got) != 1 {
+		t.Errorf("b's open enums = %v, want Name alone", got)
 	}
 }
 

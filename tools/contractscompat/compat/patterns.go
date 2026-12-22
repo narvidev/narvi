@@ -24,13 +24,29 @@ import (
 // proven, so its change stays MAJOR.
 const maxPatternPairs = 10_000
 
-// notReadAlike matches what ECMA-262, the dialect JSON Schema names, and
-// Go's regexp, which the walk and the generated decoders read a pattern
-// with, do not read as the same set, or that one of them has not: an
-// escaped letter or digit other than \d, \D, \w and \W, a POSIX class, an
-// empty class, a group other than (?:...). A proof about one dialect would
-// say nothing of the other, so a pattern holding one is not compared.
-var notReadAlike = regexp.MustCompile(`\\[a-ce-vx-zA-CE-VX-Z0-9]|\[:|\[\^?\]|\(\?[^:]`)
+// readAlike matches the start of a pattern that ECMA-262, the dialect JSON
+// Schema names, with its u flag or without, and Go's regexp, which the walk
+// and the generated decoders read a pattern with, read as the same set. A
+// proof about one dialect says nothing of the other, so a pattern is
+// compared only when readAlike matches all of it. It lists what is known to
+// be read alike, not what is known not to be: printable ASCII, the
+// characters that have a meaning escaped where they stand for themselves,
+// \d, \D, \w and \W, a class of characters, ranges and those escapes with a
+// "-" first or last only, a group, plain or (?:...), and a repetition of
+// one of these. So a "." outside a class, any other escape, a character
+// beyond ASCII, a repeated anchor and {01} or {,2} are not.
+var readAlike = func() *regexp.Regexp {
+	const (
+		set     = `\\[dDwW]`
+		escaped = `\\[\^$\\.*+?()\[\]{}|/]`
+		literal = `[^\x00-\x1f\x7f-\x{10ffff}\^$\\.*+?()\[\]{}|]`
+		inClass = `(?:[^\x00-\x1f\x7f-\x{10ffff}\^\\\[\]-]|` + escaped + `|\\-)`
+		class   = `\[\^?(?:-|-?(?:` + set + `|` + inClass + `(?:-` + inClass + `)?)+-?)\]`
+		number  = `(?:0|[1-9][0-9]*)`
+		repeat  = `(?:(?:[*+?]|\{` + number + `(?:,` + number + `?)?\})\??)?`
+	)
+	return regexp.MustCompile(`^(?:\^|\$|\||\((?:\?:)?|(?:\)|` + set + `|` + escaped + `|` + literal + `|` + class + `)` + repeat + `)*`)
+}()
 
 // patternRefusal says why head is not proven to accept every string base
 // accepts, or "" when it is.
@@ -96,8 +112,8 @@ type positions struct {
 }
 
 func compilePattern(pattern string) (program, error) {
-	if m := notReadAlike.FindString(pattern); m != "" {
-		return program{}, fmt.Errorf("%q is not read alike by every regular expression dialect", m)
+	if rest := pattern[len(readAlike.FindString(pattern)):]; rest != "" {
+		return program{}, fmt.Errorf("from %q on, not every regular expression dialect is known to read it alike", rest)
 	}
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
@@ -106,11 +122,6 @@ func compilePattern(pattern string) (program, error) {
 	prog, err := syntax.Compile(re.Simplify())
 	if err != nil {
 		return program{}, err
-	}
-	for _, inst := range prog.Inst {
-		if inst.Op == syntax.InstRuneAnyNotNL {
-			return program{}, fmt.Errorf(`"." is not read alike by every regular expression dialect`)
-		}
 	}
 	return program{prog}, nil
 }
@@ -191,6 +202,12 @@ func representatives(programs ...program) []rune {
 			case syntax.InstRune, syntax.InstRune1, syntax.InstRuneAny:
 			default:
 				continue
+			}
+			if len(inst.Rune) == 1 && syntax.Flags(inst.Arg)&syntax.FoldCase != 0 {
+				// [Aa] is compiled to the character A, its case ignored.
+				for r := unicode.SimpleFold(inst.Rune[0]); r != inst.Rune[0]; r = unicode.SimpleFold(r) {
+					out = append(out, r, r+1)
+				}
 			}
 			for i := 0; i < len(inst.Rune); i += 2 {
 				out = append(out, inst.Rune[i], inst.Rune[min(i+1, len(inst.Rune)-1)]+1)
