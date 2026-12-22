@@ -1,6 +1,6 @@
 {
   "title": "Narvi — Turns & Outbound Delivery",
-  "description": "Turn-outcome integrity (is a turn we called Failed actually one that succeeded), what happens to a turn whose sandbox stops or whose prompt or artifact goes missing (technical plan §3.3, §35.4, §36.2), a review turn's checkout and knowledge block, and outbound-notification delivery health. The first panels correspond to IMPLEMENTATION_PLAN.md row 77's own 'false failures' and 'outbox lag' subjects; the turn panels after them were added under technical plan §51.1. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift and reverse checks (go test ./internal/ops/...): a panel referencing a renamed or removed metric fails that build.",
+  "description": "Turn-outcome integrity (is a turn we called Failed actually one that succeeded), what happens to a turn whose sandbox stops or whose prompt or artifact goes missing (technical plan §3.3, §35.4, §36.2), a review turn's checkout and knowledge block, outbound-notification delivery health, and every turn's end and priced spend (technical plan §51.3). The first panels correspond to IMPLEMENTATION_PLAN.md row 77's own 'false failures' and 'outbox lag' subjects; the turn panels after them were added under technical plan §51.1. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift and reverse checks (go test ./internal/ops/...): a panel referencing a renamed or removed metric fails that build.",
   "panels": [
     {
       "id": "turn-false-failure-rate",
@@ -90,6 +90,30 @@
       "metrics": ["knowledge_block_tokens_estimated"],
       "quantile": 0.95,
       "unit": "{token}"
+    },
+    {
+      "id": "turn-end-rate",
+      "title": "Turn ends by outcome and reason (rate)",
+      "description": "Rate of turn_end_total by outcome (completed, failed, cancelled), reason (none; failed, timeout, cancelled, never_started; context_moved, spend_cap and no_progress for a queued turn that never ran) and runtime (technical plan §51.3). A reason whose share of all ends climbs is what TurnFailureShareHigh reads; docs/runbooks/turn-ends-and-spend.md says what each reason points to.",
+      "type": "counter_rate",
+      "metrics": ["turn_end_total"],
+      "unit": "{turn}/hour"
+    },
+    {
+      "id": "turn-spend-rate",
+      "title": "Priced spend by model and runtime (rate)",
+      "description": "Rate of turn_spend_usd_total by runtime and model (technical plan §51.3): each priced step's cost, counted once however often a reconnect replays it. A model the runtime's catalogue does not list reads unlisted. Priced spend only, as the Analytics screen's cost: an unpriced step is on the panel beside it, never here as $0. SpendRateHigh reads its hourly increase against the trailing week.",
+      "type": "counter_rate",
+      "metrics": ["turn_spend_usd_total"],
+      "unit": "USD/hour"
+    },
+    {
+      "id": "turn-unpriced-steps-rate",
+      "title": "Unpriced steps by runtime (rate)",
+      "description": "Rate of turn_unpriced_steps_total by runtime (technical plan §25.15, §51.3): steps with tokens and a cost of zero or none, what a model with no price here reports. Spend they stand for is on no cost surface and outside every session's cap; a rise is a model running unpriced.",
+      "type": "counter_rate",
+      "metrics": ["turn_unpriced_steps_total"],
+      "unit": "{step}/hour"
     }
   ]
 }

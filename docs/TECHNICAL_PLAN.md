@@ -13025,6 +13025,22 @@ naming the ChatGPT link, before the kind arm: at the dispatch gate, the automati
 and every entry that runs the check. Pull request 7b delivers the token and removes the flag and
 the refusal (§29.6's amendment).
 
+**Amendment (2026-12-21, Step 272's pull request 7e, docs/DECISIONS.md): the providers OpenCode
+ran on a key from a sandbox secret join pi's catalogue.** Fifteen providers, by pi-ai's ids, join
+the generated catalogue beside the three and `openai-codex`: those the owner opened on 2026-12-18
+(one deployment key in one variable, an endpoint fixed in pi's data, a priced chat model, never a
+person's subscription seat) that the pinned OpenCode's bundled catalogue also lists, less `zai`,
+whose models pi-ai serves from a subscription plan's endpoint. A provider whose chat models use two
+APIs records `api` null (`fireworks`, `openrouter`): its generated models run, each on its own API,
+and no model added in Settings speaks a guessed one. Every provider records the variables pi-ai
+reads its key from (`keyEnvNames`), and each admitted provider's, pi-ai's own, joins `piruntime`'s
+one key table, held to that record, which both the sandbox agent's key delivery and the command
+environment file read: pi's own key never reaches the commands pi runs, while a sandbox secret
+under an admitted provider's variable still does until pull request 7f reserves those names. pi's
+declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
+`NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
+pi declares them (pull request 7f).
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -14766,6 +14782,25 @@ summed per model on the Analytics screen; a burst of sessions each under its cap
 - **One instrument per meaning.** Step 292's projection adds its attributes (purpose, trigger) to
   these two instruments rather than register a second of the same meaning; §46.5's attribute list
   bounds them both.
+
+As shipped (pull request 3). **Ends:** every write that ends a turn goes through the session actor's
+one recorder of `turns.status` (`turnWriter.End`, `internal/app/sessionactor/turnstatus.go`), which
+refuses an edge the turn machine does not have; the recorder's other method refuses a terminal
+status, so no end escapes the count. The count is added only after the transaction commits: an
+attempt that fails to commit counts nothing. `reason` is `turn.EndMetricReason`: `none`, the four
+failure reasons, and the three end reasons of a queued turn that never ran (`context_moved`,
+`spend_cap`, `no_progress`), which `never_started` would otherwise have hidden among the failures.
+`timeout` is what the machine calls it: the deadline, and also a turn given up on once processing,
+such as a prompt that never reached its sandbox. `runtime` is the one the turn was dispatched to,
+`none` for a turn never dispatched, `other` for a name this release does not know. **Spend:** counted
+by the record that claimed the step, so a replay adds nothing; `model` is the model the control plane
+knows the turn ran on, read against its runtime's own catalogue (`modelcatalog.MetricModel`), which
+bounds OpenCode's too although that runtime may run a model its catalogue does not list. **Alerts:**
+`TurnFailureShareHigh` on a share above 20% over 30 minutes with at least 10 ended turns, for each of
+`failed`, `timeout` and `never_started`; `SpendRateHigh` on an hour above three times the trailing
+week's hourly average and at least 10 US dollars. Both are chosen thresholds, both `warning`, both
+backed by `docs/runbooks/turn-ends-and-spend.md`; `turns-and-delivery` gains a panel for each
+instrument. No collector was run.
 
 ### 51.4 Requests, refusals and outbound errors are counted, and requests traced
 

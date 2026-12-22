@@ -1058,7 +1058,13 @@ func (e *InvalidPiDefaultModelError) Error() string {
 // required is set, and, whenever set, "provider/model" as
 // SESSION_CONFIG's contract writes it and listed in pi's generated
 // catalogue. The contract's own decoder checks the shape, so boot refuses
-// exactly what the sandbox's decode would.
+// exactly what the sandbox's decode would. It also refuses a model whose
+// provider pi's declaration does not run (agentruntime.CheckModel's
+// provider arms): a provider the generated catalogue lists before Narvi's
+// credential table holds it (docs/DECISIONS.md). A turn naming no model
+// is checked on the default (agentruntime.EffectiveModel), so with such a
+// default every one would be refused provider_not_run; refusing at boot
+// says so once, instead of on every turn.
 func validatePiDefaultModel(model string, required bool) error {
 	if model == "" {
 		if required {
@@ -1077,6 +1083,10 @@ func validatePiDefaultModel(model string, required bool) error {
 	provider, id, _ := strings.Cut(model, "/")
 	if _, listed := modelcatalog.PiDefaultLevel(provider, id); !listed {
 		return &InvalidPiDefaultModelError{Value: model, Reason: "pi's generated catalogue does not list it, so a pi sandbox would refuse to boot with it"}
+	}
+	pi, _ := agentruntime.Declared(agentruntime.Pi)
+	if _, refused := agentruntime.CheckModel(pi, agentruntime.ModelFacts{Model: model, Listed: true}); refused {
+		return &InvalidPiDefaultModelError{Value: model, Reason: fmt.Sprintf("pi does not run its provider %q yet, so every turn naming no model would be refused", provider)}
 	}
 	return nil
 }

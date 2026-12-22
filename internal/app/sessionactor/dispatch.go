@@ -2104,11 +2104,11 @@ func (a *Actor) endTurnsOnSpawnRefusal(ctx context.Context, tx pgx.Tx, sessionRo
 		if err != nil {
 			return fmt.Errorf("sessionactor: end turn %s on a refused spawn: %w", t.ID.String(), err)
 		}
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          t.ID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, from, trig); err != nil {
 			return fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 		workflowengine.OnTurnRefused(ctx, a.workflowDeps(tx), sessionRow, t.ID, refusal.reason)
@@ -3268,11 +3268,11 @@ func (a *Actor) failDispatchedTurn(ctx context.Context, turnID pgtype.UUID, fail
 		}
 
 		now := time.Now()
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          turnID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, turn.StateProcessing, turn.TriggerTimeout); err != nil {
 			return fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 
