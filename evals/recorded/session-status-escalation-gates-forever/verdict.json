@@ -11,9 +11,11 @@
   "filesChanged": 3,
   "findings": [
     {
+      "defectClass": "concurrency_ordering",
       "description": "Seed finding on the case's first defect, hand-written.",
       "filePath": "internal/adapters/outbound/postgres/queries/sessions.sql",
       "line": 306,
+      "repairScope": "local",
       "severity": "high",
       "source": "primary"
     },

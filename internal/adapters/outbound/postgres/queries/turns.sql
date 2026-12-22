@@ -190,6 +190,36 @@ SELECT EXISTS(
     WHERE session_id = $1 AND is_review_attempt = true AND end_reason IS NULL AND created_at > $2
 ) AS has_newer_review_attempt;
 
+-- name: ExistsReviewAttemptCreatedSince :one
+-- Technical plan §22.1.2: whether a genuine review attempt
+-- (is_review_attempt = true) other than attempt_id was created in
+-- session_id at or after created_at, attempt_id's own creation time. The
+-- verdict endpoint reads it before a fix is confirmed: an attempt created
+-- since was given the finding as it stood then, open, and told to state
+-- nothing while the defect holds, so its silence would keep a fix it was
+-- never told to check. Only the newest attempt created confirms. A tie
+-- counts as created since, so it never confirms. A turn with an end_reason
+-- is no attempt (migrations/000159): the attempt it stands for is the one
+-- its re-request queues, composed with the finding as it then stands.
+--
+-- The session is the pull request: a pull request has one review session
+-- for its whole life, so every attempt of the pull request is one of
+-- session_id's. github_pr_sessions holds it, one row per (repo_full_name,
+-- pr_number) by its primary key; its session_id is written once, by
+-- SetGitHubPRSessionID, which only the GitHub ingress calls
+-- (internal/adapters/inbound/github/coalesce.go), and only after
+-- LockGitHubPRSessionForUpdate read it NULL under the row lock. No query clears it or deletes the row, and no
+-- session is ever deleted. The verdict endpoint, the one writer of
+-- review_verdicts, resolves its pull request from the posting session
+-- through that row (GetGitHubPRSessionBySessionID), so the attempts
+-- ExistsReviewVerdictRankingAtOrAbove ranks for a pull request are this
+-- session's too.
+SELECT EXISTS(
+    SELECT 1 FROM turns
+    WHERE session_id = sqlc.arg(session_id) AND id <> sqlc.arg(attempt_id)
+      AND is_review_attempt = true AND end_reason IS NULL AND created_at >= sqlc.arg(created_at)
+) AS created_since;
+
 -- name: GetNewestReviewAttempt :one
 -- The newest genuine review attempt (is_review_attempt = true, the same
 -- gate ExistsNewerReviewAttempt and the review-check outbox apply) in
@@ -1069,8 +1099,27 @@ WHERE id = sqlc.arg('id') AND router_mode IS NULL;
 
 -- name: FillTurnRouterPicks :exec
 -- Writes a session's pick onto its turns dispatched before the decision
--- landed and following it (router_reason session_pick, no pick yet).
+-- landed and following it, or recording what it would have run
+-- (router_reason session_pick or decided_in_shadow, no pick yet).
 UPDATE turns
 SET router_pick_model = sqlc.narg('pick_model'),
     router_pick_effort = sqlc.narg('pick_effort')
-WHERE session_id = sqlc.arg('session_id') AND router_reason = 'session_pick' AND router_pick_model IS NULL;
+WHERE session_id = sqlc.arg('session_id') AND router_reason IN ('session_pick', 'decided_in_shadow') AND router_pick_model IS NULL;
+
+-- name: ApplyTurnRouterPick :execrows
+-- Enforcing's write of the session's pick onto a pending turn (technical
+-- plan §50.5, migrations/000214), in the dispatch round's transaction
+-- before the dispatch gate checks the turn: model_id and effort take the
+-- pick and router_applied is true; or, given NULLs, a pick applied in an
+-- earlier round that no longer applies (the trigger left enforcing before
+-- the turn was dispatched) is taken back, the turn naming none again. Only
+-- a pending turn never dispatched (router_mode NULL, S11's write-once
+-- guard: a re-send keeps what its first dispatch ran) that names neither
+-- model nor effort or carries the router's own pick, so a person's choice
+-- is never overwritten. 0 rows when the turn is none of those.
+UPDATE turns
+SET model_id = sqlc.narg('model_id'),
+    effort = sqlc.narg('effort'),
+    router_applied = sqlc.narg('router_applied')
+WHERE id = sqlc.arg('id') AND status = 'pending' AND router_mode IS NULL
+  AND (router_applied IS TRUE OR (COALESCE(model_id, '') = '' AND COALESCE(effort, '') = ''));

@@ -1,6 +1,6 @@
 {
   "title": "Narvi — Turns & Outbound Delivery",
-  "description": "Turn-outcome integrity (is a turn we called Failed actually one that succeeded) and outbound-notification delivery health. Panels correspond to IMPLEMENTATION_PLAN.md row 77's own 'false failures' and 'outbox lag' subjects. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift test (go test ./internal/ops/...) — a panel referencing a renamed or removed metric fails that build.",
+  "description": "Turn-outcome integrity (is a turn we called Failed actually one that succeeded), what happens to a turn whose sandbox stops or whose prompt or artifact goes missing (technical plan §3.3, §35.4, §36.2), a review turn's checkout and knowledge block, outbound-notification delivery health, and every turn's end and priced spend (technical plan §51.3). The first panels correspond to IMPLEMENTATION_PLAN.md row 77's own 'false failures' and 'outbox lag' subjects; the turn panels after them were added under technical plan §51.1. Every metric name below is checked against the real registered OTel instruments by internal/ops's own drift and reverse checks (go test ./internal/ops/...): a panel referencing a renamed or removed metric fails that build.",
   "panels": [
     {
       "id": "turn-false-failure-rate",
@@ -41,6 +41,79 @@
       "type": "counter_rate",
       "metrics": ["automerge_auth_dead_lettered_total"],
       "unit": "{scope}/min"
+    },
+    {
+      "id": "turn-interruption-rate",
+      "title": "Turns interrupted by their sandbox stopping (rate)",
+      "description": "Rate of turn_interruption_total by source (typed, legacy_text, silent) and reason (sandbox_lifetime, sandbox_stopped): turns in flight whose sandbox stopped under them (technical plan §35.4). The turn stays processing and is sent again, as the same turn, to the replacement. A sandbox_lifetime share that grows is the runway gate not rotating ahead of the deadline (sandbox-lifecycle's runway panels).",
+      "type": "counter_rate",
+      "metrics": ["turn_interruption_total"],
+      "unit": "{interruption}/hour"
+    },
+    {
+      "id": "turn-sandbox-lost-rate",
+      "title": "Sandboxes lost under a turn (rate)",
+      "description": "Rate of turn_sandbox_lost_total by the gen's lifetime deadline (passed, ahead, unknown): gens declared dead at their terminal grace while a processing turn ran on them. passed becomes an interruption; ahead and unknown are ordinary turn recovery, a sandbox that died for another reason (§9.3 scenario 2).",
+      "type": "counter_rate",
+      "metrics": ["turn_sandbox_lost_total"],
+      "unit": "{gen}/hour"
+    },
+    {
+      "id": "turn-artifact-end-rate",
+      "title": "Turn ends against their mandated artifact (rate)",
+      "description": "Rate of turn_artifact_end_total by contract (verdict, answer, step_outcome, unknown) and outcome (technical plan §36.2): reminded and answered are the backstop working; backstopped, reminder_dropped and no_answer are turns that ended without what they were asked for. docs/runbooks/turn-false-failures.md reads it beside false failures.",
+      "type": "counter_rate",
+      "metrics": ["turn_artifact_end_total"],
+      "unit": "{turn}/hour"
+    },
+    {
+      "id": "turn-prompt-resend-rate",
+      "title": "Prompt re-sends on reconnect (rate)",
+      "description": "Rate of turn_prompt_resend_total by outcome (technical plan §3.3, §9.3 scenario 22): sent is a prompt the sandbox never stored written again; send_failed, refused, frame_too_large, window_expired and cap_reached are prompts not re-sent, whose turn ends at turn_deadline or by a person's stop. Any rate of those is turns left waiting on a prompt that never arrived.",
+      "type": "counter_rate",
+      "metrics": ["turn_prompt_resend_total"],
+      "unit": "{reconnect}/hour"
+    },
+    {
+      "id": "review-checkout-rate",
+      "title": "Review checkouts (rate)",
+      "description": "Rate of review_checkout_total by outcome (technical plan §21.1, §9.3 scenario 24): a review turn is sent only once its sandbox holds the recorded head. checked_out is the path working; unsupported, no_report, head_absent and error refuse the turn; retired_old_agent and retired_failing retire the gen. A refusal share that grows is reviews that never run.",
+      "type": "counter_rate",
+      "metrics": ["review_checkout_total"],
+      "unit": "{checkout}/hour"
+    },
+    {
+      "id": "knowledge-block-tokens-p95",
+      "title": "Review knowledge block size (p95)",
+      "description": "95th percentile of knowledge_block_tokens_estimated by component (false_positive_patterns, arch_decisions, total): the estimated size, len/4, of the knowledge block prepended to a review turn's prompt (§31.2). A teaching-hygiene signal: false_positive_patterns growing without bound is a corpus nobody prunes. Not a relevance indicator, and not a real tokenizer count.",
+      "type": "histogram_quantile",
+      "metrics": ["knowledge_block_tokens_estimated"],
+      "quantile": 0.95,
+      "unit": "{token}"
+    },
+    {
+      "id": "turn-end-rate",
+      "title": "Turn ends by outcome and reason (rate)",
+      "description": "Rate of turn_end_total by outcome (completed, failed, cancelled), reason (none; failed, timeout, cancelled, never_started; context_moved, spend_cap and no_progress for a queued turn that never ran) and runtime (technical plan §51.3). A reason whose share of all ends climbs is what TurnFailureShareHigh reads; docs/runbooks/turn-ends-and-spend.md says what each reason points to.",
+      "type": "counter_rate",
+      "metrics": ["turn_end_total"],
+      "unit": "{turn}/hour"
+    },
+    {
+      "id": "turn-spend-rate",
+      "title": "Priced spend by model and runtime (rate)",
+      "description": "Rate of turn_spend_usd_total by runtime and model (technical plan §51.3): each priced step's cost, counted once however often a reconnect replays it. A model the runtime's catalogue does not list reads unlisted. Priced spend only, as the Analytics screen's cost: an unpriced step is on the panel beside it, never here as $0. SpendRateHigh reads its hourly increase against the trailing week.",
+      "type": "counter_rate",
+      "metrics": ["turn_spend_usd_total"],
+      "unit": "USD/hour"
+    },
+    {
+      "id": "turn-unpriced-steps-rate",
+      "title": "Unpriced steps by runtime (rate)",
+      "description": "Rate of turn_unpriced_steps_total by runtime (technical plan §25.15, §51.3): steps with tokens and a cost of zero or none, what a model with no price here reports. Spend they stand for is on no cost surface and outside every session's cap; a rise is a model running unpriced.",
+      "type": "counter_rate",
+      "metrics": ["turn_unpriced_steps_total"],
+      "unit": "{step}/hour"
     }
   ]
 }

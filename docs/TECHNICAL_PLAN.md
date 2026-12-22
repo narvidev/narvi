@@ -296,6 +296,13 @@ type AgentRuntime interface {
   SLO or runbook reads is excused in writing or fails the build, and the traces this section names
   are the request spans of §51.4 and Step 292's turn spans; §51 specifies both.
 
+  As shipped (Step 320, pull request 1): `internal/ops`' `TestEveryInstrumentIsRead` fails the build
+  on an instrument no alert, dashboard panel, SLO or runbook `narvi-metrics` block names and
+  `deploy/observability/unread.json` does not excuse, on a reader naming an instrument the code does
+  not register, on a stale excuse, and on an alert whose condition and metrics list disagree. The
+  three instruments this section names are read by the `control-plane` dashboard, and lock-connection
+  losses alert (`ActorLockConnLostAny`).
+
 ### 5.4 Timeout hierarchy (single source: `platform/timeouts.go`)
 One struct, validated at boot with the invariant chain asserted in a unit test:
 `provider hard cap (2h) > supervisor turn cap > CP turn_deadline > OpenCode SSE inactivity timeout`, each with explicit margin. Also: `providerHTTPClientTimeout > provider worst cold start`; `first_connect_budget > image pull + boot p99`. No timeout literal anywhere else in the codebase.
@@ -965,7 +972,7 @@ Enforcement — **server-side only, channel-agnostic**:
 - `domain/authz`: a table-driven `Authorize(actor, action, resource) error` — the matrix above lives in the domain as data with exhaustive tests. Every state-changing actor command (session actor mailbox, plan approval, verdict edit, automation toggle) calls it, so a Slack approval passes exactly the same check as a web one.
 - HTTP middleware handles the coarse route-level gate; WS `subscribe` applies the session read check, and an open socket repeats it every `ClientWSAccessRecheckInterval` (§6.2). The UI hides what the role can't do, but the server is the authority.
 - **Viewer guard**: viewers never gain PR-reviewer attribution or git identity on session artifacts.
-- **Audit log**: `audit_log(actor_user_id, action, resource_type, resource_id, detail_json, correlation_id, created_at)` written in the same transaction as the change; surfaced in Settings → Members ("Audit log").
+- **Audit log**: `audit_log(actor_user_id, action, resource_type, resource_id, detail_json, correlation_id, created_at)` written in the same transaction as the change; surfaced in Settings → Members ("Audit log"). Every writing route the control plane registers is bound to the action it records, or exempt with a kind and a reason, and a route that is neither fails the build (§51.2); the writes of sandbox secrets, provider credentials, the OpenCode config, repository settings, workflow definitions and bindings, cluster bindings, workflow step decisions and applied suggestions joined the audited actions there.
 
 ### 13.4 Phasing
 - **Phase 1**: GitHub OAuth + cookie sessions + `users` table + role skeleton (admin/member) + route middleware — needed before the first end-to-end session.
@@ -1666,6 +1673,23 @@ only fall, and the class is never laxer than it; a finding resolved later leaves
 once and the class at the next whole verdict. Both stay required: the class answers "was
 anything open when this was reviewed", the live count "is anything open now".
 
+**A fix a later whole review confirms stops blocking, until it lapses (amendment, Step 238).** A
+finding leaves the open-findings count without anyone's ruling when a later whole verdict confirms it
+fixed (§22.1.2): its status becomes `fixed`, which `FindingStatus.BlocksMerge` reads as not blocking
+and `StoredFinding.Standing` as `resolved`, so the class, the decision inbox, a person's Merge click
+and the auto-merge worker, which all read the one tally, stop counting it, and a rebutted finding so
+confirmed is no longer dismissed, so `dismissed_findings` stops holding the worker on it. The
+confirmation is decided in the verdict's own transaction, before the tally its class reads, and it
+lapses there too: a verdict posted at a head where a verdict stated the finding returns it to `open`,
+whatever the verdict's kind, as a restatement does through the upsert, so a head that returns to
+stated code is judged before anything can merge on it (every merge needs a verdict at the current
+head). Only the newest attempt's verdict ends a fix, and only the newest review attempt created
+confirms one (§22.1.2): an older attempt's verdict posted late moves nothing, and one posted after a
+newer review was asked for confirms nothing. An applied suggestion (`fix_applied`) and a merged sentinel fix (`fix_merged`) lapse by the same
+rule. That is the whole change to what may merge: a pull request with no finding confirmed, applied or
+merged answers every criterion as before, and the policy version is not bumped, since no input of the
+class or floor changes. The decisions are recorded in `docs/DECISIONS.md`.
+
 ### 21.3 Deterministic digest
 A daily digest is **entirely deterministic, never LLM-narrated** — it renders from the same `review_verdicts`/analytics read model above via a template, not a model call; a digest is a compliance/status artifact, and a fixed rendering is easier to trust and to test than a fresh narration every day. Scope is **per-repo/per-channel from day one**, built entirely from EXISTING session-thread association tables (`slack_thread_sessions`/`linear_agent_sessions`, joined through `github_pr_sessions`) rather than inventing a second, separate repo↔channel mechanism: every Slack channel or Linear organization that has recently threaded a review session for a repo receives that repo's own digest — a **repo-level fan-out to every such channel**, not the decision inbox's own per-person, identity-graph-backed assignment scoping (§16.2's CODEOWNERS-through-the-identity-graph provenance) — that per-user scoping is **not built** for the digest; a channel's digest shows every repo it has recently discussed, not what any one person's own inbox would show. Sending is **claim-before-act per (date, channel)**: a `digest_send_state(date, channel)` row plus `SELECT ... FOR UPDATE SKIP LOCKED` (the same idiom §5.1 already uses for PR-mention coalescing) guarantees at-most-one send per channel per day even with concurrent ticks — no separate storage-layer serialization mechanism needed, Postgres already does this.
 
@@ -1719,7 +1743,9 @@ counter-review additions included, each marked by its row or its source; a verdi
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
-engine's run record (Steps 276 and 278).
+engine's run record: each `ReviewRunPass`'s `inputFindings`, `killed` and `added`, read by
+`reviewengine.ReadRunRecord` (Step 276), written by the engine (Step 278) and recorded at ingest
+(Step 281).
 
 **The primary fact-check run, read in the trace (amendment, Step 207).** For a verdict whose
 reviewer reported the primary fact-check run done, the verdict endpoint reads the turn's own
@@ -1815,12 +1841,61 @@ outcome other than `fixed`, an id named twice, more than 200 entries), never for
 matches each id against the set of the turn the verdict is attributed to (the reminded turn's for a
 reminder), and an id naming none of them, or two, is ignored, logged with the id, and recorded
 nowhere. A matched outcome is recorded in the verdict's finding history (§21.5). Outcomes are
-recorded, never acted on: no status, standing, class, count, eligibility answer or comment reads
-them, and a verdict answers and stores the same with them as without, but for the recorded outcomes.
-A later part lets a whole verdict's confirmation move a finding to a status of its own, `fixed`,
-under guards of its own. No live run measured the prompt change on this repository (the owner's
+recorded, never acted on, in that part: no status, standing, class, count, eligibility answer or
+comment read them, and a verdict answered and stored the same with them as without, but for the
+recorded outcomes.
+The next amendment lets a whole verdict's confirmation move a finding to a status of its own,
+`fixed`, under guards of its own. No live run measured the prompt change on this repository (the owner's
 decision of 2026-12-17); its hashes are in `evals/prompt-hashes.json`. The decisions are recorded in
 `docs/DECISIONS.md`.
+
+**A fix a later whole review confirms stops blocking, until it lapses (amendment, Step 238).** A
+finding moves to a status of its own, `fixed`, which no longer blocks, when a whole verdict
+(`review_verdicts.kind`, never `unknown` or NULL) states the outcome `fixed` for it (so its turn was
+given it), does not also report it, finds it `open`, `rebutted` or `fix_recorded`, finds its history
+complete (a row of it records its first publication, §21.5), is posted at a known head where no
+verdict stated it, is the pull request's newest, comes from the newest review attempt created, and the
+code under it changed: its file, read through
+the code host (`SourceControl.GetFileContent`, the bot credential, a per-read timeout, a few reads at
+once), differs by blob at the verdict's head from every baseline -- every head where a verdict stated
+it, the head where it was last raised (`last_seen_head_sha`) and, for a rebutted finding, the head the
+rebuttal recorded, at most eight heads per finding and 64 reads per verdict post -- or is gone at the
+head, so a new commit back to the code of a stated head (a revert) never confirms. A baseline not
+recorded, a read that fails or times out, GitHub outbound off, a file absent at a baseline (a wrong
+path, or a commit the code host no longer serves) and a finding past either bound are unread facts,
+and an unread fact never confirms. The newest verdict is the one the latest-verdict read
+(`GetLatestReviewVerdict`, ordered by its attempt's creation time, then its post time) returns once
+it is recorded, read under the per-pull-request lock every verdict post takes first: two attempts can
+be in flight (§21.1b), and an older one posting late judges a head a newer review already judged, so
+it neither confirms a finding the newer review restated nor ends a fix at a head the newer review
+moved past. A confirmation also needs no other review attempt of the session created at or after the
+verdict's (a tie counting as created, a turn ended for a reason of its own, §24.9, not counting): an
+attempt created since was given the finding as it stood then, not fixed, and told to state nothing
+while the defect holds, so its silence, at a head that may have brought the defect back, would keep a
+fix it was never told to check; it states `fixed` itself when it finds the fix. The session's attempts
+are the pull request's: a pull request has one review session for its whole life (its
+`github_pr_sessions` row's session, written once, under the row lock, by the first mention, and never
+cleared). A lapse does not need it. One window remains: a newer attempt's prompt is composed just
+before its turn is recorded, so a confirmation committed between the two, a few milliseconds,
+reaches an attempt told the finding is open. The reads are made before the verdict's transaction;
+inside it, the decision (`reviewpost.DecideFindingStatuses`, pure) uses a read only while the row's
+status and baselines are those it was judged for, and each write is guarded on them, so a rebuttal
+landing in between changes nothing it did not decide. The confirming head is recorded
+(`review_findings.fixed_head_sha`, migration `000216`, whose down sets every `fixed` finding back to
+`open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
+lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
+the newest verdict posted at a head where any verdict stated it, judged over the whole history,
+reopens it whatever its kind, and does the same to an applied or merged fix; the next review is given
+it again, marked fixed, and asked to check it at its head, its silence or a second `fixed` leaving it
+as it is -- which is what ends a confirmation a new commit reverts, at a head no verdict stated: the
+already-answered block's "do not re-report" makes an exception for a finding listed fixed whose
+defect is back, even exactly as before; a rebuttal makes it rebutted again, the confirming head
+cleared. The comment lists the findings a
+verdict confirmed ("Confirmed fixed by this review", their text only where a live verdict reported
+them, §30.8) and counts the outcomes it stated for findings it was not given; the review readout
+serves `fixedHeadSha`, and the Code review view's status chip reads "fixed at" its short form
+(mockups decision 81). The four finding-status enums gain `fixed` (contracts 1.65.0). The decisions
+are recorded in `docs/DECISIONS.md`.
 
 ### 22.2 Repo-scoped learned patterns
 A repo-scoped table holds maintainer-taught false-positive descriptions: free-text patterns a maintainer teaches once, so the same class of non-issue doesn't need re-litigating on every subsequent review. Capture is via an explicit `false positive: <reason>` command on a PR thread, **dispatch-before-router** — it reuses the existing `Authorize` write-permission gate (§13.3, Step 39) directly, the same check any other state-changing actor command goes through, rather than inventing a parallel permission model for this one command.
@@ -2996,8 +3071,38 @@ the click needs (`dismissedMergeable`); its Merge opens a confirmation listing e
 merge the pull request. Step 270's registry counts the criterion at both merge hosts
 (`criterion.dismissed_findings`). Every other answer of the class, the inbox, the click and the worker
 is unchanged (contracts 1.57.0). A later part lets a whole verdict confirm a finding fixed, the head a
-rebuttal records being one of that confirmation's baselines. The decisions are recorded in
+rebuttal records being one of that confirmation's baselines (§22.1.2): a rebutted finding so
+confirmed is no longer dismissed. The decisions are recorded in
 `docs/DECISIONS.md`.
+
+**A finding names its defect class and how wide its fix must be (amendment, Step 269).** The
+cheapest fix answers the cited line, so the same cause elsewhere returns in the next round under a
+new identity. Every finding the reviewer reports medium or high now names what fails, a class from a
+closed list versioned in `internal/domain/review` (version 1: `input_validation`, `error_path`,
+`concurrency_ordering`, `authorization_identity`, `resource_bounds`, `data_integrity`,
+`contract_compatibility`, `test_only`, each defined in the instruction by its failure), and a repair
+scope: `local` (the cited place), `pattern` (every place the same cause shows, with a locator, a
+search or a symbol, that finds them) or `rethink` (the approach itself). A `coverage` finding is
+`test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
+verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
+unconstrained strings on the wire, so a later list may drop or split a class, checked by
+`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
+(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
+which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+when that prompt carried the list, a value outside either list on any finding, a sentinel finding
+classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
+the list still posts without them. `ValidateFindingInput` never asks for either, since it also
+checks the findings the server builds, the handoff sentinel's included. A finding's class, with the
+list version it was named under, its scope and a pattern's locator follow its latest publication in
+`review_findings` (migration `000219`), and each verdict's history row (§21.5) records the class,
+its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
+to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
+finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
+eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
+reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
+same pull request whose fix landed, last raised before it was first raised, has the same class, the
+comment naming that finding and the head its fix reached; a last part shows both in the Code review
+view. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
@@ -3390,7 +3495,14 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
 **Amendment (D-15, Phase 24):** the passes this section describes are run by the review engine, not
 orchestrated by the primary reviewer, each with a fixed instruction and its inputs passed as data
 (Step 278); whether a pass ran is stated by the engine's run record and checked at ingest against the
-relay's calls (Step 276), no longer corroborated from the persisted trace.
+relay's calls (Step 276), no longer corroborated from the persisted trace. The engine reads a
+`ReviewEngineBundle` and returns a `PostReviewRunRecordRequest`, both `$defs` of
+`contracts/rest/v1/dtos.schema.json`; the bundle is bounded in Go (`reviewengine`'s bundle limits,
+and `verdictwire.MaxBundleBytes`, the prompt frame's 32 MiB, for the whole), checked by
+`verdictwire.ValidateBundle` where it is composed and where it is run. `reviewengine.ReadRunRecord` reads a record against the
+attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step 283), and fills the
+three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
+with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
 
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
@@ -4081,6 +4193,44 @@ documented slots rather than inventing a merge:
   `opencode.json` or `setup.sh` does not already have (the sandbox runs untrusted repo code by
   design); the management surface above is the gate, and it is role-checked server-side like
   every other state change (§13.3).
+
+**The agent configuration document, for any runtime (Step 272, docs/DECISIONS.md "The configuration
+documents on pi").** pi replaces OpenCode, and of everything an OpenCode document configures two
+things are functions a session uses rather than settings of OpenCode itself: MCP servers and extra
+instructions. They move to a Narvi-owned document every runtime reads, beside the one above until
+OpenCode's removal takes `opencode_configs`, its routes and its Settings editor (a MAJOR contract
+change, Step 272's PR 9):
+
+- **Storage**: `agent_configs` (migration 000215), the scopes, the `scope_target_id` convention and
+  the partial unique indexes of `opencode_configs`: one global document, at most one per
+  environment. Plaintext JSONB, returned in full, as above.
+- **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
+  `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
+  joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
+  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
+  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
+  checks every level before a write and refuses anything else with a `400` naming where; two
+  CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
+  instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
+  value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
+  A credential, a header's or an environment variable's value, may instead name a sandbox secret
+  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
+  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+- **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
+  `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
+  `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
+  `agent_config.deleted`, naming the scope, the server names and the instruction count, never a
+  value) commit together, and a write is refused to a request carrying an MCP grant: an
+  agent-held credential never changes what every agent runs. Settings -> Environments edits both
+  scopes.
+- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
+  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
+  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
+  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
+  agent. The trust note above holds unchanged: a configured server is code an organization's
+  administrator or maintainer chose to run in its sandboxes.
 
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
@@ -4892,6 +5042,29 @@ using CP-side static config and MUST NOT be pointed at a ChatGPT-subscription to
 authenticates the Codex backend, not the general OpenAI API, and per-user seats are the wrong
 identity for platform-internal classification calls); and §25.2's Gemini design is untouched.
 
+**Amendment (2026-12-20, Step 272's pull request 7b, docs/DECISIONS.md): the ChatGPT link reaches
+pi through its auth file.** On a pi session there is no `PUT /auth/openai`: the sandbox agent keeps
+the resolved `oauth` value for `openai` as a `piruntime.ChatGPTToken` (its access token and expiry;
+the delivery carries no refresh token, so none can reach pi), and before every spawn writes it into
+the auth file it resets in the process's slot (`piruntime.AuthFile`): pi-ai's OAuth entry for
+`openai-codex` alone, `{"type":"oauth","access":...,"refresh":"","expires":...}`, the runtime
+user's and 0600 as the `{}` it replaces. An `api` value still reaches pi as its key variable alone,
+never the file. The credentials are fetched before every turn (`pi.Config.Credentials`), and a
+changed token or expiry starts a new pi process on the same session, its sub-agents running on the
+primary's. pi resolves the entry before every model request and, once fewer than five minutes of
+the token remain, tries a refresh with the empty refresh token, which cannot be honoured: the
+request fails, the turn fails with it, and pi never refreshes (§29.5 serves a token with days
+left). The token is as readable by the commands pi runs, which share the runtime's user, as by
+OpenCode's: the parity the owner's decision accepts. With the delivery, pi's declaration
+drops pull request 7a's `Capabilities.NotDelivered` flag and `CheckModel` its
+`credential_not_delivered` refusal (§45.3's amendment of the same day): `openai-codex` runs on the
+link, and is refused `credential_kind` on an `openai` API key. Its provider, for §29.4's gate, is
+the credential it runs on (`agentruntime.CredentialProvider`): in a session that withholds its
+creator's link, `openai-codex/<id>` is refused `personal_link_only` as `openai/<id>` is, its reason
+offering no deployment credential, which could not run it (`agentruntime.LinkOnly`). An automation's
+run, which never resolves a link, is refused `runtime_model` at launch (§3.5) on a model pi runs on
+the link alone when its target resolves no `openai` credential.
+
 ### 29.7 Contract tests and the honest verification gap
 
 Mirroring §25.2/§7.2's pinned-binary discipline, Step 59 adds CI contract cases against the real
@@ -5702,16 +5875,23 @@ empty-handed), and kernel-level escalation is the substrate's concern (the provi
 layer), not this Step's.
 
 **Preserving the workspace tree means re-owning it — and the re-own walk is root acting on a tree
-the runtime can change under it.** Everything sandbox-agent writes into the workspace (the clone,
-a boot or checkout fetch, the generated manifest and config) is written as sandbox-agent, so the
-runtime keeps working access only because sandbox-agent, as root, re-owns the tree to the runtime's
-uid (`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per freshly
-cloned repository, per repository right after a fetch of sandbox-agent's wrote into it and before
-the runtime's own git runs there (a warm boot's sync, a pull request checkout), per repository just
-before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and over
-the whole workspace after boot, before the first prompt. Every local git command sandbox-agent runs
-in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it writes
-nothing the runtime could not. The later passes run while `services.yml` processes
+the runtime can change under it.** Everything sandbox-agent writes into the workspace (the
+generated manifest and config) is written as sandbox-agent, so the runtime keeps working access
+only because sandbox-agent, as root, re-owns the tree to the runtime's uid
+(`boot.ChownWorkspaceForRuntime`, `internal/sandboxagent/boot/workspaceowner.go`): per repository
+just before its hooks run or its `services.yml` commands start (both run as the runtime, §6.4), and
+over the whole workspace after boot, before the first prompt. Every local git command sandbox-agent
+runs in a repository runs as the runtime, on the runtime's own `.git` (`gitdir.Runtime`), so it
+writes nothing the runtime could not; a boot or checkout fetch runs on sandbox-agent's private
+repository (`gitdir.EnsureStore`) and reaches the runtime's tree through a publish whose receiving
+end runs as the runtime (`gitdir.Transfer`), so it needs no re-own either. A cold boot builds each
+repository the same way (`gitclone.CloneAll`): sandbox-agent fetches origin's branches and tags into
+the private repository, creates the repository's directory with `mkdirat` relative to the workspace
+(refusing a name that already exists, a symlink included) and hands it to the runtime through a
+descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
+branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
+cloned repository is sandbox-agent's, so it needs no re-own.
+The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
 `filepath.WalkDir` with `Lchown` resolves every parent component again at each call (`Lchown`
@@ -7573,6 +7753,19 @@ and aggregated by nobody, which is precisely why §10-P6's exit criterion is unm
 under `deploy/observability/alerts/` are correctly derived and CI-checked against real instrument
 names, and they page no one.
 
+**As shipped (Steps 111 and 112, #211 and #212; recorded by Step 320, §51.1).** The paragraph above
+is the state before them. `platform.SetupOTel` takes an endpoint, `NARVI_OTLP_ENDPOINT`
+(`platform.Config.OTLPEndpoint`, validated at load): unset, it builds the stdout exporters exactly
+as before; set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
+`otlpmetrichttp`, both in `go.mod`) to the operator's collector, its shutdown flush bounded by
+`OTelShutdownTimeout`. sandbox-agent's own call passes no endpoint and never reaches a collector.
+The four histograms the sandbox measured are no longer recorded there: the agent sends each
+already-measured duration in a best-effort `boot_timing` event, and the control plane records it
+(`recordBootTiming`), gated on the event's insert so a reconnect replay counts once. What stays the
+operator's is pointing the endpoint at a collector and wiring its alerting backend to every rule in
+`deploy/observability/alerts/` (`docs/PRODUCTION_CHECKLIST.md` item 5). No span is started yet: the
+request spans are §51.4's.
+
 ### 33.1 The instruments are split across two processes, and only one of them is easy
 
 The control plane registers eleven files' worth of instruments and is a long-lived single process:
@@ -7678,9 +7871,10 @@ for §33.3's cardinality reason, and nothing about a skill leaves the sandbox th
 ### 33.6 Every guard is registered and counted
 
 A guard is anything that refuses or holds an action: a verdict floor (§26.1), a merge criterion
-(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32). Some already count their
-refusals (`autonomy_freeze_skip_total`, `session_guard_refused_total`,
-`session_rollout_refused_total`); the floors and the criteria left a log line at most. A guard that
+(§21.2), a session bound (§40.1, §40.3) or an operator switch (§40.2, §32, and the platform switches
+of §40.2's amendment). Some already count their refusals (`autonomy_freeze_skip_total`,
+`session_guard_refused_total`, `session_rollout_refused_total`, `platform_switch_refused_total`); the
+floors and the criteria left a log line at most. A guard that
 never fires protects nothing anyone can see, and one whose path the code stopped taking is never
 evaluated while its tests stay green. Three rules close that.
 
@@ -7743,6 +7937,14 @@ being one case; then the session bounds, once per session: an admission's in the
 transaction and a refusal's where every refusal path records it, which outlives a refusing
 transaction rolled back, each in a savepoint, so a recording that fails rolls back alone and the
 guard answers and writes as it would without it; then the readout files.
+
+The platform switches joined the registry with Step 320 (§51.1): seven switch-family guards,
+`switch.ingress_slack` to `switch.mcp_dcr`, each naming its `platformswitch.Switch`, the sites that
+read it as its hosts, `platform_switch_refused_total` as its event counter and `appear` as its
+readout. Every production call of the switch reader's `On` and `RefuseClient`, which count a
+refusal, is a registered counting site, and `ScanGuardRegistry` fails a switch the domain declares
+with no entry. A refusal for a failed read (`reason="unreadable"`) alerts on its own,
+`PlatformSwitchUnreadableAny`; an operator's off never does.
 
 ## 34. Extension & licensing boundaries
 
@@ -12845,6 +13047,38 @@ migration, writes nothing and exits 0 whatever it finds. The operator runs it be
 default and again before OpenCode is removed; Narvi is deployed nowhere, so an owner is otherwise
 met at use, where the gate and the entries refuse the same references and name them.
 
+**Amendment (2026-12-20, Step 272's pull request 7a, docs/DECISIONS.md): a linked ChatGPT
+account's models join pi's catalogue.** pi-ai's provider for the models a ChatGPT account serves,
+`openai-codex`, joins the generated catalogue beside the three, its API recorded. pi's declaration
+accepts it with the OAuth kind alone, read from the session's `openai` credential: a declaration
+may map a model provider outside Narvi's credential table to the table provider whose credential
+it runs on (`Capabilities.CredentialOf`), and `agentruntime.CredentialProvider` is the provider
+the dispatch gate and the automation launch check read the resolved kind for. So `openai-codex`
+runs on the ChatGPT link (§29.4) and is refused `credential_kind` on an API key, and a linked
+user's `openai/<id>`, still refused, names `openai-codex/<id>` where the catalogue lists it; a
+model id is never rewritten. The token reaches pi in the pull request after (§29.6 is amended
+there); until then pi's declaration marks `openai-codex` not delivered
+(`Capabilities.NotDelivered`), and `CheckModel` refuses its models `credential_not_delivered`,
+naming the ChatGPT link, before the kind arm: at the dispatch gate, the automation launch check
+and every entry that runs the check. Pull request 7b delivers the token and removes the flag and
+the refusal (§29.6's amendment).
+
+**Amendment (2026-12-21, Step 272's pull request 7e, docs/DECISIONS.md): the providers OpenCode
+ran on a key from a sandbox secret join pi's catalogue.** Fifteen providers, by pi-ai's ids, join
+the generated catalogue beside the three and `openai-codex`: those the owner opened on 2026-12-18
+(one deployment key in one variable, an endpoint fixed in pi's data, a priced chat model, never a
+person's subscription seat) that the pinned OpenCode's bundled catalogue also lists, less `zai`,
+whose models pi-ai serves from a subscription plan's endpoint. A provider whose chat models use two
+APIs records `api` null (`fireworks`, `openrouter`): its generated models run, each on its own API,
+and no model added in Settings speaks a guessed one. Every provider records the variables pi-ai
+reads its key from (`keyEnvNames`), and each admitted provider's, pi-ai's own, joins `piruntime`'s
+one key table, held to that record, which both the sandbox agent's key delivery and the command
+environment file read: pi's own key never reaches the commands pi runs, while a sandbox secret
+under an admitted provider's variable still does until pull request 7f reserves those names. pi's
+declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
+`NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
+pi declares them (pull request 7f).
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
@@ -14288,25 +14522,50 @@ Words used in this section:
 
 - The level gives its model and starting effort. Every candidate is checked again when picked:
   active and priced at the binary's pin, every arm of Step 211's check with the session's credential
-  resolution, and its provider's credential not a person's own. A candidate that fails gives way to
+  resolution, and its provider's credential not a person's own. That last check is made again at
+  every turn the pick would apply to: a turn whose pick's provider now resolves a person's own
+  credential (a key added after the decision) runs the default, as it would without the router, and
+  records `personal_credential` (S9, amended 2026-12-21). A candidate that fails gives way to
   the level's fallback (at the fallback's default effort when it does not serve the level's), then to
   the model the turn would have run, the runtime's default; an unmapped level goes straight to that
   default. A session never fails for want of a model: if the dispatch gate refuses the default, that
   is Step 211's refusal, as today. An unpriced model is never picked and never compared.
-- A routed session changes model only when a person names one, or once when enforcing is turned off,
-  so no bound on model changes is added. The effort range each level keeps is for a later per-turn
+- A routed session changes model only when a person names one, or once when enforcing is turned off
+  or the pick's provider comes to resolve a person's own credential, so no bound on model changes is
+  added. The effort range each level keeps is for a later per-turn
   move this section does not build.
 - Enforcing writes the pick into the turn's `model_id` and `effort` in the dispatch round, before the
   dispatch gate's checks, so the gate checks the routed model, the prompt carries it, and every reader
   (the spend cap, the analytics, the turns read) keeps reading `turns.model_id` (§11's single path);
   the turns read marks such a turn as routed.
-- A session takes the mode in force when it is decided. A turn applies the pick when its session was
-  decided while enforcing and the trigger reads enforcing now. A flip to enforcing therefore applies to
-  sessions decided after it, and a running session never changes model for it; a flip to shadow or off
-  applies at the next dispatched turn of every session, which runs what it would have run.
+- A session takes the mode in force when the router considers it, at the first turn it dispatches. A
+  turn applies the pick when its session was considered while enforcing and the trigger reads
+  enforcing now, unchanged since. A flip to enforcing therefore applies to sessions considered after
+  it, and a running session never changes model for it; a flip to shadow or off applies at the next
+  dispatched turn of every session, which runs what it would have run.
 - A pick never changes a model in the middle of a turn: it is decided at the turn's first dispatch
   and written once; a receipt's re-send, a re-enqueue on a new sandbox generation and an interruption's
   re-send read it and never decide again; the turn's sub-agents run its model.
+- **As shipped (the Step's fourth pull request):** `PUT /api/model-router/mode` accepts `enforcing`.
+  The pick is written onto a pending turn never dispatched naming neither model nor effort, in the
+  round that gates it, with `router_applied`; a pick that fell to the default writes no model, and one
+  at the default level no effort, so such a turn runs and is checked exactly as before. A session's
+  mode is the trigger when it is considered, with the trigger's generation read in the same statement
+  (`session_routing.mode_generation`; `platform_settings.model_router_mode_generation` counts the
+  trigger's changes, migration 000217), and the pick applies only while the trigger is at that
+  generation, so a session considered before a flip back to enforcing keeps running what it ran; its
+  turns record `decided_in_shadow`. A count and not the instants: each instant is its transaction's
+  start, and a round begun before a flip may read it. The first turn waits for the decision from the
+  round that finds it ready to send, every other gate passed (`ready_at`), until the grace later (the
+  deadline's instant itself is past it): the answer or an in-actor deadline releases it, as either
+  does once the trigger no longer enforces the session, and the session's dispatch timer, armed for
+  the same instant, brings an actor taking the session over, whose round decides the session late
+  before gating the turn. A pick written onto a turn whose round sent nothing is taken back if it no
+  longer applies by the round that sends it. A step's reminder of a turn that ran on the pick names
+  nothing, so it follows the pick only while the pick applies. A read or a write of the pick or the
+  wait that fails fails the round, as the dispatch gate's reads do (§50.1), and the round is tried
+  again. `SessionTurn.modelId` carries the pick, and `TurnRouterRecord.reason` gains
+  `decided_in_shadow` and `personal_credential` (contracts 1.67.0).
 
 ### 50.6 What is recorded, and the readout
 
@@ -14315,7 +14574,8 @@ Words used in this section:
   distributions, the level, the pick and whether it came from the level, its fallback or the default,
   when the rating started and was answered, its latency and cost, and whether it was late. On each
   turn, at its first dispatch (§46.4): the mode, whether the pick was applied, the pick, the reason
-  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`), the version and the
+  (`session_pick`, `explicit_choice`, `session_not_routed`, `decided_in_shadow`,
+  `personal_credential`), the version and the
   model the turn was dispatched with. Every session and turn while the trigger is not off, with no
   sample. The record joins the turn's facts once their reader ships.
 - Calibration labels: an administrator labels a rated session's level from its chip, each label
@@ -14459,6 +14719,24 @@ code does not register, never an instrument nothing reads: that direction is whe
   ten); they name the directories instead. §33's opening and Phase 10's say in the present tense
   that nothing exports; they gain the as-shipped record of Steps 111 and 112.
 
+As shipped (pull request 1, #573): `internal/ops/readers.go` collects every reader (dashboard panels,
+alerts, the runbooks' and `docs/SLOS.md`'s `narvi-metrics` blocks) and `TestEveryInstrumentIsRead`
+fails on an instrument none names and no excuse covers, on a reader naming an unregistered
+instrument, on an excuse for an instrument read or gone, and on an alert whose condition reads an
+instrument its metrics list omits or lists one its condition never reads. An excuse is
+`{"metric", "reason"}` in `deploy/observability/unread.json`, its reason held to the rules the
+route exemptions' reasons follow. Of the three left to the Step, `mcp_session_waits_active` and
+`uploads_abandoned` got a panel on the `control-plane` dashboard and `contract_drift_detected` the
+one excuse: a fact about a user's repository with no attribute, acted on from the WARN line that
+names it. The alerts are all `warning`: `ImageBuildFailureStreakAny` on any increase over
+`ImageBuildBackoffMax` (30 minutes), `ActorLockConnLostAny` on any loss over 10 minutes,
+`DBPoolSaturated` on acquires waiting while the pool is full for 10 minutes, and
+`PlatformSwitchUnreadableAny` on any `unreadable` refusal over 5 minutes, each with a runbook
+(`image-builds.md`, `control-plane.md`, `platform-switches.md`), as `AutoMergeAuthDeadLetterAny`
+and `AutomationDispatchDroppedAny` now have (`automerge-auth-dead-letter.md`,
+`automation-dispatch-dropped.md`). No collector was run: every expression was checked offline by
+the repository's own tests.
+
 ### 51.2 Every sensitive write is audited
 
 §13.3 writes `audit_log` in the transaction of every authorized state change. These writes write
@@ -14481,7 +14759,43 @@ management writes, and Step 209 audits a default account's choice.
 - **The check.** Every route the control plane registers with a writing method (`ScanRegisteredRoutes`,
   `internal/ops/routes.go`) is bound to its audit action, or listed as exempt with a reason: a write
   that changes no state, or a route a later Step owns, Step 264's automation routes until it ships. A
-  route bound to neither fails the build. How a route is bound to its action is decided at the Step.
+  route bound to neither fails the build. A GET whose handler writes anyway, which its method does
+  not reveal (an OAuth callback that signs a person in or stores an installation, a poll or a nonce
+  that completes a link, an OAuth authorization request and the consent page that binds it to a
+  person, the session's WebSocket a sandbox streams its events on), is a writing route too: it is listed in
+  `WritingGETs` and bound or exempt like any other, and a listed GET the control plane does not
+  register fails the build. As built (Step 320, PR 2): one register, `RouteAudits`
+  (`internal/ops/routeaudit_register.go`), names every writing route once, with the actions its
+  handler records or an exemption of a closed list of kinds and a reason; `TestEveryWritingRouteIsAudited`
+  fails on a writing route the register does not name, on an entry that names no writing route, on
+  an entry with both or neither, on a kind outside the list, on a short or stock reason, on an action
+  that is not dotted (`resource.verb`; a closed list of older undotted actions, `merge_pr`, aside) or
+  that no production string literal carries (the literal prefix of an action computed at run time counts),
+  and on a `later_step` exemption whose plan row, named by its title, is missing or has shipped. The
+  kinds, beyond the two above (`no_state`, `later_step`), name what is not a person's authorized change
+  of shared state: `sandbox` (the session's sandbox, with its session token), `provider` (a signed
+  webhook), `oauth_client` (an MCP client's protocol step, the person's consent and revocation audited
+  on their own routes), `mcp_transport` (`POST /mcp`, each tool's twin bound on its own route),
+  `own_credential` (the caller's own sign-in material) and `session_content` (a participant's upload,
+  its row naming its author).
+- **The writes the check found.** Five more writes of a person's, authorized, changing shared state
+  with no later Step, are audited with the five above rather than exempted: the preview configuration
+  (`repo_settings.updated`, its dispatch key recorded only as `replaced`, `cleared` or `unchanged`), a
+  workflow binding (`workflow_binding.set`), an environment's cluster binding (`cluster_binding.set` and
+  `.deleted`), a decision on a workflow step (`workflow_step.decided`) and applying a finding's
+  suggested fix (`review_finding.apply_suggestion`). Applying a fix commits on the code host first,
+  with the person's own token, and records its row after: the one write whose effect precedes its
+  row, a row that fails leaving that commit, attributed there to the person, since no transaction is
+  held across the call. An OpenCode config's row names its scope, its environment and the MCP
+  servers the document declares (`mcp_servers`, the keys of its `mcp` object, which OpenCode's schema
+  makes names, as an agent configuration's row names its servers), never what each one holds; a
+  repository setting's names each column the route writes with its previous and new value, read
+  under the row's lock. A URL, a
+  cluster binding's server URL or the preview endpoint template, is recorded as `url.Parse` reads
+  it, by its scheme, host, port and path, never its user information, query or fragment, previous
+  and new value alike; one it rejects, one with no authority after its scheme, or one holding an `@`
+  past its authority, which can end user information whose password holds a `/`, `?` or `#`, is
+  recorded by its scheme and `<unparsed>` alone, no piece of it cut by hand. No write refuses it.
 - **No value leaks.** A test plants a marker in a secret's, a credential's and an OpenCode config's
   value and finds it in no audit row.
 
@@ -14506,6 +14820,25 @@ summed per model on the Analytics screen; a burst of sessions each under its cap
 - **One instrument per meaning.** Step 292's projection adds its attributes (purpose, trigger) to
   these two instruments rather than register a second of the same meaning; §46.5's attribute list
   bounds them both.
+
+As shipped (pull request 3). **Ends:** every write that ends a turn goes through the session actor's
+one recorder of `turns.status` (`turnWriter.End`, `internal/app/sessionactor/turnstatus.go`), which
+refuses an edge the turn machine does not have; the recorder's other method refuses a terminal
+status, so no end escapes the count. The count is added only after the transaction commits: an
+attempt that fails to commit counts nothing. `reason` is `turn.EndMetricReason`: `none`, the four
+failure reasons, and the three end reasons of a queued turn that never ran (`context_moved`,
+`spend_cap`, `no_progress`), which `never_started` would otherwise have hidden among the failures.
+`timeout` is what the machine calls it: the deadline, and also a turn given up on once processing,
+such as a prompt that never reached its sandbox. `runtime` is the one the turn was dispatched to,
+`none` for a turn never dispatched, `other` for a name this release does not know. **Spend:** counted
+by the record that claimed the step, so a replay adds nothing; `model` is the model the control plane
+knows the turn ran on, read against its runtime's own catalogue (`modelcatalog.MetricModel`), which
+bounds OpenCode's too although that runtime may run a model its catalogue does not list. **Alerts:**
+`TurnFailureShareHigh` on a share above 20% over 30 minutes with at least 10 ended turns, for each of
+`failed`, `timeout` and `never_started`; `SpendRateHigh` on an hour above three times the trailing
+week's hourly average and at least 10 US dollars. Both are chosen thresholds, both `warning`, both
+backed by `docs/runbooks/turn-ends-and-spend.md`; `turns-and-delivery` gains a panel for each
+instrument. No collector was run.
 
 ### 51.4 Requests, refusals and outbound errors are counted, and requests traced
 
@@ -14845,6 +15178,57 @@ manifests are delivered to the real consumer by
   providercredentialsdelivery.go`) records which credential row and scope it served each gen per
   provider, `sandbox_gen_credentials`; nothing records it today.
 
+**As built (Step 327's first pull request, the store; no dispatch decides a turn and no agent sends a
+segment yet, so nothing is stored in production).** Migration 000218 adds
+`repo_settings.request_store_enabled` (false on every existing row), `turns.request_store`,
+`turns.request_store_repos` (the repositories the decision read, lowercased; NULL until decided) and
+`turns.request_store_bytes`, and the tables `turn_request_segments`, `turn_step_requests` and
+`sandbox_gen_credentials`. The domain (`decisiontrace.Cut`, `Reconstitute`, `RequestLayout`) cuts a
+request into parts: each span is one part, each gap between spans a part of kind `frame`, a part's
+bytes content-addressed by sha256 and held once per turn; `Reconstitute` checks the whole request's
+sha256, so a missing or altered segment reads as such, never as other bytes. A layout announces at
+most `decisiontrace.MaxRequestBytes` (64 MiB, within a turn's bound, so a layout citing one held
+segment many times reads no more than a turn holds) and one length per segment however often it cites
+it, and `Reconstitute` checks each segment's length against its part's before it builds the request:
+what a read allocates is what was held, never only what a layout announced. The service is
+`internal/app/requeststore`, imported only by the composition root, the HTTP
+adapter and the session actor (`traceimportban`). Its key is derived from `NARVI_TRACE_KEY` by HKDF
+under a label of its own (`Keyer.StoreKey`); each row is sealed with AES-256-GCM, a random 12-byte
+nonce in its own column, the associated data binding it to its row (a chunk to its turn, segment,
+place and count; a step's layout, sealed as well, to its session, turn and step), so a ciphertext
+moved to another row does not open. A segment is named by the HMAC of its sha256 under the trace key,
+never by the sha256 itself, which would let anyone holding the database confirm a guessed short
+segment. A segment arrives in chunks of at most `platform.MaxRequestSegmentChunkBytes` (512 KiB),
+each stored as it comes, a replayed chunk stored once; a turn holds at most
+`platform.MaxTurnRequestStoreBytes` (64 MiB), each chunk charged 256 bytes more for its row, and a
+step past it reads `not_stored: turn_budget`. The decision is taken once per turn
+(`DecideTurn`, `turns.request_store_repos` written once): a session with no repository never
+stores. Turning the store on is refused without the key (409); turning it off locks the
+repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
+transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
+a chunk written while the store is turned off is either deleted with the rest or refused. A step's
+write takes its session's lock first (`FOR KEY SHARE`, the one its insert's foreign key takes anyway),
+before the setting's and the turn's, as the session actor locks the session (`FOR UPDATE`) before it
+writes the session's turns: neither waits on the other in a cycle. Each write runs in a transaction
+of its own and is never called inside the actor's, where it would wait on its own caller's locks, a
+wait the database does not see as a deadlock. Both writes
+leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
+`GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
+body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
+`store_off`, `turn_budget`, `incomplete`, `not_segmented`, or `not_received`); `deleted`; `expired`,
+from the turn's end plus `RequestStoreRetention` even before the sweep ran; `unreadable` (`no_key`,
+`key_rotated`, `corrupt`). A turn's end is its `completed_at`, or its `created_at` while it has none.
+The sweep (`requeststore.Sweeper`, every `RequestStoreSweepInterval`) deletes the segments and steps
+of turns whose end is at or before the cutoff, 100 turns per transaction, and counts them
+(`request_store_turns_swept`, read by a panel on the `control-plane` dashboard, §51.1); manifests
+stay. `PUT /api/repos/{owner}/{repo}/request-store` writes
+the setting under `ActionConfigureRequestStore` (maintainer, admin), and `GET` of a repository's
+settings reads `requestStoreEnabled` (contracts 1.68.0, MINOR). The provider-credential delivery
+records the credential row and scope it serves each gen per provider, once the credential decrypts
+and before answering; a failed record answers 500 rather than serving an unrecorded credential, and
+the sandbox agent retries the fetch as it retries every delivery (`platform.Retry`, a transport error
+or a 5xx, `ProviderCredentialFetchMaxAttempts`), for OpenCode's spawn and before each pi turn.
+
 ### 52.5 The influence measure
 
 **The estimand**, named wherever a score shows: the effect, on this one step's decision, of removing a
@@ -14994,8 +15378,20 @@ no manifest says why: on OpenCode (`not_declared`), `missing`, or recorded befor
 administrator's "Measure influence" opens a dialog with the candidates, the level, the expected cost and
 the ceiling, the model and the credential named, the number of times the stored request is sent to the
 provider, and, above 3 steps since a unit entered, the estimand's warning; results show as chips with
-the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 81 draws
-them (Step 323), the next free number when this section was written.
+the interval and the detectable drop. An aggregate page sits under Analytics. Mockups decision 82 draws
+them (Step 323; decision 81 went to Step 238's drawing).
+
+**As drawn (Step 323).** The entry opens under the step's line in the Summary and its footer in the
+Timeline, and fills the screen at a phone width. Its decision comes first; its units are grouped
+guidance first, then files and requests, pi's own sections and declarations and the history folded. A
+turn's first step is a full listing that also holds what earlier turns left (each turn's lane starts a
+new listing, `internal/adapters/outbound/pi/trace.go`), so in a turn after the first a unit already
+there reads "by step 1", and its steps since entry are a floor: the launch dialog warns for such a unit
+as for one above 3 steps, since the replay keeps a history it may have shaped. The results show on the
+entry for every reader of the session, and the units' presence is a second page under Analytics,
+"Context units", grouping the origins the route lists into guidance, files and pi's own. A pi step the
+route does not list reads "before tracing, or its record lost", the two being indistinguishable from the
+route.
 
 ### 52.9 Invariants
 

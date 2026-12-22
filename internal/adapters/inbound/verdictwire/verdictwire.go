@@ -13,6 +13,16 @@
 // handler may read afterwards (VerdictInput.CounterReviewCorroborated,
 // VerdictInput.AdditionsTrace) is left at its zero value here, which is
 // what the handler itself leaves when it reads no trace.
+//
+// A review engine run returns a run record (technical plan §26.4, D-15)
+// whose verdict is today's payload byte for byte: DecodeRunRecord hands
+// that member's raw bytes to Decode, ToRunRecord converts the rest into
+// reviewengine.RunRecord for the reading, and RunRecordStatus maps the
+// reading's refusals to their HTTP statuses (runrecord.go). The engine's
+// bundle is checked here too (bundle.go): ValidateBundle against
+// reviewengine's bundle limits, ServerFactsFromBundle for the facts a
+// verdict is read with, and PreflightRunRecord, the host's check of a run
+// record before it posts it.
 package verdictwire
 
 import (
@@ -56,6 +66,11 @@ type ServerFacts struct {
 	// prompt carried (review.PromptSeverityRubricVersion), 0 before the
 	// rubric existed.
 	SeverityRubric int
+	// DefectClassList is the class-list version that turn's stored prompt
+	// carried (review.PromptDefectClassListVersion, §26.1), 0 before the
+	// list existed: from 1, a medium or high finding must name a class and
+	// a repair scope.
+	DefectClassList int
 }
 
 // ToVerdictInput converts a decoded request into reviewpost.VerdictInput,
@@ -76,6 +91,7 @@ func ToVerdictInput(req restdtos.PostReviewVerdictRequest, facts ServerFacts) re
 		FactCheckKilled:   req.FactCheckKilled,
 		SourceInstructed:  facts.SourceInstructed,
 		SeverityRubric:    facts.SeverityRubric,
+		DefectClassList:   facts.DefectClassList,
 	}
 	// §26.6's amendment: the second fact-check run, over what the
 	// counter-review added, as the reviewer reported it -- recorded apart
@@ -142,6 +158,13 @@ func findingFromWire(f restdtos.PostedFinding) reviewpost.FindingInput {
 			Reference: f.CouldNotRead.Reference,
 		}
 	}
+	// §26.1: what fails and how wide the fix must be. Absent decodes to "";
+	// reviewpost.ValidateVerdictInput checks both against the list of the
+	// version the turn's prompt carried, and requires them on a medium or
+	// high finding when it carried one.
+	in.DefectClass = review.DefectClass(stringField(f.DefectClass))
+	in.RepairScope = review.RepairScope(stringField(f.RepairScope))
+	in.RepairLocator = stringField(f.RepairLocator)
 	return in
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
@@ -122,9 +123,11 @@ func copyModel(m Model) Model {
 	return cp
 }
 
-// PiCatalogue is pi's generated catalogue (snapshot.json): the models the
-// pinned pi-ai package bundles for the three providers Narvi delivers a key
-// for, chat models only (§45.3; its shape is recorded in docs/DECISIONS.md).
+// PiCatalogue is pi's generated catalogue (snapshot.json): the chat models
+// the pinned pi-ai package bundles for the providers pi runs a model of
+// (piruntime/catalog/generate.mjs: the three Narvi delivers a key for,
+// openai-codex, and the providers opened on 2026-12-18), §45.3; its shape
+// is recorded in docs/DECISIONS.md.
 type PiCatalogue struct {
 	Source    PiSource     `json:"source"`
 	Providers []PiProvider `json:"providers"`
@@ -141,11 +144,18 @@ type PiSource struct {
 // PiProvider is one provider and its models, sorted by id. API is the one
 // API pi serves every chat model of the provider through
 // ("anthropic-messages", "google-generative-ai", "openai-responses"): the
-// api a models-file entry for a model added in Settings names (technical plan §45.3).
+// api a models-file entry for a model added in Settings names (technical
+// plan §45.3). It is nil for a provider whose chat models use two or more
+// APIs: its generated models run, each on its own, and which one a model
+// added in Settings would speak is unknown. KeyEnvNames is the environment
+// variables pi-ai reads the provider's API key from, in the order it reads
+// them (its findEnvKeys), nil for a provider it reads none for
+// (openai-codex): piruntime's key table is held to it.
 type PiProvider struct {
-	ID     string    `json:"id"`
-	API    string    `json:"api"`
-	Models []PiModel `json:"models"`
+	ID          string    `json:"id"`
+	API         *string   `json:"api"`
+	KeyEnvNames []string  `json:"keyEnvNames"`
+	Models      []PiModel `json:"models"`
 }
 
 // PiModel is one pi chat model. Variants are pi's thinking levels for the
@@ -204,7 +214,11 @@ func mustParsePiSnapshot() PiCatalogue {
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {
-		out.Providers[i] = PiProvider{ID: p.ID, API: p.API, Models: make([]PiModel, len(p.Models))}
+		out.Providers[i] = PiProvider{ID: p.ID, KeyEnvNames: slices.Clone(p.KeyEnvNames), Models: make([]PiModel, len(p.Models))}
+		if p.API != nil {
+			api := *p.API
+			out.Providers[i].API = &api
+		}
 		for j, m := range p.Models {
 			out.Providers[i].Models[j] = copyPiModel(m)
 		}
@@ -292,11 +306,12 @@ func PiModelOf(provider, id string) (model PiModel, ok bool) {
 
 // PiProviderAPI returns the API pi serves provider's chat models through,
 // as the generated catalogue records it; ok is false for a provider it
-// does not hold.
+// does not hold, and for one whose chat models use two or more APIs (a
+// nil API), so no caller reads one API for it.
 func PiProviderAPI(provider string) (api string, ok bool) {
 	for _, p := range piParsed.Providers {
-		if p.ID == provider {
-			return p.API, true
+		if p.ID == provider && p.API != nil {
+			return *p.API, true
 		}
 	}
 	return "", false
@@ -322,4 +337,41 @@ func Lists(name agentruntime.Name, model string) bool {
 	default:
 		return false
 	}
+}
+
+// MetricUnlisted is the model a metric's attribute carries for a model
+// the runtime's catalogue does not list (technical plan §46.5, §51.3).
+const MetricUnlisted = "unlisted"
+
+// MetricModel is model, a "provider/model" id, as a metric's attribute
+// carries it: the id itself when name's own catalogue lists it, OpenCode's
+// embedded snapshot (Catalog) or pi's generated catalogue, and
+// MetricUnlisted otherwise, an empty model and a runtime this release does
+// not know included. A request can set a turn's model id as typed, so an
+// id no catalogue lists never becomes an attribute value (§46.5's rule).
+// Unlike Lists, OpenCode's catalogue is read as closed here: it bounds a
+// label, never what a session may run.
+func MetricModel(name agentruntime.Name, model string) string {
+	provider, id, ok := strings.Cut(model, "/")
+	if !ok {
+		return MetricUnlisted
+	}
+	switch name {
+	case agentruntime.OpenCode:
+		for _, p := range parsed {
+			if p.ID != provider {
+				continue
+			}
+			for _, m := range p.Models {
+				if m.ID == id {
+					return model
+				}
+			}
+		}
+	case agentruntime.Pi:
+		if _, listed := PiDefaultLevel(provider, id); listed {
+			return model
+		}
+	}
+	return MetricUnlisted
 }

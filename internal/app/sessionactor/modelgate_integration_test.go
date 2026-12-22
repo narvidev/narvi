@@ -11,6 +11,7 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -76,14 +77,19 @@ func piRunsNoGoogle(c *agentruntime.Capabilities) {
 }
 
 // modelGateSession creates a session on runtime of kind "web" (created by
-// creator, none when creator is not valid) or "review" (a pull request's
-// review session), its sandbox ready at gen 1 and its agent stating
-// runtime.
+// creator, none when creator is not valid), "review" (a pull request's
+// review session) or "child" (started from another session, creator its
+// created_by), its sandbox ready at gen 1 and its agent stating runtime.
 func modelGateSession(ctx context.Context, t *testing.T, pool *pgxpool.Pool, runtime agentruntime.Name, kind string, creator pgtype.UUID) pgtype.UUID {
 	t.Helper()
 	params := sqlcgen.CreateSessionParams{CreatedBy: creator}
-	if kind == "review" {
+	switch kind {
+	case "review":
 		params.SpawnSource = sqlcgen.SessionSpawnSourceGithub
+	case "child":
+		params.SpawnSource = sqlcgen.SessionSpawnSourceGithub
+		params.ParentSessionID = createTestSessionWithSpawnSource(ctx, t, pool, sqlcgen.SessionSpawnSourceGithub)
+		params.SpawnDepth = 1
 	}
 	sessionID := createRuntimeSession(ctx, t, pool, runtime, params)
 	if kind == "review" {
@@ -182,6 +188,17 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 	unserved := gateUnservedEffort(t, runtimeTestPiModel)
 	unservedReason := gateEffortReason(t, runtimeTestPiModel, unserved)
 	emptyReason := gateEffortReason(t, runtimeTestPiModel, "")
+	// A linked ChatGPT account's models (openai-codex, docs/DECISIONS.md):
+	// a linked user's openai/<id> stays refused, naming openai-codex/<id>;
+	// openai-codex/<id> on an openai API key is refused, its credential
+	// read for openai (on the link it runs:
+	// TestDispatchGate_ChatGPTAccountModelRuns).
+	linkedID := gateLinkedModel(t)
+	linkedOpenAI, linkedCodex := "openai/"+linkedID, "openai-codex/"+linkedID
+	linkedReason := "this session's runtime `pi` cannot run the model `" + linkedOpenAI + "`: the credential this session resolves for `openai` is `oauth`, " +
+		"and `pi` accepts only `api_key` for it; on that credential `pi` runs this model as `" + linkedCodex + "`"
+	codexKeyReason := "this session's runtime `pi` cannot run the model `" + linkedCodex + "`: `openai-codex` runs on the credential this session resolves for `openai`, " +
+		"which is `api_key`, and `pi` accepts only `oauth` for `openai-codex`"
 	for _, tc := range []struct {
 		name string
 		// kind is "web" or "review"; workflow attaches A to a workflow
@@ -193,7 +210,10 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		// linked: the session's creator holds a provider link, an openai
 		// OAuth credential the session resolves.
 		linked bool
-		modelA string // "" names none
+		// openAIKey: the deployment holds an openai API key, which a
+		// session with no creator resolves.
+		openAIKey bool
+		modelA    string // "" names none
 		// effortA is turn A's effort, none when nil.
 		effortA *string
 		modelB  string // "" for no turn B
@@ -203,6 +223,9 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 		{name: "undeclared_provider", kind: "web", piModel: runtimeTestPiModel, edit: piRunsNoGoogle, modelA: modelGateGoogle, modelB: runtimeTestPiModel, want: googleReason},
 		{name: "oauth_winner", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: modelGateOpenAI, modelB: runtimeTestPiModel, want: oauthReason},
 		{name: "pi_default_model", kind: "web", piModel: modelGateOpenAI, linked: true, modelB: runtimeTestPiModel, want: oauthReason},
+		{name: "oauth_winner_linked_model_named", kind: "web", piModel: runtimeTestPiModel, linked: true, modelA: linkedOpenAI, modelB: runtimeTestPiModel, want: linkedReason},
+		{name: "openai_codex_on_an_api_key", kind: "web", piModel: runtimeTestPiModel, openAIKey: true, modelA: linkedCodex, modelB: runtimeTestPiModel, want: codexKeyReason},
+		{name: "openai_codex_pi_default_model_on_an_api_key", kind: "web", piModel: linkedCodex, openAIKey: true, modelB: runtimeTestPiModel, want: codexKeyReason},
 		{name: "review_attempt", kind: "review", piModel: runtimeTestPiModel, edit: piRunsReviews, modelA: modelGateUnlisted, modelB: runtimeTestPiModel, want: unlistedReason},
 		{name: "workflow_step", kind: "web", workflow: true, piModel: runtimeTestPiModel, modelA: modelGateUnlisted, want: unlistedReason},
 		{name: "unserved_effort", kind: "web", piModel: runtimeTestPiModel, modelA: runtimeTestPiModel, effortA: &unserved, modelB: runtimeTestPiModel, want: unservedReason},
@@ -217,6 +240,9 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 			var creator pgtype.UUID
 			if tc.linked {
 				creator = createLinkedMember(ctx, t, pool, "model-gate-"+tc.name)
+			}
+			if tc.openAIKey {
+				createGlobalCredential(ctx, t, pool, sqlcgen.ProviderCredentialProviderOpenai)
 			}
 			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, tc.kind, creator)
 			turnA := modelGateTurnAt(ctx, t, pool, sessionID, tc.modelA, tc.effortA, tc.kind == "review")
@@ -330,6 +356,114 @@ func TestDispatchGate_ModelTheRuntimeCannotRun(t *testing.T) {
 				if session.FailureReason == nil || *session.FailureReason != sqlcgen.SessionFailureReasonNeverStarted {
 					t.Fatalf("session failure reason %v, want never_started", session.FailureReason)
 				}
+			}
+		})
+	}
+}
+
+// gateLinkedModel is the id of a model pi's catalogue lists under both
+// openai and openai-codex, read from the catalogue.
+func gateLinkedModel(t *testing.T) string {
+	t.Helper()
+	listed := map[string]int{}
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if p.ID != "openai" && p.ID != string(agentruntime.ProviderOpenAICodex) {
+			continue
+		}
+		for _, m := range p.Models {
+			listed[m.ID]++
+		}
+	}
+	ids := slices.Sorted(maps.Keys(listed))
+	for _, id := range ids {
+		if listed[id] == 2 {
+			return id
+		}
+	}
+	t.Fatal("pi's catalogue lists no model under both openai and openai-codex")
+	return ""
+}
+
+// TestDispatchGate_ChatGPTAccountModelRuns: on pi, a turn on a linked
+// ChatGPT account's model (openai-codex), named by the turn or by pi's
+// default model, is dispatched when the session resolves the link for
+// openai, the credential openai-codex runs on and the sandbox agent writes
+// into pi's auth file (docs/DECISIONS.md).
+func TestDispatchGate_ChatGPTAccountModelRuns(t *testing.T) {
+	codex := "openai-codex/" + gateLinkedModel(t)
+	for _, tc := range []struct {
+		name    string
+		piModel string
+		model   string
+	}{
+		{name: "named_by_the_turn", piModel: runtimeTestPiModel, model: codex},
+		{name: "pi_default_model", piModel: codex},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			creator := createLinkedMember(ctx, t, pool, "chatgpt-account-"+tc.name)
+			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, "web", creator)
+			turn := modelGateTurn(ctx, t, pool, sessionID, tc.model, false)
+
+			rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, tc.piModel, nil))
+			settle(ctx, t, rig.actor)
+
+			got, err := narvipg.NewTurnStore(pool).Get(ctx, turn.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Status != sqlcgen.TurnStatusProcessing || !got.DispatchedAt.Valid {
+				t.Fatalf("turn %s, dispatched %v; want dispatched", got.Status, got.DispatchedAt.Valid)
+			}
+			waitUntil(t, 5*time.Second, func() bool { return rig.commander.callCount() >= 1 })
+			if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 1 {
+				t.Fatalf("prompts sent %d, want the turn's", len(prompts))
+			}
+		})
+	}
+}
+
+// TestDispatchGate_ChatGPTAccountModelPersonalLinkOnly: in a session that
+// never resolves its creator's link, a child's or a pull request's review
+// session, a ChatGPT account's model (openai-codex) is refused
+// personal_link_only when only the creator's link carries openai, the
+// credential it runs on, exactly as its openai twin is; its reason offers
+// no deployment credential, which could not run it. The owner's own
+// session runs it (TestDispatchGate_ChatGPTAccountModelRuns).
+func TestDispatchGate_ChatGPTAccountModelPersonalLinkOnly(t *testing.T) {
+	id := gateLinkedModel(t)
+	codex, twin := "openai-codex/"+id, "openai/"+id
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		model   string
+		edit    func(*agentruntime.Capabilities)
+		offered string
+	}{
+		{name: "child, the account's model", kind: "child", model: codex},
+		{name: "child, its openai twin", kind: "child", model: twin, offered: "deployment credential for openai"},
+		{name: "review attempt, the account's model", kind: "review", model: codex, edit: piRunsReviews},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := newTestPool(t)
+			creator := createLinkedMember(ctx, t, pool, "chatgpt-withheld")
+			sessionID := modelGateSession(ctx, t, pool, agentruntime.Pi, tc.kind, creator)
+			created := modelGateTurn(ctx, t, pool, sessionID, tc.model, tc.kind == "review")
+			refusal, refused, _ := gateOnce(ctx, t, pool, sessionID, created.ID, modelGateOffer(t, runtimeTestPiModel, tc.edit))
+			if !refused || refusal.notAssessed != reviewcheck.NotAssessedPersonalLinkOnly {
+				t.Fatalf("refused %v with %q (%s), want %q", refused, refusal.notAssessed, refusal.reason, reviewcheck.NotAssessedPersonalLinkOnly)
+			}
+			if !strings.HasPrefix(refusal.reason, string(providercredential.RefusalPersonalLinkOnly)+": the model "+tc.model+" ") ||
+				!strings.Contains(refusal.reason, "openai link") {
+				t.Errorf("reason = %q, want it to name %q, the model and the openai link", refusal.reason, providercredential.RefusalPersonalLinkOnly)
+			}
+			switch {
+			case tc.offered == "" && strings.Contains(refusal.reason, "deployment credential"):
+				t.Errorf("reason = %q offers a deployment credential, which cannot run %s", refusal.reason, tc.model)
+			case tc.offered != "" && !strings.Contains(refusal.reason, tc.offered):
+				t.Errorf("reason = %q, want it to offer %q", refusal.reason, tc.offered)
 			}
 		})
 	}

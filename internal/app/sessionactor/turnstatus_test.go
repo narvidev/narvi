@@ -1,6 +1,7 @@
 package sessionactor
 
 import (
+	"context"
 	"go/ast"
 	"go/token"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
 // turnStatusParams is the params type of the one query that writes
@@ -22,17 +26,18 @@ var turnStatusQueries = map[string]bool{
 	"UpdateTurnStatus": true,
 }
 
-// The files that hold the two methods that may touch the write directly:
-// the store's UpdateStatus, which runs the query, and the recorder's, which
-// wraps the store.
+// The files that hold the methods that may touch the write directly: the
+// store's UpdateStatus, which runs the query, and the recorder's two,
+// UpdateStatus and End, which wrap the store.
 const (
 	turnStatusStoreFile    = "internal/adapters/outbound/postgres/turn_store.go"
 	turnStatusRecorderFile = "internal/app/sessionactor/turnstatus.go"
 )
 
-// turnStatusOwner names the one method allowed each direct touch of the
-// write: the store's UpdateStatus may call the query, the recorder's may
-// call the store's, and only these two may name the params in a signature.
+// turnStatusOwner names the methods allowed each direct touch of the
+// write: the store's UpdateStatus may call the query, the recorder's
+// UpdateStatus and End may call the store's, and only these may name the
+// params in a signature.
 type turnStatusOwner int
 
 const (
@@ -41,11 +46,14 @@ const (
 	turnStatusRecorderMethod
 )
 
+// turnWriterMethods are the recorder's methods that write turns.status.
+var turnWriterMethods = map[string]bool{"UpdateStatus": true, "End": true}
+
 // turnStatusOwnerOf reports which owner fd is: postgres.TurnStore's
-// UpdateStatus in the store file, turnWriter's UpdateStatus in the
+// UpdateStatus in the store file, turnWriter's UpdateStatus or End in the
 // recorder file, or neither.
 func turnStatusOwnerOf(rel string, fd *ast.FuncDecl) turnStatusOwner {
-	if fd.Recv == nil || len(fd.Recv.List) != 1 || fd.Name.Name != "UpdateStatus" {
+	if fd.Recv == nil || len(fd.Recv.List) != 1 {
 		return turnStatusNotOwner
 	}
 	recv := fd.Recv.List[0].Type
@@ -56,9 +64,9 @@ func turnStatusOwnerOf(rel string, fd *ast.FuncDecl) turnStatusOwner {
 	switch {
 	case !ok:
 		return turnStatusNotOwner
-	case rel == turnStatusStoreFile && id.Name == "TurnStore":
+	case rel == turnStatusStoreFile && id.Name == "TurnStore" && fd.Name.Name == "UpdateStatus":
 		return turnStatusStoreMethod
-	case rel == turnStatusRecorderFile && id.Name == "turnWriter":
+	case rel == turnStatusRecorderFile && id.Name == "turnWriter" && turnWriterMethods[fd.Name.Name]:
 		return turnStatusRecorderMethod
 	default:
 		return turnStatusNotOwner
@@ -73,7 +81,7 @@ func turnStatusOwnerOf(rel string, fd *ast.FuncDecl) turnStatusOwner {
 // generated sqlcgen code aside) and fails on:
 //
 //   - a call or method value of postgres.TurnStore's UpdateStatus anywhere
-//     but inside turnWriter's UpdateStatus -- by the receiver's type,
+//     but inside turnWriter's UpdateStatus or End -- by the receiver's type,
 //     whatever the variable is called, through WithTx, a constructor chain
 //     or an embedding;
 //   - a call or method value of sqlcgen.Queries' UpdateTurnStatus anywhere
@@ -81,7 +89,7 @@ func turnStatusOwnerOf(rel string, fd *ast.FuncDecl) turnStatusOwner {
 //     method, under any name, can run the write;
 //   - an identifier naming UpdateTurnStatusParams, unless it types a
 //     composite literal handed straight to a turnWriter method, or sits in
-//     the signature of one of those two UpdateStatus methods;
+//     the signature of one of those three methods;
 //   - a string literal, or a constant string concatenation read whole
 //     (constStrings), that writes turns.status in a shape
 //     sqlWritesTurnStatus reads (TestSQLWritesTurnStatus pins them).
@@ -365,5 +373,45 @@ func TestRawTurnStatusWritesReadsASplitConstantOnce(t *testing.T) {
 				t.Errorf("rawTurnStatusWrites found %d writes in %s, want %d", got, tc.src, tc.want)
 			}
 		})
+	}
+}
+
+// TestTurnWriterRefusesAnEndItCannotCount: a terminal status is written by
+// End alone, and End writes only the machine's own edge to the status it
+// is handed, so every end is counted on turn_end_total and wakes the held
+// re-review. Each case is refused before the store is touched.
+func TestTurnWriterRefusesAnEndItCannotCount(t *testing.T) {
+	t.Parallel()
+
+	w := turnWriter{a: &Actor{}}
+	ctx := context.Background()
+	for _, status := range []sqlcgen.TurnStatus{sqlcgen.TurnStatusCompleted, sqlcgen.TurnStatusFailed, sqlcgen.TurnStatusCancelled} {
+		t.Run("UpdateStatus to "+string(status), func(t *testing.T) {
+			t.Parallel()
+			if _, err := w.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{Status: status}); err == nil {
+				t.Fatalf("UpdateStatus wrote the terminal status %s, want it refused: End writes it", status)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		status sqlcgen.TurnStatus
+		from   turn.State
+		trig   turn.Trigger
+	}{
+		{"an edge to another terminal state", sqlcgen.TurnStatusFailed, turn.StateProcessing, turn.TriggerComplete},
+		{"an edge the machine does not have", sqlcgen.TurnStatusCompleted, turn.StatePending, turn.TriggerComplete},
+		{"an edge that ends nothing", sqlcgen.TurnStatusDispatched, turn.StatePending, turn.TriggerDispatch},
+		{"out of a terminal state", sqlcgen.TurnStatusCancelled, turn.StateFailed, turn.TriggerCancel},
+	} {
+		t.Run("End: "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := w.End(ctx, sqlcgen.UpdateTurnStatusParams{Status: tc.status}, tc.from, tc.trig); err == nil {
+				t.Fatalf("End(%s by %s) wrote %s, want it refused", tc.from, tc.trig, tc.status)
+			}
+		})
+	}
+	if w.a.turnEnded || len(w.a.committedCounts) != 0 {
+		t.Fatalf("a refused write noted an end (turnEnded %v, %d counts owed)", w.a.turnEnded, len(w.a.committedCounts))
 	}
 }

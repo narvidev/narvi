@@ -15,23 +15,28 @@ const insertReviewVerdictFinding = `-- name: InsertReviewVerdictFinding :exec
 
 INSERT INTO review_verdict_findings (
     verdict_id, identity_hash, presence, severity, status, standing,
-    source, addition_check, first_publication, outcome
+    source, addition_check, first_publication, outcome,
+    defect_class, defect_class_version, repair_scope
 )
 VALUES ($1, $2, $3, $4, $6, $7,
-    $8, $9, $5, $10)
+    $8, $9, $5, $10,
+    $11, $12, $13)
 `
 
 type InsertReviewVerdictFindingParams struct {
-	VerdictID        pgtype.UUID `json:"verdict_id"`
-	IdentityHash     string      `json:"identity_hash"`
-	Presence         string      `json:"presence"`
-	Severity         string      `json:"severity"`
-	FirstPublication bool        `json:"first_publication"`
-	Status           *string     `json:"status"`
-	Standing         *string     `json:"standing"`
-	Source           *string     `json:"source"`
-	AdditionCheck    *string     `json:"addition_check"`
-	Outcome          *string     `json:"outcome"`
+	VerdictID          pgtype.UUID `json:"verdict_id"`
+	IdentityHash       string      `json:"identity_hash"`
+	Presence           string      `json:"presence"`
+	Severity           string      `json:"severity"`
+	FirstPublication   bool        `json:"first_publication"`
+	Status             *string     `json:"status"`
+	Standing           *string     `json:"standing"`
+	Source             *string     `json:"source"`
+	AdditionCheck      *string     `json:"addition_check"`
+	Outcome            *string     `json:"outcome"`
+	DefectClass        *string     `json:"defect_class"`
+	DefectClassVersion *int32      `json:"defect_class_version"`
+	RepairScope        *string     `json:"repair_scope"`
 }
 
 // Queries backing the per-verdict finding history (§21.5, migrations/
@@ -57,6 +62,61 @@ func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertRevi
 		arg.Source,
 		arg.AdditionCheck,
 		arg.Outcome,
+		arg.DefectClass,
+		arg.DefectClassVersion,
+		arg.RepairScope,
 	)
 	return err
+}
+
+const listFindingStatementHistory = `-- name: ListFindingStatementHistory :many
+SELECT f.identity_hash,
+       COALESCE(array_agg(DISTINCT v.head_sha) FILTER (WHERE f.presence = 'reported'), '{}')::text[] AS stated_heads,
+       bool_or(f.first_publication)::bool AS history_complete
+FROM review_verdict_findings f
+JOIN review_verdicts v ON v.id = f.verdict_id
+WHERE v.repo_full_name = $1 AND v.pr_number = $2
+  AND f.identity_hash = ANY($3::text[])
+GROUP BY f.identity_hash
+ORDER BY f.identity_hash
+`
+
+type ListFindingStatementHistoryParams struct {
+	RepoFullName   string   `json:"repo_full_name"`
+	PrNumber       int32    `json:"pr_number"`
+	IdentityHashes []string `json:"identity_hashes"`
+}
+
+type ListFindingStatementHistoryRow struct {
+	IdentityHash    string   `json:"identity_hash"`
+	StatedHeads     []string `json:"stated_heads"`
+	HistoryComplete bool     `json:"history_complete"`
+}
+
+// Technical plan §22.1.2: for each of identity_hashes, the
+// heads of every verdict of the pull request that reported it (presence
+// 'reported', the whole history, no window) and whether its history is
+// complete (one of its rows recorded its first publication, §21.5). The
+// verdict endpoint reads it in the verdict's transaction, before its own
+// history is written, so the heads are earlier verdicts'. An identity with
+// no history row is absent from the result: no stated head, history
+// incomplete.
+func (q *Queries) ListFindingStatementHistory(ctx context.Context, arg ListFindingStatementHistoryParams) ([]ListFindingStatementHistoryRow, error) {
+	rows, err := q.db.Query(ctx, listFindingStatementHistory, arg.RepoFullName, arg.PrNumber, arg.IdentityHashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFindingStatementHistoryRow
+	for rows.Next() {
+		var i ListFindingStatementHistoryRow
+		if err := rows.Scan(&i.IdentityHash, &i.StatedHeads, &i.HistoryComplete); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

@@ -2,11 +2,12 @@
 // (technical plan §14.1, §25.1, §27.1-§27.4): the environments, the
 // sandbox secrets and provider credentials at each of their three scopes
 // (repository, environment, global), the cloud-identity bindings, an
-// environment's cluster binding, the signing-key rotation, and the
-// OpenCode configuration documents. A value written here is accepted and
+// environment's cluster binding, the signing-key rotation, the agent
+// configuration documents (MCP servers and instructions, for any runtime)
+// and the OpenCode configuration documents. A value written here is accepted and
 // never stored or echoed, as on the server, which answers a fixed mask; the
 // role a write needs depends on its scope, as the server's rows say.
-import type { CloudIdentityBinding, ClusterBinding, CreateCloudIdentityBindingRequest, CreateProviderCredentialRequest, CreateSandboxSecretRequest, Environment, OpenCodeConfig, ProviderCredential, PutClusterBindingRequest, PutOpenCodeConfigRequest, RotateCloudIdentitySigningKeyResponse, SandboxSecret, UpdateCloudIdentityBindingRequest } from '@narvi/contracts/rest-dtos'
+import type { AgentConfig, CloudIdentityBinding, ClusterBinding, CreateCloudIdentityBindingRequest, CreateProviderCredentialRequest, CreateSandboxSecretRequest, Environment, OpenCodeConfig, ProviderCredential, PutAgentConfigRequest, PutClusterBindingRequest, PutOpenCodeConfigRequest, RotateCloudIdentitySigningKeyResponse, SandboxSecret, UpdateCloudIdentityBindingRequest } from '@narvi/contracts/rest-dtos'
 
 import type { DemoAction } from './authz'
 import { body, caller, fail, forbidden, noContent, now, ok, route, type DemoRoute, type Reply, type RouteContext } from './routing'
@@ -37,7 +38,7 @@ function secretNameRefusal(name: string): string | null {
   return null
 }
 
-/** SecretsState is the configuration a sandbox receives: environments, secrets, credentials, identity bindings and OpenCode documents. */
+/** SecretsState is the configuration a sandbox receives: environments, secrets, credentials, identity bindings, agent and OpenCode documents. */
 export class SecretsState {
   readonly environments: Environment[]
   readonly sandboxSecrets: SandboxSecret[]
@@ -45,6 +46,7 @@ export class SecretsState {
   readonly cloudBindings: CloudIdentityBinding[]
   readonly clusterBindings = new Map<string, ClusterBinding>()
   readonly openCodeConfigs = new Map<string, OpenCodeConfig>()
+  readonly agentConfigs = new Map<string, AgentConfig>()
   signingKey: RotateCloudIdentitySigningKeyResponse
 
   constructor(startMs: number) {
@@ -74,6 +76,8 @@ export class SecretsState {
     this.clusterBindings.set(ENVIRONMENT_IDS.payments, { environmentId: ENVIRONMENT_IDS.payments, name: 'payments-staging', serverUrl: 'https://k8s.payments.example', caBundle: null, authKind: 'cloud', params: { cluster: 'payments-staging' }, createdAt: iso(10 * DAY), updatedAt: iso(10 * DAY) })
     this.openCodeConfigs.set('global', { scope: 'global', scopeTarget: null, document: { $schema: 'https://opencode.ai/config.json', permission: { edit: 'allow', bash: 'allow' }, autoupdate: false }, createdAt: iso(70 * DAY), updatedAt: iso(9 * DAY) })
     this.openCodeConfigs.set(ENVIRONMENT_IDS.storefront, { scope: 'environment', scopeTarget: ENVIRONMENT_IDS.storefront, document: { instructions: ['apps/storefront/AGENTS.md'] }, createdAt: iso(40 * DAY), updatedAt: iso(40 * DAY) })
+    this.agentConfigs.set('global', { scope: 'global', scopeTarget: null, document: { mcpServers: { 'docs-search': { command: '/usr/local/bin/docs-mcp', args: ['--stdio'] } }, instructions: ['Run the package tests before every commit.'] }, createdAt: iso(20 * DAY), updatedAt: iso(6 * DAY) })
+    this.agentConfigs.set(ENVIRONMENT_IDS.payments, { scope: 'environment', scopeTarget: ENVIRONMENT_IDS.payments, document: { mcpServers: { 'payments-ledger': { url: 'https://mcp.payments.example/v1' } } }, createdAt: iso(9 * DAY), updatedAt: iso(9 * DAY) })
     this.signingKey = { activeKid: 'narvi-2026-11-a', activeCreatedAt: iso(34 * DAY), retiredKid: null, retiredAt: null, publishableUntil: null }
   }
 }
@@ -309,6 +313,57 @@ function openCodeRoutes(): DemoRoute[] {
   })
 }
 
+/** The top-level keys an agent config document may hold, as the server's closed shape (internal/domain/agentconfig). */
+const AGENT_CONFIG_KEYS = ['mcpServers', 'instructions'] as const
+
+function agentConfigRoutes(): DemoRoute[] {
+  const groups: readonly ['environment' | 'global', string][] = [
+    ['environment', '/api/environments/:environmentId/agent-config'],
+    ['global', '/api/agent-config'],
+  ]
+  return groups.flatMap(([kind, path]) => {
+    const notFound = kind === 'global' ? 'no global agent config configured' : 'no agent config configured for this environment'
+    const keyed = (ctx: RouteContext): { key: string; scope: Scope } | Reply<never> => {
+      const refused = forbidden(ctx, kind === 'global' ? 'manage_global_secrets' : 'manage_env_secrets')
+      if (refused) return refused
+      const scope = scopeOf(ctx, kind)
+      return { key: scope.target ?? 'global', scope }
+    }
+    const auditDetail = (scope: Scope, doc: AgentConfig['document']) => ({ scope: scope.kind, ...(scope.target ? { environmentId: scope.target } : {}), mcpServers: Object.keys(doc.mcpServers ?? {}).sort(), instructions: doc.instructions?.length ?? 0 })
+    return [
+      route('getAgentConfig', 'GET', path, (ctx) => {
+        const k = keyed(ctx)
+        if (!('key' in k)) return k
+        const doc = ctx.backend.secrets.agentConfigs.get(k.key)
+        return doc ? ok({ ...doc }) : fail(404, notFound)
+      }),
+      route('putAgentConfig', 'PUT', path, (ctx) => {
+        const k = keyed(ctx)
+        if (!('key' in k)) return k
+        const document = body<PutAgentConfigRequest>(ctx).document as unknown
+        if (typeof document !== 'object' || document === null || Array.isArray(document)) return fail(400, 'document: the document is a JSON object')
+        const unknownKey = Object.keys(document).find((key) => !(AGENT_CONFIG_KEYS as readonly string[]).includes(key))
+        if (unknownKey !== undefined) return fail(400, `document: unknown key ${JSON.stringify(unknownKey)}: a document holds mcpServers and instructions only`)
+        const at = now(ctx)
+        const existing = ctx.backend.secrets.agentConfigs.get(k.key)
+        const doc: AgentConfig = { scope: kind, scopeTarget: k.scope.target, document: document as AgentConfig['document'], createdAt: existing?.createdAt ?? at, updatedAt: at }
+        ctx.backend.secrets.agentConfigs.set(k.key, doc)
+        ctx.backend.audit(caller(ctx).id, 'agent_config.set', 'agent_config', k.key, auditDetail(k.scope, doc.document))
+        return ok({ ...doc })
+      }),
+      route('deleteAgentConfig', 'DELETE', path, (ctx) => {
+        const k = keyed(ctx)
+        if (!('key' in k)) return k
+        const existing = ctx.backend.secrets.agentConfigs.get(k.key)
+        if (!existing) return fail(404, notFound)
+        ctx.backend.secrets.agentConfigs.delete(k.key)
+        ctx.backend.audit(caller(ctx).id, 'agent_config.deleted', 'agent_config', k.key, auditDetail(k.scope, existing.document))
+        return noContent()
+      }),
+    ]
+  })
+}
+
 export const SECRETS_ROUTES: readonly DemoRoute[] = [
   route('listEnvironments', 'GET', '/api/environments', (ctx) => {
     const refused = forbidden(ctx, 'manage_environments')
@@ -353,4 +408,5 @@ export const SECRETS_ROUTES: readonly DemoRoute[] = [
     return ok({ ...s.signingKey })
   }),
   ...openCodeRoutes(),
+  ...agentConfigRoutes(),
 ]

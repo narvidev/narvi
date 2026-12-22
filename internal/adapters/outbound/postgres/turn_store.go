@@ -225,6 +225,23 @@ func (s *TurnStore) ExistsNewerReviewAttempt(ctx context.Context, sessionID pgty
 	})
 }
 
+// ReviewAttemptCreatedSince reports whether a genuine review attempt other
+// than attempt was created in its session at or after its creation (see
+// ExistsReviewAttemptCreatedSince in queries/turns.sql, which also shows
+// why the session's attempts are its pull request's). An attempt with no
+// session, id or creation time reads as one created since: a fix is never
+// confirmed on a fact that cannot be read.
+func (s *TurnStore) ReviewAttemptCreatedSince(ctx context.Context, attempt sqlcgen.Turn) (bool, error) {
+	if !attempt.SessionID.Valid || !attempt.ID.Valid || !attempt.CreatedAt.Valid {
+		return true, nil
+	}
+	return s.q.ExistsReviewAttemptCreatedSince(ctx, sqlcgen.ExistsReviewAttemptCreatedSinceParams{
+		SessionID: attempt.SessionID,
+		AttemptID: attempt.ID,
+		CreatedAt: attempt.CreatedAt,
+	})
+}
+
 // NewestReviewAttempt returns sessionID's newest genuine review attempt
 // (is_review_attempt = true): its id, state and creation time -- see
 // GetNewestReviewAttempt's own generated doc comment (queries/turns.sql).
@@ -597,7 +614,18 @@ func (s *TurnStore) RecordRouter(ctx context.Context, arg sqlcgen.RecordTurnRout
 }
 
 // FillRouterPicks writes a session's pick onto its turns dispatched
-// before the decision landed and following it.
+// before the decision landed, following it or recording what it would
+// have run.
 func (s *TurnStore) FillRouterPicks(ctx context.Context, sessionID pgtype.UUID, pickModel, pickEffort *string) error {
 	return s.q.FillTurnRouterPicks(ctx, sqlcgen.FillTurnRouterPicksParams{SessionID: sessionID, PickModel: pickModel, PickEffort: pickEffort})
+}
+
+// ApplyRouterPick writes enforcing's pick onto a pending turn never
+// dispatched that names neither model nor effort (technical plan §50.5),
+// or takes back a pick applied earlier when arg's fields are nil. It
+// reports whether the turn was written: false for a turn dispatched
+// already, no longer pending, or naming a person's choice.
+func (s *TurnStore) ApplyRouterPick(ctx context.Context, arg sqlcgen.ApplyTurnRouterPickParams) (bool, error) {
+	n, err := s.q.ApplyTurnRouterPick(ctx, arg)
+	return n == 1, err
 }

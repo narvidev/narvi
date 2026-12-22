@@ -279,10 +279,14 @@ type Actor struct {
 	pendingRouting pendingRouting
 	// routerDeadline is the model router's in-actor deadline (A6,
 	// modelrouter.go's handleRouterDeadline), nil when none is armed: armed
-	// when a rating starts, and by the hydration of an actor taking over a
-	// session whose rating never answered (routerDeadlineOnStart, the time
-	// left until then). Single-goroutine, like pendingBroadcast.
+	// when a rating starts, when the session's first turn waits for the
+	// decision in enforcing (routerHold), and by the hydration of an actor
+	// taking over a session whose rating never answered
+	// (routerDeadlineOnStart, the time left until then); routerDeadlineAt
+	// is when it fires, so an arm never pushes a sooner one back.
+	// Single-goroutine, like pendingBroadcast.
 	routerDeadline        *time.Timer
+	routerDeadlineAt      time.Time
 	routerDeadlineOnStart *time.Duration
 
 	// turnEnded is whether the CURRENT transact attempt wrote a terminal
@@ -291,6 +295,13 @@ type Actor struct {
 	// (technical plan §24.9). Reset on every transact entry and exit.
 	// Single-goroutine, like pendingBroadcast.
 	turnEnded bool
+
+	// committedCounts are the counts the CURRENT transact attempt owes once
+	// it commits (owedOnCommit, turnend.go): a turn's end, a step's spend.
+	// Run after a successful commit; transact drops those of a failed
+	// attempt as the next one begins, so they are never counted.
+	// Single-goroutine, like pendingBroadcast.
+	committedCounts []func(ctx context.Context)
 
 	// revokedResendWarned is the turn and same-gen ready whose receipt
 	// re-send refuseResendIfRepoRevoked (repoentitlement.go) last refused
@@ -618,7 +629,9 @@ func (a *Actor) appendRawEvent(ctx context.Context, tx pgx.Tx, eventType string,
 // re-review debounce's wake-up, when fn ended a turn through turnWrites
 // (wakeReviewRetriggerIfTurnEnded, technical plan §24.9). Neither depends on
 // which handler fn is, so a new way to end a turn or move a sandbox owes
-// nothing more than going through its recorder.
+// nothing more than going through its recorder. The counts fn owes (a
+// turn's end, a step's spend, technical plan §51.3: owedOnCommit) are added
+// only after the commit succeeds, and dropped otherwise.
 func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pgx.Tx) error) error {
 	conn, err := a.pool.Acquire(ctx)
 	if err != nil {
@@ -646,6 +659,7 @@ func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pg
 
 	a.sandboxWritten = nil
 	a.turnEnded = false
+	a.committedCounts = nil
 	if err := fn(ctx, tx); err != nil {
 		a.pendingBroadcast = nil
 		a.sandboxWritten = nil
@@ -681,6 +695,7 @@ func (a *Actor) transact(ctx context.Context, fn func(ctx context.Context, tx pg
 		a.sandboxWritten = nil
 	}
 
+	a.countCommitted(ctx)
 	a.broadcastPending()
 	return nil
 }

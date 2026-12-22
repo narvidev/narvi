@@ -10,6 +10,237 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.69.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): the review engine bundle's
+  descriptions name every bound the platform checks in Go
+  (`verdictwire.ValidateBundle`), and what is never cut to meet one.
+  `ReviewEngineBundle`: the whole bundle at 32 MiB once encoded, every text
+  valid UTF-8 and cut on a character boundary. `ReviewEngineBase.ref`,
+  `ReviewEngineBranch.ref` and `ReviewEngineStack.ultimateBaseRef`: 255
+  bytes, never cut. `ReviewEngineModel.model` and `effort` and
+  `ReviewEngineCounterReviewer.model`: 200 bytes, never cut, a model
+  printable text. `ReviewEngineArchDecision`'s three texts: 8000 bytes, was
+  2000, the size a decision a verdict may post can take once stored.
+- Changed, description only (PATCH, row 35): `ReviewRunPass.model` is
+  printable text of at most 200 bytes, was 128, so any model a bundle names
+  can be stated back. No type, enum, pattern or bound of the schema
+  changed.
+
+## [1.69.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): `PostedFinding.defectClass`,
+  `PostedFinding.repairScope` and `PostedFinding.repairLocator`, each an
+  optional string or null. `defectClass` names what fails from the closed,
+  versioned list of defect classes the review instruction defines (version
+  1: `input_validation`, `error_path`, `concurrency_ordering`,
+  `authorization_identity`, `resource_bounds`, `data_integrity`,
+  `contract_compatibility`, `test_only`); `repairScope` says how wide the
+  fix must be (`local`, `pattern` or `rethink`); `repairLocator` is the
+  search or the symbol that finds every place of a `pattern` finding. The
+  vocabularies are checked by `internal/domain/reviewpost.ValidateVerdictInput`
+  against the list of the version the posting turn's stored prompt
+  carried, never by the schema, so a later list may drop or split a class.
+  A class and a scope are required on a medium or high finding when that
+  prompt carried the list. Request properties added, not required: MINOR
+  (row 2). The review engine's run record, whose `verdict` is a `$ref` to
+  `PostReviewVerdictRequest` (`PostReviewRunRecordRequest.verdict`), carries
+  them with no change of its own.
+
+## [1.68.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `PostReviewRunRecordRequest`
+  no longer says that every key the schema does not list is ignored: in
+  the record's own object and in each pass, a key named twice, exactly or
+  in another case, or a listed key spelled in another case, refuses the
+  record (400), the verdict member being read as the verdict endpoint
+  reads it; `ReviewRunPass.model` is printable text of at most 128 bytes,
+  checked by the platform; `ReviewRunPass.status`'s `not_run` is a pass
+  stated as run with no answered model call the relay recorded under its
+  sub-token. No type, enum, pattern or bound of the schema changed.
+
+## [1.68.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §52.4): `UpdateRequestStoreRequest`, `{ enabled }`,
+  the body of `PUT /api/repos/{owner}/{repo}/request-store`, which turns a
+  repository's request store on or off; `StepRequestResponse` and
+  `StepRequestSpan`, the answer of
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`: one model step's
+  exact provider request (`body`, base64, with its `sha256`, `bytes` and
+  labelled `spans`), or the `state` that says why it is not here
+  (`not_stored`, `deleted`, `expired`, `unreadable`) and its `reason`, and
+  `expiresAt`. `state`, `reason` and a span's `kind` are strings bound by a
+  pattern, not enums, so a later value is read, never refused. New `$defs`
+  entries grade MINOR (row 32).
+- Added: `RepoSettings.requestStoreEnabled`, optional, set by every route
+  that answers a repository's settings. A property added, not required:
+  MINOR (row 2).
+
+### controlplane/testdata/routes.golden
+
+- Added `PUT /api/repos/{owner}/{repo}/request-store`, behind sign-in and
+  `authz.ActionConfigureRequestStore` (admin and maintainer), and
+  `GET /api/sessions/{sessionID}/steps/{stepID}/request`, a session read.
+  A route added grades MINOR (row 41).
+
+No MCP tool's schema changed: none embeds these definitions.
+
+## [1.67.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.5): `decided_in_shadow`, a value of the open
+  enum `TurnRouterRecord.reason`, listed in `manifest.json`'s `openEnums`:
+  the trigger read enforcing when the turn was dispatched, but its session
+  was considered while it did not (in shadow, or before the trigger last
+  turned to enforcing), so the turn ran what it would have run without the
+  router, `pickModel` recording what it would have picked. An enum value
+  added to an open enum: MINOR (row 11).
+- Added (technical plan §50.5): `personal_credential`, a value of the same
+  open enum: the trigger enforced the turn's session, but its pick's
+  provider resolved a person's own credential when the turn was dispatched
+  (one added after the decision), so the turn ran what it would have run
+  without the router, `pickModel` recording the pick. MINOR (row 11), in
+  this same MINOR.
+- Changed, descriptions only (PATCH, within this MINOR):
+  `SessionTurn.modelId` is the router's pick for a turn the router applied
+  it to (enforcing), the runtime's default left null;
+  `TurnRouterRecord.applied` is true only in enforcing, for a turn naming
+  neither model nor effort in a session considered while the trigger read
+  enforcing and unchanged since, the pick's provider not resolving a
+  person's own credential when the turn was dispatched;
+  `TurnRouterRecord.pickModel` is carried for `decided_in_shadow` and
+  `personal_credential` too; `SetModelRouterModeRequest` no longer refuses
+  `enforcing` (`PUT /api/model-router/mode` accepts it: a status the route
+  stops answering, no schema change).
+
+## [1.66.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.4, D-15): `ReviewEngineBundle`, what the
+  control plane gives one run of the review engine: the head commit, the
+  immediate `base`, the review `mode` and `depth`, the `models` its passes
+  run on (the review's own, never the model router's pick), the `budget`
+  checked before each optional pass, the `pullRequest` as its author wrote
+  it, the `request` that asked for the review, the `diff` and whether it
+  was truncated, the `stack` position, the findings `alreadyAnswered`
+  (with their rebuttal text, on both hosts), the learned
+  `falsePositivePatterns`, the recorded `archDecisions` and the
+  `conventions` read at the default branch's tip. Its parts are
+  `ReviewEngineBase`, `ReviewEngineModels`, `ReviewEngineModel`,
+  `ReviewEngineCounterReviewer`, `ReviewEngineBudget`,
+  `ReviewEnginePullRequest`, `ReviewEngineInvocation`, `ReviewEngineDiff`,
+  `ReviewEngineStack`, `ReviewEngineAnsweredFinding`,
+  `ReviewEngineFalsePositivePattern`, `ReviewEngineArchDecision`,
+  `ReviewEngineConventions`, `ReviewEngineBranch` and
+  `ReviewEngineConventionsFile`. `conventions.files` holds the root
+  `AGENTS.md` and `CLAUDE.md` of the default branch only, each with its
+  blob sha, bounded at 64 KiB and marked when truncated. The bundle
+  carries no credential of any kind. Nothing composes or serves one yet
+  (Steps 277, 281, 282); the size bounds its descriptions state are
+  enforced in Go.
+- Added: `PostReviewRunRecordRequest`, what one engine run returns: the
+  `verdict`, a `PostReviewVerdictRequest` whose bytes are today's
+  verdict payload unchanged, the `checkedOutCommit`, the `engineDigest`
+  (`sha256:` and 64 hex), the `promptHashes` and one `ReviewRunPass` per
+  pass (`pass`, `status`, and the pass's `reason`, `model`,
+  `inputSha256`, `inputFindings`, `killed` and `added` where they
+  apply). `pass` and `status` are closed enums; `reason` is a nullable
+  string the platform checks against a closed list, with no schema enum,
+  as `counterReview`. It carries no class: the server computes the class
+  at ingest. Nothing posts or reads one yet.
+- Eighteen `$defs` entries added, referenced by no existing schema: MINOR
+  (row 32), in this file because a schema file of their own would force a
+  MAJOR bump (row 38). The bundle's parts are reachable from the bundle
+  alone and grade platform-to-client; `PostReviewRunRecordRequest` and
+  `ReviewRunPass` grade client-to-platform, and the
+  `PostReviewVerdictRequest` it references keeps its own direction.
+
+### manifest.json
+
+- Changed: this surface's `directionOverrides` gains
+  `{"ReviewRunPass": "client-to-platform"}`. A host writes a run's passes
+  and this system reads them, but the name does not end in `Request`, so
+  `by-suffix` alone would grade it both ways (it is its own root and the
+  run record reaches it). It names a definition new in this change, so no
+  definition's grading moves.
+- Changed: `ReviewEngineBundle.mode`, `ReviewEngineAnsweredFinding.status`,
+  `ReviewEngineInvocation.trigger` and `ReviewEngineCounterReviewer.pin`
+  join `openEnums` in the change that creates them: each is known to grow
+  (a narrowed and a delta mode, a fixed status, a later trigger lane, a
+  later pinning rule), so a later value is a MINOR change. The engine
+  refuses to run on a mode it does not know and renders any other unknown
+  value as given. `depth` stays closed.
+
+## [1.65.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §22.1.2, §21.2): `fixed` to the four finding-status
+  enums (`ReviewFinding`, `ReviewReadoutFinding`,
+  `ReviewAnalyticsFindingStatusCount` and `ReviewAnalyticsFindingSourceCount`,
+  each `/properties/status`, open since 1.55.0): a finding a later whole
+  review confirmed fixed, after the code under it changed since the head
+  where it was last raised. It no longer blocks, and lapses back to `open`
+  when a verdict restates it or when the pull request's newest verdict is
+  posted at a head where it was stated. An enum value added to an open enum:
+  MINOR (row 11).
+- Added: `ReviewReadoutFinding.fixedHeadSha`, optional string or null: the
+  head of the review that confirmed the finding fixed, present only while
+  its status is `fixed`. A response property added, not required: MINOR
+  (row 2).
+- Changed (description): `ReviewReadoutFinding.standing` says `resolved`
+  also covers a finding confirmed fixed. Row 35, PATCH.
+
+## [1.64.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §27.2): `AgentConfig`, one agent configuration
+  document, the MCP servers a session's agent may call and extra
+  instructions appended to its own, whatever runtime runs it: its `scope`
+  (`environment` or `global`), `scopeTarget` (the environment's id, null
+  for the global document), `document` and its times. The document is
+  returned in full: it is configuration its editors read, never secret
+  material.
+- Added: `AgentConfigDocument`, the document's closed shape: `mcpServers`
+  (by name, each an `AgentConfigMCPServer`), `instructions` (texts appended
+  in order), or both, and no other key. `AgentConfigMCPServer` is a command
+  (`command`, `args`, `env`) or a url (`url`, `headers`), never both. The
+  server refuses any other key at any level with a `400` naming where it
+  is, and enforces the bounds each description states. Every value is
+  literal.
+- Added: `PutAgentConfigRequest`, `{ document }`, the create-or-replace
+  body of both scopes' `PUT`.
+- Four `$defs` entries added, referenced by no existing schema: MINOR
+  (row 32). `AgentConfigDocument` and `AgentConfigMCPServer` are reachable
+  from a request and from a response, so a later change to either is
+  graded in both directions.
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET`, `PUT` and `DELETE /api/agent-config` (the global document,
+  admin only, `authz.ActionManageGlobalSecrets`) and `GET`, `PUT` and
+  `DELETE /api/environments/{environmentID}/agent-config` (one
+  environment's, maintainers and admins, `authz.ActionManageEnvSecrets`),
+  the actions the OpenCode configuration routes take. A `GET` with nothing
+  stored and a `DELETE` with nothing to delete answer `404`. Both writes
+  refuse a request carrying an MCP grant with a `403`, and each commits
+  with its audit row (`agent_config.set`, `agent_config.deleted`). Six
+  routes added: MINOR (row 41).
+
+No MCP tool's schema changed: no tool reads or writes an agent
+configuration.
+
 ## [1.63.0]
 
 ### rest/v1/dtos.schema.json

@@ -72,7 +72,7 @@ export function blockerNote(input: string, value: string): string {
 export function findingStatusTone(status: string): ChipTone {
   if (status === 'open') return 'crit'
   if (status === 'rebutted') return 'neutral'
-  if (status === 'fix_merged' || status === 'fix_applied') return 'ok'
+  if (status === 'fix_merged' || status === 'fix_applied' || status === 'fixed') return 'ok'
   if (status === 'fix_pending' || status === 'fix_open') return 'warn'
   return 'neutral'
 }
@@ -91,9 +91,22 @@ export function findingStatusLabel(status: string): string {
       return 'fix merged'
     case 'fix_applied':
       return 'fix applied'
+    case 'fixed':
+      return 'fixed'
     default:
       return status
   }
+}
+
+/**
+ * findingStatusText is the text of a finding's status chip on the Code
+ * review view: for a finding a later whole review confirmed fixed
+ * (§22.1.2), "fixed at" the short head of that review, when the server sent it
+ * (ReviewReadoutFinding.fixedHeadSha); every other status its label.
+ */
+export function findingStatusText(finding: { status: string; fixedHeadSha?: string | null }): string {
+  if (finding.status === 'fixed' && finding.fixedHeadSha) return `fixed at ${finding.fixedHeadSha.slice(0, 7)}`
+  return findingStatusLabel(finding.status)
 }
 
 // Technical plan §26.1 (a finding's standing): what a finding holds, as the

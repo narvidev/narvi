@@ -404,6 +404,12 @@ func findingToReadoutWire(f reviewpost.Finding, standing reviewpost.Standing, ro
 		k := string(*f.SentinelKind)
 		out.SentinelKind = &k
 	}
+	// §22.1.2: the head a later whole review confirmed the
+	// finding fixed at, served only while its status says so.
+	if row.Status == string(reviewpost.FindingStatusFixed) && row.FixedHeadSha != nil {
+		head := *row.FixedHeadSha
+		out.FixedHeadSha = &head
+	}
 	if f.CouldNotRead != nil {
 		out.CouldNotRead = &restdtos.ReviewReadoutFindingCouldNotRead{
 			Kind:      restdtos.FindingCouldNotReadKind(f.CouldNotRead.Kind),

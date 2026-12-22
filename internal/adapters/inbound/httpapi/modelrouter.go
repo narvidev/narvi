@@ -9,10 +9,10 @@
 // The trigger is a column set of the one platform_settings row and the
 // versions are rows of model_router_parameters (migrations/000211), which
 // nothing updates or deletes: a change is a new version, named by the hash
-// of its content (internal/domain/modelrouter.Version). Nothing but these
-// routes reads the trigger or the versions yet: no session, turn or review
-// is routed, and the trigger cannot be set to enforcing (409) until the
-// router can enforce.
+// of its content (internal/domain/modelrouter.Version). The session actor
+// reads both in each deciding transaction (internal/app/sessionactor's
+// modelrouter.go, technical plan §50.3 to §50.5): in shadow it records its
+// picks, and in enforcing it runs a routed session's turns on them.
 //
 // Reading is authz.ActionViewAnalytics, as GET /api/models is: models and
 // prices are not secret. Every write is authz.ActionManageModelRouter,
@@ -63,7 +63,6 @@ const (
 	auditActionModelRouterParametersCreated    = "model_router.parameters_created"
 	auditActionModelRouterParametersActivated  = "model_router.parameters_activated"
 	modelRouterInteractiveOnlyMessage          = "the model router is changed only from an interactive session"
-	modelRouterEnforcingNotAvailableMessage    = "enforcing is not available yet: the router records its picks and never applies them"
 	maxModelRouterReasonChars                  = 500
 	modelRouterCannotActivateMessagePrefix     = "this version can no longer be activated: "
 	modelRouterVersionAlreadyActiveMessage     = "this version is already the active one"
@@ -148,9 +147,8 @@ func readModelRouterBody(w http.ResponseWriter, r *http.Request, contract, into 
 // PutModelRouterMode backs PUT /api/model-router/mode
 // (restdtos.SetModelRouterModeRequest): modelRouterWrite's refusals; 400
 // for a malformed body, an unknown mode, or a reason blank, longer than
-// 500 characters after trimming, or holding a NUL; 409 for enforcing,
-// which the router cannot do yet, and for the mode the trigger already
-// has. Otherwise the mode, who set it, when and why, and its
+// 500 characters after trimming, or holding a NUL; 409 for the mode the
+// trigger already has. Otherwise the mode, who set it, when and why, and its
 // model_router.mode_changed audit row naming the mode before and after
 // commit together, and 200 answers restdtos.ModelRouter.
 func PutModelRouterMode(deps ModelRouterDeps) http.HandlerFunc {
@@ -186,11 +184,6 @@ func PutModelRouterMode(deps ModelRouterDeps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "reason must not contain a NUL byte")
 			return
 		}
-		if mode == modelrouter.ModeEnforcing {
-			writeError(w, http.StatusConflict, modelRouterEnforcingNotAvailableMessage)
-			return
-		}
-
 		tx, err := deps.Pool.Begin(ctx)
 		if err != nil {
 			logger.Error("httpapi: set the model router's mode: begin tx failed", "error", err)

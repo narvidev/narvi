@@ -354,7 +354,7 @@ func TestResilience_Scenario24_PrivateForkWithoutTheApp_ReviewedAtItsRecordedHea
 
 	// The agent boots from it: the base repository, at the ref's tip.
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
-	results, err := gitclone.CloneAll(ctx, supervisor.New(), layout, checkoutRuntimeOf(layout), nil, repos, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
+	results, err := gitclone.CloneAll(ctx, supervisor.New(), layout, checkoutRuntimeOf(layout), repos, nil, h.Timeouts.RepoCloneTimeout, h.Timeouts.ProcessStopGracePeriod)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("boot clone = %+v, %v", results, err)
 	}
@@ -362,7 +362,10 @@ func TestResilience_Scenario24_PrivateForkWithoutTheApp_ReviewedAtItsRecordedHea
 
 	runCtx, cancel := context.WithCancel(ctx)
 	group := &errgroup.Group{}
-	agent := &checkoutAgent{ctx: runCtx, group: group, layout: layout, repo: repos[0], worktree: worktree, timeouts: h.Timeouts}
+	// pool: the agent's review posts its verdict, so the turn ends as its
+	// agent reported. A review that posts none is reminded for it, and the
+	// reminder's prompt reaches the agent whenever the actor dispatches it.
+	agent := &checkoutAgent{ctx: runCtx, group: group, layout: layout, repo: repos[0], worktree: worktree, timeouts: h.Timeouts, pool: h.Pool}
 	sc := spec.SessionConfig
 	// The fork's pull request's review session boots without the
 	// repository's hooks, so code the pull request brings never runs at
@@ -392,6 +395,15 @@ func TestResilience_Scenario24_PrivateForkWithoutTheApp_ReviewedAtItsRecordedHea
 		got, err := h.Turns.Get(ctx, turnID)
 		return err == nil && got.Status == sqlcgen.TurnStatusCompleted
 	})
+	// A reminder is inserted in the same transaction as the end it follows:
+	// none now means none will reach the agent after the count below.
+	var reminders int
+	if err := h.Pool.QueryRow(ctx, `SELECT count(*) FROM turns WHERE session_id = $1 AND reminder_of IS NOT NULL`, sessionID).Scan(&reminders); err != nil {
+		t.Fatalf("count the session's reminders: %v", err)
+	}
+	if reminders != 0 {
+		t.Fatalf("%d reminder turn(s) after the review, want none: the agent's verdict was not stamped on the turn it was dispatched", reminders)
+	}
 	got, err := h.Turns.Get(ctx, turnID)
 	if err != nil {
 		t.Fatal(err)

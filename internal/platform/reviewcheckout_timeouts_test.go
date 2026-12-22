@@ -12,26 +12,32 @@ import (
 // TestReviewCheckoutAttemptCeiling_CountsEveryStep pins the longest one
 // review checkout can run in the sandbox agent (technical plan §21.1) to
 // the steps gitclone.CheckoutPullRef spawns: platform cannot import
-// gitclone, which imports platform, so its two counts are copied here and
-// fail this test when they drift apart. With the shipped values, one fetch
-// (90s) and 12 local steps (30s), each plus the 10s stop grace: 9m40s.
+// gitclone, which imports platform, so its three counts are copied here
+// and fail this test when they drift apart. With the shipped values, two
+// network steps (90s: the fetch into the store and its publish), the build
+// of a store the boot left none of (90s, the whole build) and 12 local
+// steps (30s), each plus the 10s stop grace: 13m00s.
 func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	t.Parallel()
 
 	if platform.ReviewCheckoutNetworkGitSteps != gitclone.PullCheckoutNetworkGitSpawns {
-		t.Errorf("ReviewCheckoutNetworkGitSteps = %d, gitclone.PullCheckoutNetworkGitSpawns = %d: the ceiling no longer counts every fetch",
+		t.Errorf("ReviewCheckoutNetworkGitSteps = %d, gitclone.PullCheckoutNetworkGitSpawns = %d: the ceiling no longer counts every network step",
 			platform.ReviewCheckoutNetworkGitSteps, gitclone.PullCheckoutNetworkGitSpawns)
 	}
 	if platform.ReviewCheckoutLocalGitSteps != gitclone.PullCheckoutMaxLocalGitSpawns {
 		t.Errorf("ReviewCheckoutLocalGitSteps = %d, gitclone.PullCheckoutMaxLocalGitSpawns = %d: the ceiling no longer counts every local step",
 			platform.ReviewCheckoutLocalGitSteps, gitclone.PullCheckoutMaxLocalGitSpawns)
 	}
+	if platform.ReviewCheckoutStoreBuildSteps != gitclone.PullCheckoutStoreBuildSteps {
+		t.Errorf("ReviewCheckoutStoreBuildSteps = %d, gitclone.PullCheckoutStoreBuildSteps = %d: the ceiling no longer counts the store's build",
+			platform.ReviewCheckoutStoreBuildSteps, gitclone.PullCheckoutStoreBuildSteps)
+	}
 
 	to := platform.DefaultTimeouts()
 	const grace = 10 * time.Second
-	want := (90*time.Second + grace) + 12*(30*time.Second+grace)
-	if want != 9*time.Minute+40*time.Second {
-		t.Fatalf("hand-computed ceiling = %s, want 9m40s -- fix this test's arithmetic", want)
+	want := 3*(90*time.Second+grace) + 12*(30*time.Second+grace)
+	if want != 13*time.Minute {
+		t.Fatalf("hand-computed ceiling = %s, want 13m00s -- fix this test's arithmetic", want)
 	}
 	if got := to.ReviewCheckoutAttemptCeiling(); got != want {
 		t.Errorf("ReviewCheckoutAttemptCeiling() = %s, want %s", got, want)
@@ -41,7 +47,7 @@ func TestReviewCheckoutAttemptCeiling_CountsEveryStep(t *testing.T) {
 	to.GitFetchStepTimeout += time.Second
 	to.GitSyncStepTimeout += time.Second
 	to.ProcessStopGracePeriod += time.Second
-	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+2*time.Second+12*2*time.Second; got != moved {
+	if got, moved := to.ReviewCheckoutAttemptCeiling(), want+3*2*time.Second+12*2*time.Second; got != moved {
 		t.Errorf("ReviewCheckoutAttemptCeiling() with each bound a second longer = %s, want %s", got, moved)
 	}
 }

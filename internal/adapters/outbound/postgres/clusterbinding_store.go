@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
@@ -24,6 +25,13 @@ type ClusterBindingStore struct {
 // NewClusterBindingStore builds a ClusterBindingStore backed by pool.
 func NewClusterBindingStore(pool *pgxpool.Pool) *ClusterBindingStore {
 	return &ClusterBindingStore{q: sqlcgen.New(pool)}
+}
+
+// WithTx returns a ClusterBindingStore whose queries run on tx: a binding
+// write and its audit_log row commit together (technical plan §13.3,
+// §51.2).
+func (s *ClusterBindingStore) WithTx(tx pgx.Tx) *ClusterBindingStore {
+	return &ClusterBindingStore{q: s.q.WithTx(tx)}
 }
 
 // Upsert creates or replaces the (at most one) cluster_bindings row for

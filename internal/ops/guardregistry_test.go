@@ -80,8 +80,8 @@ func TestGuardTables_EachEntrySaysWhy(t *testing.T) {
 }
 
 // The fixture tree ScanGuardRegistry's rules are checked against: one
-// floor, two criteria, one session bound, both switches, a host for each
-// counted host, a composer and a reader.
+// floor, two criteria, one session bound, both operator switches and one
+// platform switch, a host for each counted host, a composer and a reader.
 const (
 	gfReview      = "internal/domain/review/shippable.go"
 	gfAutoapprove = "internal/domain/autoapproval/assess.go"
@@ -98,6 +98,9 @@ const (
 	gfRolloutTest = "internal/app/rollout/gate_test.go"
 	gfFreezeTest  = "internal/app/freeze/freeze_test.go"
 	gfMetrics     = "internal/app/metrics/metrics.go"
+	gfPlatformSw  = "internal/domain/platformswitch/switch.go"
+	gfSwitchGate  = "internal/app/gates/mcp.go"
+	gfSwitchTest  = "internal/app/gates/mcp_test.go"
 )
 
 var guardFixture = map[string]string{
@@ -179,6 +182,7 @@ const (
 	SessionSpendCap      Key = "session.spend_cap"
 	SwitchAutonomyFreeze Key = "switch.autonomy_freeze"
 	SwitchRolloutCohort  Key = "switch.rollout_cohort"
+	SwitchMCP            Key = "switch.mcp"
 )
 `,
 	gfGuardTest: `package guard_test
@@ -253,7 +257,26 @@ func register(m meter) {
 	_, _ = m.Int64Counter("autonomy_freeze_skip_total")
 	_, _ = m.Int64Counter("session_guard_refused_total")
 	_, _ = m.Int64Counter("session_rollout_refused_total")
+	_, _ = m.Int64Counter("platform_switch_refused_total")
 }
+`,
+	gfPlatformSw: `package platformswitch
+
+type Switch string
+
+const MCP Switch = "mcp"
+`,
+	gfSwitchGate: `package gates
+
+type reader interface{ On() bool }
+
+func mcpGate(r reader) bool { return r.On() }
+`,
+	gfSwitchTest: `package gates
+
+import "testing"
+
+func TestMCPGateRefuses(t *testing.T) {}
 `,
 }
 
@@ -271,6 +294,7 @@ func guardFixtureTables() guardScanTables {
 			spendCap,
 			{Key: guard.SwitchAutonomyFreeze, Family: guard.FamilySwitch, Reasons: []guard.Reason{"frozen"}, EventCounter: "autonomy_freeze_skip_total", Counting: guard.CountingEvent},
 			{Key: guard.SwitchRolloutCohort, Family: guard.FamilySwitch, Reasons: []guard.Reason{"not_enrolled"}, EventCounter: "session_rollout_refused_total", Counting: guard.CountingEvent},
+			{Key: guard.SwitchMCP, Family: guard.FamilySwitch, Source: "mcp", Reasons: []guard.Reason{"off", "unreadable"}, EventCounter: "platform_switch_refused_total", Counting: guard.CountingEvent},
 		},
 		producers: []GuardProducer{
 			{File: gfReview, Function: "ComputeShippable", Type: guardTypeFloor, Reason: "fixture"},
@@ -285,7 +309,8 @@ func guardFixtureTables() guardScanTables {
 			{File: gfInbox, Function: "show", Callee: guardCalleeAssessMerge, Calls: 1, Role: GuardRoleReader, Reason: "the fixture's inbox shows and refuses nothing"},
 		},
 		switches: []GuardSwitchSite{
-			{Guard: guard.SwitchRolloutCohort, File: gfRollout, Function: "gate", Call: "recordRolloutRefusal", Calls: 1, Reason: "fixture"},
+			{Guards: []guard.Key{guard.SwitchRolloutCohort}, File: gfRollout, Function: "gate", Call: "recordRolloutRefusal", Calls: 1, Reason: "fixture"},
+			{Guards: []guard.Key{guard.SwitchMCP}, File: gfSwitchGate, Function: "mcpGate", Call: "On", Calls: 1, Reason: "fixture"},
 		},
 		tests: []GuardRefusalTest{
 			{Guard: guard.FloorPremise, File: gfGuardTest, Function: "TestFloors"},
@@ -294,6 +319,7 @@ func guardFixtureTables() guardScanTables {
 			{Guard: guard.SessionSpendCap, File: gfGuardTest, Function: "TestBounds"},
 			{Guard: guard.SwitchAutonomyFreeze, File: gfFreezeTest, Function: "TestFrozen"},
 			{Guard: guard.SwitchRolloutCohort, File: gfRolloutTest, Function: "TestGateRefuses"},
+			{Guard: guard.SwitchMCP, File: gfSwitchTest, Function: "TestMCPGateRefuses"},
 		},
 	}
 }
@@ -456,8 +482,52 @@ func TestScanGuardRegistry_Rules(t *testing.T) {
 		},
 		{
 			name:  "a switch with no site and no other scan",
-			edit:  func(_ map[string]string, tb *guardScanTables) { tb.switches = nil },
+			edit:  func(_ map[string]string, tb *guardScanTables) { tb.switches = tb.switches[1:] },
 			rules: []string{"d"}, detail: "rollout",
+		},
+		{
+			name: "a platform switch the domain declares with no entry",
+			edit: func(f map[string]string, _ *guardScanTables) {
+				replace(f, gfPlatformSw, `const MCP Switch = "mcp"`, "const (\n\tMCP Switch = \"mcp\"\n\tMCPDCR Switch = \"mcp_dcr\"\n)")
+			},
+			rules: []string{"a"}, detail: "MCPDCR",
+		},
+		{
+			name: "a platform switch entry the domain no longer declares",
+			edit: func(f map[string]string, _ *guardScanTables) {
+				replace(f, gfPlatformSw, `const MCP Switch = "mcp"`, `const MCP Switch = "mcp_surface"`)
+			},
+			rules: []string{"a", "a"}, detail: "mcp",
+		},
+		{
+			name: "a platform switch read where no site is registered",
+			edit: func(f map[string]string, _ *guardScanTables) {
+				f[gfSwitchGate] += "\nfunc cimdGate(r reader) bool { return r.On() }\n"
+			},
+			rules: []string{"d"}, detail: "cimdGate",
+		},
+		{
+			name: "a platform switch site that no longer reads it",
+			edit: func(f map[string]string, _ *guardScanTables) {
+				replace(f, gfSwitchGate, "return r.On()", "return true")
+			},
+			rules: []string{"d"}, detail: "0 time(s)",
+		},
+		{
+			name: "a site naming no switch",
+			edit: func(_ map[string]string, tb *guardScanTables) {
+				tb.switches = slices.Clone(tb.switches)
+				tb.switches[1].Guards = nil
+			},
+			rules: []string{"d", "d"}, detail: "",
+		},
+		{
+			name: "a site naming a switch the registry does not hold",
+			edit: func(_ map[string]string, tb *guardScanTables) {
+				tb.switches = slices.Clone(tb.switches)
+				tb.switches[1].Guards = []guard.Key{guard.SwitchMCP, "switch.teams"}
+			},
+			rules: []string{"d"}, detail: "switch.teams",
 		},
 		{
 			name: "a refusal test renamed away",

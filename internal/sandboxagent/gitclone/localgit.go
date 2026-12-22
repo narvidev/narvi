@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
-	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
@@ -24,11 +23,14 @@ import (
 //     environment. Whatever the runtime planted in its repository runs or
 //     is followed with the runtime's own rights only.
 //   - network (the boot and checkout fetches, ls-remote): run as
-//     sandbox-agent through the repository's shared agent git-dir
-//     (gitdir.RunNetwork), with the per-invocation credential helper.
-//
-// The cold clone itself (cloneOne) is the one other spawn, and the only
-// one whose target does not exist yet.
+//     sandbox-agent on the repository's private store (storeGitStep, in
+//     store.go), with the per-invocation credential helper; what they
+//     bring reaches the runtime's tree through a publish, whose receiving
+//     end runs as the runtime. A cold boot's repository is built the same
+//     way (cloneOne, clone.go): the store's fetch, then the runtime's own
+//     init, publish and checkout. The one other network command is the
+//     bare clone that reads an empty repository's HEAD (probeRemoteHead),
+//     into a directory of sandbox-agent's own.
 
 // errGitStepExit marks a git step that ran and exited non-zero, as opposed
 // to one that could not be spawned or did not finish.
@@ -94,37 +96,6 @@ func localGitStepRaw(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.
 func localGitStep(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree string, args []string, timeout, stopGrace time.Duration) (string, error) {
 	out, err := localGitStepRaw(ctx, sup, rt, workTree, args, nil, timeout, stopGrace)
 	return strings.TrimSpace(out), err
-}
-
-// networkGitStep runs `git <args...>` as sandbox-agent through repo's
-// shared agent git-dir (githarden.Args, gitdir.RunNetwork), bounded by
-// timeout, and returns its trimmed stdout. A non-zero exit is an error
-// wrapping errGitStepExit and carrying the end of git's stderr, so a
-// failed fetch says why (an authentication refusal, a missing ref, ...).
-// Its environment is this process's own plus GIT_ALLOW_PROTOCOL
-// (githarden.Env): the credential helper git re-execs reads the session
-// config from it.
-func networkGitStep(ctx context.Context, sup *supervisor.Supervisor, repo githarden.Repo, args []string, timeout, stopGrace time.Duration) (string, error) {
-	var stdout, stderr bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, args...),
-		Env:    githarden.Env(nil),
-		Stdout: &stdout,
-		Stderr: &stderr,
-	}
-	result, err := gitdir.RunNetwork(ctx, sup, repo, spec, timeout, stopGrace)
-	name := gitStepName(args)
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", name, err)
-	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git %s: %w", name, result.Err)
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: %w (%d): %s", name, errGitStepExit, result.ExitCode, stderrTail(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
 }
 
 // gitStepName is the subcommand args runs, for an error: the first

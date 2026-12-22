@@ -13,7 +13,11 @@
 //     agentruntime.CheckModel, the credential kind included, read with the
 //     credentials the run's target repository resolves (runtime_model); a
 //     model added in Settings is read through the session store's
-//     modelcatalog.Resolver, on the pool.
+//     modelcatalog.Resolver, on the pool. A model the runtime runs on a
+//     person's link alone (agentruntime.LinkOnly: pi's openai-codex) is
+//     refused runtime_model too when the target resolves no credential for
+//     it: a run never resolves a link, so it could only fail inside the
+//     sandbox.
 //
 // The turn checked is the one createRunAndSession builds: its model and
 // plan mode are the request's (req.ModelId, req.PlanMode), which
@@ -51,7 +55,6 @@ import (
 	"github.com/narvidev/narvi/internal/app/credentialscope"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	domainautomation "github.com/narvidev/narvi/internal/domain/automation"
-	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // launchRefusal is the launch check's verdict on a run it refuses: the
@@ -111,9 +114,16 @@ func (e *Engine) checkLaunch(ctx context.Context, automationRow sqlcgen.Automati
 		if err != nil {
 			return launchRefusal{}, false, fmt.Errorf("automation: launch check: %w", err)
 		}
-		provider, _ := providercredential.ModelProvider(facts.Model)
+		provider, _ := agentruntime.CredentialProvider(have, facts.Model)
 		facts.ResolvedKind = resolved[provider]
 		refusal, refused = agentruntime.CheckModel(have, facts)
+		// A run never resolves a person's link
+		// (credentialscope.ForUnattendedSession): a model the runtime runs
+		// on a link alone, with nothing resolved for it, could only fail
+		// inside the sandbox.
+		if named, linkOnly := agentruntime.LinkOnly(have, facts.Model); !refused && linkOnly && facts.ResolvedKind == "" {
+			return launchRefusal{domainautomation.LaunchRuntimeModel, fmt.Sprintf("the automation's runtime `%s` cannot run the model `%s`: it runs `%s` only on a linked account's `%s` credential, and an automation's run never uses a person's own link", runtime, facts.Model, named, provider)}, true, nil
+		}
 	}
 	if refused {
 		return launchRefusal{domainautomation.LaunchRuntimeModel, fmt.Sprintf("the automation's runtime `%s` cannot run the model `%s`: %s", runtime, refusal.Model, refusal.Why(runtime, have))}, true, nil

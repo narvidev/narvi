@@ -2,11 +2,15 @@ package gitclone
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/domain/environment"
@@ -36,12 +40,20 @@ type CloneResult struct {
 	Err error
 }
 
-// CloneAll clones every repo in repos, IN ORDER, into workspaceDir/<name>,
-// via a real `git clone` subprocess spawned through sup (never a bare
-// exec.Command) -- see doc.go for the full criticality/credential-helper/
-// branch semantics. workspaceDir is created (MkdirAll) if it does not
-// already exist, since `git clone` itself requires its target's PARENT
-// directory to already exist.
+// CloneAll builds every repo in repos, IN ORDER, at workspaceDir/<name>
+// (layout.WorkspaceDir): the repository `git clone` would have made there,
+// the runtime's own from its first byte (technical plan §30.5) -- see
+// doc.go for the criticality and credential semantics. workspaceDir is
+// created (MkdirAll) if it does not already exist.
+//
+// Each repo is built by cloneOne: sandbox-agent fetches origin's branches
+// and tags into the repo's private store and reads origin's HEAD there,
+// then creates workspaceDir/<name> for the runtime (makeRuntimeRepoDir);
+// the runtime initializes its repository in it, receives the store's
+// branches and tags through a publish, and checks out as `git clone`
+// would. No git process of sandbox-agent's opens anything in the
+// workspace, so nothing there is sandbox-agent's and nothing needs
+// re-owning before the runtime's own steps.
 //
 // pathScope is the session's own Environment.PathScope (§14.1), when one
 // is attached -- nil or empty means unscoped, the overwhelming common
@@ -59,41 +71,29 @@ type CloneResult struct {
 // A repo with a Ref (a pull request's review session, technical plan
 // §21.1, §30.4) is cloned without its Branch, then CheckoutPullRef checks
 // out the ref's tip, detached, and applies pathScope in
-// applySparseCheckout's place.
-//
-// The clone runs as sandbox-agent; every later local git step -- the
-// sparse-checkout, the pull request checkout's own local steps, the
-// fallback checkout of the head branch -- runs as the runtime, rt, on the
-// runtime's own .git (technical plan §30.5), once the clone is the
-// runtime's. A review never boots on a tree other than
+// applySparseCheckout's place. A review never boots on a tree other than
 // its head: when the ref cannot be fetched, the spec's head branch is
 // checked out from the clone (checkOutClonedHeadBranch), and with none to
 // check out the repo fails, fatally for the primary one.
 //
+// Every git step in the runtime's tree runs as the runtime, rt, on its own
+// .git; the network steps run as sandbox-agent on the private store. layout
+// is this sandbox's own gitdir.Layout (Root = boot.Config.GitDirRoot,
+// WorkspaceDir = workspaceDir); rt's WorkspaceDir must be the layout's.
+// Every step is bounded by cloneTimeout.
+//
 // On a primary (repos[0]) clone (or, when scoped, sparse-checkout, or
 // pull request checkout) failure, CloneAll returns immediately with a
-// fatal error -- no repo
-// after it is attempted, matching RunHooks' own "any fatal failure stops
-// immediately" semantics exactly. A secondary repo's failure is logged as
-// a warning and does not stop the loop; subsequent repos still get
-// cloned. results always reflects every repo actually attempted (in
-// order), regardless of outcome.
-// layout is this sandbox's own gitdir.Layout (Root = boot.Config.
-// GitDirRoot, WorkspaceDir = workspaceDir); rt is the runtime's identity
-// (gitdir.Runtime), whose WorkspaceDir must be the layout's. chownRepo
-// re-owns one freshly-cloned-and-seeded repo's own worktree for the
-// isolated agent runtime (boot.ChownWorkspaceForRuntime, threaded in as a
-// plain func to avoid this package importing boot at all) -- called HERE,
-// per repo, immediately after Seed and before any runtime step: the clone
-// wrote the tree as sandbox-agent, and the runtime's git must own what it
-// writes into. nil is accepted (skips the chown) for a caller whose
-// runtime is this process's own uid.
+// fatal error -- no repo after it is attempted, matching RunHooks' own
+// "any fatal failure stops immediately" semantics exactly. A secondary
+// repo's failure is logged as a warning and does not stop the loop;
+// subsequent repos still get cloned. results always reflects every repo
+// actually attempted (in order), regardless of outcome.
 func CloneAll(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
 	layout gitdir.Layout,
 	rt gitdir.Runtime,
-	chownRepo func(dir string) error,
 	repos []sessionconfig.SessionConfigReposElem,
 	pathScope []string,
 	cloneTimeout, stopGrace time.Duration,
@@ -134,18 +134,13 @@ func CloneAll(
 		cloneErr := validateRepoSpec(repo)
 		if cloneErr == nil {
 			dir = filepath.Join(workspaceDir, repo.Name)
-			cloneErr = cloneOne(ctx, sup, credHelperArg, repo, dir, cloneTimeout, stopGrace)
+			cloneErr = cloneOne(ctx, sup, layout, rt, credHelperArg, repo, cloneTimeout, stopGrace)
 		}
 
-		// §30.5: seed this repo's own agent-owned git-dir, which the
-		// network steps still use (the pull request ref's fetch below),
-		// then hand the clone to the runtime before any of its own git
-		// steps runs.
+		// §30.5: this repo's own agent-owned git-dir, which the pushes
+		// still use.
 		if cloneErr == nil {
 			cloneErr = gitdir.Seed(ctx, sup, layout.Repo(repo.Name), repo.Url, cloneTimeout, stopGrace)
-		}
-		if cloneErr == nil && chownRepo != nil {
-			cloneErr = chownRepo(dir)
 		}
 		if cloneErr == nil && repo.Ref != nil {
 			// A pull request's review session (technical plan §21.1,
@@ -154,9 +149,9 @@ func CloneAll(
 			// ref that cannot be fetched falls back to the spec's head
 			// branch, as the clone would have checked it out before refs
 			// existed, and with no head branch to fall back to the repo
-			// fails. CheckoutPullRef re-owns the tree after its fetch, so
-			// the fallback runs on a tree that is the runtime's.
-			checkout := CheckoutPullRef(ctx, sup, layout, rt, chownRepo, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
+			// fails. The ref's fetch runs on the private store cloneOne
+			// filled.
+			checkout := CheckoutPullRef(ctx, sup, layout, rt, repo, *repo.Ref, "", pathScope, cloneTimeout, cloneTimeout, stopGrace)
 			switch checkout.Outcome {
 			case PullCheckoutCheckedOut:
 			case PullCheckoutFetchFailed:
@@ -423,127 +418,347 @@ func validateRepoSpec(repo sessionconfig.SessionConfigReposElem) error {
 	return nil
 }
 
-// cloneOne spawns `git clone` for exactly one repo and waits for it,
-// bounded by cloneTimeout -- mirroring internal/sandboxagent/boot's own
-// runHook precisely: a hang is stopped (bounded by stopGrace, using the
-// OUTER ctx for the Stop call, not the already-expired clone-scoped
-// context) and reported as a timeout failure; a non-zero exit or a wait
-// failure is likewise a real, returned error.
+// cloneRefspecs publish, at a cold boot, everything the store's fetch
+// brought: origin's branches as the runtime's remote-tracking refs, and
+// origin's tags. They are the refs `git clone` writes, forced as its
+// fetch would be.
+var cloneRefspecs = []string{
+	"+refs/remotes/origin/*:refs/remotes/origin/*",
+	"+refs/tags/*:refs/tags/*",
+}
+
+// packRefs moves every ref a cold boot's fetch or publish wrote, one file
+// each, into packed-refs, where `git clone` writes them: a repository with
+// thousands of tags otherwise keeps thousands of files under refs/, which
+// every later command that lists refs reads one by one.
+var packRefs = []string{"pack-refs", "--all"}
+
+// cloneOne builds repo's work tree at <rt.WorkspaceDir>/<repo.Name> from
+// its private store, each step bounded by timeout:
 //
-// dir does not exist yet when this runs (CloneAll's own doc comment:
-// workspaceDir's PARENT is created via MkdirAll, but `git clone` itself
-// requires its OWN target to be empty or absent), so .git/config is
-// created by THIS clone, empty, with nothing having had any chance to
-// write a filter driver, merge driver, or transport command into it yet.
-// The internal checkout `git clone` performs as its own last step is
-// safe for the same reason a missing filter driver is a no-op passthrough
-// (gitattributes(5)): there is no config yet for .gitattributes' filter=
-// attribute to resolve against. Every LATER local git invocation against
-// this same, now-runtime-owned, repository runs as the runtime instead
-// (technical plan §30.5), so what the runtime writes into its config runs
-// only with its own rights.
+//  1. Sandbox-agent builds the store (gitdir.EnsureStore), fetches every
+//     branch and tag of origin into it (`fetch --tags origin`, with the
+//     per-invocation credential helper), packs their refs, and reads what
+//     to check out
+//     (cloneTargetOf), refusing a branch origin lacks: the network steps a
+//     `git clone` made, and its check of --branch. A failure here leaves
+//     nothing in the workspace.
+//  2. It creates the directory for the runtime (makeRuntimeRepoDir),
+//     refusing a name that already exists.
+//  3. The runtime, in that directory, runs `init`, `remote add origin`,
+//     receives cloneRefspecs from the store (publish), packs them, points
+//     refs/remotes/origin/HEAD at origin's default branch, and checks out
+//     as `git clone` would (checkOutAsAClone).
+//
+// The repository that results is the one `git clone` (with --branch when
+// the spec names a branch and no ref) makes: the same branches, tags,
+// origin/HEAD, HEAD, tracking configuration and clean status, origin's
+// branches and tags packed and the checked-out branch and origin/HEAD
+// loose, as a clone leaves them. The runtime's own git writes every byte
+// of it, so whatever the runtime does to the directory while it is
+// built, a symlink included, redirects only the runtime's own writes. A
+// failure after step 2 leaves the partial repository in place.
+//
+// Every argument naming the repo comes from validateRepoSpec's checked
+// spec; the store's remote.origin.url is the session's url, rewritten at
+// every boot (gitdir.EnsureStore), and "--" ends option parsing before
+// every positional argument a command takes.
 func cloneOne(
 	ctx context.Context,
 	sup *supervisor.Supervisor,
+	layout gitdir.Layout,
+	rt gitdir.Runtime,
 	credHelperArg string,
 	repo sessionconfig.SessionConfigReposElem,
-	dir string,
-	cloneTimeout, stopGrace time.Duration,
+	timeout, stopGrace time.Duration,
 ) error {
-	// Top-level -c overrides (hardeningFlags, plus the two proxy overrides
-	// below) MUST precede the "clone" subcommand -- git requires every
-	// top-level option before the subcommand name. They are built via
-	// githarden.ArgsForClone, never githarden.Harden: `git clone`'s own
-	// target directory is a trailing POSITIONAL argument, never reachable
-	// via "-C <dir>" (dir does not exist yet, and -C requires its target
-	// to already exist), so Harden's own "-C" scan finds nothing here and
-	// used to return this call's args COMPLETELY UNCHANGED -- every
-	// hardening flag silently absent despite the call site looking
-	// hardened. See ArgsForClone's own doc comment for the full story.
-	//
-	// The credential helper is one of those top-level overrides, placed
-	// after hardeningFlags' own empty "credential.helper=" reset, so it is
-	// the one helper that survives it -- the order every other
-	// credentialed git call here (gitFetchRef, pushOneRepo) already has.
-	// It used to be clone's own "-c" (after "clone"), which writes it into
-	// the new repository's config, and repository config is read before
-	// the command line: the reset discarded it, so a clone that needed a
-	// credential was never given one and failed ("could not read
-	// Username"), verified against real git. As a top-level override it is
-	// also never written into the runtime's .git/config.
-	clone := []string{"clone"}
-	// A repo with a pull request ref never clones its branch: the ref is
-	// checked out right after (CloneAll), and for a pull request from a
-	// fork the branch names the fork's head branch, which the base
-	// repository may not have at all, or may have as another commit.
-	if repo.Branch != nil && repo.Ref == nil {
-		clone = append(clone, "--branch", *repo.Branch)
+	store := layout.Store(repo.Name)
+	if _, err := gitdir.EnsureStore(ctx, sup, store, repo.Url, timeout, stopGrace); err != nil {
+		return fmt.Errorf("private repository for %s: %w", repo.Name, err)
 	}
-	// "--" ends option parsing for everything after it (verified directly
-	// against real `git clone` behavior, not assumed) -- defense in depth
-	// alongside validateRepoSpec's own rejection above: even an already-
-	// validated repo.Url/dir should never be positionally ambiguous to
-	// git's own argument parser.
-	clone = append(clone, "--", repo.Url, dir)
-
-	// The remote this clone creates is always named "origin" -- git-clone(1)'s
-	// own default, and this codebase never passes --origin/-o to override
-	// it -- so hardeningFlags' own unconditional "remote.origin.proxy="
-	// already covers the remote-name-keyed proxy vector here; only the
-	// URL-keyed one (RepoURLProxyArg) needs adding explicitly, since
-	// hardeningFlags has no per-repo URL of its own to key it with. See
-	// githarden's own http.proxy/RepoURLProxyArg doc comments for why a
-	// command-line override for the EXACT clone url always closes this,
-	// even against a repository-authored entry for that same url.
-	topLevel := append(githarden.RepoURLProxyArg(repo.Url), CredHelperArgs(credHelperArg)...)
-
-	proc, err := sup.Spawn(supervisor.Spec{
-		Path: "git",
-		Args: githarden.ArgsForClone(append(topLevel, clone...)...),
-		// Built explicitly (githarden.Env(nil): this process's own
-		// os.Environ() plus GIT_ALLOW_PROTOCOL) rather than left at
-		// Spec.Env's nil zero value -- GIT_ALLOW_PROTOCOL is now the
-		// actual guarantee behind the transport class (see githarden's
-		// own doc comment), so every hardened git invocation carries it,
-		// including this one. Everything else about env inheritance here
-		// is UNCHANGED from before this Step, and still deliberate, not
-		// an oversight: git's own credential.helper mechanism
-		// (credHelperArg, configured above via CredHelperGitArg) re-execs
-		// THIS SAME sandbox-agent binary as `<binary> credential-helper
-		// get`, as git's OWN child process, inheriting whatever env git
-		// itself received here -- i.e. exactly what this Spec.Env
-		// carries, nothing more. cmd/sandbox-agent's own
-		// runCredentialHelper calls boot.Load(), which reads
-		// NARVI_SESSION_CONFIG via os.Getenv and fails outright ("nothing
-		// to fetch credentials for") if it is absent, so stripping it
-		// here would BREAK git authentication for every private repo
-		// clone -- a real functional regression, not a hardening win. A
-		// hand-built allowlist would also risk silently omitting
-		// something the real `git` binary or its transport (http/ssh)
-		// legitimately needs (PATH, HOME, an ssh-agent socket, ...) that
-		// isn't yet enumerated anywhere in this codebase.
-		Env: githarden.Env(nil),
-	})
+	fetch := append(CredHelperArgs(credHelperArg), "fetch", "--tags", "origin")
+	if _, err := storeGitStep(ctx, sup, store, fetch, timeout, stopGrace); err != nil {
+		return fmt.Errorf("fetch %s into its private repository: %w", repo.Name, err)
+	}
+	if _, err := storeGitStep(ctx, sup, store, packRefs, timeout, stopGrace); err != nil {
+		return fmt.Errorf("pack the refs of %s's private repository: %w", repo.Name, err)
+	}
+	target, err := cloneTargetOf(ctx, sup, layout.Root, credHelperArg, store, repo, timeout, stopGrace)
 	if err != nil {
-		return fmt.Errorf("spawn git clone for %s: %w", repo.Name, err)
+		return err
 	}
 
-	cloneCtx, cancel := context.WithTimeout(ctx, cloneTimeout)
-	defer cancel()
+	if err := makeRuntimeRepoDir(rt.WorkspaceDir, repo.Name, rt.Credential); err != nil {
+		return err
+	}
+	workTree := workTreeOf(rt, repo.Name)
+	for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "--", repo.Url}} {
+		if _, err := localGitStep(ctx, sup, rt, workTree, args, timeout, stopGrace); err != nil {
+			return fmt.Errorf("prepare %s: %w", repo.Name, err)
+		}
+	}
+	if err := publish(ctx, sup, store, rt, workTree, cloneRefspecs, timeout, stopGrace); err != nil {
+		return fmt.Errorf("%s: %w", repo.Name, err)
+	}
+	if _, err := localGitStep(ctx, sup, rt, workTree, packRefs, timeout, stopGrace); err != nil {
+		return fmt.Errorf("pack the refs of %s: %w", repo.Name, err)
+	}
+	if target.defaultBranch != "" {
+		args := []string{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/" + target.defaultBranch}
+		if _, err := localGitStep(ctx, sup, rt, workTree, args, timeout, stopGrace); err != nil {
+			return fmt.Errorf("point origin/HEAD of %s at %s: %w", repo.Name, target.defaultBranch, err)
+		}
+	}
+	return checkOutAsAClone(ctx, sup, rt, workTree, repo.Url, repo.Name, target, timeout, stopGrace)
+}
 
-	result, waitErr := proc.Wait(cloneCtx)
-	if waitErr != nil {
-		_ = proc.Stop(ctx, stopGrace)
-		return fmt.Errorf("git clone %s: did not complete within %s: %w", repo.Name, cloneTimeout, waitErr)
+// cloneTarget is what a cold boot checks out, decided from the store
+// before the runtime's tree exists.
+type cloneTarget struct {
+	// defaultBranch is the branch origin's HEAD names, which
+	// refs/remotes/origin/HEAD points at; empty when origin's HEAD names
+	// none of its branches (an empty repository, a detached HEAD, a HEAD
+	// naming a branch origin lacks), as `git clone` then leaves
+	// origin/HEAD unset.
+	defaultBranch string
+	// branch is what HEAD becomes: the spec's branch, or origin's HEAD.
+	branch string
+	// kind is what branch is on origin, read on the store.
+	kind cloneTargetKind
+}
+
+// cloneTargetKind is what the branch a cold boot checks out is on origin.
+type cloneTargetKind int
+
+const (
+	// targetBranch: one of origin's branches.
+	targetBranch cloneTargetKind = iota
+	// targetTag: one of origin's tags and none of its branches, which
+	// `git clone --branch` checks out detached.
+	targetTag
+	// targetUnborn: origin's HEAD names a branch origin lacks (an empty
+	// repository above all), left unborn as `git clone` leaves it.
+	targetUnborn
+)
+
+// cloneTargetOf reads origin's HEAD on the store (resolveDefaultBranch)
+// and decides what to check out: the spec's branch when it names one and
+// no ref (a ref's checkout follows, from origin's default branch, as a
+// clone without --branch did), else origin's default branch. When origin's
+// HEAD names no branch ls-remote can report, the branch a clone would
+// leave HEAD on comes from probeRemoteHead -- needed only when the spec
+// names none. A failed ls-remote fails the clone unless the spec names
+// the branch, when it only leaves origin/HEAD unset. What the branch is on
+// origin is read on the store too (storeRefsNamed): a spec's branch origin
+// has neither as a branch nor as a tag fails here, as `git clone --branch`
+// fails, before the runtime's directory exists.
+func cloneTargetOf(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot, credHelperArg string, store githarden.Store, repo sessionconfig.SessionConfigReposElem, timeout, stopGrace time.Duration) (cloneTarget, error) {
+	named := repo.Branch != nil && repo.Ref == nil
+	defaultBranch, err := resolveDefaultBranch(ctx, sup, credHelperArg, store, timeout, stopGrace)
+	switch {
+	case err == nil:
+	case errors.Is(err, errNoRemoteHead):
+		defaultBranch = ""
+	case named:
+		platform.Logger(ctx).Warn("gitclone: reading origin's HEAD failed; the clone leaves origin/HEAD unset",
+			"repo", repo.Name, "error", err)
+		defaultBranch = ""
+	default:
+		return cloneTarget{}, fmt.Errorf("read origin's HEAD for %s: %w", repo.Name, err)
+	}
+	target := cloneTarget{defaultBranch: defaultBranch, branch: defaultBranch}
+	switch {
+	case named:
+		target.branch = *repo.Branch
+	case defaultBranch == "":
+		branch, err := probeRemoteHead(ctx, sup, gitDirRoot, credHelperArg, repo, timeout, stopGrace)
+		if err != nil {
+			return cloneTarget{}, err
+		}
+		target.branch = branch
 	}
 
-	if result.Err != nil {
-		return fmt.Errorf("git clone %s: %w", repo.Name, result.Err)
+	branchRef, tagRef := "refs/remotes/origin/"+target.branch, "refs/tags/"+target.branch
+	held, err := storeRefsNamed(ctx, sup, store, []string{branchRef, tagRef}, timeout, stopGrace)
+	if err != nil {
+		return cloneTarget{}, fmt.Errorf("look up %s of %s: %w", target.branch, repo.Name, err)
 	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("git clone %s: exited %d", repo.Name, result.ExitCode)
+	switch {
+	case held[branchRef]:
+		target.kind = targetBranch
+	case named && held[tagRef]:
+		target.kind = targetTag
+	case named:
+		return cloneTarget{}, fmt.Errorf("branch %s not found in origin of %s", target.branch, repo.Name)
+	default:
+		target.kind = targetUnborn
+	}
+	return target, nil
+}
+
+// storeRefsNamed reports which of refs, each a full ref name, the store
+// holds, as sandbox-agent on its own repository.
+func storeRefsNamed(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, refs []string, timeout, stopGrace time.Duration) (map[string]bool, error) {
+	out, err := storeGitStep(ctx, sup, store, append([]string{"for-each-ref", "--format=%(refname)"}, refs...), timeout, stopGrace)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]bool, len(refs))
+	for _, line := range strings.Split(out, "\n") {
+		for _, ref := range refs {
+			if line == ref {
+				held[ref] = true
+			}
+		}
+	}
+	return held, nil
+}
+
+// probeRemoteHead returns the branch a `git clone` of repo leaves HEAD on
+// when ls-remote reports no branch for origin's HEAD: an empty
+// repository's unborn branch, which git's protocol tells a clone and not
+// ls-remote, or a HEAD naming a branch origin lacks. It asks the way a
+// clone does, with a bare clone, as sandbox-agent, into a directory of its
+// own under the git-dir root, which it reads and removes. Only such a
+// repository pays for it; an empty one transfers nothing. The clone
+// carries the hardening flags, the URL-keyed proxy reset and the
+// per-invocation credential helper after their reset.
+func probeRemoteHead(ctx context.Context, sup *supervisor.Supervisor, gitDirRoot, credHelperArg string, repo sessionconfig.SessionConfigReposElem, timeout, stopGrace time.Duration) (string, error) {
+	dir, err := os.MkdirTemp(gitDirRoot, ".head-probe-")
+	if err != nil {
+		return "", fmt.Errorf("read origin's HEAD for %s: %w", repo.Name, err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+
+	topLevel := append(githarden.RepoURLProxyArg(repo.Url), CredHelperArgs(credHelperArg)...)
+	clone := githarden.ArgsForClone(append(topLevel, "clone", "--bare", "--template=", "--quiet", "--", repo.Url, dir)...)
+	if _, err := sandboxAgentGit(ctx, sup, gitDirRoot, clone, timeout, stopGrace); err != nil {
+		return "", fmt.Errorf("read origin's HEAD for %s: %w", repo.Name, err)
+	}
+	head, err := storeGitStep(ctx, sup, githarden.Store{GitDir: dir}, []string{"symbolic-ref", "--quiet", "HEAD"}, timeout, stopGrace)
+	if err != nil {
+		return "", fmt.Errorf("read origin's HEAD for %s: %w", repo.Name, err)
+	}
+	branch, ok := strings.CutPrefix(head, "refs/heads/")
+	if !ok {
+		return "", fmt.Errorf("read origin's HEAD for %s: a clone leaves HEAD on %q, not a branch", repo.Name, head)
+	}
+	if err := reposource.ValidateBranch(branch); err != nil {
+		return "", fmt.Errorf("read origin's HEAD for %s: invalid branch name %q: %w", repo.Name, branch, err)
+	}
+	return branch, nil
+}
+
+// checkOutAsAClone checks out target in the runtime's freshly published
+// workTree, as the runtime, with the steps `git clone` takes, so even
+// HEAD's reflog is a clone's (one entry, "clone: from <url>"):
+//
+//   - a branch origin has: HEAD names the branch, the branch is created at
+//     origin's commit, the index and the files are written from it
+//     (read-tree --reset -u), and the branch tracks origin's;
+//   - a branch the spec names that origin has only as a tag: HEAD
+//     detached at the tag's commit, as `git clone --branch <tag>`;
+//   - origin's HEAD naming a branch origin lacks (an empty repository
+//     above all): HEAD left on it, unborn, tracking origin's, and nothing
+//     checked out.
+//
+// A branch the spec names that origin lacks never reaches here:
+// cloneTargetOf refuses it on the store. `checkout -b <branch> --track`
+// would do the first in one command, but writes HEAD's reflog twice when
+// `git init` already left HEAD on that branch name.
+func checkOutAsAClone(ctx context.Context, sup *supervisor.Supervisor, rt gitdir.Runtime, workTree, url, name string, target cloneTarget, timeout, stopGrace time.Duration) error {
+	branch := target.branch
+	reflog := "clone: from " + url
+	tracking := [][]string{
+		{"config", "branch." + branch + ".remote", "origin"},
+		{"config", "branch." + branch + ".merge", "refs/heads/" + branch},
+	}
+	var steps [][]string
+	switch target.kind {
+	case targetBranch:
+		steps = append([][]string{
+			{"symbolic-ref", "HEAD", "refs/heads/" + branch},
+			{"update-ref", "-m", reflog, "refs/heads/" + branch, "refs/remotes/origin/" + branch},
+			{"read-tree", "--reset", "-u", "HEAD"},
+		}, tracking...)
+	case targetTag:
+		steps = [][]string{
+			{"update-ref", "--no-deref", "-m", reflog, "HEAD", "refs/tags/" + branch + "^{commit}"},
+			{"read-tree", "--reset", "-u", "HEAD"},
+		}
+	default:
+		steps = append([][]string{{"symbolic-ref", "HEAD", "refs/heads/" + branch}}, tracking...)
+	}
+	for _, args := range steps {
+		if _, err := localGitStep(ctx, sup, rt, workTree, args, timeout, stopGrace); err != nil {
+			return fmt.Errorf("check out %s of %s: %w", branch, name, err)
+		}
 	}
 	return nil
+}
+
+// afterRepoDirMkdir runs between the creation of a repository's directory
+// and the opening that hands it to the runtime. A test replaces it to play
+// the runtime swapping the directory in that window; it does nothing
+// otherwise.
+var afterRepoDirMkdir = func(string) {}
+
+// makeRuntimeRepoDir creates <workspaceDir>/<name>, the directory a cold
+// boot builds a repository in, and hands it to the runtime: made with
+// mkdirat relative to the workspace directory, which fails when the name
+// already exists in any form (a symlink the runtime planted included,
+// which mkdirat never follows); then opened from the same directory with
+// O_NOFOLLOW and O_DIRECTORY, and given to cred's uid and gid through that
+// descriptor. Nothing is written through a path the runtime could have
+// changed in between: a symlink swapped in fails the open, and a
+// directory swapped in is one the runtime already writes. Everything
+// later written inside it is the runtime's own git's. name is a validated
+// repo name (reposource.ValidateRepoName): one component, never "." or
+// "..".
+func makeRuntimeRepoDir(workspaceDir, name string, cred *syscall.Credential) error {
+	if cred == nil {
+		return fmt.Errorf("create %s for the runtime: no runtime credential", name)
+	}
+	var ws int
+	err := retryOnEINTR(func() (err error) {
+		ws, err = unix.Open(workspaceDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("open workspace %s: %w", workspaceDir, err)
+	}
+	defer func() { _ = unix.Close(ws) }()
+
+	if err := retryOnEINTR(func() error { return unix.Mkdirat(ws, name, 0o755) }); err != nil {
+		if errors.Is(err, unix.EEXIST) {
+			return fmt.Errorf("create %s for the runtime: %w (a cold boot builds each repository in a directory it creates)", name, err)
+		}
+		return fmt.Errorf("create %s for the runtime: %w", name, err)
+	}
+	afterRepoDirMkdir(filepath.Join(workspaceDir, name))
+	var dir int
+	err = retryOnEINTR(func() (err error) {
+		dir, err = unix.Openat(ws, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("open %s after creating it: %w", name, err)
+	}
+	defer func() { _ = unix.Close(dir) }()
+	if err := retryOnEINTR(func() error { return unix.Fchown(dir, int(cred.Uid), int(cred.Gid)) }); err != nil {
+		return fmt.Errorf("give %s to the runtime: %w", name, err)
+	}
+	return nil
+}
+
+// retryOnEINTR runs call again for as long as it is interrupted by a
+// signal.
+func retryOnEINTR(call func() error) error {
+	for {
+		if err := call(); !errors.Is(err, unix.EINTR) {
+			return err
+		}
+	}
 }
 
 // CredHelperGitArg builds the exact `-c credential.helper=...` value: the

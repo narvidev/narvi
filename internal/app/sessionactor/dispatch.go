@@ -584,11 +584,15 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 	// gate is the runway gate's decision in this evaluation (runway.go),
 	// logged and counted only once the evaluation has committed.
 	var gate *runwayNote
+	// hold is how long the session's first turn waits for the model
+	// router's decision in enforcing (modelrouter.go's routerHold), the
+	// actor's deadline armed for it only once the evaluation has committed.
+	var hold *time.Duration
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		now := time.Now()
 		repick = false
-		spawn, dispatch, checkoutCounted, gate = nil, nil, "", nil
+		spawn, dispatch, checkoutCounted, gate, hold = nil, nil, "", nil, nil
 
 		// The durable dispatch trigger (technical plan §2, §3.3): the
 		// transaction that created a turn armed the dispatch timer, and
@@ -893,6 +897,19 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 				repick = true
 				return nil
 			}
+			// Technical plan §50.4, A6: in enforcing, the session's first
+			// turn, about to be sent, waits for the model router's decision
+			// until its deadline and no longer; the decision or the deadline
+			// evaluates again (modelrouter.go). Last, so the deadline runs
+			// from the instant the turn could be sent.
+			if hold, err = a.routerHold(ctx, tx, turns, target); err != nil {
+				return err
+			}
+			if hold != nil {
+				a.logger.Info("sessionactor: first turn held for the model router's decision",
+					"turn_id", pendingID.String(), "wait", hold.String())
+				return nil
+			}
 			d, err := a.tryPlanDispatch(ctx, tx, sessionRow, sandboxRow, pendingID, turns, now)
 			if err != nil {
 				return err
@@ -927,6 +944,9 @@ func (a *Actor) planDispatch(ctx context.Context, check *reviewContextCheck) (*s
 	if err == nil {
 		a.recordRunwayGate(ctx, gate)
 		a.heldBehindDelivery = gate != nil && gate.decision.Reason == sandbox.RunwayReasonDeliveryOpen
+	}
+	if err == nil && hold != nil {
+		a.armRouterDeadline(*hold)
 	}
 
 	return spawn, dispatch, deleted, repick, err
@@ -2084,11 +2104,11 @@ func (a *Actor) endTurnsOnSpawnRefusal(ctx context.Context, tx pgx.Tx, sessionRo
 		if err != nil {
 			return fmt.Errorf("sessionactor: end turn %s on a refused spawn: %w", t.ID.String(), err)
 		}
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          t.ID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, from, trig); err != nil {
 			return fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 		workflowengine.OnTurnRefused(ctx, a.workflowDeps(tx), sessionRow, t.ID, refusal.reason)
@@ -3248,11 +3268,11 @@ func (a *Actor) failDispatchedTurn(ctx context.Context, turnID pgtype.UUID, fail
 		}
 
 		now := time.Now()
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          turnID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, turn.StateProcessing, turn.TriggerTimeout); err != nil {
 			return fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 

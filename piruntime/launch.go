@@ -47,13 +47,16 @@ const (
 //	              auth.json, a symlink to AuthPath, and, when the spawn
 //	              declares models added in Settings, models.json (root,
 //	              0444, ModelsFile's bytes)
-//	  auth/       the runtime's user, 0700, holding auth.json ({}) only
+//	  auth/       the runtime's user, 0700, holding auth.json only: {},
+//	              or the ChatGPT link's access token (AuthFile)
 //	  home/       root, 0555, empty: pi's own HOME
 //	  tmp/        the runtime's user, 0700: pi's own TMPDIR
 //
 // pi locks auth.json by creating auth.json.lock beside the resolved file,
-// which is why auth/ is the runtime user's; nothing in it is ever a
-// credential, since keys reach pi by environment. HOME is empty and
+// which is why auth/ is the runtime user's. API keys reach pi by
+// environment and are never written there; the ChatGPT link's access
+// token is, with an empty refresh token, readable by the commands pi runs
+// as OpenCode's auth store was (docs/DECISIONS.md). HOME is empty and
 // read-only, so nothing the runtime's user writes under its own home (a
 // module Node would load from ~/.node_modules, an .npmrc) reaches pi; the
 // commands pi runs get the runtime's home back from the command
@@ -294,13 +297,50 @@ const (
 	ProviderGoogle    = "google"
 )
 
-// keyEnvNames is the one environment variable pi-ai reads each provider's
-// API key from. pi-ai reads ANTHROPIC_OAUTH_TOKEN before ANTHROPIC_API_KEY;
-// Env never sets it.
+// keyEnvNames is the one table of the providers pi takes an API key for,
+// by pi-ai's provider ids, and the one environment variable pi-ai reads
+// each one's key from (its findEnvKeys at the pinned version, which pi's
+// generated catalogue records for every provider and TestKeyEnvNames
+// holds this table to): Env sets a delivered key under it, the commands
+// pi runs have every one of them unset (KeyEnvNames), and the sandbox
+// agent gives pi a key only for a provider it holds (KeyEnvName). pi-ai
+// reads ANTHROPIC_AUTH_TOKEN and ANTHROPIC_OAUTH_TOKEN before
+// ANTHROPIC_API_KEY; Env never sets them.
+//
+// Beside the three, it holds the providers OpenCode ran on a key from a
+// sandbox secret that decision 4 of 2026-12-18 opens (docs/DECISIONS.md):
+// one deployment key in one variable, at an endpoint fixed in pi's data,
+// each in pi's generated catalogue. pi declares them, and Narvi's
+// credential table holds them, only from the change that adds them there;
+// until then no key for one reaches pi, and a turn on one is refused
+// before it starts (agentruntime.CheckModel). No two providers share a
+// variable, so pi's environment holds each delivered key once.
 var keyEnvNames = map[string]string{
-	ProviderAnthropic: "ANTHROPIC_API_KEY",
-	ProviderOpenAI:    "OPENAI_API_KEY",
-	ProviderGoogle:    "GEMINI_API_KEY",
+	ProviderAnthropic:   "ANTHROPIC_API_KEY",
+	ProviderOpenAI:      "OPENAI_API_KEY",
+	ProviderGoogle:      "GEMINI_API_KEY",
+	"baseten":           "BASETEN_API_KEY",
+	"cerebras":          "CEREBRAS_API_KEY",
+	"deepseek":          "DEEPSEEK_API_KEY",
+	"fireworks":         "FIREWORKS_API_KEY",
+	"groq":              "GROQ_API_KEY",
+	"huggingface":       "HF_TOKEN",
+	"minimax":           "MINIMAX_API_KEY",
+	"minimax-cn":        "MINIMAX_CN_API_KEY",
+	"mistral":           "MISTRAL_API_KEY",
+	"moonshotai":        "MOONSHOT_API_KEY",
+	"openrouter":        "OPENROUTER_API_KEY",
+	"together":          "TOGETHER_API_KEY",
+	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
+	"xai":               "XAI_API_KEY",
+	"xiaomi":            "XIAOMI_API_KEY",
+}
+
+// KeyEnvName returns the environment variable pi-ai reads provider's API
+// key from; ok is false for a provider pi takes no key for.
+func KeyEnvName(provider string) (name string, ok bool) {
+	name, ok = keyEnvNames[provider]
+	return name, ok
 }
 
 // KeyEnvNames returns every environment variable Env can put a provider key
@@ -320,7 +360,7 @@ const DefaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 
 // APIKey is one delivered API-key credential.
 type APIKey struct {
-	// Provider is anthropic, openai or google.
+	// Provider is a provider keyEnvNames holds, by pi-ai's id.
 	Provider string
 	// Key is the key itself.
 	Key string

@@ -344,9 +344,9 @@ func TestRenderVerdictComment_StandingNotes(t *testing.T) {
 		"    - findings resting on what the reviewer could not read `1 high, 1 medium` (needs_human)\n",
 		"- [coverage/low] `retry_test.go`: A test that retries twice would show the bound. _(a test that may help; not counted)_\n",
 		"- [general/low] `a.go`: Name the constant. _(optional; not counted)_\n",
-		"- [general/high] `b.go`: The client retries a non-idempotent call. _(rests on `example.com/client@v1.4.0`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+		"- [general/high] `b.go`: The client retries a non-idempotent call.\n  - _(rests on `example.com/client@v1.4.0`, a dependency's source, which the reviewer could not read; a person decides)_\n",
 		"\n**Still open from earlier reviews (1):**\n\n" +
-			"- [general/medium] `c1.go`: finding c1 _(rests on `acme/lib:pkg/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n",
+			"- [general/medium] `c1.go`: finding c1\n  - _(rests on `acme/lib:pkg/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
@@ -469,5 +469,51 @@ func TestRenderVerdictComment_LiveDeliveryWithholdsCouldNotReadApart(t *testing.
 	}
 	if strings.Contains(got, secret) {
 		t.Errorf("the live comment shows a shadow-only finding's reference:\n%s", got)
+	}
+}
+
+// TestRenderVerdictComment_ConfirmedFixedAndIgnoredOutcomes pins the
+// comment's two §22.1.2 lines: the findings this review confirmed fixed,
+// quoted with their count (a live comment quotes only those a live verdict
+// reported and counts the rest), and the count of outcomes it stated for
+// findings it was not given. A verdict that confirmed nothing and ignored
+// nothing gets neither line.
+func TestRenderVerdictComment_ConfirmedFixedAndIgnoredOutcomes(t *testing.T) {
+	in := validInput()
+	liveFixed := stored("c1", reviewpost.FindingStatusFixed, review.RiskLevelHigh, "", "")
+	liveFixed.LiveReported = true
+	shadowFixed := stored("c2", reviewpost.FindingStatusFixed, review.RiskLevelMedium, "", "")
+	rows := []reviewpost.StoredFinding{liveFixed, shadowFixed}
+	view := reviewpost.BuildFindingsView(nil, rows)
+	view.ConfirmedFixed = rows
+	view.IgnoredOutcomes = 3
+	in.OpenFindings = view.Tally.Open
+	verdict, assessment := reviewpost.BuildVerdict(in)
+	render := func(v reviewpost.FindingsView) string {
+		return reviewpost.RenderVerdictComment(verdict, assessment, v, in.Digest, in.Summary, "narvi-bot", reviewpost.RiskLabel(verdict.RiskLevel), reviewpost.CounterReviewFamily{})
+	}
+	const heading = "\n**Confirmed fixed by this review (2):** listed by an earlier review, checked at this head and found fixed after its file changed since it was raised; no longer counted. The next review checks it again, and it counts again if the defect is back.\n\n"
+	const ignored = "\n**Outcomes ignored (3):** this review stated an outcome for a finding it was not given; nothing changed for it.\n"
+	shadow := render(view)
+	for _, want := range []string{heading, "- [general/high] `c1.go`: finding c1\n", "- [general/medium] `c2.go`: finding c2\n", ignored} {
+		if !strings.Contains(shadow, want) {
+			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, shadow)
+		}
+	}
+	if verdict.Shippable != review.ShippableAuto {
+		t.Errorf("Shippable %q, want auto: a finding confirmed fixed counts nothing", verdict.Shippable)
+	}
+	live := render(view.ForLiveDelivery())
+	for _, want := range []string{heading, "- [general/high] `c1.go`: finding c1\n", "- 1 more confirmed fixed; their text is not shown in this comment.\n", ignored} {
+		if !strings.Contains(live, want) {
+			t.Errorf("the live comment misses %q in:\n%s", want, live)
+		}
+	}
+	if strings.Contains(live, "c2.go") {
+		t.Errorf("the live comment quotes a confirmed finding only shadow reviews reported:\n%s", live)
+	}
+	none := render(reviewpost.BuildFindingsView(nil, rows))
+	if strings.Contains(none, "Confirmed fixed by this review") || strings.Contains(none, "Outcomes ignored") {
+		t.Errorf("a verdict that confirmed and ignored nothing has a §22.1.2 line:\n%s", none)
 	}
 }

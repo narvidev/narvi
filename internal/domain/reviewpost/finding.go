@@ -126,6 +126,21 @@ const (
 	// Open/Rebutted for exactly that reason: a re-reviewing agent must
 	// see it as still live, never as already resolved.
 	FindingStatusFixRecorded FindingStatus = "fix_recorded"
+
+	// FindingStatusFixed (technical plan §22.1.2) is a finding a
+	// later whole review confirmed fixed: its turn was given the finding in
+	// the already-answered block, it stated the outcome fixed after
+	// checking at its head, the code under the finding changed since the
+	// head where it was last raised (judged per file, by blob), its history
+	// is complete and the head is not one where it was stated
+	// (DecideFindingStatuses decides it, in the verdict's transaction). It
+	// no longer blocks merge (BlocksMerge), and StoredFinding.Standing
+	// reads it resolved. It lapses back to open: when a verdict restates
+	// the finding (the upsert's reopen), and when a verdict is posted at a
+	// head where a verdict stated it (DecideFindingStatuses' rule (a)); a
+	// rebuttal makes it rebutted again. The next review is given it again
+	// and asked to check it at its head.
+	FindingStatusFixed FindingStatus = "fixed"
 )
 
 // EligibleForManualApply reports whether a finding's suggested fix can
@@ -182,10 +197,11 @@ func (s FindingStatus) BlocksMerge() bool {
 	default:
 		// Rebutted (a maintainer answered it), fix_pending/fix_open/
 		// fix_merged/fix_applied (remediation is owned by another path,
-		// and really did reach the head). Each has an explicit
-		// resolution. A verdict restating a fix_merged or fix_applied
-		// finding stores it open again, so it blocks through the case
-		// above, never through this one.
+		// and really did reach the head), fixed (a later whole review
+		// confirmed the fix after the code under it changed). Each has an
+		// explicit resolution. A verdict restating a fix_merged,
+		// fix_applied or fixed finding stores it open again, so it blocks
+		// through the case above, never through this one.
 		return false
 	}
 }
@@ -243,6 +259,19 @@ type FindingInput struct {
 	// reference is non-blank and at most MaxCouldNotReadReferenceBytes.
 	// Never part of identity.
 	CouldNotRead *CouldNotRead
+
+	// DefectClass, RepairScope and RepairLocator (§26.1) are what fails,
+	// from the closed, versioned list of review.DefectClass, how wide the
+	// fix must be, and for a pattern the search or symbol that finds every
+	// place. "" when the payload names none. Checked by
+	// ValidateVerdictInput (validateRepairFields), never by
+	// ValidateFindingInput: a finding the server builds (the handoff
+	// sentinel's) carries none. Never part of identity, and read by
+	// nothing that decides a standing, a count, the verdict's class or a
+	// merge.
+	DefectClass   review.DefectClass
+	RepairScope   review.RepairScope
+	RepairLocator string
 }
 
 // Finding is FindingInput plus the ONE thing FindingInput can never carry:
@@ -280,6 +309,20 @@ type Finding struct {
 	// (StoredFinding.Standing). Never part of identity: like severity, it
 	// follows the finding's latest publication.
 	CouldNotRead *CouldNotRead
+
+	// DefectClass is FindingInput.DefectClass, "" when none, and
+	// DefectClassVersion the class-list version it was named under (0
+	// when no class): the version the posting turn's prompt carried, or
+	// the current one for a class posted from a turn whose prompt carried
+	// none. RepairScope is FindingInput.RepairScope, "" when none, and
+	// RepairLocator its locator, sanitized, kept only for a pattern
+	// (BuildFindings). Like severity, all four follow the finding's latest
+	// publication; none is part of identity, and nothing that decides a
+	// standing, a count, the verdict's class or a merge reads them.
+	DefectClass        review.DefectClass
+	DefectClassVersion int
+	RepairScope        review.RepairScope
+	RepairLocator      string
 
 	// StartLine/EndLine are §22.1.1's own content-anchored position --
 	// computed server-side by MatchPosition (position.go), or by the

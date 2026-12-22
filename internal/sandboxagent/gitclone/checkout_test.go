@@ -96,16 +96,21 @@ func clonedBase(t *testing.T, o *pullRefOrigin) (gitdir.Layout, sessionconfig.Se
 	t.Helper()
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	repo := sessionconfig.SessionConfigReposElem{Name: "widgets", Url: o.url}
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil,
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout),
 		[]sessionconfig.SessionConfigReposElem{repo}, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
+	}
+	// The private store a review session's boot opens before its first
+	// checkout.
+	if _, err := gitclone.OpenStore(context.Background(), supervisor.New(), layout, runtimeOf(layout), repo, testCloneTimeout, testSyncStepTimeout, testStopGrace); err != nil {
+		t.Fatalf("OpenStore() = %v", err)
 	}
 	return layout, repo, filepath.Join(layout.WorkspaceDir, "widgets")
 }
 
 func checkoutPullRef(layout gitdir.Layout, repo sessionconfig.SessionConfigReposElem, ref, want string, pathScope []string) gitclone.PullCheckoutResult {
-	return gitclone.CheckoutPullRef(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repo, ref, want, pathScope,
+	return gitclone.CheckoutPullRef(context.Background(), supervisor.New(), layout, runtimeOf(layout), repo, ref, want, pathScope,
 		testFetchStepTimeout, testSyncStepTimeout, testStopGrace)
 }
 
@@ -253,7 +258,7 @@ func TestCheckoutPullRef_FetchFailureLeavesTheTreeUntouched(t *testing.T) {
 			layout, repo, dir := clonedBase(t, o)
 			before := headOf(t, dir)
 			repo.Url = tc.url(o)
-			runGit(t, layout.Repo("widgets").GitDir, "config", "remote.origin.url", repo.Url)
+			runGit(t, layout.Store("widgets").GitDir, "config", "remote.origin.url", repo.Url)
 
 			got := checkoutPullRef(layout, repo, tc.ref, o.s1, nil)
 			if got.Outcome != gitclone.PullCheckoutFetchFailed || got.Err == nil {
@@ -398,7 +403,8 @@ func TestCheckoutPullRef_InvalidInputSpawnsNothing(t *testing.T) {
 }
 
 // TestCheckoutPullRef_SpawnCount pins the git processes one checkout
-// spawns -- one fetch, and at most PullCheckoutMaxLocalGitSpawns local
+// spawns -- the fetch into the store and its publish (one fetch and the
+// store's upload-pack), and at most PullCheckoutMaxLocalGitSpawns local
 // ones, each with its own bound -- along its paths, the longest reaching
 // that maximum exactly. The bound on a whole checkout is built from these
 // counts, so a step added without counting it fails here. Every row but
@@ -462,17 +468,22 @@ func TestCheckoutPullRef_SpawnCount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read the spawn capture: %v", err)
 			}
-			var fetches, local int
+			// The network steps are the fetch into the store and the
+			// publish, whose fetch is served by one upload-pack.
+			var fetches, uploadPacks, local int
 			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-				if strings.Contains(" "+line+" ", " fetch ") {
+				switch {
+				case strings.Contains(" "+line+" ", " fetch "):
 					fetches++
-				} else {
+				case strings.Contains(" "+line+" ", " upload-pack "):
+					uploadPacks++
+				default:
 					local++
 				}
 			}
-			if fetches != gitclone.PullCheckoutNetworkGitSpawns || local != tc.wantLocal {
-				t.Errorf("spawned %d fetches and %d local git processes, want %d and %d:\n%s",
-					fetches, local, gitclone.PullCheckoutNetworkGitSpawns, tc.wantLocal, raw)
+			if fetches != gitclone.PullCheckoutNetworkGitSpawns || uploadPacks != 1 || local != tc.wantLocal {
+				t.Errorf("spawned %d fetches, %d upload-packs and %d local git processes, want %d, 1 and %d:\n%s",
+					fetches, uploadPacks, local, gitclone.PullCheckoutNetworkGitSpawns, tc.wantLocal, raw)
 			}
 			if local > gitclone.PullCheckoutMaxLocalGitSpawns {
 				t.Errorf("%d local git processes, over PullCheckoutMaxLocalGitSpawns (%d)", local, gitclone.PullCheckoutMaxLocalGitSpawns)
@@ -493,7 +504,7 @@ func TestCloneAll_PullRef_ForkHeadBranchIsNeverCloned(t *testing.T) {
 	branch, ref := "feature", testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: &branch, Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
 	}
@@ -519,7 +530,7 @@ func TestCloneAll_PullRef_UnfetchableRefChecksOutTheHeadBranch(t *testing.T) {
 	branch, ref := testHeadBranch, "refs/pull/99/head"
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: &branch, Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, []string{"/pr.txt"}, testCloneTimeout, testStopGrace)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v, want the head branch checked out", results, err)
 	}
@@ -556,7 +567,7 @@ func TestCloneAll_PullRef_UnfetchableRefFailsClosed(t *testing.T) {
 			ref := "refs/pull/99/head"
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: tc.branch, Ref: &ref}}
 
-			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 			if err == nil || len(results) != 1 || results[0].Err == nil {
 				t.Fatalf("CloneAll() = %+v, %v, want the primary repo failed", results, err)
 			}
@@ -575,7 +586,7 @@ func TestCloneAll_PullRef_InvalidRefRejectedBeforeAnySpawn(t *testing.T) {
 	ref := "--upload-pack=touch /tmp/pwned"
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: "https://example.invalid/widgets.git", Ref: &ref}}
 
-	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace)
+	results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace)
 	if err == nil || len(results) != 1 || results[0].Err == nil || results[0].Dir != "" {
 		t.Fatalf("CloneAll() = %+v, %v, want the primary repo refused before any directory or spawn", results, err)
 	}
@@ -592,7 +603,7 @@ func TestSyncAll_PullRef_WarmBootDiscardsThePreviousTurnsEdits(t *testing.T) {
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	ref := testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -605,8 +616,8 @@ func TestSyncAll_PullRef_WarmBootDiscardsThePreviousTurnsEdits(t *testing.T) {
 	o.advancePullRef(t, o.s2)
 
 	var events []gitSyncEvent
-	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, "22222222-2222-2222-2222-222222222222",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
+	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, "22222222-2222-2222-2222-222222222222",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, recordingOnGitSync(&events), noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("SyncAll() = %+v, %v, want one synced repo", results, err)
 	}
@@ -639,8 +650,8 @@ func TestSyncAll_PullRef_UnfetchableRefSyncsTheHeadBranch(t *testing.T) {
 	branch, ref := testHeadBranch, "refs/pull/99/head"
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Branch: &branch, Ref: &ref}}
 
-	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, nil, "33333333-3333-3333-3333-333333333333",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, nil, "33333333-3333-3333-3333-333333333333",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("SyncAll() = %+v, %v, want the head branch synced", results, err)
 	}
@@ -681,8 +692,8 @@ func TestSyncAll_PullRef_UnfetchableRefFailsClosed(t *testing.T) {
 			ref := tc.ref
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: url, Branch: tc.branch, Ref: &ref}}
 
-			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, []string{"/README.md"}, "44444444-4444-4444-4444-444444444444",
-				testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, []string{"/README.md"}, "44444444-4444-4444-4444-444444444444",
+				testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 			if err == nil || len(results) != 1 || results[0].Err == nil {
 				t.Fatalf("SyncAll() = %+v, %v, want the primary repo failed", results, err)
 			}
@@ -867,84 +878,19 @@ func TestSyncAll_PullRef_ClearsAPreviousTurnsSkipWorktreeState(t *testing.T) {
 			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v", results, err)
 			}
 			dir := filepath.Join(layout.WorkspaceDir, "widgets")
 			tc.plant(t, dir)
 			o.advancePullRef(t, o.s2)
 
-			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, "55555555-5555-5555-5555-555555555555",
-				testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, "55555555-5555-5555-5555-555555555555",
+				testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 			if err != nil || len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("SyncAll() = %+v, %v, want one synced repo", results, err)
 			}
 			assertCleanAtS2(t, o, dir, tc)
-		})
-	}
-}
-
-// TestCheckoutPullRef_ReownsTheWorktreeOnEveryOutcomeAfterTheFetch: the
-// fetch runs as sandbox-agent's own identity and can write into the
-// runtime's tree -- new object directories on a sha_absent fetch alone --
-// so the worktree is re-owned once after it on every outcome from the
-// fetch on, and only an input refused before any git ran skips it.
-func TestCheckoutPullRef_ReownsTheWorktreeOnEveryOutcomeAfterTheFetch(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name        string
-		ref         string
-		want        func(o *pullRefOrigin) string
-		prepare     func(t *testing.T, o *pullRefOrigin)
-		wantOutcome gitclone.PullCheckoutOutcome
-		wantReowns  int
-	}{
-		{name: "checked_out", ref: testPullRef, want: func(o *pullRefOrigin) string { return o.s1 },
-			wantOutcome: gitclone.PullCheckoutCheckedOut, wantReowns: 1},
-		{name: "sha_absent", ref: testPullRef, want: func(o *pullRefOrigin) string { return o.s2 },
-			wantOutcome: gitclone.PullCheckoutSHAAbsent, wantReowns: 1},
-		{name: "fetch_failed", ref: "refs/pull/99/head", want: func(o *pullRefOrigin) string { return o.s1 },
-			wantOutcome: gitclone.PullCheckoutFetchFailed, wantReowns: 1},
-		{
-			name: "failed after the fetch", ref: "refs/pull/8/head", want: func(o *pullRefOrigin) string { return o.s1 },
-			prepare: func(t *testing.T, o *pullRefOrigin) {
-				t.Helper()
-				// A ref that names a tree, not a commit: fetched, then
-				// refused.
-				tree := strings.TrimSpace(gitOutput(t, o.work, "rev-parse", o.s1+"^{tree}"))
-				runGit(t, o.work, "push", "-q", "origin", tree+":refs/pull/8/head")
-			},
-			wantOutcome: gitclone.PullCheckoutFailed, wantReowns: 1,
-		},
-		{name: "failed before any git", ref: testPullRef, want: func(*pullRefOrigin) string { return "HEAD~1" },
-			wantOutcome: gitclone.PullCheckoutFailed, wantReowns: 0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			o := newPullRefOrigin(t)
-			layout, repo, dir := clonedBase(t, o)
-			if tc.prepare != nil {
-				tc.prepare(t, o)
-			}
-			var reowned []string
-			chown := func(path string) error {
-				reowned = append(reowned, path)
-				return nil
-			}
-			got := gitclone.CheckoutPullRef(context.Background(), supervisor.New(), layout, runtimeOf(layout), chown, repo, tc.ref, tc.want(o), nil,
-				testFetchStepTimeout, testSyncStepTimeout, testStopGrace)
-			if got.Outcome != tc.wantOutcome {
-				t.Fatalf("CheckoutPullRef() = %+v, want %s", got, tc.wantOutcome)
-			}
-			if len(reowned) != tc.wantReowns {
-				t.Fatalf("re-owned %d times, want %d", len(reowned), tc.wantReowns)
-			}
-			for _, path := range reowned {
-				if path != dir {
-					t.Errorf("re-owned %s, want the worktree %s", path, dir)
-				}
-			}
 		})
 	}
 }
@@ -1222,7 +1168,7 @@ func bootAfterPreviousTurn(t *testing.T, tc previousTurnCase) {
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 	ref := testPullRef
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -1231,8 +1177,8 @@ func bootAfterPreviousTurn(t *testing.T, tc previousTurnCase) {
 	want := tc.next(o)
 	o.advancePullRef(t, want)
 
-	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, "66666666-6666-6666-6666-666666666666",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, "66666666-6666-6666-6666-666666666666",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err != nil || len(results) != 1 || results[0].Err != nil {
 		t.Fatalf("SyncAll() = %+v, %v, want one synced repo", results, err)
 	}
@@ -1352,14 +1298,14 @@ func TestSyncAll_PullRef_APathLeftOutsideTheScopeFailsTheRepo(t *testing.T) {
 	ref := testPullRef
 	scope := []string{"/pr.txt"}
 	repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, scope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+	if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, scope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 		t.Fatalf("CloneAll() = %+v, %v", results, err)
 	}
 	plantUnremovable(t, filepath.Join(layout.WorkspaceDir, "widgets"))
 	o.advancePullRef(t, o.s3)
 
-	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, scope, "77777777-7777-7777-7777-777777777777",
-		testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+	results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, scope, "77777777-7777-7777-7777-777777777777",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 	if err == nil || len(results) != 1 || results[0].Err == nil {
 		t.Fatalf("SyncAll() = %+v, %v, want the primary repo failed", results, err)
 	}
@@ -1571,7 +1517,7 @@ func TestCloneAll_PullRef_DeletesWhatTheHeadStoppedTracking(t *testing.T) {
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
 
-			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, scope, testCloneTimeout, testStopGrace)
+			results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, scope, testCloneTimeout, testStopGrace)
 			if err != nil || len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v, want one cloned repo", results, err)
 			}
@@ -1606,7 +1552,7 @@ func TestSyncAll_PullRef_DeletesWhatTheHeadStoppedTracking(t *testing.T) {
 			layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}
 			ref := testPullRef
 			repos := []sessionconfig.SessionConfigReposElem{{Name: "widgets", Url: o.url, Ref: &ref}}
-			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
+			if results, err := gitclone.CloneAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, testCloneTimeout, testStopGrace); err != nil || results[0].Err != nil {
 				t.Fatalf("CloneAll() = %+v, %v", results, err)
 			}
 			dir := filepath.Join(layout.WorkspaceDir, "widgets")
@@ -1615,8 +1561,8 @@ func TestSyncAll_PullRef_DeletesWhatTheHeadStoppedTracking(t *testing.T) {
 			}
 			o.advancePullRef(t, o.s2)
 
-			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), nil, repos, tc.pathScope, "88888888-8888-8888-8888-888888888888",
-				testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
+			results, err := gitclone.SyncAll(context.Background(), supervisor.New(), layout, runtimeOf(layout), repos, tc.pathScope, "88888888-8888-8888-8888-888888888888",
+				testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {}, noopGitFetchTiming, noopGitCheckoutTiming)
 			if err != nil || len(results) != 1 || results[0].Err != nil {
 				t.Fatalf("SyncAll() = %+v, %v, want one synced repo", results, err)
 			}

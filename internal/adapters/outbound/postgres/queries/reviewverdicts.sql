@@ -533,3 +533,26 @@ LIMIT sqlc.arg(result_limit);
 SELECT EXISTS(
     SELECT 1 FROM review_verdicts WHERE attempt_id = $1
 ) AS verdict_exists;
+
+-- name: ExistsReviewVerdictRankingAtOrAbove :one
+-- Technical plan §22.1.2: whether a verdict already recorded for the pull
+-- request ranks at or above the one this transaction is about to insert,
+-- for an attempt created at attempt_created_at, under
+-- GetLatestReviewVerdict's ordering: the producing attempt's creation time
+-- (COALESCE(t.created_at, rv.created_at)), then the post time, which for
+-- the row about to be inserted is this transaction's now() (the column's
+-- default). False means that row is the one GetLatestReviewVerdict will
+-- return once it is inserted: the newest attempt's verdict. A tie on both
+-- keys, which only the random id would break, counts as ranking above, so
+-- it never reads as the newest. The verdict endpoint reads it in its
+-- transaction, under the per-pull-request advisory lock every verdict post
+-- takes first, so no other verdict of the pull request is recorded between
+-- this read and the insert. Only the newest attempt's verdict confirms a
+-- fix or ends one: an older attempt's late verdict judges code a newer
+-- review already judged.
+SELECT EXISTS(
+    SELECT 1 FROM review_verdicts rv
+    LEFT JOIN turns t ON t.id = rv.attempt_id
+    WHERE rv.repo_full_name = sqlc.arg(repo_full_name) AND rv.pr_number = sqlc.arg(pr_number)
+      AND (COALESCE(t.created_at, rv.created_at), rv.created_at) >= (sqlc.arg(attempt_created_at)::timestamptz, now())
+) AS ranks_above;

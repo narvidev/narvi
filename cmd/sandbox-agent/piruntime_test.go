@@ -1,6 +1,8 @@
 package main
 
 import (
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,20 +90,56 @@ func TestPiDefaultModel(t *testing.T) {
 	}
 }
 
-// TestPiAPIKeys: pi gets one API key per provider it has a variable for,
-// sorted; an OAuth credential, or a provider pi takes no key for, never.
-func TestPiAPIKeys(t *testing.T) {
-	key := func(v string) *string { return &v }
-	got := piAPIKeys(map[string]credentials.AuthValue{
-		"openai":    {Type: "oauth", Access: key("access")},
-		"google":    {Type: "api", Key: key("g-key")},
-		"anthropic": {Type: "api", Key: key("sk-ant")},
-		"mistral":   {Type: "api", Key: key("m-key")},
-		"empty":     {Type: "api", Key: key("")},
-	})
-	want := []piruntime.APIKey{{Provider: "anthropic", Key: "sk-ant"}, {Provider: "google", Key: "g-key"}}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Errorf("piAPIKeys = %+v, want %+v", got, want)
+// TestPiCredentials: pi gets one API key per provider it has a variable
+// for (piruntime's one key table, an opened provider's among them),
+// sorted, and the ChatGPT link, openai's OAuth credential, as its access
+// token and expiry; a provider pi takes no key for (one the decision of
+// 2026-12-18 leaves out), another provider's OAuth credential, or a link
+// without its token or a positive expiry (which would fail every pi turn
+// of the sandbox), never.
+func TestPiCredentials(t *testing.T) {
+	str := func(v string) *string { return &v }
+	expires, zero, negative := int64(1767225600000), int64(0), int64(-1)
+	keys := map[string]credentials.AuthValue{
+		"google":         {Type: "api", Key: str("g-key")},
+		"anthropic":      {Type: "api", Key: str("sk-ant")},
+		"mistral":        {Type: "api", Key: str("m-key")},
+		"amazon-bedrock": {Type: "api", Key: str("b-key")},
+		"moonshotai-cn":  {Type: "api", Key: str("mc-key")},
+		"empty":          {Type: "api", Key: str("")},
+		"groq":           {Type: "api", Key: str("")},
+	}
+	wantKeys := []piruntime.APIKey{{Provider: "anthropic", Key: "sk-ant"}, {Provider: "google", Key: "g-key"}, {Provider: "mistral", Key: "m-key"}}
+	tests := []struct {
+		name  string
+		oauth map[string]credentials.AuthValue
+		want  *piruntime.ChatGPTToken
+	}{
+		{name: "the ChatGPT link", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access"), Expires: &expires, AccountID: str("acct")}},
+			want: &piruntime.ChatGPTToken{Access: "access", Expires: expires}},
+		{name: "no link", oauth: nil},
+		{name: "another provider's OAuth credential", oauth: map[string]credentials.AuthValue{"xai": {Type: "oauth", Access: str("access"), Expires: &expires}}},
+		{name: "a link without its access token", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Expires: &expires}}},
+		{name: "a link with an empty access token", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str(""), Expires: &expires}}},
+		{name: "a link without its expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access")}}},
+		{name: "a link with a zero expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access"), Expires: &zero}}},
+		{name: "a link with a negative expiry", oauth: map[string]credentials.AuthValue{"openai": {Type: "oauth", Access: str("access"), Expires: &negative}}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved := maps.Clone(keys)
+			maps.Copy(resolved, tc.oauth)
+			got := piCredentials(resolved)
+			if !slices.Equal(got.APIKeys, wantKeys) {
+				t.Errorf("APIKeys = %+v, want %+v", got.APIKeys, wantKeys)
+			}
+			switch {
+			case tc.want == nil && got.ChatGPT != nil:
+				t.Errorf("ChatGPT = %+v, want none", *got.ChatGPT)
+			case tc.want != nil && (got.ChatGPT == nil || *got.ChatGPT != *tc.want):
+				t.Errorf("ChatGPT = %v, want %+v", got.ChatGPT, *tc.want)
+			}
+		})
 	}
 }
 
