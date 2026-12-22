@@ -1038,9 +1038,21 @@ func PostReviewVerdict(
 				return
 			}
 		}
+		// §26.1: a reported finding whose defect class came back after
+		// another finding's fix asks for a rethink. Decided on the rows as
+		// the status decisions left them, so a fix this verdict confirms
+		// counts and one it ends does not. It writes the reason beside the
+		// reviewer's scope and nothing the tally below reads.
+		storedFindings, escalations, escalateErr := appreviewverdict.ApplyRepairEscalations(ctx, findingsTx, prSession.RepoFullName, prSession.PrNumber, verdictHeadSHA, kind == reviewverdict.KindWhole, findings, storedFindings)
+		if escalateErr != nil {
+			logger.Error("httpapi: review-verdict: record the findings that ask for a rethink failed", "error", escalateErr)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
 		findingsView := reviewpost.BuildFindingsView(findings, storedFindings)
 		findingsView.ConfirmedFixed = confirmedFixed(statusChanges, storedFindings)
 		findingsView.IgnoredOutcomes = len(ignoredOutcomes)
+		findingsView.Rethink = reviewpost.RethinkCauses(storedFindings, escalations)
 		input.OpenFindings = findingsView.Tally.Open
 		verdict, shippable := reviewpost.BuildVerdict(input)
 
@@ -1137,7 +1149,7 @@ func PostReviewVerdict(
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return
 			}
-			if historyErr := appreviewverdict.InsertVerdictFindings(ctx, reviewVerdicts.WithTx(tx), record.ID, reviewpost.VerdictFindings(findingsView, storedFindings, firstPublished, matchedOutcomes)); historyErr != nil {
+			if historyErr := appreviewverdict.InsertVerdictFindings(ctx, reviewVerdicts.WithTx(tx), record.ID, reviewpost.VerdictFindings(findingsView, storedFindings, firstPublished, kind == reviewverdict.KindWhole, matchedOutcomes)); historyErr != nil {
 				logger.Error("httpapi: review-verdict: insert the verdict's finding history failed", "error", historyErr)
 				writeError(w, http.StatusInternalServerError, "internal error")
 				return

@@ -518,6 +518,19 @@ func TestApplySuggestion_Success_CommitsUsingActingMaintainerToken(t *testing.T)
 	if row.Status != "fix_applied" {
 		t.Errorf("Status = %q, want %q", row.Status, "fix_applied")
 	}
+	// §26.1: the commit is the head the fix reached, which a comment naming
+	// this finding names. The readout serves a head for a confirmed fix
+	// alone.
+	if row.FixedHeadSha == nil || *row.FixedHeadSha != "new-commit-sha" {
+		t.Errorf("FixedHeadSha = %v, want the commit the endpoint made", row.FixedHeadSha)
+	}
+	var readout restdtos.ReviewReadout
+	if status := rig.doJSON(t, http.MethodGet, "/api/sessions/"+session.ID.String()+"/review", nil, &readout, maintainerToken); status != http.StatusOK || len(readout.Findings) != 1 {
+		t.Fatalf("readout: status %d, %d findings; want the one finding", status, len(readout.Findings))
+	}
+	if head := readout.Findings[0].FixedHeadSha; head != nil {
+		t.Errorf("the readout serves fixedHeadSha %q for an applied fix, want none", *head)
+	}
 }
 
 // TestApplySuggestion_ShadowSuppressed_RecordedNotCommitted proves §30.7/
@@ -580,6 +593,9 @@ func TestApplySuggestion_ShadowSuppressed_RecordedNotCommitted(t *testing.T) {
 	}
 	if row.Status != "fix_recorded" {
 		t.Errorf("Status = %q, want %q -- naive suppression would mark this fix_applied with a SHA that exists nowhere", row.Status, "fix_recorded")
+	}
+	if row.FixedHeadSha != nil {
+		t.Errorf("FixedHeadSha = %q, want none: the fix reached no head", *row.FixedHeadSha)
 	}
 
 	rows, err := rig.shadowLedger.(*narvipg.ShadowSCMWriteStore).ListForRepo(ctx, repoFullName, 10)

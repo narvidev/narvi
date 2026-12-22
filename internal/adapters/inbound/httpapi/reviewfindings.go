@@ -445,12 +445,17 @@ func ApplySuggestion(pool *pgxpool.Pool, sessions *postgres.SessionStore, prSess
 			return
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
-		mark := reviewFindings.WithTx(tx).MarkFixApplied
-		if !applied {
-			mark = reviewFindings.WithTx(tx).MarkFixRecorded
+		// An applied fix records its commit, the head it reached (§26.1);
+		// a suppressed one reached none, and its synthetic SHA stays in the
+		// audit row and the response.
+		var markErr error
+		if applied {
+			_, markErr = reviewFindings.WithTx(tx).MarkFixApplied(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash, commitSHA)
+		} else {
+			_, markErr = reviewFindings.WithTx(tx).MarkFixRecorded(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash)
 		}
-		if _, err := mark(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash); err != nil {
-			logger.Error("httpapi: mark review finding after apply-suggestion failed", "error", err, "applied", applied)
+		if markErr != nil {
+			logger.Error("httpapi: mark review finding after apply-suggestion failed", "error", markErr, "applied", applied)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}

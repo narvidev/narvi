@@ -1740,7 +1740,10 @@ a finding it does not report: each row carries the outcome the verdict stated fo
 block, that it stated an outcome for and neither reported nor carried over, gets a row of a third
 presence, `answered` (§22.1.2). Every verdict with a row records both, shadow, reminder and
 counter-review additions included, each marked by its row or its source; a verdict whose turn
-recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
+recorded no head gets no row and records neither. A row also records the finding's defect class and
+repair scope (§26.1) and, on a finding a whole verdict reported, whether the server asked for a
+rethink of it (`rethink_escalated`, migration `000221`), NULL on every row the rule did not judge.
+Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
 engine's run record (Steps 276 and 278).
@@ -1880,7 +1883,8 @@ inside it, the decision (`reviewpost.DecideFindingStatuses`, pure) uses a read o
 status and baselines are those it was judged for, and each write is guarded on them, so a rebuttal
 landing in between changes nothing it did not decide. The confirming head is recorded
 (`review_findings.fixed_head_sha`, migration `000216`, whose down sets every `fixed` finding back to
-`open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
+`open`, since the previous binary never reopens it) while the status is `fixed`; the same column
+holds the commit apply-suggestion made while it is `fix_applied` (§26.1). A confirmation
 lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
 the newest verdict posted at a head where any verdict stated it, judged over the whole history,
 reopens it whatever its kind, and does the same to an applied or merged fix; the next review is given
@@ -3096,10 +3100,28 @@ list version it was named under, its scope and a pattern's locator follow its la
 its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
 to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
 finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
-eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
-reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
-same pull request whose fix landed, last raised before it was first raised, has the same class, the
-comment naming that finding and the head its fix reached; a last part shows both in the Code review
+eligibility criterion or auto-merge decision changes with them.
+
+**A defect class that comes back after a fix asks for a rethink (amendment, Step 269).** When a whole
+verdict reports a medium or high finding naming a class, and another finding of the same pull request
+names the same class (as the current list names both, `review.CanonicalDefectClass`), has a fix that
+reached the head (`fixed`, `fix_applied` or `fix_merged`) and was last raised before the reported one
+was first raised, the server asks for a rethink of the reported finding, whatever scope the reviewer
+wrote (`reviewpost.EscalateRepairScopes`, pure). A finding resting on what the reviewer could not
+read, or added by the counter-review and not checked, is not judged, and two findings raised together,
+one of them fixed since, are not a class that came back. The rule is decided in the verdict's
+transaction, right after §22.1.2's status decisions, so a fix this verdict confirms counts and one it
+ends does not; every publication of the finding decides again, and a verdict that does not report it
+leaves it as it was. It is recorded beside the reviewer's scope, never over it: the earlier finding
+and the head its fix reached on the finding (`review_findings.rethink_after_identity` and
+`rethink_after_head_sha`, migration `000221`), and whether this verdict asked for it on the verdict's
+history row (§21.5). The head is `review_findings.fixed_head_sha`: the confirming verdict's for a
+confirmed fix, and the commit apply-suggestion made for an applied one, which it now records; the
+comment says "head not recorded" for one applied before, or merged by the sentinel. The comment's note
+names the class, the earlier finding by its short id and its file (its id alone on a live delivery
+when no live verdict reported it, §30.8), the head, how many more fixed findings of the class there
+were, and the scope the review had said. Like the class and the scope, it changes nothing that
+decides. A last part of the Step shows the class, the scope and the escalation in the Code review
 view. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the

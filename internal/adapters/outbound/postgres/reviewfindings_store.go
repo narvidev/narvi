@@ -148,13 +148,29 @@ func (s *ReviewFindingStore) MarkFixOpen(ctx context.Context, fixChildSessionID 
 }
 
 // MarkFixApplied records that the manual apply-suggestion endpoint (§12.2
-// item 2) has directly committed this finding's own SuggestedFix.
-func (s *ReviewFindingStore) MarkFixApplied(ctx context.Context, repoFullName string, prNumber int32, identityHash string) (sqlcgen.ReviewFinding, error) {
+// item 2) has directly committed this finding's own SuggestedFix, as
+// commitSHA: the head the fix reached (review_findings.fixed_head_sha,
+// §26.1), recorded as none when "".
+func (s *ReviewFindingStore) MarkFixApplied(ctx context.Context, repoFullName string, prNumber int32, identityHash, commitSHA string) (sqlcgen.ReviewFinding, error) {
+	var head *string
+	if commitSHA != "" {
+		head = &commitSHA
+	}
 	return s.q.MarkReviewFindingFixApplied(ctx, sqlcgen.MarkReviewFindingFixAppliedParams{
 		RepoFullName: repoFullName,
 		PrNumber:     prNumber,
 		IdentityHash: identityHash,
+		FixedHeadSha: head,
 	})
+}
+
+// SetRethink records that the server asks for a rethink of a finding the
+// verdict just published, and the earlier finding whose fix its defect
+// class came back after (§26.1). It reports whether a row was written: none
+// is when the finding's latest publication is not at params' head.
+func (s *ReviewFindingStore) SetRethink(ctx context.Context, params sqlcgen.SetReviewFindingRethinkParams) (bool, error) {
+	n, err := s.q.SetReviewFindingRethink(ctx, params)
+	return n > 0, err
 }
 
 // MarkFixRecorded records that the manual apply-suggestion endpoint

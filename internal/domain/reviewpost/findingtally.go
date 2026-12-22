@@ -42,10 +42,28 @@ type StoredFinding struct {
 	// (review_findings.rebutted_head_sha), "" when none: the other
 	// baseline for a rebutted finding.
 	RebuttedHeadSHA string
-	// FixedHeadSHA is the head of the verdict that confirmed it fixed
-	// (review_findings.fixed_head_sha), "" unless its status is
-	// FindingStatusFixed.
+	// FixedHeadSHA is the head its fix reached
+	// (review_findings.fixed_head_sha): the head of the verdict that
+	// confirmed it fixed (FindingStatusFixed), or the commit
+	// apply-suggestion made (FindingStatusFixApplied). "" for any other
+	// status, and for a fix applied before its commit was recorded.
 	FixedHeadSHA string
+	// FirstSeenAt and LastSeenAt are when the finding was first and last
+	// published (review_findings.first_seen_at, last_seen_at): what tells a
+	// class that came back after a fix from two findings raised together
+	// (EscalateRepairScopes).
+	FirstSeenAt time.Time
+	LastSeenAt  time.Time
+	// RethinkAfterIdentity and RethinkAfterHeadSHA are the server's own
+	// word on the finding's repair scope (review_findings.
+	// rethink_after_identity, rethink_after_head_sha, §26.1): the earlier
+	// finding whose fix its class came back after, and the head that fix
+	// reached ("" when none was recorded). Set by the whole verdict that
+	// published the finding last, "" when it escalated nothing. The
+	// reviewer's own scope stays in Finding.RepairScope. Display only:
+	// Standing reads neither.
+	RethinkAfterIdentity string
+	RethinkAfterHeadSHA  string
 }
 
 // OpenFindingTally is TallyOpenFindings' result: the open findings by
@@ -167,6 +185,11 @@ type FindingsView struct {
 	// finding its turn was given, or two (MatchOutcomes): they changed
 	// nothing, and the comment says how many.
 	IgnoredOutcomes int
+	// Rethink is why the server asks for a rethink of a finding, by the
+	// finding's identity hash (RethinkCauses): the comment's note on it
+	// names the earlier finding instead of the reviewer's scope alone. nil
+	// when no finding was escalated.
+	Rethink map[string]RethinkCause
 }
 
 // BuildFindingsView builds the FindingsView for a verdict that reported
@@ -225,7 +248,9 @@ func (s StoredFinding) holds() bool {
 // those counts and no reviewer text. Nothing else changes: the tally, and
 // with it the class, its blocker count and the risk label, still count
 // every open finding, and a finding this verdict reported is its own text,
-// always shown.
+// always shown. The earlier finding an escalated one names (Rethink) is
+// named by its id alone when no live verdict reported it: its file is that
+// finding's text.
 func (v FindingsView) ForLiveDelivery() FindingsView {
 	out := v
 	out.CarriedOver = nil
@@ -248,6 +273,16 @@ func (v FindingsView) ForLiveDelivery() FindingsView {
 			continue
 		}
 		out.ConfirmedFixedWithheld++
+	}
+	out.Rethink = nil
+	for hash, cause := range v.Rethink {
+		if !cause.LiveReported {
+			cause.FilePath = ""
+		}
+		if out.Rethink == nil {
+			out.Rethink = make(map[string]RethinkCause, len(v.Rethink))
+		}
+		out.Rethink[hash] = cause
 	}
 	return out
 }

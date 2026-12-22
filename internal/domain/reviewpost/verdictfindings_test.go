@@ -44,7 +44,7 @@ func TestVerdictFindings(t *testing.T) {
 		reported("f1", review.RiskLevelHigh, reviewpost.FindingSourcePrimary, ""),
 	}
 	view := reviewpost.BuildFindingsView(payload, storedRows)
-	got := reviewpost.VerdictFindings(view, storedRows, map[string]bool{"f1": true}, nil)
+	got := reviewpost.VerdictFindings(view, storedRows, map[string]bool{"f1": true}, false, nil)
 
 	status := func(s reviewpost.FindingStatus) *reviewpost.FindingStatus { return &s }
 	standing := func(s reviewpost.Standing) *reviewpost.Standing { return &s }
@@ -61,7 +61,7 @@ func TestVerdictFindings(t *testing.T) {
 		t.Errorf("VerdictFindings =\n%s\nwant\n%s", describeVerdictFindings(got), describeVerdictFindings(want))
 	}
 
-	if rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(nil, nil), nil, nil, nil); len(rows) != 0 {
+	if rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(nil, nil), nil, nil, true, nil); len(rows) != 0 {
 		t.Errorf("a verdict reporting nothing on a pull request with no stored finding has %d rows, want none", len(rows))
 	}
 }
@@ -117,7 +117,7 @@ func TestVerdictFindings_RecordsOutcomes(t *testing.T) {
 		{IdentityHash: "f3", Outcome: fixed},
 		{IdentityHash: "f2", Outcome: fixed},
 	}
-	got := reviewpost.VerdictFindings(view, storedRows, nil, outcomes)
+	got := reviewpost.VerdictFindings(view, storedRows, nil, false, outcomes)
 
 	status := func(s reviewpost.FindingStatus) *reviewpost.FindingStatus { return &s }
 	standing := func(s reviewpost.Standing) *reviewpost.Standing { return &s }
@@ -142,7 +142,7 @@ func TestVerdictFindings_RecordsOutcomes(t *testing.T) {
 		r.Outcome = ""
 		stripped = append(stripped, r)
 	}
-	if without := reviewpost.VerdictFindings(view, storedRows, nil, nil); !reflect.DeepEqual(without, stripped) {
+	if without := reviewpost.VerdictFindings(view, storedRows, nil, false, nil); !reflect.DeepEqual(without, stripped) {
 		t.Errorf("without outcomes =\n%s\nwant the rows with outcomes, less them\n%s", describeVerdictFindings(without), describeVerdictFindings(stripped))
 	}
 }
