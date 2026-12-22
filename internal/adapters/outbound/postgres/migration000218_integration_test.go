@@ -15,120 +15,110 @@ import (
 	"github.com/narvidev/narvi/migrations"
 )
 
-// sessionRoutingLabelMigration is the session routing label's version.
-const sessionRoutingLabelMigration = 218
+// requestStoreMigration is request_store's version.
+const requestStoreMigration = 218
 
-// TestMigrationSessionRoutingLabel_UpAndDown runs the migration through
+// TestMigrationRequestStore_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated
-// to the version before it (§50.6): existing rows read unlabelled; a label
-// needs its instant, a level, and a stated distribution on its row;
-// deleting the labelling user keeps the label and forgets who; the
-// previous binary cannot boot on it; running the up again keeps the
-// labels; the down drops the columns, and runs again.
-func TestMigrationSessionRoutingLabel_UpAndDown(t *testing.T) {
+// to the version before it (§52.4): every existing repository reads off and
+// every existing turn stores nothing; the constraints keep a row's shape
+// (a stored step carries its sealed layout and key, a chunk its place
+// within its count, a nonce its 12 bytes); the previous binary cannot boot
+// on it; running the up again keeps the values; the down drops the tables
+// and columns, and runs again.
+func TestMigrationRequestStore_UpAndDown(t *testing.T) {
 	ctx := context.Background()
-	previousVersion := versionBefore(t, sessionRoutingLabelMigration)
+	previousVersion := versionBefore(t, requestStoreMigration)
 	connStr, db := migrationTestDatabase(ctx, t, previousVersion)
 
-	session := func() string {
-		t.Helper()
-		var id string
-		if err := db.QueryRowContext(ctx, `INSERT INTO sessions (spawn_source) VALUES ('web') RETURNING id`).Scan(&id); err != nil {
-			t.Fatalf("insert session: %v", err)
-		}
-		return id
+	var sessionID, turnID string
+	if err := db.QueryRowContext(ctx, `INSERT INTO sessions (spawn_source) VALUES ('web') RETURNING id`).Scan(&sessionID); err != nil {
+		t.Fatalf("insert session: %v", err)
 	}
-	rated, unrated := session(), session()
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_routing (session_id, mode, rater_model, rating_started_at, answered_at, answer, latency_ms, raw_distribution)
-		VALUES ($1, 'shadow', 'anthropic/rater-small', now(), now(), 'answered', 10, '{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}')`, rated); err != nil {
-		t.Fatalf("seed a rated session: %v", err)
+	if err := db.QueryRowContext(ctx, `INSERT INTO turns (session_id, status, prompt) VALUES ($1, 'pending', 'x') RETURNING id`, sessionID).Scan(&turnID); err != nil {
+		t.Fatalf("insert turn: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO session_routing (session_id, mode, reason, decided_at) VALUES ($1, 'shadow', 'review', now())`, unrated); err != nil {
-		t.Fatalf("seed a session not routed: %v", err)
-	}
-	var userID string
-	if err := db.QueryRowContext(ctx, `INSERT INTO users (primary_email, display_name, role) VALUES ('m218@example.com', 'Labeller', 'admin') RETURNING id::text`).Scan(&userID); err != nil {
-		t.Fatalf("insert user: %v", err)
+	if _, err := db.ExecContext(ctx, `INSERT INTO repo_settings (repo_full_name) VALUES ('acme/app')`); err != nil {
+		t.Fatalf("insert repo settings: %v", err)
 	}
 
 	m, mdb := newMigrate(t, connStr)
 	defer func() { _ = mdb.Close() }()
-	if err := m.Migrate(sessionRoutingLabelMigration); err != nil {
-		t.Fatalf("up to %d: %v", sessionRoutingLabelMigration, err)
+	if err := m.Migrate(requestStoreMigration); err != nil {
+		t.Fatalf("up to %d: %v", requestStoreMigration, err)
 	}
-	var unlabelled int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM session_routing WHERE label_level IS NULL AND labelled_at IS NULL AND labelled_by IS NULL`).Scan(&unlabelled); err != nil || unlabelled != 2 {
-		t.Fatalf("after the up: %d unlabelled rows (err %v), want 2", unlabelled, err)
+	var repoOn, turnStores bool
+	var turnRepos *string
+	var turnBytes int64
+	if err := db.QueryRowContext(ctx, `SELECT request_store_enabled FROM repo_settings WHERE repo_full_name = 'acme/app'`).Scan(&repoOn); err != nil || repoOn {
+		t.Fatalf("an existing repository's request_store_enabled = %v (err %v), want false", repoOn, err)
 	}
-	for _, tc := range []struct {
-		name, sql, constraint string
-		args                  []any
-	}{
-		{"a label with no instant", `UPDATE session_routing SET label_level = 'M' WHERE session_id = $1`, "session_routing_label_shape", []any{rated}},
-		{"an instant with no label", `UPDATE session_routing SET labelled_at = now() WHERE session_id = $1`, "session_routing_label_shape", []any{rated}},
-		{"a level that is none", `UPDATE session_routing SET label_level = 'XXL', labelled_at = now() WHERE session_id = $1`, "session_routing_label_level_known", []any{rated}},
-		{"a label on a session with no stated distribution", `UPDATE session_routing SET label_level = 'M', labelled_at = now() WHERE session_id = $1`, "session_routing_label_rated", []any{unrated}},
+	if err := db.QueryRowContext(ctx, `SELECT request_store, request_store_repos::text, request_store_bytes FROM turns WHERE id = $1`, turnID).Scan(&turnStores, &turnRepos, &turnBytes); err != nil || turnStores || turnRepos != nil || turnBytes != 0 {
+		t.Fatalf("an existing turn reads store %v, repos %v, bytes %d (err %v); want false, NULL, 0", turnStores, turnRepos, turnBytes, err)
+	}
+
+	nonce := `'\x000102030405060708090a0b'::bytea`
+	digest := "'" + strings.Repeat("a", 64) + "'"
+	key := "'" + strings.Repeat("b", 16) + "'"
+	for _, tc := range []struct{ name, stmt string }{
+		{"a digest that is not an HMAC's hex", `INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes) VALUES ($1, 'x', 0, 1, ` + key + `, ` + nonce + `, 'c', 1)`},
+		{"a chunk past its count", `INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes) VALUES ($1, ` + digest + `, 1, 1, ` + key + `, ` + nonce + `, 'c', 1)`},
+		{"a nonce of 8 bytes", `INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes) VALUES ($1, ` + digest + `, 0, 1, ` + key + `, '\x0001020304050607'::bytea, 'c', 1)`},
+		{"a key id that is not 16 hex characters", `INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes) VALUES ($1, ` + digest + `, 0, 1, 'k', ` + nonce + `, 'c', 1)`},
+		{"a stored step with no sealed layout", `INSERT INTO turn_step_requests (session_id, step_id, turn_id, state) SELECT session_id, 's1', id, 'stored' FROM turns WHERE id = $1`},
+		{"a step not stored that carries a sealed layout", `INSERT INTO turn_step_requests (session_id, step_id, turn_id, state, key_id, nonce, sealed) SELECT session_id, 's2', id, 'incomplete', ` + key + `, ` + nonce + `, 'x' FROM turns WHERE id = $1`},
+		{"a state that is not a word", `INSERT INTO turn_step_requests (session_id, step_id, turn_id, state) SELECT session_id, 's3', id, 'Not Stored' FROM turns WHERE id = $1`},
+		{"a served credential of gen 0", `INSERT INTO sandbox_gen_credentials (session_id, gen, provider, credential_id, scope) SELECT session_id, 0, 'anthropic', gen_random_uuid(), 'global' FROM turns WHERE id = $1`},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := db.ExecContext(ctx, tc.sql, tc.args...); err == nil || !strings.Contains(err.Error(), tc.constraint) {
-				t.Fatalf("%s: %v, want a refusal by %s", tc.name, err, tc.constraint)
-			}
-		})
-	}
-	if _, err := db.ExecContext(ctx, `UPDATE session_routing SET label_level = 'M', labelled_at = now(), labelled_by = $2 WHERE session_id = $1`, rated, userID); err != nil {
-		t.Fatalf("label a rated session: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
-		t.Fatalf("delete the labeller: %v", err)
-	}
-	label := func() (level string, byNull bool) {
-		t.Helper()
-		if err := db.QueryRowContext(ctx, `SELECT label_level, labelled_by IS NULL FROM session_routing WHERE session_id = $1`, rated).Scan(&level, &byNull); err != nil {
-			t.Fatalf("read the label: %v", err)
+		if _, err := db.ExecContext(ctx, tc.stmt, turnID); err == nil {
+			t.Errorf("%s: accepted, want refused", tc.name)
 		}
-		return level, byNull
 	}
-	if level, byNull := label(); level != "M" || !byNull {
-		t.Fatalf("after the labeller's deletion: label %q, labelled_by null %v; want M kept, who forgotten", level, byNull)
+	if _, err := db.ExecContext(ctx, `INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes) VALUES ($1, `+digest+`, 0, 1, `+key+`, `+nonce+`, 'c', 1)`, turnID); err != nil {
+		t.Fatalf("a chunk: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO turn_step_requests (session_id, step_id, turn_id, state, key_id, nonce, sealed, request_bytes) SELECT session_id, 's1', id, 'stored', `+key+`, `+nonce+`, 'x', 1 FROM turns WHERE id = $1`, turnID); err != nil {
+		t.Fatalf("a stored step: %v", err)
 	}
 
 	previous, pdb := previousBinaryMigrate(t, connStr, int(previousVersion))
-	if err := previous.Up(); err == nil || !strings.Contains(err.Error(), fmt.Sprint(sessionRoutingLabelMigration)) {
-		t.Fatalf("the previous binary's boot on %d = %v, want a refusal naming %d", sessionRoutingLabelMigration, err, sessionRoutingLabelMigration)
+	if err := previous.Up(); err == nil || !strings.Contains(err.Error(), fmt.Sprint(requestStoreMigration)) {
+		t.Fatalf("the previous binary's boot on %d = %v, want a refusal naming %d", requestStoreMigration, err, requestStoreMigration)
 	}
 	_ = pdb.Close()
 	if err := m.Force(int(previousVersion)); err != nil {
 		t.Fatalf("force %d: %v", previousVersion, err)
 	}
-	if err := m.Migrate(sessionRoutingLabelMigration); err != nil && !errors.Is(err, migrate.ErrNoChange) {
+	if err := m.Migrate(requestStoreMigration); err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		t.Fatalf("up again: %v", err)
 	}
-	if level, _ := label(); level != "M" {
-		t.Fatalf("after the up ran again: label %q, want M kept", level)
-	}
-	var constraints int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint WHERE conname IN ('session_routing_label_shape', 'session_routing_label_rated')`).Scan(&constraints); err != nil || constraints != 2 {
-		t.Fatalf("after the up ran again: %d label constraints (err %v), want 2, not doubled", constraints, err)
+	var rows int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM turn_request_segments) + (SELECT count(*) FROM turn_step_requests)`).Scan(&rows); err != nil || rows != 2 {
+		t.Fatalf("after the up ran again: %d rows (err %v), want the values kept", rows, err)
 	}
 
 	if err := m.Migrate(previousVersion); err != nil {
 		t.Fatalf("down to %d: %v", previousVersion, err)
 	}
 	var columns int
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'session_routing' AND column_name IN ('label_level', 'labelled_at', 'labelled_by')`).Scan(&columns); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND column_name LIKE 'request_store%'`).Scan(&columns); err != nil {
 		t.Fatalf("count columns: %v", err)
 	}
-	if columns != 0 {
-		t.Fatalf("after the down: %d label columns, want none", columns)
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM unnest(ARRAY['turn_request_segments', 'turn_step_requests', 'sandbox_gen_credentials']) AS n WHERE to_regclass(n) IS NOT NULL`).Scan(&tables); err != nil {
+		t.Fatalf("look up the tables: %v", err)
 	}
-	down, err := fs.ReadFile(migrations.FS, fmt.Sprintf("%06d_session_routing_label.down.sql", sessionRoutingLabelMigration))
+	if columns != 0 || tables != 0 {
+		t.Fatalf("after the down: %d request_store columns, %d tables; want none", columns, tables)
+	}
+	down, err := fs.ReadFile(migrations.FS, fmt.Sprintf("%06d_request_store.down.sql", requestStoreMigration))
 	if err != nil {
 		t.Fatalf("read the down: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("the down, run again once everything is gone: %v", err)
 	}
-	if err := m.Migrate(sessionRoutingLabelMigration); err != nil {
+	if err := m.Migrate(requestStoreMigration); err != nil {
 		t.Fatalf("up after the down: %v", err)
 	}
 }

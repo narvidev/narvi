@@ -331,6 +331,23 @@ on OpenCode has none, and `trace` says which: `declared` on pi,
 {"name": "List a turn's steps, with what each step's context held and the decision it took", "route": "GET /api/sessions/{sessionID}/turns/{turnID}/steps"}
 ```
 
+A model step's exact provider request, where every repository of the
+session has the request store on (below): the bytes the step sent, base64
+in `body`, rebuilt from the turn's stored segments and checked against
+each segment's sha256 and the request's, with its labelled `spans` (a
+system section, a tool declaration, a message's block) as byte ranges.
+When the request is not here, `state` says why: `not_stored` (with a
+`reason`: the store was off, nothing came for the step, the request was not
+cut into spans, the turn had stored its 64 MiB, or a segment never arrived
+whole), `deleted` (the store was turned off since), `expired` (14 days after
+its turn ended) or `unreadable` (no `NARVI_TRACE_KEY`, another key, or bytes
+that do not match). Readable by whoever may read the session, not audited;
+a step the session has no record of answers `404`.
+
+```json narvi-command
+{"name": "Read a step's exact provider request", "route": "GET /api/sessions/{sessionID}/steps/{stepID}/request"}
+```
+
 ```json narvi-command
 {"name": "Mint a live-session WebSocket token", "route": "POST /api/sessions/{sessionID}/ws-token"}
 ```
@@ -1297,6 +1314,29 @@ repository this deployment has never seen a pull-request session for, or
 an automation that does not exist, answers `404`. Each write is audited as
 `session_spend_cap.set`, naming the cap it replaced, in its own
 transaction.
+
+**Request store**: a repository's maintainer or an administrator can keep
+the exact provider request of each model step of its sessions (technical
+plan §52.4), for 14 days after the step's turn ended, encrypted at rest
+under a key derived from `NARVI_TRACE_KEY`. Off by default. A session
+stores only when every repository it holds has the store on, decided when
+each turn is dispatched; a turn stores at most 64 MiB. Turning it off
+deletes the repository's stored requests in the same write. Only pi turns
+record requests. There is no Settings screen for it yet: it reads back as
+`requestStoreEnabled` on `GET /api/repos/{owner}/{repo}/settings`.
+
+```json narvi-command
+{"name": "Turn a repo's request store on or off", "route": "PUT /api/repos/{owner}/{repo}/request-store"}
+```
+
+The body is `{"enabled": true}` or `{"enabled": false}`.
+
+**Negative.** Admin and maintainer only (`configure_request_store`): a
+member or viewer gets `403`. Turning it on while `NARVI_TRACE_KEY` is unset
+answers `409`; turning it off always works. A repository this deployment
+has never seen a pull-request session for answers `404`. Each write is
+audited as `request_store.set`, naming the value it replaced and what it
+deleted, in the same transaction.
 
 **Per-repo, per-environment, and global provider credentials / sandbox
 secrets** — the SAME four-verb CRUD shape at three different scopes

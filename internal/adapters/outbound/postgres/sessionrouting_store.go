@@ -15,7 +15,7 @@ import (
 // migrations/000214): what the model router decided for a session. Only
 // the session's actor writes the decision
 // (internal/app/sessionactor/modelrouter.go), in its own transactions
-// (WithTx); an administrator's calibration label (migrations/000218) is
+// (WithTx); an administrator's calibration label (migrations/000220) is
 // the label route's alone, and the readout only reads.
 type SessionRoutingStore struct {
 	q *sqlcgen.Queries
@@ -74,7 +74,7 @@ func (s *SessionRoutingStore) LockForLabel(ctx context.Context, sessionID pgtype
 }
 
 // Label sets an administrator's calibration label on the session
-// (migrations/000218). It changes no decision and no turn.
+// (migrations/000220). It changes no decision and no turn.
 func (s *SessionRoutingStore) Label(ctx context.Context, arg sqlcgen.LabelSessionRoutingParams) error {
 	return s.q.LabelSessionRouting(ctx, arg)
 }

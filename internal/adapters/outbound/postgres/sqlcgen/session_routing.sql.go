@@ -278,7 +278,7 @@ type LabelSessionRoutingParams struct {
 }
 
 // Sets an administrator's calibration label on the session (technical
-// plan §50.6, migrations/000218). The label changes no decision and no
+// plan §50.6, migrations/000220). The label changes no decision and no
 // turn.
 func (q *Queries) LabelSessionRouting(ctx context.Context, arg LabelSessionRoutingParams) error {
 	_, err := q.db.Exec(ctx, labelSessionRouting, arg.LabelLevel, arg.LabelledBy, arg.SessionID)

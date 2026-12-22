@@ -100,7 +100,7 @@ FOR UPDATE;
 
 -- name: LabelSessionRouting :exec
 -- Sets an administrator's calibration label on the session (technical
--- plan §50.6, migrations/000218). The label changes no decision and no
+-- plan §50.6, migrations/000220). The label changes no decision and no
 -- turn.
 UPDATE session_routing
 SET label_level = sqlc.arg('label_level')::text,

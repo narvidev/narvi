@@ -1,6 +1,6 @@
 {
   "title": "Narvi: Control Plane",
-  "description": "What one control-plane replica is holding and waiting on (technical plan §2, §5.3, §51.1): the session actors it hosts, how their hydrations end, the one Postgres connection that holds every actor's advisory lock, timers of a kind this binary does not know, the query pool that every handler, worker and actor transaction shares, the bounded session waits the MCP surface holds open, and the upload sweep. Read per replica: every instrument here is the replica's own. The alerts ActorLockConnLostAny and DBPoolSaturated read it, and docs/runbooks/control-plane.md says what to do. Every metric name below is checked against the real registered OTel instruments by internal/ops's drift and reverse checks.",
+  "description": "What one control-plane replica is holding and waiting on (technical plan §2, §5.3, §51.1): the session actors it hosts, how their hydrations end, the one Postgres connection that holds every actor's advisory lock, timers of a kind this binary does not know, the query pool that every handler, worker and actor transaction shares, the bounded session waits the MCP surface holds open, the upload sweep and the request store's sweep. Read per replica: every instrument here is the replica's own. The alerts ActorLockConnLostAny and DBPoolSaturated read it, and docs/runbooks/control-plane.md says what to do. Every metric name below is checked against the real registered OTel instruments by internal/ops's drift and reverse checks.",
   "panels": [
     {
       "id": "session-actors-live",
@@ -73,6 +73,14 @@
       "type": "counter_rate",
       "metrics": ["uploads_abandoned"],
       "unit": "{upload}/hour"
+    },
+    {
+      "id": "request-store-turns-swept-rate",
+      "title": "Stored requests swept (rate)",
+      "description": "Rate of request_store_turns_swept: turns whose stored provider requests the request store's sweep deleted, RequestStoreRetention (14 days) after the turn ended (technical plan §52.4). It follows the turns that stored, 14 days later. A flat line while turns stored more than 14 days ago is a sweep that fails, its ERROR line 'requeststore: sweep failed' saying why: a read past the retention still answers expired, but the sealed rows stay in Postgres until a sweep deletes them.",
+      "type": "counter_rate",
+      "metrics": ["request_store_turns_swept"],
+      "unit": "{turn}/hour"
     }
   ]
 }

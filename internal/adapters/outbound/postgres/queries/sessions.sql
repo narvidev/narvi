@@ -87,7 +87,7 @@ WHERE id = $1;
 -- flag.
 --
 -- The model router's record of the session (technical plan §50.6,
--- migrations/000214, its label 000218) comes in the same statement: NULL
+-- migrations/000214, its label 000220) comes in the same statement: NULL
 -- columns when the router never considered it. The stated distribution is
 -- read to say whether the session can be labelled, and is not served.
 SELECT sqlc.embed(s), u.display_name AS creator_display_name,

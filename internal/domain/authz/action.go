@@ -750,6 +750,17 @@ const (
 	// GET /api/model-router and its readout, GET /api/model-router/readout,
 	// are gated by ActionViewAnalytics, as GET /api/models is.
 	ActionManageModelRouter Action = "manage_model_router"
+	// ActionConfigureRequestStore turns a repository's request store on
+	// and off (technical plan §52.4: the exact provider request of each
+	// step of a session whose every repository opted in, kept 14 days,
+	// encrypted): PUT /api/repos/{owner}/{repo}/request-store, one audited
+	// write, refused while NARVI_TRACE_KEY is unset; turning it off deletes
+	// the repository's stored requests in the same transaction. Admin and
+	// maintainer, no own/joined carve-out (the owner's decision of
+	// 2026-12-20): a repository's maintainer decides what of its sessions
+	// is kept. Reading a stored request is a session read
+	// (ActionViewSessions), never this action.
+	ActionConfigureRequestStore Action = "configure_request_store"
 )
 
 // AllActions is every recognized Action, in this file's own declaration
@@ -811,4 +822,5 @@ var AllActions = []Action{
 	ActionChooseAgentRuntime,
 	ActionManageAddedModels,
 	ActionManageModelRouter,
+	ActionConfigureRequestStore,
 }

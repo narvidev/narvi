@@ -43,9 +43,10 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 218"). With the control plane scaled to zero, either keep the
--- columns (`migrate force 217`; this file, run again, keeps them and their
--- labels) or run the down, which drops them with every label.
+-- version 220"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force` to the version before this one; this file, run
+-- again, keeps them and their labels) or run the down, which drops them
+-- with every label.
 ALTER TABLE session_routing
     ADD COLUMN IF NOT EXISTS label_level TEXT
         CONSTRAINT session_routing_label_level_known CHECK (label_level IN ('XS', 'S', 'M', 'L', 'XL')),

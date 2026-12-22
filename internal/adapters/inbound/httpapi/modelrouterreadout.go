@@ -16,7 +16,7 @@
 // now. It carries no content: no prompt, no answer's text, no rater
 // instruction and no session's id.
 //
-// The label writes the label alone (migrations/000218) and its audit_log
+// The label writes the label alone (migrations/000220) and its audit_log
 // row, model_router.session_labelled on resource session/<id>, in one
 // transaction: it changes no decision, no pick and no turn, so nothing a
 // session runs changes. It is the router's own write action,
