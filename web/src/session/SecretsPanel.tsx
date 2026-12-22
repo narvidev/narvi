@@ -42,7 +42,7 @@ import { createProviderCredential, createSandboxSecret, deleteProviderCredential
 import { ApiError } from '../api/http'
 import { environmentQueryKeys, providerCredentialQueryKeys, sandboxSecretQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
-import { environmentSummaryLine, secretScopeLabel, secretScopeTone } from './settingsFormat'
+import { CREDENTIAL_PROVIDERS, environmentSummaryLine, secretScopeLabel, secretScopeTone } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 
 const MAX_FIELD_CHARS = 500

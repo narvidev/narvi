@@ -3,7 +3,7 @@
 // codebase's own established split (automationFormat.ts, planFormat.ts,
 // reviewFormat.ts): render logic that does not need React lives here, so
 // it can be unit-tested without rendering anything.
-import type { ChatGPTLinkStatus, CloudIdentityBinding, Environment, Integration, Member, ProviderCredential, SandboxSecret } from '@narvi/contracts/rest-dtos'
+import type { ChatGPTLinkStatus, CloudIdentityBinding, CreateProviderCredentialRequest, Environment, Integration, Member, ProviderCredential, SandboxSecret } from '@narvi/contracts/rest-dtos'
 
 /** roleTone gives a §13.3 role its chip tone: neutral, for every role. A role is not a state, so it takes no state color, and `run` means a turn running now (mockups decision 65); the role's own words tell the roles apart. */
 export function roleTone(_role: Member['role']): string {

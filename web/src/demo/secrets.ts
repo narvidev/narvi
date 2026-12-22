@@ -9,6 +9,7 @@
 // role a write needs depends on its scope, as the server's rows say.
 import type { AgentConfig, CloudIdentityBinding, ClusterBinding, CreateCloudIdentityBindingRequest, CreateProviderCredentialRequest, CreateSandboxSecretRequest, Environment, OpenCodeConfig, ProviderCredential, PutAgentConfigRequest, PutClusterBindingRequest, PutOpenCodeConfigRequest, RotateCloudIdentitySigningKeyResponse, SandboxSecret, UpdateCloudIdentityBindingRequest } from '@narvi/contracts/rest-dtos'
 
+import { CREDENTIAL_PROVIDERS } from '../session/settingsFormat'
 import type { DemoAction } from './authz'
 import { body, caller, fail, forbidden, noContent, now, ok, route, type DemoRoute, type Reply, type RouteContext } from './routing'
 

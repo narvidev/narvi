@@ -59,8 +59,9 @@ describe('draftErrors -- what the server refuses, in its words', () => {
     { name: 'a default not declared', draft: { ...VALID, efforts: ['low', 'high'], defaultEffort: 'medium' }, message: 'defaultEffort: must be one of the declared efforts' },
     { name: 'a context window below 1,024', draft: { ...VALID, contextWindow: '1023' }, message: 'contextWindow: must be from 1024 to 10000000 tokens' },
     { name: 'a context window above 10,000,000', draft: { ...VALID, contextWindow: '10000001' }, message: 'contextWindow: must be from 1024 to 10000000 tokens' },
-    { name: 'a model id with a provider prefix', draft: { ...VALID, modelId: 'anthropic/claude-next-2' }, message: "modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit" },
-    { name: 'a model id in capitals', draft: { ...VALID, modelId: 'Claude-Next' }, message: "modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit" },
+    { name: 'a model id with an empty segment', draft: { ...VALID, modelId: 'some-maker//large' }, message: "modelId: must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit" },
+    { name: 'a model id climbing out of its segment', draft: { ...VALID, modelId: '../large' }, message: "modelId: must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit" },
+    { name: 'a model id of 129 characters', draft: { ...VALID, modelId: 'a'.repeat(129) }, message: "modelId: must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit" },
     { name: 'a name with a leading space', draft: { ...VALID, name: ' Claude' }, message: 'name: must not start or end with a space' },
     { name: 'a name with a control character', draft: { ...VALID, name: 'Claude\u0007' }, message: 'name: must not contain a control character' },
     { name: 'a probe repository over http', draft: { ...VALID, probeRepoUrl: 'http://github.com/acme/narvi' }, message: 'probeRepoUrl: must be an https clone URL with a host' },
@@ -71,6 +72,8 @@ describe('draftErrors -- what the server refuses, in its words', () => {
     expect(draftErrors(withPrice('cacheWrite', '0'))).toEqual([])
     expect(draftErrors({ ...VALID, contextWindow: '1024', prices: { ...VALID.prices, input: '0.000001', output: '999999.999999' } })).toEqual([])
     expect(draftErrors({ ...VALID, contextWindow: '10000000' })).toEqual([])
+    expect(draftErrors({ ...VALID, modelId: 'some-maker/Large-3.1:free' })).toEqual([])
+    expect(draftErrors({ ...VALID, modelId: 'a'.repeat(128) })).toEqual([])
   })
 
   it.each(CASES)('refuses $name', ({ draft, message }) => {
