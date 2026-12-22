@@ -450,7 +450,7 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	body := latestVerdictOutboxBody(ctx, t, rig, session.ID)
 	for _, want := range []string{
 		"    - findings resting on what the reviewer could not read `1 high` (needs_human)\n",
-		"- [general/high] `internal/client/client.go`: The client retries a call the dependency does not make idempotent. _(rests on `example.com/client@v1.4.0 <pkg>`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+		"- [general/high] `internal/client/client.go`: The client retries a call the dependency does not make idempotent.\n  - _(rests on `example.com/client@v1.4.0 <pkg>`, a dependency's source, which the reviewer could not read; a person decides)_\n",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("posted body missing %q:\n%s", want, body)

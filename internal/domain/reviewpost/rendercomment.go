@@ -158,7 +158,7 @@ import (
 // before. Every later reviewer field sits under a heading of its own, so
 // none can place a line in the header list.
 //
-// # A finding is one line, and the server's note on it stays visible
+// # A finding's description is one line, and the server's note stays visible
 //
 // The findings appendix carries server-decided text: the "Findings"
 // heading, the unverified additions' heading with their count, and the
@@ -171,9 +171,13 @@ import (
 // paragraph that copies the server's, and no code fence -- a fence opens
 // only at the start of a line -- so an unclosed one cannot swallow the
 // note after it, or the rest of the comment. A backtick run left open on
-// the line stays literal text, since nothing the server appends after it
-// contains a backtick to close it. A description with no line break
-// renders byte for byte as before.
+// the line stays literal text, since nothing the server appends to that
+// line contains a backtick to close it: a note that does (a pattern's
+// locator, a could-not-read reference, an unknown stored status) goes on a
+// nested item of its own, under the finding. A code span never crosses
+// from one item to another, so this holds whatever the description
+// contains. A description with no line break, under a note with no code
+// span, renders byte for byte as before.
 //
 // # (§45.2): a counter-review that was not cross-family
 //
@@ -356,10 +360,16 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 }
 
 // renderFindingLine renders one finding as its appendix bullet, then
-// note (server text, "" for none) after its description. The description's
-// line breaks are folded to spaces, so the finding is exactly one line and
-// nothing in it can begin a line of its own (RenderVerdictComment's "A
-// finding is one line").
+// note ("" for none, else starting with a space) after its description. The
+// description's line breaks are folded to spaces, so it is exactly one line
+// and nothing in it can begin a line of its own (RenderVerdictComment's "A
+// finding's description is one line").
+//
+// A note holding a code span is rendered on a nested item instead: on the
+// description's own line, a backtick the description leaves open would pair
+// with the one opening the span, and the text meant to be inside it would
+// be read as markdown. Working out which backticks of the description are
+// open is not enough, since a link or a URL can take one in.
 //
 // §22.1.1: StartLine/EndLine (server-computed, content-anchored --
 // position.go) are the ONLY position ever rendered here once they exist.
@@ -376,6 +386,9 @@ func renderFindingLine(f Finding, note string) string {
 	}
 	description := escapeFindingDescription(foldLineBreaks(f.Description))
 	filePath := escapeFilePathForCodeSpan(f.FilePath)
+	if strings.Contains(note, "`") {
+		note = "\n  -" + note
+	}
 	switch {
 	case f.StartLine != 0 && f.StartLine == f.EndLine:
 		return fmt.Sprintf("- [%s/%s] `%s:%d`: %s%s\n", kind, f.Severity, filePath, f.StartLine, description, note)
@@ -485,7 +498,9 @@ var storedAngleBracketDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">")
 // `rg -n '<-done'` would read `&lt;-done` and, copied, find nothing. A code
 // span is inert, so the brackets are restored; escapeFilePathForCodeSpan
 // still replaces backticks and folds line breaks, so nothing in the text
-// can close the span or start a line of its own. A literal "&lt;" the
+// can close the span or start a line of its own, and renderFindingLine
+// keeps the span off the description's line, so nothing before it can take
+// its opening backtick. A literal "&lt;" the
 // reviewer typed reads as "<": the one ambiguity of decoding stored text.
 func storedTextInCodeSpan(s string) string {
 	return escapeFilePathForCodeSpan(storedAngleBracketDecoder.Replace(s))
@@ -662,7 +677,7 @@ var lineBreakFolder = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ")
 // foldLineBreaks keeps a one-line reviewer field on the one line it is
 // rendered on -- the header's adequacy explanation (RenderVerdictComment's
 // "The header's reviewer text cannot open a list item there") and each
-// finding's description in the appendix ("A finding is one line"): with
+// finding's description in the appendix ("A finding's description is one line"): with
 // no line break left, nothing in it can begin a line, so nothing in it can
 // open a list item, a heading or a code fence.
 func foldLineBreaks(s string) string {

@@ -297,10 +297,10 @@ func TestRenderVerdictComment_RepairNotes(t *testing.T) {
 	}
 	_, _, got := renderBuilt(in, stored)
 	for _, want := range []string{
-		"`p.go`: A transient error is logged while the delivery is acknowledged. _(repair every place the same cause shows: `grep -rn 'Ack('`)_\n",
+		"`p.go`: A transient error is logged while the delivery is acknowledged.\n  - _(repair every place the same cause shows: `grep -rn 'Ack('`)_\n",
 		"`r.go`: A transient error is logged while the delivery is acknowledged. _(repair: rethink the approach, not this place)_\n",
 		"`l.go`: A transient error is logged while the delivery is acknowledged.\n",
-		"`c.go`: Carried. _(repair every place the same cause shows: `rg -n Ack`)_\n",
+		"`c.go`: Carried.\n  - _(repair every place the same cause shows: `rg -n Ack`)_\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
@@ -389,7 +389,7 @@ func TestRenderVerdictComment_StoredTextReadsAsWritten(t *testing.T) {
 // TestRenderVerdictComment_LocatorStaysInItsCodeSpan pins the guard that
 // keeps reviewer text from leaving the code span in a public comment: a
 // locator carrying line breaks, a heading, a mention, an image tag and a
-// backtick stays on its finding's one line, inside the span.
+// backtick stays on its note's one line, inside the span.
 func TestRenderVerdictComment_LocatorStaysInItsCodeSpan(t *testing.T) {
 	t.Parallel()
 	in := validInput()
@@ -407,6 +407,68 @@ func TestRenderVerdictComment_LocatorStaysInItsCodeSpan(t *testing.T) {
 		if strings.HasPrefix(strings.TrimSpace(line), "## Approved") {
 			t.Errorf("the locator opened a line of its own: %q", line)
 		}
+	}
+}
+
+// TestRenderVerdictComment_DescriptionCannotReachTheNote proves a note's
+// code spans open and close where the server wrote them, whatever backticks
+// the description leaves open: a note holding one sits on a nested item,
+// and a code span never crosses items. It covers the three places a finding
+// carries such a note, each with both notes on the one line, and that the
+// description itself, a code span of its own included, is left as written.
+func TestRenderVerdictComment_DescriptionCannotReachTheNote(t *testing.T) {
+	t.Parallel()
+	const notes = "_(repair every place the same cause shows: `rg 'Map<string>' <dir>`)_" +
+		" _(rests on `acme/lib:<pkg>/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n"
+	for name, description := range map[string]string{
+		"one open backtick":                "Drops the value of `ch on shutdown.",
+		"two open backticks":               "Drops the value of ``ch on shutdown.",
+		"three open backticks":             "Drops the value of ```ch on shutdown.",
+		"an escaped backtick":              "Drops the value of \\`ch on shutdown.",
+		"a backtick taken by a link":       "Drops [the value](https://example.com/`ch) on `shutdown.",
+		"a backtick taken by a URL":        "Drops https://example.com/`ch on` shutdown.",
+		"a code span of its own":           "Drops the value of `ch` on shutdown.",
+		"a code span, then an open one":    "Drops the value of `ch` on `shutdown.",
+		"a double-backtick code span":      "Drops the value of ``a`b`` on shutdown.",
+		"an open backtick at the very end": "Drops the value on shutdown `",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			in := validInput()
+			in.DefectClassList = 1
+			in.ReviewDepth = reviewtriage.DepthDeep
+			in.CounterReview = review.CounterReviewDone
+			reported := classedFinding()
+			reported.FilePath, reported.Description = "reported.go", description
+			reported.RepairScope, reported.RepairLocator = review.RepairScopePattern, "rg 'Map<string>' <dir>"
+			reported.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadOtherRepository, Reference: "acme/lib:<pkg>/retry.go"}
+			unverified := reported
+			unverified.FilePath, unverified.Source = "unverified.go", reviewpost.FindingSourceCounterReview
+			carried := reported
+			carried.FilePath = "carried.go"
+			in.Findings = []reviewpost.FindingInput{reported, unverified, carried}
+			built := reviewpost.BuildFindings(in)
+			stored := make([]reviewpost.StoredFinding, 0, len(built))
+			for _, f := range built {
+				stored = append(stored, reviewpost.StoredFinding{Finding: f, Status: reviewpost.FindingStatusOpen, LiveReported: true})
+			}
+			in.Findings = in.Findings[:2]
+
+			_, _, got := renderBuilt(in, stored)
+
+			for _, want := range []string{
+				"/medium] `reported.go`: " + description + "\n  - " + notes,
+				"/medium] `unverified.go`: " + description + "\n  - _(unverified: ",
+				"/medium] `carried.go`: " + description + "\n  - " + notes,
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)
+				}
+			}
+			if n := strings.Count(got, notes); n != 3 {
+				t.Errorf("the two notes are rendered whole %d times, want 3:\n%s", n, got)
+			}
+		})
 	}
 }
 

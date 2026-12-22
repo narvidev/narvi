@@ -344,9 +344,9 @@ func TestRenderVerdictComment_StandingNotes(t *testing.T) {
 		"    - findings resting on what the reviewer could not read `1 high, 1 medium` (needs_human)\n",
 		"- [coverage/low] `retry_test.go`: A test that retries twice would show the bound. _(a test that may help; not counted)_\n",
 		"- [general/low] `a.go`: Name the constant. _(optional; not counted)_\n",
-		"- [general/high] `b.go`: The client retries a non-idempotent call. _(rests on `example.com/client@v1.4.0`, a dependency's source, which the reviewer could not read; a person decides)_\n",
+		"- [general/high] `b.go`: The client retries a non-idempotent call.\n  - _(rests on `example.com/client@v1.4.0`, a dependency's source, which the reviewer could not read; a person decides)_\n",
 		"\n**Still open from earlier reviews (1):**\n\n" +
-			"- [general/medium] `c1.go`: finding c1 _(rests on `acme/lib:pkg/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n",
+			"- [general/medium] `c1.go`: finding c1\n  - _(rests on `acme/lib:pkg/retry.go`, in another repository, which the reviewer could not read; a person decides)_\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("RenderVerdictComment() missing %q in:\n%s", want, got)

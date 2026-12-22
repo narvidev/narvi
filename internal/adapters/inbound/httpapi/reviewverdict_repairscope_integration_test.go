@@ -189,7 +189,7 @@ func TestPostReviewVerdict_RecordsClassAndScope(t *testing.T) {
 
 	body := latestVerdictOutboxBody(ctx, t, rig, session.ID)
 	for _, want := range []string{
-		"`internal/queue/queue.go`: Acknowledges a delivery before the write commits. _(repair every place the same cause shows: `grep -rn 'Ack(' <internal>`)_",
+		"`internal/queue/queue.go`: Acknowledges a delivery before the write commits.\n  - _(repair every place the same cause shows: `grep -rn 'Ack(' <internal>`)_",
 		"`internal/cache/cache.go`: Serves a stale entry after an eviction. _(repair: rethink the approach, not this place)_",
 		"`internal/auth/token.go`: Logs the refresh token.\n",
 	} {
