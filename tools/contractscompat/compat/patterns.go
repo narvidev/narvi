@@ -26,7 +26,9 @@ const maxPatternPairs = 10_000
 
 // readAlike matches the start of a pattern that ECMA-262, the dialect JSON
 // Schema names, with its u flag or without, and Go's regexp, which the walk
-// and the generated decoders read a pattern with, read as the same set. A
+// and the generated decoders read a pattern with, read as the same set.
+// (Without u, a character beyond the BMP is read as two: a proof over every
+// character covers these too, a pattern in ASCII naming none of them.) A
 // proof about one dialect says nothing of the other, so a pattern is
 // compared only when readAlike matches all of it. It lists what is known to
 // be read alike, not what is known not to be: printable ASCII, the
