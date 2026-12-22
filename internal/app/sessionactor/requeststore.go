@@ -45,10 +45,9 @@
 // every field again and charges the turn's 64 MiB bound
 // (platform.MaxTurnRequestStoreBytes) per chunk stored, a replayed chunk
 // stored and charged once, as WriteStep charges a stored layout. A layout
-// reaches the store only through
-// WriteStep, which validates it (decisiontrace.RequestLayout.Validate:
-// at most 64 MiB announced, one length per segment however often it is
-// cited) before it reads anything.
+// reaches the store only through WriteStep, which validates it
+// (decisiontrace.RequestLayout.Validate: at most 64 MiB announced, one
+// length per segment however often it is cited) before it reads anything.
 
 package sessionactor
 

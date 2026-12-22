@@ -487,6 +487,7 @@ func TestRequestSegment_DroppedWhenNotTheTurnsOwn(t *testing.T) {
 		}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			logs := captureDefaultLoggerJSONSync(t)
 			ctx := context.Background()
 			rig := newTransportRig(ctx, t, tc.storing, tc.wired)
 			evt := chunk(rig)
@@ -499,6 +500,9 @@ func TestRequestSegment_DroppedWhenNotTheTurnsOwn(t *testing.T) {
 			}
 			if n := rig.count(ctx, t, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'request_segment'`, rig.sessionID); n != 0 {
 				t.Fatalf("%d request_segment events stored", n)
+			}
+			if got := countLogLines(t, logs, "sessionactor: a request segment's chunk was not stored"); got != 0 {
+				t.Fatalf("the store refused %d chunks, want the actor to drop them without asking it", got)
 			}
 		})
 	}
@@ -811,16 +815,17 @@ func TestDispatch_RequestStoreThatDoesNotAnswer(t *testing.T) {
 
 // TestRequestStore_CallGivenUpPausesTheNext proves the bound on the store
 // calls an event makes: while the store does not answer, the first chunk's
-// call is given up and the next chunk's is not made, so the actor goes on
-// to the events behind them; and once the pause is over and the store
-// answers, a chunk is stored again.
+// event is answered before its call, which is given up, and the next
+// chunk's call is not made, so the actor goes on to the events behind them;
+// and once the pause is over and the store answers, a chunk is stored
+// again.
 func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
 	const failed = "sessionactor: storing a request segment's chunk failed"
 	logs := captureDefaultLoggerJSONSync(t)
 	ctx := context.Background()
 	pause := 3 * time.Second
 	rig := newTransportRig(ctx, t, true, true, func(to *platform.Timeouts) {
-		to.RequestStoreCallTimeout, to.SandboxEventAckTimeout = 200*time.Millisecond, pause
+		to.RequestStoreCallTimeout, to.SandboxEventAckTimeout = time.Second, pause
 	})
 	chunk := func(text string) sandboxws.RequestSegment {
 		sum := sha256.Sum256([]byte(text))
@@ -831,7 +836,16 @@ func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
 	release := holdRepoSettings(ctx, t, rig.pool)
 	defer release()
 	start := time.Now() // before the call is given up, and givenUp after
-	rig.send(ctx, t, 1, chunk("one"))
+	one := chunk("one")
+	raw, err := json.Marshal(one)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	sendSandboxEventForTest(ctx, t, rig.actor, SandboxEvent{Type: one.Type, Gen: 1, MessageID: one.MessageId, Raw: raw})
+	if got := countLogLines(t, logs, failed); got != 0 {
+		t.Fatal("the event was answered only once its call to the store was over")
+	}
+	barrier(ctx, t, rig.actor)
 	givenUp := time.Now()
 	if got := countLogLines(t, logs, failed); got != 1 {
 		t.Fatalf("%d calls to the held store logged as failed, want the one given up", got)
