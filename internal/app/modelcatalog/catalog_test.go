@@ -412,6 +412,7 @@ func TestPiCatalog_ReturnsDefensiveCopy(t *testing.T) {
 		{"model", func(c *PiCatalogue) { c.Providers[0].Models[0].ID = "MUTATED" }},
 		{"variants", func(c *PiCatalogue) { c.Providers[0].Models[0].Variants[0] = "MUTATED" }},
 		{"api", func(c *PiCatalogue) { *c.Providers[0].API = "MUTATED" }},
+		{"keyEnvNames", func(c *PiCatalogue) { c.Providers[0].KeyEnvNames[0] = "MUTATED" }},
 		{"cost", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Input = -1 }},
 		{"tiers", func(c *PiCatalogue) { piModelIn(c, "gpt-5.4").Cost.Tiers[0].Input = -1 }},
 	}
@@ -453,7 +454,9 @@ func piModelIn(c *PiCatalogue, id string) *PiModel {
 // (docs/DECISIONS.md), by pi-ai's ids, each with the one API pi serves its
 // chat models through, "" for a provider whose chat models use two. Of the
 // 18 the decision names, ant-ling and meta are not here: the pinned
-// OpenCode's bundled catalogue lists neither (criterion (2)).
+// OpenCode's bundled catalogue lists neither (criterion (2)); nor is zai,
+// whose models pi-ai serves from its coding plan's endpoint, a person's
+// subscription (criterion (4)), as zai-coding-cn's.
 var admittedProviders = map[string]string{
 	"baseten":           "openai-completions",
 	"cerebras":          "openai-completions",
@@ -470,19 +473,20 @@ var admittedProviders = map[string]string{
 	"vercel-ai-gateway": "anthropic-messages",
 	"xai":               "openai-responses",
 	"xiaomi":            "openai-completions",
-	"zai":               "openai-completions",
 }
 
 // TestPiCatalogue_AdmittedProviders: the generated catalogue holds exactly
 // the three Narvi delivers an API key for, openai-codex (a linked ChatGPT
 // account's models) and the admitted providers, never one the decision
 // leaves out (amazon-bedrock, moonshotai-cn beside moonshotai, the
-// subscription plans, ant-ling and meta). Each records the one API pi
-// serves its chat models through, which a models-file entry for a model
-// added in Settings names (technical plan §45.3), and PiProviderAPI reads
-// it; a provider whose chat models use two APIs (fireworks, openrouter)
-// records none, so PiProviderAPI answers none for it, while its generated
-// models are listed all the same. PiProviderAPI knows no other provider.
+// subscription plans, zai among them, ant-ling and meta). Each records
+// pi-ai's key variables, but openai-codex, whose credential is the ChatGPT
+// link; and the one API pi serves its chat models through, which a
+// models-file entry for a model added in Settings names (technical plan
+// §45.3), and PiProviderAPI reads it; a provider whose chat models use two
+// APIs (fireworks, openrouter) records none, so PiProviderAPI answers none
+// for it, while its generated models are listed all the same.
+// PiProviderAPI knows no other provider.
 func TestPiCatalogue_AdmittedProviders(t *testing.T) {
 	t.Parallel()
 
@@ -508,6 +512,9 @@ func TestPiCatalogue_AdmittedProviders(t *testing.T) {
 		if ok != (p.API != nil) || (ok && api != *p.API) {
 			t.Errorf("PiProviderAPI(%s) = %q, %v; want the recorded API, and none when it records none", p.ID, api, ok)
 		}
+		if (len(p.KeyEnvNames) == 0) != (p.ID == "openai-codex") {
+			t.Errorf("%s records key variables %v; want pi-ai's, and none for openai-codex alone", p.ID, p.KeyEnvNames)
+		}
 		if len(p.Models) == 0 || !Lists(agentruntime.Pi, p.ID+"/"+p.Models[0].ID) {
 			t.Errorf("%s's generated models are not listed", p.ID)
 		}
@@ -515,7 +522,7 @@ func TestPiCatalogue_AdmittedProviders(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("the providers and their chat APIs are\n  %v\nwant\n  %v", got, want)
 	}
-	for _, provider := range []string{"", "otherlab", "Anthropic", "amazon-bedrock", "moonshotai-cn", "ant-ling", "meta"} {
+	for _, provider := range []string{"", "otherlab", "Anthropic", "amazon-bedrock", "moonshotai-cn", "zai", "zai-coding-cn", "ant-ling", "meta"} {
 		if api, ok := PiProviderAPI(provider); ok {
 			t.Errorf("PiProviderAPI(%q) = %q, true; want no API", provider, api)
 		}

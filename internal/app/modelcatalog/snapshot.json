@@ -8,6 +8,11 @@
     {
       "api": "anthropic-messages",
       "id": "anthropic",
+      "keyEnvNames": [
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_OAUTH_TOKEN",
+        "ANTHROPIC_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1000000,
@@ -373,6 +378,9 @@
     {
       "api": "openai-completions",
       "id": "baseten",
+      "keyEnvNames": [
+        "BASETEN_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -658,6 +666,9 @@
     {
       "api": "openai-completions",
       "id": "cerebras",
+      "keyEnvNames": [
+        "CEREBRAS_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 131072,
@@ -703,6 +714,9 @@
     {
       "api": "openai-completions",
       "id": "deepseek",
+      "keyEnvNames": [
+        "DEEPSEEK_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1000000,
@@ -748,6 +762,9 @@
     {
       "api": null,
       "id": "fireworks",
+      "keyEnvNames": [
+        "FIREWORKS_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -1973,6 +1990,9 @@
     {
       "api": "google-generative-ai",
       "id": "google",
+      "keyEnvNames": [
+        "GEMINI_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -2488,6 +2508,9 @@
     {
       "api": "openai-completions",
       "id": "groq",
+      "keyEnvNames": [
+        "GROQ_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 131072,
@@ -2571,6 +2594,9 @@
     {
       "api": "openai-completions",
       "id": "huggingface",
+      "keyEnvNames": [
+        "HF_TOKEN"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -4307,6 +4333,9 @@
     {
       "api": "anthropic-messages",
       "id": "minimax",
+      "keyEnvNames": [
+        "MINIMAX_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 204800,
@@ -4427,6 +4456,9 @@
     {
       "api": "anthropic-messages",
       "id": "minimax-cn",
+      "keyEnvNames": [
+        "MINIMAX_CN_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 204800,
@@ -4547,6 +4579,9 @@
     {
       "api": "mistral-conversations",
       "id": "mistral",
+      "keyEnvNames": [
+        "MISTRAL_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 256000,
@@ -4945,6 +4980,9 @@
     {
       "api": "openai-completions",
       "id": "moonshotai",
+      "keyEnvNames": [
+        "MOONSHOT_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 262144,
@@ -5069,6 +5107,9 @@
     {
       "api": "openai-responses",
       "id": "openai",
+      "keyEnvNames": [
+        "OPENAI_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 400000,
@@ -6112,6 +6153,7 @@
     {
       "api": "openai-codex-responses",
       "id": "openai-codex",
+      "keyEnvNames": null,
       "models": [
         {
           "contextWindow": 272000,
@@ -6465,6 +6507,9 @@
     {
       "api": null,
       "id": "openrouter",
+      "keyEnvNames": [
+        "OPENROUTER_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 131072,
@@ -15395,6 +15440,9 @@
     {
       "api": "openai-completions",
       "id": "together",
+      "keyEnvNames": [
+        "TOGETHER_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -15833,6 +15881,9 @@
     {
       "api": "anthropic-messages",
       "id": "vercel-ai-gateway",
+      "keyEnvNames": [
+        "AI_GATEWAY_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 40960,
@@ -22677,6 +22728,9 @@
     {
       "api": "openai-responses",
       "id": "xai",
+      "keyEnvNames": [
+        "XAI_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1000000,
@@ -22800,6 +22854,9 @@
     {
       "api": "openai-completions",
       "id": "xiaomi",
+      "keyEnvNames": [
+        "XIAOMI_API_KEY"
+      ],
       "models": [
         {
           "contextWindow": 1048576,
@@ -22853,158 +22910,6 @@
           "variants": [
             "off",
             "high"
-          ]
-        }
-      ]
-    },
-    {
-      "api": "openai-completions",
-      "id": "zai",
-      "models": [
-        {
-          "contextWindow": 202752,
-          "cost": {
-            "cacheRead": 0.11,
-            "cacheWrite": 0,
-            "input": 0.6,
-            "output": 2.2
-          },
-          "defaultLevel": "medium",
-          "id": "glm-4.7",
-          "name": "GLM-4.7",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "off",
-            "minimal",
-            "low",
-            "medium",
-            "high"
-          ]
-        },
-        {
-          "contextWindow": 202752,
-          "cost": {
-            "cacheRead": 0.24,
-            "cacheWrite": 0,
-            "input": 1.2,
-            "output": 4
-          },
-          "defaultLevel": "medium",
-          "id": "glm-5-turbo",
-          "name": "GLM-5-Turbo",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "off",
-            "minimal",
-            "low",
-            "medium",
-            "high"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.26,
-            "cacheWrite": 0,
-            "input": 1.4,
-            "output": 4.4
-          },
-          "defaultLevel": "high",
-          "id": "glm-5.2",
-          "name": "GLM-5.2",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "off",
-            "high",
-            "max"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": null,
-          "defaultLevel": "high",
-          "id": "glm-5.2-highspeed",
-          "name": "GLM-5.2 Highspeed",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "off",
-            "high",
-            "max"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.26,
-            "cacheWrite": 0,
-            "input": 1.4,
-            "output": 4.4
-          },
-          "defaultLevel": "high",
-          "id": "glm-5.3",
-          "name": "GLM-5.3",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "low",
-            "high",
-            "max"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.03,
-            "cacheWrite": 0,
-            "input": 0.15,
-            "output": 0.5
-          },
-          "defaultLevel": "high",
-          "id": "glm-5.3-flash",
-          "name": "GLM-5.3-Flash",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "low",
-            "high",
-            "max"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": null,
-          "defaultLevel": "high",
-          "id": "glm-5.3-highspeed",
-          "name": "GLM-5.3 Highspeed",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "low",
-            "high",
-            "max"
-          ]
-        },
-        {
-          "contextWindow": 1000000,
-          "cost": {
-            "cacheRead": 0.26,
-            "cacheWrite": 0,
-            "input": 1.4,
-            "output": 4.4
-          },
-          "defaultLevel": "high",
-          "id": "glm-5.4",
-          "name": "GLM-5.4",
-          "reasoning": true,
-          "toolCall": true,
-          "variants": [
-            "low",
-            "high",
-            "max"
           ]
         }
       ]

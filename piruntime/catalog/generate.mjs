@@ -15,11 +15,13 @@
 // current level. A model whose input or output price is not strictly
 // positive is unpriced, `cost: null`, never 0, so it never reads as free.
 // Each provider records `api`, the one API its chat models are served
-// through, or null when they are served through more than one. The output
+// through, or null when they are served through more than one, and
+// `keyEnvNames`, the variables pi-ai reads its API key from. The output
 // is stable: providers and models sorted by id, object keys sorted, the
 // `source` header first.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { findEnvKeys } from "@earendil-works/pi-ai/compat";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai/models";
 import { getBuiltinModelDataGeneratedAt, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
@@ -53,7 +55,6 @@ const PROVIDERS = [
   "vercel-ai-gateway",
   "xai",
   "xiaomi",
-  "zai",
 ];
 
 // The level a turn runs at when it names none, before clamping to the
@@ -164,6 +165,29 @@ function chatAPI(id, models) {
   return apis.length === 1 ? apis[0] : null;
 }
 
+// everyVariableSet is an environment in which every variable is set, so
+// findEnvKeys, which answers the variables it reads that are set, answers
+// every one it reads.
+const everyVariableSet = new Proxy({}, { get: (_, name) => (typeof name === "string" ? "set" : undefined) });
+
+// keyEnvNames is the environment variables pi-ai reads provider's API key
+// from, in the order it reads them (its findEnvKeys), or null for a
+// provider it reads none for (openai-codex, whose credential is the
+// ChatGPT link). The agent's key table is held to it, so a variable pi-ai
+// renames fails a test rather than a turn. pi-ai exports findEnvKeys from
+// its compat entry point alone; a version without it fails this import in
+// the pull request that moves the pin.
+function keyEnvNames(id) {
+  const names = findEnvKeys(id, everyVariableSet);
+  if (names === undefined) {
+    return null;
+  }
+  if (!Array.isArray(names) || names.length === 0 || names.some((n) => typeof n !== "string" || n === "")) {
+    fail(`${id}: pi-ai's key variables ${JSON.stringify(names)}`);
+  }
+  return names;
+}
+
 function providers() {
   if (new Set(PROVIDERS).size !== PROVIDERS.length) {
     fail("a provider is listed twice");
@@ -180,7 +204,7 @@ function providers() {
         fail(`${id}/${models[i].id} is listed twice`);
       }
     }
-    return { id, api: chatAPI(id, builtin), models };
+    return { id, api: chatAPI(id, builtin), keyEnvNames: keyEnvNames(id), models };
   });
 }
 

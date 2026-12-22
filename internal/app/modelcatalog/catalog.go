@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
@@ -146,11 +147,15 @@ type PiSource struct {
 // api a models-file entry for a model added in Settings names (technical
 // plan §45.3). It is nil for a provider whose chat models use two or more
 // APIs: its generated models run, each on its own, and which one a model
-// added in Settings would speak is unknown.
+// added in Settings would speak is unknown. KeyEnvNames is the environment
+// variables pi-ai reads the provider's API key from, in the order it reads
+// them (its findEnvKeys), nil for a provider it reads none for
+// (openai-codex): piruntime's key table is held to it.
 type PiProvider struct {
-	ID     string    `json:"id"`
-	API    *string   `json:"api"`
-	Models []PiModel `json:"models"`
+	ID          string    `json:"id"`
+	API         *string   `json:"api"`
+	KeyEnvNames []string  `json:"keyEnvNames"`
+	Models      []PiModel `json:"models"`
 }
 
 // PiModel is one pi chat model. Variants are pi's thinking levels for the
@@ -209,7 +214,7 @@ func mustParsePiSnapshot() PiCatalogue {
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {
-		out.Providers[i] = PiProvider{ID: p.ID, Models: make([]PiModel, len(p.Models))}
+		out.Providers[i] = PiProvider{ID: p.ID, KeyEnvNames: slices.Clone(p.KeyEnvNames), Models: make([]PiModel, len(p.Models))}
 		if p.API != nil {
 			api := *p.API
 			out.Providers[i].API = &api

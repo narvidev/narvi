@@ -283,36 +283,18 @@ func TestEnv_Refuses(t *testing.T) {
 }
 
 // TestKeyEnvNames: the one key table gives each provider pi takes a key
-// for pi-ai's own variable (pi-ai's env-api-keys.js at the pinned
-// version), no two providers one variable; it holds exactly the providers
-// of pi's generated catalogue but openai-codex, whose credential is the
-// ChatGPT link's auth file, never a variable; KeyEnvName reads it, and
-// knows no provider the decision of 2026-12-18 leaves out; KeyEnvNames is
-// every variable once, sorted: the names the commands pi runs have unset.
+// for pi-ai's own variable, as pi's generated catalogue records it from
+// pi-ai's findEnvKeys at the pinned version, so a variable pi-ai renames
+// fails here; no two providers share one; it holds exactly the providers
+// of the catalogue but openai-codex, whose credential is the ChatGPT
+// link's auth file, never a variable; KeyEnvName reads it, and knows no
+// provider the decision of 2026-12-18 leaves out; KeyEnvNames is every
+// variable once, sorted: the names the commands pi runs have unset.
 func TestKeyEnvNames(t *testing.T) {
-	want := map[string]string{
-		"anthropic":         "ANTHROPIC_API_KEY",
-		"google":            "GEMINI_API_KEY",
-		"openai":            "OPENAI_API_KEY",
-		"baseten":           "BASETEN_API_KEY",
-		"cerebras":          "CEREBRAS_API_KEY",
-		"deepseek":          "DEEPSEEK_API_KEY",
-		"fireworks":         "FIREWORKS_API_KEY",
-		"groq":              "GROQ_API_KEY",
-		"huggingface":       "HF_TOKEN",
-		"minimax":           "MINIMAX_API_KEY",
-		"minimax-cn":        "MINIMAX_CN_API_KEY",
-		"mistral":           "MISTRAL_API_KEY",
-		"moonshotai":        "MOONSHOT_API_KEY",
-		"openrouter":        "OPENROUTER_API_KEY",
-		"together":          "TOGETHER_API_KEY",
-		"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
-		"xai":               "XAI_API_KEY",
-		"xiaomi":            "XIAOMI_API_KEY",
-		"zai":               "ZAI_API_KEY",
-	}
-	if !maps.Equal(keyEnvNames, want) {
-		t.Errorf("keyEnvNames =\n  %v\nwant\n  %v", keyEnvNames, want)
+	// readFirst is what pi-ai reads before a provider's key and Env never
+	// sets: anthropic's bearer token and OAuth token.
+	readFirst := map[string][]string{
+		ProviderAnthropic: {"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_OAUTH_TOKEN"},
 	}
 	owner := map[string]string{}
 	for provider, name := range keyEnvNames {
@@ -325,11 +307,15 @@ func TestKeyEnvNames(t *testing.T) {
 	for _, p := range modelcatalog.PiCatalog().Providers {
 		catalogue[p.ID] = true
 		name, ok := KeyEnvName(p.ID)
-		switch {
-		case p.ID == ProviderOpenAICodex && ok:
-			t.Errorf("KeyEnvName(%s) = %q, true; want none: its credential is the ChatGPT link's auth file", p.ID, name)
-		case p.ID != ProviderOpenAICodex && (!ok || name != keyEnvNames[p.ID]):
-			t.Errorf("KeyEnvName(%s) = %q, %v; want its variable", p.ID, name, ok)
+		if p.ID == ProviderOpenAICodex {
+			if ok {
+				t.Errorf("KeyEnvName(%s) = %q, true; want none: its credential is the ChatGPT link's auth file", p.ID, name)
+			}
+			continue
+		}
+		keys := slices.DeleteFunc(slices.Clone(p.KeyEnvNames), func(n string) bool { return slices.Contains(readFirst[p.ID], n) })
+		if len(keys) != 1 || !ok || name != keys[0] || name != keyEnvNames[p.ID] {
+			t.Errorf("KeyEnvName(%s) = %q, %v; want pi-ai's variable, of %q", p.ID, name, ok, p.KeyEnvNames)
 		}
 	}
 	for provider := range keyEnvNames {
@@ -337,12 +323,12 @@ func TestKeyEnvNames(t *testing.T) {
 			t.Errorf("%s has a key variable and no model in pi's generated catalogue", provider)
 		}
 	}
-	for _, provider := range []string{"", "Anthropic", "amazon-bedrock", "moonshotai-cn", "opencode", "ant-ling", "meta", "kimi-coding"} {
+	for _, provider := range []string{"", "Anthropic", "amazon-bedrock", "moonshotai-cn", "opencode", "ant-ling", "meta", "kimi-coding", "zai", "zai-coding-cn"} {
 		if name, ok := KeyEnvName(provider); ok {
 			t.Errorf("KeyEnvName(%q) = %q, true; want none", provider, name)
 		}
 	}
-	names := slices.Sorted(maps.Values(want))
+	names := slices.Sorted(maps.Values(keyEnvNames))
 	if got := KeyEnvNames(); !slices.Equal(got, names) {
 		t.Errorf("KeyEnvNames = %q, want %q", got, names)
 	}

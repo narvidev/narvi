@@ -299,11 +299,13 @@ const (
 
 // keyEnvNames is the one table of the providers pi takes an API key for,
 // by pi-ai's provider ids, and the one environment variable pi-ai reads
-// each one's key from (pi-ai's env-api-keys.js, at the pinned version):
-// Env sets a delivered key under it, KeyEnvNames unsets every one of them
-// in the commands pi runs, and the sandbox agent gives pi a key only for a
-// provider it holds (KeyEnvName). pi-ai reads ANTHROPIC_OAUTH_TOKEN before
-// ANTHROPIC_API_KEY; Env never sets it.
+// each one's key from (its findEnvKeys at the pinned version, which pi's
+// generated catalogue records for every provider and TestKeyEnvNames
+// holds this table to): Env sets a delivered key under it, the commands
+// pi runs have every one of them unset (KeyEnvNames), and the sandbox
+// agent gives pi a key only for a provider it holds (KeyEnvName). pi-ai
+// reads ANTHROPIC_AUTH_TOKEN and ANTHROPIC_OAUTH_TOKEN before
+// ANTHROPIC_API_KEY; Env never sets them.
 //
 // Beside the three, it holds the providers OpenCode ran on a key from a
 // sandbox secret that decision 4 of 2026-12-18 opens (docs/DECISIONS.md):
@@ -332,7 +334,6 @@ var keyEnvNames = map[string]string{
 	"vercel-ai-gateway": "AI_GATEWAY_API_KEY",
 	"xai":               "XAI_API_KEY",
 	"xiaomi":            "XIAOMI_API_KEY",
-	"zai":               "ZAI_API_KEY",
 }
 
 // KeyEnvName returns the environment variable pi-ai reads provider's API
