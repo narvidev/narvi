@@ -50,6 +50,8 @@ func TestReadNotice(t *testing.T) {
 		{"a configuration error, with a server named config", head + "  config: /agent/mcp.json: s3cret" + tail, nil, noticeUnrecognized},
 		{"still connecting", "MCP servers are still connecting; their tools become available once connected.", nil, noticeConnecting},
 		{"pi's MCP support failing", "MCP failed to load: s3cret", nil, noticeLoadFailed},
+		{"tools out of reach", "MCP tools are only reachable from the codemode or tool_search tool, but neither is active; they cannot be called.", nil, ""},
+		{"tools out of reach, codemode loaded", "MCP tools are only reachable from the codemode or tool_search tool, but neither is active (autoEnableCodemode is false); they cannot be called.", nil, ""},
 		{"another notice", "s3cret", nil, noticeUnrecognized},
 		{"an empty notice", "", nil, noticeUnrecognized},
 	}

@@ -680,6 +680,58 @@ func TestRealPi_LoneFailedServerIsWarned(t *testing.T) {
 	}
 }
 
+// TestRealPi_ToolsLeftOutAreToldOnce: a server with a tool whose
+// parameter's name model providers refuse is connected, its other tool is
+// declared, and the turn carries one warning naming the server: pi's second
+// notice, that no tool reaches the one left out, adds none, neither to the
+// turn or the next nor to the sandbox log.
+func TestRealPi_ToolsLeftOutAreToldOnce(t *testing.T) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "narvi-test-left", Version: "1"}, nil)
+	for name, schema := range map[string]string{
+		"fine": `{"type":"object","properties":{"text":{"type":"string"}}}`,
+		"left": `{"type":"object","properties":{"$text":{"type":"string"}}}`,
+	} {
+		s.AddTool(&mcp.Tool{Name: name, Description: "A tool.", InputSchema: json.RawMessage(schema)},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true}))
+	t.Cleanup(srv.Close)
+	logs := &lockedWriter{}
+	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+	r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	r.withMCP(agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"docs": {URL: srv.URL}}}, nil)
+	first := r.turn(context.Background(), prompt("one", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	first.complete(t)
+	want := "pi: " + mcpReport{"docs", mcpToolsLeft, ""}.String() + "."
+	if got := first.warnings(); !slices.Equal(got, []string{want}) {
+		t.Errorf("the first turn's warnings = %q, want %q", got, want)
+	}
+	if tools := r.fake.Requests()[0].ToolNames(); !slices.Contains(tools, "mcp__docs__fine") || slices.Contains(tools, "mcp__docs__left") {
+		t.Errorf("the request declares %v, want fine and not left", tools)
+	}
+	conv := first.conversationID
+	second := r.turn(context.Background(), prompt("two", &conv))
+	if second.err != nil {
+		t.Fatal(second.err)
+	}
+	second.complete(t)
+	if got := second.warnings(); len(got) != 0 {
+		t.Errorf("the second turn's warnings = %q, want none", got)
+	}
+	log := logs.String()
+	if n := strings.Count(log, `msg="pi: an MCP server needs attention" server=docs`); n != 1 {
+		t.Errorf("the sandbox log names docs' state %d times, want once:\n%s", n, log)
+	}
+	if strings.Contains(log, noticeUnrecognized) || strings.Contains(log, `msg="pi: "`) {
+		t.Errorf("the sandbox log holds pi's second notice:\n%s", log)
+	}
+}
+
 // TestRealPi_SubAgentFailedServerIsLogged: a general sub-agent's process
 // starts its primary's servers again. The one that fails there is logged as
 // a sub-agent's, and the turn is told of it once, by its own process.

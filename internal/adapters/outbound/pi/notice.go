@@ -12,8 +12,10 @@ import (
 // extension, which Narvi's loader runs (piruntime/extension/mcp.ts), sends
 // a notice, an extension_ui_request whose method is notify: once every
 // server it started has settled, the servers that failed (with the first
-// line of the error) or need a sign-in, and, when the first run waited
-// for them in vain, that some are still connecting. The loader reports
+// line of the error), need a sign-in or have tools it does not offer, and,
+// when the first run waited for them in vain, that some are still
+// connecting. When a server has tools it does not offer, it also says,
+// before the next run, that no tool reaches them. The loader reports
 // each server's declared tools before every run, under mcpStatusKey.
 //
 // A notice's text is never repeated, neither to the session nor in the
@@ -130,7 +132,10 @@ const (
 
 // readNotice is what pi's notice message says of servers, the configured
 // ones: a report per server it names, at most one each, or, when it names
-// none, one of the fixed texts above. Nothing it returns holds any of
+// none, one of the fixed texts above. It is nothing at all for the notice
+// that tools are out of reach without codemode or tool_search, which no
+// Narvi process offers: it names no server, and says again what the notice
+// naming the server says (mcpToolsLeft). Nothing it returns holds any of
 // message but a configured server's name.
 func readNotice(message string, servers []string) (reports []mcpReport, general string) {
 	switch {
@@ -138,6 +143,8 @@ func readNotice(message string, servers []string) (reports []mcpReport, general 
 		return nil, noticeConnecting
 	case strings.HasPrefix(message, "MCP failed to load: "):
 		return nil, noticeLoadFailed
+	case strings.HasPrefix(message, "MCP tools are only reachable from the codemode or tool_search tool, "):
+		return nil, ""
 	}
 	seen := map[string]bool{}
 	for line := range strings.Lines(message) {
@@ -199,9 +206,12 @@ func (a *Adapter) uiRecord(l *live, raw json.RawMessage) bool {
 // since pi reports a server's failure once its servers settled, which may
 // be before the turn that started the process is on it, or after that turn
 // ended. A sub-agent's process takes its primary's servers, so its notices
-// are logged only.
+// are logged only. A notice readNotice reads nothing in is dropped.
 func (a *Adapter) notice(l *live, message string) {
 	reports, warning := readNotice(message, a.cfg.MCP.Servers)
+	if len(reports) == 0 && warning == "" {
+		return
+	}
 	if len(reports) == 0 {
 		a.log.Warn("pi: "+warning, "subAgent", l.sub != nil)
 	} else {
