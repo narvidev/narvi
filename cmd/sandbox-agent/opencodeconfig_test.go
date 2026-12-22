@@ -36,6 +36,11 @@ func testTimeouts() platform.Timeouts {
 		AutomationEnvVarFetchMaxAttempts:    1,
 		AutomationEnvVarFetchRetryBaseDelay: 1,
 		AutomationEnvVarFetchRetryMaxDelay:  1,
+
+		ProviderCredentialFetchTimeout:        testSandboxSecretsFetchTimeout,
+		ProviderCredentialFetchMaxAttempts:    1,
+		ProviderCredentialFetchRetryBaseDelay: 1,
+		ProviderCredentialFetchRetryMaxDelay:  1,
 	}
 }
 

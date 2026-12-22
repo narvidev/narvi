@@ -291,8 +291,10 @@ func GetRepoSettings(repoSettings *postgres.RepoSettingsStore, reviewVerdictDeps
 		// suffices to read" list -- all the SAME admin-only row as
 		// ActionToggleAutoMerge, so this changes nothing about who could
 		// already read this endpoint, only documents each new toggle's
-		// own read gate explicitly.
-		if !authorizeAny(w, r, authz.Resource{}, authz.ActionConfigureBlockOnHighRisk, authz.ActionConfigureAutoApprove, authz.ActionToggleAutoMerge, authz.ActionToggleAutoRetriggerReview, authz.ActionToggleDescriptionAutofix, authz.ActionConfigureReviewDepth, authz.ActionConfigureReviewCostBudget, authz.ActionSetSessionSpendCap) {
+		// own read gate explicitly. (§52.4) adds
+		// ActionConfigureRequestStore, admin and maintainer, the roles
+		// ActionConfigureAutoApprove already lets read.
+		if !authorizeAny(w, r, authz.Resource{}, authz.ActionConfigureBlockOnHighRisk, authz.ActionConfigureAutoApprove, authz.ActionToggleAutoMerge, authz.ActionToggleAutoRetriggerReview, authz.ActionToggleDescriptionAutofix, authz.ActionConfigureReviewDepth, authz.ActionConfigureReviewCostBudget, authz.ActionSetSessionSpendCap, authz.ActionConfigureRequestStore) {
 			return
 		}
 
@@ -305,7 +307,8 @@ func GetRepoSettings(repoSettings *postgres.RepoSettingsStore, reviewVerdictDeps
 			return
 		}
 
-		resp := restdtos.RepoSettings{RepoFullName: repoFullName}
+		requestStoreOff := false
+		resp := restdtos.RepoSettings{RepoFullName: repoFullName, RequestStoreEnabled: &requestStoreOff}
 
 		settings, err := repoSettings.Get(ctx, repoFullName)
 		if err != nil {
@@ -369,6 +372,7 @@ func repoSettingsFromRow(repoFullName string, settings sqlcgen.RepoSetting) rest
 		AutoRetriggerReviewEnabled: settings.AutoRetriggerReviewEnabled,
 		DescriptionAutofixEnabled:  settings.DescriptionAutofixEnabled,
 		SessionSpendCapUsd:         sessionSpendCapUSD(settings.SessionSpendCapUsd),
+		RequestStoreEnabled:        &settings.RequestStoreEnabled,
 	}
 	if settings.MaxAutoApproveFilesChanged != nil {
 		v := int(*settings.MaxAutoApproveFilesChanged)

@@ -29,6 +29,7 @@ package controlplane
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -92,6 +93,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/reconciler"
 	"github.com/narvidev/narvi/internal/app/releasereview"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
+	"github.com/narvidev/narvi/internal/app/requeststore"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/sessionactivity"
@@ -188,6 +190,7 @@ type App struct {
 	modelProbeRunner        *modelprobe.Runner
 	digestPump              *digest.Pump
 	uploadSweeper           *uploadsweep.Sweeper
+	requestStoreSweeper     *requeststore.Sweeper
 	providerCredentialStore *postgres.ProviderCredentialStore
 	chatGPTDeviceFlow       *chatgptoauth.Client
 
@@ -998,6 +1001,25 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// attributed session/turn/plan-decision writes get the identical
 	// treatment (actor_user_id NULL), not a second, REST-only code path.
 	auditLogStore := postgres.NewAuditLogStore(pool)
+	// requestStore (technical plan §52.4): the exact provider request of
+	// each model step of a session whose every repository opted in, kept
+	// 14 days, encrypted under a key derived from NARVI_TRACE_KEY. Without
+	// the key, sealer stays nil: the store cannot be turned on and nothing
+	// is stored or read, but the sweep still deletes what is past its
+	// retention. requestStoreRows also records the provider credential
+	// each sandbox gen was served.
+	requestStoreRows := postgres.NewRequestStore(pool)
+	var requestStoreSealer *requeststore.Sealer
+	if traceKeyer != nil {
+		if requestStoreSealer, err = requeststore.NewSealer(traceKeyer, rand.Reader); err != nil {
+			return nil, fmt.Errorf("construct the request store's sealer: %w", err)
+		}
+	}
+	requestStore := requeststore.New(pool, requestStoreRows, auditLogStore, requestStoreSealer, cfg.Timeouts, time.Now)
+	requestStoreSweeper, err := requeststore.NewSweeper(pool, requestStoreRows, cfg.Timeouts, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("construct the request store's sweep: %w", err)
+	}
 
 	// outboxStore/linearAgentSessionStore are constructed here (rather than
 	// down where the outbox delivery worker/Linear ingress blocks live
@@ -1589,7 +1611,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// comment) -- another sandbox-bearer-token-authenticated route, not a
 	// browser-facing one.
 	router.Post("/sessions/{sessionID}/provider-credentials",
-		httpapi.ProviderCredentialsDelivery(sessionStore, sandboxStore, githubPRSessionStore, providerCredentialStore, cfg.TokenEncryptionKey))
+		httpapi.ProviderCredentialsDelivery(sessionStore, sandboxStore, githubPRSessionStore, providerCredentialStore, cfg.TokenEncryptionKey, requestStoreRows))
 
 	// sandbox-secrets / opencode-config ("sandbox secrets &
 	// opencode config", §27.1/§27.2): deliberately mounted OUTSIDE
@@ -2621,6 +2643,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		// what was in its request and the decision it took, with no text --
 		// GetSession's own gate, bounded by platform.MaxTurnStepsListed.
 		r.Get("/{sessionID}/turns/{turnID}/steps", httpapi.ListTurnSteps(sessionStore, turnStore))
+		// a step's stored request (technical plan §52.4): the exact provider
+		// request of one model step, byte for byte, where every repository
+		// of the session opted in, or why it is not here -- GetSession's
+		// own gate, not audited.
+		r.Get("/{sessionID}/steps/{stepID}/request", httpapi.GetStepRequest(sessionStore, requestStore))
 		// result (technical plan §43.20, row 182's result): the last run and
 		// its bounded summary, the pull requests the session opened or
 		// reviews, and each one's verdict with its freshness or its absence
@@ -2897,6 +2924,18 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/repos/{owner}/{repo}/session-spend-cap", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Put("/", httpapi.PutSessionSpendCap(pool, repoSettingsStore, auditLogStore, githubPRSessionStore))
+	})
+
+	// /api/repos/{owner}/{repo}/request-store (technical plan §52.4): a
+	// repository's maintainer or an administrator turns the request store
+	// on or off, the write, its request_store.set audit row and, when off,
+	// the deletion of the repository's stored requests in one transaction
+	// -- see httpapi/requeststore.go. Gated by
+	// authz.ActionConfigureRequestStore and scoped like every other
+	// repository-scoped route.
+	router.Route("/api/repos/{owner}/{repo}/request-store", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessionStore, userStore))
+		r.Put("/", httpapi.PutRequestStore(requestStore, repoSettingsStore, githubPRSessionStore))
 	})
 
 	// /api/repos/{owner}/{repo}/review-analytics (§21.1):
@@ -3729,6 +3768,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		modelProbeRunner:        modelProbeRunner,
 		digestPump:              digestPump,
 		uploadSweeper:           uploadSweeper,
+		requestStoreSweeper:     requestStoreSweeper,
 		providerCredentialStore: providerCredentialStore,
 		chatGPTDeviceFlow:       chatGPTDeviceFlow,
 		sessionWaiter:           sessionWaiter,
@@ -3760,6 +3800,7 @@ func (a *App) Run(ctx context.Context, addr string) error {
 	modelProbeRunner := a.modelProbeRunner
 	digestPump := a.digestPump
 	uploadSweeper := a.uploadSweeper
+	requestStoreSweeper := a.requestStoreSweeper
 	providerCredentialStore := a.providerCredentialStore
 	chatGPTDeviceFlow := a.chatGPTDeviceFlow
 	moduleWorkers := a.moduleWorkers
@@ -3946,6 +3987,15 @@ func (a *App) Run(ctx context.Context, addr string) error {
 			return nil
 		})
 	}
+
+	// §52.4: the request store's sweep, deleting stored requests 14 days
+	// after their turn ended, through this same errgroup.
+	group.Go(func() error {
+		if err := requestStoreSweeper.Run(groupCtx); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("request store sweep: %w", err)
+		}
+		return nil
+	})
 
 	// §8.8 ("models: Codex via ChatGPT-account OAuth", §29.5):
 	// chatGPTRefreshPump is the single control-plane refresher for every
