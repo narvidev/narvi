@@ -12,12 +12,13 @@ import (
 // technical plan §52.3).
 const KeyBytes = 32
 
-// The HKDF info strings: one key per purpose, so a later key derived from
-// the same secret (the stored request's encryption, §52.4) never equals
-// this one.
+// The HKDF info strings: one key per purpose, so the stored request's
+// encryption key (§52.4) never equals the HMAC key, and neither reveals the
+// other.
 const (
-	hmacKeyInfo = "narvi decision trace: content hmac v1"
-	keyIDInfo   = "narvi decision trace: key id v1"
+	hmacKeyInfo  = "narvi decision trace: content hmac v1"
+	keyIDInfo    = "narvi decision trace: key id v1"
+	storeKeyInfo = "narvi decision trace: request store v1"
 )
 
 // Keyer keys the digests of a manifest with an HMAC derived from the
@@ -26,8 +27,9 @@ const (
 // stored value was keyed with, so values keyed under two keys are never
 // compared.
 type Keyer struct {
-	mac []byte
-	id  string
+	mac   []byte
+	store []byte
+	id    string
 }
 
 // NewKeyer derives a Keyer from the raw trace key, which must be KeyBytes
@@ -44,8 +46,17 @@ func NewKeyer(raw []byte) (*Keyer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decisiontrace: derive the key id: %w", err)
 	}
-	return &Keyer{mac: mac, id: hex.EncodeToString(idKey)}, nil
+	store, err := hkdf.Key(sha256.New, raw, nil, storeKeyInfo, 32)
+	if err != nil {
+		return nil, fmt.Errorf("decisiontrace: derive the request store key: %w", err)
+	}
+	return &Keyer{mac: mac, store: store, id: hex.EncodeToString(idKey)}, nil
 }
+
+// StoreKey is the AES-256 key the stored request is encrypted under
+// (§52.4), derived from the trace key under its own label. The caller
+// never logs it.
+func (k *Keyer) StoreKey() []byte { return k.store }
 
 // ID is the key's id: 16 hex characters derived from the key, which reveal
 // nothing of it.
