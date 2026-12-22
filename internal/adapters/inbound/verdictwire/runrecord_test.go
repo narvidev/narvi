@@ -323,6 +323,9 @@ func TestDecodeRunRecord_RefusesAMemberNamedTwiceOrInAnotherCase(t *testing.T) {
 // beside its verdict member is capped on its own: with a small verdict, a
 // record at MaxRunRecordRestBytes beside it is read, one byte more is not.
 func TestDecodeRunRecord_BoundsTheRecordBesideItsVerdict(t *testing.T) {
+	if verdictwire.MaxRunRecordRestBytes != 64<<10 {
+		t.Fatalf("MaxRunRecordRestBytes is %d, want 64 KiB, the bound docs/DECISIONS.md states", verdictwire.MaxRunRecordRestBytes)
+	}
 	withPad := func(n int) []byte {
 		head := `{"pad":"` + strings.Repeat("p", n) + `","checkedOutCommit":"` + recHead + `","engineDigest":"` + recDigest +
 			`","promptHashes":{},"passes":` + primaryOnly + `,"verdict":`
