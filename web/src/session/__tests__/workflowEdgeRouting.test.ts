@@ -809,6 +809,13 @@ describe('createRouter -- a drag routes again only the groups it touches, as def
       moved: { s2: card(289, 380, 179) },
     },
     {
+      name: 'a card with no edge moved from where it set how far a loop may grow',
+      edge: 's1:ok:s1',
+      steps: [step('s1', 1, [['ok', 's1']]), step('s2', 2), step('s3', 3)],
+      boxes: { s1: card(0, 0), s2: card(208, -200, 160), s3: card(-768, -1300) },
+      moved: { s3: card(-768, -1190) },
+    },
+    {
       name: 'a card and its loop moved from where the loop set how far another loop may grow',
       edge: 's3:blocked:s3',
       steps: [step('s1', 1), step('s2', 2, [['blocked', 's2']]), step('s3', 3, [['needs_fix', 's3'], ['blocked', 's3']])],
