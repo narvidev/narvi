@@ -36,6 +36,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -202,6 +203,15 @@ func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.Gi
 	}
 }
 
+// The audit_log names of applying a finding's suggested fix (technical plan
+// §51.2): resource review_finding/<identity hash>, as review_finding.rebut
+// names it, the detail naming the session, the pull request, the commit and
+// whether it was applied or, on a suppressed repository, only recorded.
+const (
+	auditResourceTypeReviewFinding          = "review_finding"
+	auditActionReviewFindingApplySuggestion = "review_finding.apply_suggestion"
+)
+
 // ApplySuggestion backs POST
 // /api/sessions/{sessionID}/review/findings/{identityHash}/apply-suggestion
 // (§12.2 item 2, §17.3): 400 for a malformed request, a finding with no
@@ -243,7 +253,7 @@ func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.Gi
 // scm-credentials.go's own identical decrypt-and-use pattern, applied
 // here to a DIFFERENT user (the one clicking Apply, not the one who
 // created the review session).
-func ApplySuggestion(sessions *postgres.SessionStore, prSessions *postgres.GitHubPRSessionStore, reviewFindings *postgres.ReviewFindingStore, identities *postgres.IdentityStore, sourceControl ports.SourceControl, tokenEncryptionKey []byte, timeouts platform.Timeouts) http.HandlerFunc {
+func ApplySuggestion(pool *pgxpool.Pool, sessions *postgres.SessionStore, prSessions *postgres.GitHubPRSessionStore, reviewFindings *postgres.ReviewFindingStore, auditLog *postgres.AuditLogStore, identities *postgres.IdentityStore, sourceControl ports.SourceControl, tokenEncryptionKey []byte, timeouts platform.Timeouts) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, prSession, identityHash, ok := findingRouteContext(w, r, sessions, prSessions)
 		if !ok {
@@ -426,24 +436,41 @@ func ApplySuggestion(sessions *postgres.SessionStore, prSessions *postgres.GitHu
 		// not merged" -- decisioninbox.go/automerge/worker.go), applied
 		// here to a write whose OWN suppressed branch never needed a
 		// sentinel error in the first place.
-		if shadowscm.IsSyntheticCommitSHA(commitSHA) {
-			if _, err := reviewFindings.MarkFixRecorded(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash); err != nil {
-				logger.Error("httpapi: mark review finding fix recorded failed", "error", err)
-				writeError(w, http.StatusInternalServerError, "internal error")
-				return
-			}
+		// The finding's new status and its audit row commit together; the
+		// commit on the code host has already landed (or been recorded as
+		// suppressed), so the row names its SHA and whether it was applied.
+		applied := !shadowscm.IsSyntheticCommitSHA(commitSHA)
+		tx, ok := beginAuditedWrite(w, r, pool, "apply suggestion")
+		if !ok {
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		mark := reviewFindings.WithTx(tx).MarkFixApplied
+		if !applied {
+			mark = reviewFindings.WithTx(tx).MarkFixRecorded
+		}
+		if _, err := mark(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash); err != nil {
+			logger.Error("httpapi: mark review finding after apply-suggestion failed", "error", err, "applied", applied)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		if !commitAuditedWrite(w, r, tx, auditLog, actorUserID, auditActionReviewFindingApplySuggestion, auditResourceTypeReviewFinding, identityHash, map[string]any{
+			"session_id":     sessionID.String(),
+			"repo_full_name": prSession.RepoFullName,
+			"pr_number":      prSession.PrNumber,
+			"commit_sha":     commitSHA,
+			"applied":        applied,
+		}) {
+			return
+		}
+
+		if !applied {
 			writeJSON(w, http.StatusOK, restdtos.ApplySuggestionResponse{
 				IdentityHash: identityHash,
 				CommitSha:    commitSHA,
 				Applied:      false,
 				Message:      "Recorded, not committed: this repository's outgoing changes are suppressed on this deployment.",
 			})
-			return
-		}
-
-		if _, err := reviewFindings.MarkFixApplied(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash); err != nil {
-			logger.Error("httpapi: mark review finding fix applied failed", "error", err)
-			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 

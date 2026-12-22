@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
@@ -23,6 +24,13 @@ type OpenCodeConfigStore struct {
 // NewOpenCodeConfigStore builds an OpenCodeConfigStore backed by pool.
 func NewOpenCodeConfigStore(pool *pgxpool.Pool) *OpenCodeConfigStore {
 	return &OpenCodeConfigStore{q: sqlcgen.New(pool)}
+}
+
+// WithTx returns an OpenCodeConfigStore whose queries run on tx: a
+// configuration write and its audit_log row commit together (technical
+// plan §13.3, §51.2).
+func (s *OpenCodeConfigStore) WithTx(tx pgx.Tx) *OpenCodeConfigStore {
+	return &OpenCodeConfigStore{q: s.q.WithTx(tx)}
 }
 
 // UpsertEnvironment creates or replaces the (at most one) opencode_configs
