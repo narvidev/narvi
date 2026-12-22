@@ -180,6 +180,28 @@ func TestExtension_DeclaresOnlyItsExtension(t *testing.T) {
 	}
 }
 
+// TestExtension_MCPLoaderBesideIt: the MCP loader a process given servers
+// loads is the extension's mcp.ts, in the image as in the embedded files,
+// and it hands pi's MCP extension an API whose registerCommand does
+// nothing (TestRealPi_SlashPromptReachesTheModelWithServers runs it).
+func TestExtension_MCPLoaderBesideIt(t *testing.T) {
+	if got, want := ImageLayout().MCPExtensionPath(), Root+"/runtime/extension/mcp.ts"; got != want {
+		t.Errorf("the image's MCP loader = %s, want %s", got, want)
+	}
+	src, err := fs.ReadFile(files, "extension/mcp.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`import { createMcpExtension } from "@earendil-works/pi-coding-agent";`,
+		"registerCommand: () => {}",
+	} {
+		if !bytes.Contains(src, []byte(want)) {
+			t.Errorf("extension/mcp.ts does not hold %q", want)
+		}
+	}
+}
+
 // TestPinnedValuesAreWrittenOnlyInThePin: CI and the image build read every
 // pinned value from package.json; a copy written in either drifts.
 func TestPinnedValuesAreWrittenOnlyInThePin(t *testing.T) {

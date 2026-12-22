@@ -38,11 +38,13 @@ func TestArgs_Golden(t *testing.T) {
 		h[slices.Index(h, "--narvi-mode")+1] = string(m)
 		return h
 	}
-	// withMCP is h with pi's MCP loaded after Narvi's extension instead
-	// of --no-mcp.
+	// withMCP is h with Narvi's MCP loader, mcp.ts beside Narvi's
+	// extension, loaded after it; --no-mcp stays, keeping pi's built-in
+	// MCP extension and its /mcp command off.
 	withMCP := func(h []string) []string {
 		i := slices.Index(h, "--no-mcp")
-		return slices.Concat(h[:i], []string{"--extension", BuiltinMCPExtension}, h[i+1:])
+		loader := strings.TrimSuffix(ExtensionPath, "index.ts") + "mcp.ts"
+		return slices.Concat(h[:i+1], []string{"--extension", loader}, h[i+1:])
 	}
 	tail := []string{
 		"--no-prompt-templates",

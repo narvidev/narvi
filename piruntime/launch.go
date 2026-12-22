@@ -150,6 +150,17 @@ type Layout struct {
 	ExtensionPath string
 }
 
+// MCPExtensionPath is Narvi's loader of pi's MCP support, mcp.ts beside
+// ExtensionPath: pi's own MCP extension, given an API that registers no
+// command (extension/mcp.ts). A process given MCP servers loads it.
+func (l Layout) MCPExtensionPath() string {
+	return filepath.Join(filepath.Dir(l.ExtensionPath), mcpExtensionFile)
+}
+
+// mcpExtensionFile is the MCP loader's file name in the extension's
+// directory.
+const mcpExtensionFile = "mcp.ts"
+
 // ImageLayout is the sandbox image's layout, the paths the pi stage of
 // deploy/sandbox-image/Dockerfile installs.
 func ImageLayout() Layout {
@@ -179,19 +190,16 @@ type Profile struct {
 	NoTools bool
 	// MCPServers are the MCP servers the process may call, by name, each
 	// one the mcp.json of its agent directory configures (MCP.Servers).
-	// None keeps pi's MCP support off (--no-mcp); some load it
-	// (BuiltinMCPExtension), and Tools gains MCPToolEntry for each, so the
-	// model reaches those servers' tools and no other. A plan-mode process
-	// is given none.
+	// pi's built-in MCP extension is always off (--no-mcp); some servers
+	// load Narvi's MCP loader (Layout.MCPExtensionPath), which runs the
+	// same code with no /mcp command, and Tools gains MCPToolEntry for
+	// each, so the model reaches those servers' tools and no other. A
+	// plan-mode process is given none.
 	MCPServers []string
 	// Skills are the absolute paths of the SKILL.md files pi is given,
 	// each outside WorkDir. Nothing passes one yet (technical plan §46.2).
 	Skills []string
 }
-
-// BuiltinMCPExtension names pi's own MCP support as --extension loads it:
-// a built-in extension, which --no-extensions leaves out unless named.
-const BuiltinMCPExtension = "builtin:mcp"
 
 // mcpToolEntry is appended to the tool list of a process given no MCP
 // server. It names no tool; an entry starting with mcp__ is what makes pi
@@ -299,15 +307,17 @@ func Args(p Profile) ([]string, error) {
 		"--no-extensions",
 		"--extension", p.Layout.ExtensionPath,
 		"--narvi-mode", string(p.Mode),
-	}
-	if len(p.MCPServers) == 0 {
-		args = append(args, "--no-mcp")
-	} else {
 		// --no-extensions turns pi's built-in extensions off with every
-		// other (mcp, codemode and tool-search, pi's resource-loader.js):
-		// MCP is loaded by name, after Narvi's extension so its tool_call
-		// checks run first, and codemode and tool-search stay off.
-		args = append(args, "--extension", BuiltinMCPExtension)
+		// other (mcp, codemode and tool-search, pi's resource-loader.js),
+		// and --no-mcp keeps the built-in MCP extension off whatever else
+		// would name it: its /mcp command would take any prompt starting
+		// with "/mcp". A process given servers loads Narvi's MCP loader
+		// instead, after Narvi's extension so its tool_call checks run
+		// first; codemode and tool-search stay off.
+		"--no-mcp",
+	}
+	if len(p.MCPServers) > 0 {
+		args = append(args, "--extension", p.Layout.MCPExtensionPath())
 	}
 	args = append(args, "--no-skills")
 	for _, skill := range p.Skills {

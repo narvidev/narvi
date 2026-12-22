@@ -297,3 +297,66 @@ func TestRealPi_UnresolvedSecretLeavesItsServerOut(t *testing.T) {
 		t.Errorf("%d requests reached the server left out, want none", n)
 	}
 }
+
+// TestRealPi_SlashPromptReachesTheModelWithServers: in a session with
+// configured servers, a turn whose text starts with /mcp reaches the model
+// as written, and the servers' tools are declared: pi's MCP support runs
+// through Narvi's loader (extension/mcp.ts), which registers no command,
+// so nothing takes a prompt starting with "/<name>".
+func TestRealPi_SlashPromptReachesTheModelWithServers(t *testing.T) {
+	for _, text := range []string{
+		"/mcp tools look broken, can you check the docs server?",
+		"/mcp reconnect docs",
+		"/mcp",
+	} {
+		t.Run(text, func(t *testing.T) {
+			remote := newHTTPMCP(t)
+			r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("checked") })
+			r.withMCP(testMCPDocument(t, remote.srv.URL), map[string]string{"DOCS_TOKEN": "t", "LOCAL_TOKEN": "t"})
+			res := r.turn(context.Background(), prompt(text, nil))
+			if res.err != nil {
+				t.Fatal(res.err)
+			}
+			if ec := res.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+				t.Fatalf("outcome %s (%v), want the turn completed by the model", ec.Outcome, derefString(ec.Reason))
+			}
+			reqs := r.fake.Requests()
+			if len(reqs) != 1 {
+				t.Fatalf("%d model requests, want 1", len(reqs))
+			}
+			if got := lastUserTexts(reqs[0]); !slices.Equal(got, []string{text}) {
+				t.Errorf("the model got %q, want the prompt as written, %q", got, text)
+			}
+			if got := reqs[0].ToolNames(); !slices.Contains(got, "mcp__docs__echo") || !slices.Contains(got, "mcp__local_env__env") {
+				t.Errorf("the request declares %v, want the servers' tools", got)
+			}
+		})
+	}
+}
+
+// lastUserTexts is the text of each text block of req's last user
+// message, as the provider received it.
+func lastUserTexts(req pitest.Request) []string {
+	msgs, _ := req.Body["messages"].([]any)
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m, _ := msgs[i].(map[string]any)
+		if m["role"] != "user" {
+			continue
+		}
+		switch content := m["content"].(type) {
+		case string:
+			return []string{content}
+		case []any:
+			var out []string
+			for _, block := range content {
+				if b, _ := block.(map[string]any); b["type"] == "text" {
+					text, _ := b["text"].(string)
+					out = append(out, text)
+				}
+			}
+			return out
+		}
+		return nil
+	}
+	return nil
+}
