@@ -104,16 +104,26 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 	if err := WriteCommandEnv(path, "/home/runtime", entries, testOwnership()); err != nil {
 		t.Fatal(err)
 	}
-	run := func(script string) string {
+	// bare is the file for a session with no entry, where no entry can
+	// mask a key variable left set.
+	bare := filepath.Join(t.TempDir(), "command-env.sh")
+	if err := WriteCommandEnv(bare, "/home/runtime", nil, testOwnership()); err != nil {
+		t.Fatal(err)
+	}
+	runWith := func(file, script string) string {
 		t.Helper()
 		cmd := exec.Command(bash, "-c", script)
-		cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "TMPDIR=/run/narvi/pi/tmp", "BASH_ENV=" + path}, keyEnv...)
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=/run/narvi/pi/home", "TMPDIR=/run/narvi/pi/tmp", "BASH_ENV=" + file}, keyEnv...)
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("bash -c %q: %v: %s", script, err, stderr.String())
 		}
 		return out.String()
+	}
+	run := func(script string) string {
+		t.Helper()
+		return runWith(path, script)
 	}
 	for name, want := range values {
 		if got := run(`printf %s "$` + name + `"`); got != want {
@@ -127,6 +137,9 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 		}
 		if got := run(`printf %s "${` + name + `-unset}"`); got != want {
 			t.Errorf("a command's %s = %q, want %q", name, got, want)
+		}
+		if got := runWith(bare, `printf %s "${`+name+`-unset}"`); got != "unset" {
+			t.Errorf("with no entry, a command sees pi's key %s: %q", name, got)
 		}
 	}
 	if got := run(`printf %s "$HOME"`); got != "/home/runtime" {
