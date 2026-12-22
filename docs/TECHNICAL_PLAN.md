@@ -13020,17 +13020,20 @@ and every entry that runs the check. Pull request 7b delivers the token and remo
 the refusal (§29.6's amendment).
 
 **Amendment (2026-12-21, Step 272's pull request 7e, docs/DECISIONS.md): the providers OpenCode
-ran on a key from a sandbox secret join pi's catalogue.** Sixteen providers, by pi-ai's ids, join
+ran on a key from a sandbox secret join pi's catalogue.** Fifteen providers, by pi-ai's ids, join
 the generated catalogue beside the three and `openai-codex`: those the owner opened on 2026-12-18
 (one deployment key in one variable, an endpoint fixed in pi's data, a priced chat model, never a
-person's subscription seat) that the pinned OpenCode's bundled catalogue also lists. A provider
-whose chat models use two APIs records `api` null (`fireworks`, `openrouter`): its generated models
-run, each on its own API, and no model added in Settings speaks a guessed one. Each provider's key
-variable, pi-ai's own, joins `piruntime`'s one key table, which both the sandbox agent's key
-delivery and the command environment file read, so every key variable is unset in the commands pi
-runs. pi's declaration is unchanged: an admitted provider's model is refused `provider_not_run`,
-and `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers
-and pi declares them (pull request 7f).
+person's subscription seat) that the pinned OpenCode's bundled catalogue also lists, less `zai`,
+whose models pi-ai serves from a subscription plan's endpoint. A provider whose chat models use two
+APIs records `api` null (`fireworks`, `openrouter`): its generated models run, each on its own API,
+and no model added in Settings speaks a guessed one. Every provider records the variables pi-ai
+reads its key from (`keyEnvNames`), and each admitted provider's, pi-ai's own, joins `piruntime`'s
+one key table, held to that record, which both the sandbox agent's key delivery and the command
+environment file read: pi's own key never reaches the commands pi runs, while a sandbox secret
+under an admitted provider's variable still does until pull request 7f reserves those names. pi's
+declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
+`NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
+pi declares them (pull request 7f).
 
 ### 45.4 Phasing
 
