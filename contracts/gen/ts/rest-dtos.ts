@@ -3037,7 +3037,7 @@ export interface ProviderCredential {
    */
   scopeTarget: string | null;
   /**
-   * Matches Postgres provider_credential_provider exactly.
+   * Matches Postgres provider_credential_provider exactly. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
   provider: 'google' | 'anthropic' | 'openai';
   /**
@@ -3761,7 +3761,7 @@ export interface AddedModel {
    */
   provider: 'anthropic' | 'google' | 'openai';
   /**
-   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>".
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>". An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, so a consumer MUST tolerate a value this pattern refuses.
    */
   modelId: string;
   /**
