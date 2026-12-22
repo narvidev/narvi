@@ -224,12 +224,17 @@ func bundleInvalid(field, why string) error {
 
 // ServerFactsFromBundle is the server's facts for a verdict an engine run
 // on b returns, the one place they are taken from a bundle: the host's
-// preflight reads them here, and the ingest reads them from the bundle
-// stored on the attempt's turn, so the two never disagree. The
-// depth is the bundle's. Sources are always instructed: the engine's
-// instruction asks every finding for one. The severity rubric is 0 here:
-// it changes no check (reviewpost.VerdictInput.SeverityRubric), and the
-// ingest reads it from the engine digest's manifest.
+// preflight reads them here, and the ingest starts from them on the bundle
+// stored on the attempt's turn. The depth is the bundle's. Sources are
+// always instructed: the engine's instruction asks every finding for one.
+//
+// The severity rubric is 0 here, and the ingest must replace it with the
+// version the engine digest's manifest names. It changes no check
+// (reviewpost.VerdictInput.SeverityRubric), so the preflight does not need
+// it, but it is stored on each finding, and at 0 an open low finding blocks
+// the merge (reviewpost.StoredFinding.Standing) where from version 1 on it
+// is optional: an ingest that kept the 0 would make every low finding of an
+// engine run blocking.
 func ServerFactsFromBundle(b restdtos.ReviewEngineBundle) ServerFacts {
 	return ServerFacts{
 		ReviewDepth:      reviewtriage.ReviewDepth(b.Depth),

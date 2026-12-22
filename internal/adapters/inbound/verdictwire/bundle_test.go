@@ -377,6 +377,35 @@ func TestServerFactsFromBundle(t *testing.T) {
 	}
 }
 
+// TestServerFactsFromBundle_EveryFactIsClassified: each field of
+// ServerFacts is either set by ServerFactsFromBundle or left at zero for a
+// stated reason, so a fact added to ServerFacts fails here until this
+// function is looked at. A fact left at zero by omission would loosen the
+// checks of every engine run with no test failing.
+func TestServerFactsFromBundle_EveryFactIsClassified(t *testing.T) {
+	leftAtZero := map[string]string{ // "" for a fact the function sets
+		"ReviewDepth":      "",
+		"SourceInstructed": "",
+		"SeverityRubric":   "changes no check; the ingest reads it from the engine digest's manifest",
+	}
+	facts := reflect.ValueOf(verdictwire.ServerFactsFromBundle(deepBundle()))
+	seen := 0
+	for f := range facts.Type().Fields() {
+		why, ok := leftAtZero[f.Name]
+		if !ok {
+			t.Errorf("ServerFacts.%s is not classified: set it in ServerFactsFromBundle, or say here why an engine run leaves it at zero", f.Name)
+			continue
+		}
+		seen++
+		if zero := facts.FieldByIndex(f.Index).IsZero(); zero != (why != "") {
+			t.Errorf("ServerFacts.%s: zero is %t, classified as %q", f.Name, zero, why)
+		}
+	}
+	if seen != len(leftAtZero) {
+		t.Errorf("%d facts classified, ServerFacts holds %d of them: drop the stale ones", len(leftAtZero), seen)
+	}
+}
+
 const (
 	// lightPasses agree with happyBody: the fact-check ran and removed
 	// nothing.
