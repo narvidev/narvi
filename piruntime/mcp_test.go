@@ -266,3 +266,39 @@ func TestBuildMCP_RefusesARuntimeHomeNotCleanAndAbsolute(t *testing.T) {
 		})
 	}
 }
+
+// TestMCP_Redact: every sandbox secret value a kept server is given is
+// hidden behind its name, the longest first so a value holding another is
+// hidden whole; a secret no kept server is given, a left-out server's
+// included, and a literal are not, as they are not in mcp.json.
+func TestMCP_Redact(t *testing.T) {
+	doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+		"cmd": {Command: "/bin/srv", SecretEnv: map[string]agentconfig.SecretRef{"TOKEN": {Secret: "LONG", Prefix: "x="}}},
+		"web": {
+			URL:           "https://mcp.example.com",
+			Headers:       map[string]string{"X-Literal": "plain-literal"},
+			SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "SHORT", Prefix: "Bearer "}},
+		},
+		"gone": {URL: "https://other.example.com", SecretHeaders: map[string]agentconfig.SecretRef{"X-Key": {Secret: "ABSENT_FOR_GONE"}}},
+	}}
+	secrets := map[string]string{"LONG": "tok-tok-long", "SHORT": "tok", "UNUSED": "never-given", "EMPTY": ""}
+	// gone's secret is missing, so gone is left out.
+	m, unresolved, err := BuildMCP(MCPInput{Document: doc, Secrets: secrets, RuntimeHome: "/home/runtime"})
+	if err != nil || len(unresolved) != 1 {
+		t.Fatalf("BuildMCP = %v, %v; want gone alone left out", unresolved, err)
+	}
+	tests := []struct{ in, want string }{
+		{"cmd: failed: key tok-tok-long refused", "cmd: failed: key [secret LONG] refused"},
+		{"web: failed: 401 for Bearer tok", "web: failed: 401 for Bearer [secret SHORT]"},
+		{"never-given plain-literal", "never-given plain-literal"},
+		{"", ""},
+	}
+	for _, tc := range tests {
+		if got := m.Redact(tc.in); got != tc.want {
+			t.Errorf("Redact(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if got := (MCP{}).Redact("tok-tok-long"); got != "tok-tok-long" {
+		t.Errorf("the zero MCP's Redact changed %q to %q", "tok-tok-long", got)
+	}
+}

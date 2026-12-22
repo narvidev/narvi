@@ -141,6 +141,10 @@ type live struct {
 	// dead is set once its stream ended or it breached; it is never
 	// reused.
 	dead atomic.Bool
+	// notices are pi's notices held for its next turn, and mcpStatus the
+	// MCP loader's status last logged (notice.go). Guarded by Adapter.mu.
+	notices   []string
+	mcpStatus string
 }
 
 // Adapter is the pi ports.AgentRuntime implementation. One turn runs at
@@ -153,7 +157,8 @@ type Adapter struct {
 	// turnMu serialises StartTurn.
 	turnMu sync.Mutex
 
-	// mu guards cur, turn, closed and warned.
+	// mu guards cur, turn, closed and warned, and each live's notices and
+	// mcpStatus.
 	mu     sync.Mutex
 	cur    *live
 	turn   *turnState
@@ -414,7 +419,12 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	a.log.Info("pi: prompt resolved its conversation", "messageId", cmd.MessageId, "resolution", string(resolution), "mode", string(mode))
 	a.mu.Lock()
 	ts.on = l
+	held := l.notices
+	l.notices = nil
 	a.mu.Unlock()
+	for _, w := range held {
+		ts.warnOpen(w)
+	}
 
 	if ts.isStopRequested() {
 		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
@@ -782,7 +792,9 @@ func (a *Adapter) handle(l *live, raw json.RawMessage) {
 		a.log.Warn("pi: an extension handler failed", "record", capText(string(raw), maxWarningText))
 		return
 	case "extension_ui_request":
-		a.dialogRequest(l, raw)
+		if !a.uiRecord(l, raw) {
+			a.dialogRequest(l, raw)
+		}
 		return
 	}
 	ts := a.current(l)

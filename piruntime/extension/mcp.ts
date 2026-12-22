@@ -12,18 +12,57 @@
 // written. `/mcp` only manages servers by hand (sign-in, reconnect,
 // enable), which a sandbox has no one to do.
 //
+// Before every run it reports, as its status, how many tools each server
+// declared once pi's own handler waited for them: the sandbox agent logs
+// each configured server's state from it, a server's name and a count,
+// never a value. A server with none failed, is still connecting or offers
+// none; pi's notice, which the sandbox agent relays, says which.
+//
 // It is the one file of the extension that imports pi's package: pi
 // resolves that import to itself, the pinned package, never to another
 // copy, so it adds no dependency.
 
 import { createMcpExtension } from "@earendil-works/pi-coding-agent";
 
+// The status key, as the sandbox agent reads it
+// (internal/adapters/outbound/pi, mcpStatusKey).
+const STATUS_KEY = "narvi.mcp";
+
+interface Namespace {
+	name: string;
+	aliases?: string[];
+}
+
+interface Context {
+	ui: { setStatus(key: string, text: string | undefined): void };
+}
+
 interface API {
 	registerCommand(name: string, options: unknown): void;
+	on(event: "before_agent_start", handler: (event: unknown, ctx: Context) => void): void;
+	getAllTools(): { namespace?: Namespace }[];
 }
 
 const mcp: (pi: API) => unknown = createMcpExtension();
 
+// serverOf is the configured server a tool's namespace is: pi names it
+// mcp__<server>, with the server's own name as its one alias.
+function serverOf(namespace: Namespace | undefined): string | undefined {
+	return namespace?.name.startsWith("mcp__") ? namespace.aliases?.[0] : undefined;
+}
+
 export default function narviMCP(pi: API): unknown {
-	return mcp({ ...pi, registerCommand: () => {} });
+	const loaded = mcp({ ...pi, registerCommand: () => {} });
+	// Registered after pi's own, so it runs once pi waited for the servers.
+	pi.on("before_agent_start", (_event, ctx) => {
+		const tools: Record<string, number> = {};
+		for (const tool of pi.getAllTools()) {
+			const server = serverOf(tool.namespace);
+			if (server !== undefined) {
+				tools[server] = (tools[server] ?? 0) + 1;
+			}
+		}
+		ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ tools }));
+	});
+	return loaded;
 }

@@ -506,6 +506,7 @@ func (a *Adapter) handleSub(l *live, raw json.RawMessage) {
 		a.log.Warn("pi: an extension handler of a sub-agent failed", "record", capText(string(raw), maxWarningText))
 		return
 	case "extension_ui_request":
+		a.uiRecord(l, raw)
 		return
 	}
 	sa := l.sub

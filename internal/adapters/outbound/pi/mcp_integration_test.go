@@ -5,6 +5,7 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -359,4 +360,114 @@ func lastUserTexts(req pitest.Request) []string {
 		return nil
 	}
 	return nil
+}
+
+// lockedWriter is a log destination the adapter's goroutines write to
+// while a test reads it.
+type lockedWriter struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (w *lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *lockedWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// TestRealPi_FailedServersAreWarnedAndLogged: a configured server pi
+// cannot start, a command that does not exist or a url server refusing
+// every request, is no longer silent. The first turn carries pi's notice
+// naming each and its error, a secret value the error quotes redacted,
+// never pi's "Run /mcp" (a sandbox has none), and the second turn none;
+// the sandbox log has each configured server's state, the server that
+// started connected with its tool, the others with none, and pi's notice,
+// never a secret value.
+func TestRealPi_FailedServersAreWarnedAndLogged(t *testing.T) {
+	remote := newHTTPMCP(t)
+	locked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "refused key "+r.Header.Get("Authorization"), http.StatusForbidden)
+	}))
+	t.Cleanup(locked.Close)
+	logs := &lockedWriter{}
+	r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+	r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+	doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+		"docs":    {URL: remote.srv.URL, SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "DOCS_TOKEN", Prefix: "Bearer "}}},
+		"missing": {Command: "/nonexistent/narvi-mcp-server"},
+		"locked":  {URL: locked.URL, SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "LOCKED_TOKEN", Prefix: "Bearer "}}},
+	}}
+	if missing := r.withMCP(doc, map[string]string{"DOCS_TOKEN": "s3cret-docs", "LOCKED_TOKEN": "s3cret-locked"}); len(missing) > 0 {
+		t.Fatalf("BuildMCP left out %v", missing)
+	}
+	warnings := func(res turnResult) []string {
+		var out []string
+		for _, ev := range res.events {
+			if w, ok := ev.(sandboxws.Warning); ok {
+				out = append(out, w.Message)
+			}
+		}
+		return out
+	}
+
+	first := r.turn(context.Background(), prompt("one", nil))
+	if first.err != nil {
+		t.Fatal(first.err)
+	}
+	if ec := first.complete(t); ec.Outcome != sandboxws.ExecutionCompleteOutcomeCompleted {
+		t.Fatalf("outcome %s (%v), want the turn completed with the server that started", ec.Outcome, derefString(ec.Reason))
+	}
+	got := warnings(first)
+	if len(got) != 1 {
+		t.Fatalf("the first turn's warnings = %q, want pi's notice alone", got)
+	}
+	w := got[0]
+	for _, want := range []string{"missing: failed", "locked: failed", "403", "refused key Bearer [secret LOCKED_TOKEN]"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("the warning %q does not hold %q", w, want)
+		}
+	}
+	for _, never := range []string{"s3cret", "/mcp", "docs:"} {
+		if strings.Contains(w, never) {
+			t.Errorf("the warning %q holds %q", w, never)
+		}
+	}
+	if tools := r.fake.Requests()[0].ToolNames(); !slices.Contains(tools, "mcp__docs__echo") {
+		t.Errorf("the request declares %v, want docs' tool", tools)
+	}
+
+	conv := first.conversationID
+	second := r.turn(context.Background(), prompt("two", &conv))
+	if second.err != nil {
+		t.Fatal(second.err)
+	}
+	second.complete(t)
+	if got := warnings(second); len(got) != 0 {
+		t.Errorf("the second turn's warnings = %q, want none: the notice was told once", got)
+	}
+
+	log := logs.String()
+	for _, want := range []string{
+		`msg="pi: MCP server connected" server=docs tools=1`,
+		`msg="pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (pi's notice says which)" server=missing`,
+		`msg="pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (pi's notice says which)" server=locked`,
+		`msg="pi: a notice from pi's MCP support" level=warning`,
+		"[secret LOCKED_TOKEN]",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the sandbox log does not hold %q:\n%s", want, log)
+		}
+	}
+	if strings.Contains(log, "s3cret") {
+		t.Errorf("the sandbox log holds a secret value:\n%s", log)
+	}
+	if n := strings.Count(log, `msg="pi: MCP server connected" server=docs`); n != 1 {
+		t.Errorf("docs' state logged %d times over two turns of one process, want once", n)
+	}
 }
