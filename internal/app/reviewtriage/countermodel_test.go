@@ -77,6 +77,39 @@ func TestResolveCounterReviewerModel(t *testing.T) {
 	}
 }
 
+// TestResolveCounterReviewerModel_MakerOfAServedModel: a model another
+// provider serves under its maker's name is of that maker's family, so the
+// maker's own models never count as opposed to it, and with no other key
+// the review says it ran in the same family.
+func TestResolveCounterReviewerModel_MakerOfAServedModel(t *testing.T) {
+	for _, tc := range []struct {
+		authoring string
+		maker     providercredential.Provider // "" when the id names none of the three
+	}{
+		{"openrouter/anthropic/claude-fable-5", providercredential.ProviderAnthropic},
+		{"openrouter/~anthropic/claude-sonnet-latest", providercredential.ProviderAnthropic},
+		{"vercel-ai-gateway/openai/gpt-4.1", providercredential.ProviderOpenAI},
+		{"huggingface/Google/gemma-3-12b-it", providercredential.ProviderGoogle},
+		{"openai-codex/gpt-5.4", providercredential.ProviderOpenAI},
+		{"openrouter/some-maker/openai", ""},
+		{"cerebras/gpt-oss-120b", ""},
+		{"mistral/large-1", ""},
+	} {
+		for _, provider := range []providercredential.Provider{providercredential.ProviderAnthropic, providercredential.ProviderOpenAI, providercredential.ProviderGoogle} {
+			got, pin := reviewtriage.ResolveCounterReviewerModel(tc.authoring, candidatesOn(t, agentruntime.Pi, apiKeys(provider)))
+			if provider == tc.maker {
+				if got != "" || pin != review.CounterReviewPinSameFamily {
+					t.Errorf("%s, a key for %s alone: (%q, %q), want no pin, same family", tc.authoring, provider, got, pin)
+				}
+				continue
+			}
+			if !strings.HasPrefix(got, string(provider)+"/") || pin != review.CounterReviewPinOpposed {
+				t.Errorf("%s, a key for %s alone: (%q, %q), want one of its models, opposed", tc.authoring, provider, got, pin)
+			}
+		}
+	}
+}
+
 // TestResolveCounterReviewerModel_CredentialGating is B2's own regression
 // test: "prefer no pin over guessing when the opposing provider is not
 // known-credentialed". A provider the session resolves no credential for
