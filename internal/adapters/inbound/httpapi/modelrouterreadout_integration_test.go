@@ -734,13 +734,16 @@ func TestModelRouterReadout_Bounds(t *testing.T) {
 	}
 	const fable = "anthropic/claude-fable-5"
 	n := platform.MaxModelRouterReadoutSessions + 1
+	// One session past each bound, the oldest, the only one rated and labelled
+	// XL: a readout of the oldest sessions, or labels, counts it.
 	if _, err := rig.pool.Exec(ctx, `
 		WITH s AS (INSERT INTO sessions (spawn_source) SELECT 'web' FROM generate_series(1, $1::int) RETURNING id),
 		     k AS (SELECT id, row_number() OVER () AS g FROM s)
 		INSERT INTO session_routing (session_id, mode, parameters_id, considered_at, reason, decided_at, rater_model, rating_started_at,
 			answered_at, answer, latency_ms, raw_distribution, late, level, pick_model, pick_effort, pick_source, label_level, labelled_at, labelled_by)
 		SELECT id, 'shadow', $2, now() - make_interval(secs => g), 'rated', now(), 'anthropic/rater-small', now(),
-			now(), 'answered', 10, '{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}', false, 'XS', $3, 'low', 'level', 'XS', now(), $4
+			now(), 'answered', 10, '{"XS": 1, "S": 0, "M": 0, "L": 0, "XL": 0}', false, CASE WHEN g = $1::int THEN 'XL' ELSE 'XS' END,
+			$3, 'low', 'level', CASE WHEN g = $1::int THEN 'XL' ELSE 'XS' END, now(), $4
 		FROM k`, n, p, fable, admin.ID); err != nil {
 		t.Fatalf("seed %d sessions: %v", n, err)
 	}
@@ -751,8 +754,10 @@ func TestModelRouterReadout_Bounds(t *testing.T) {
 	if err := rig.pool.QueryRow(ctx, `SELECT session_id FROM session_routing WHERE parameters_id = $1 ORDER BY considered_at DESC LIMIT 1`, p).Scan(&newest); err != nil {
 		t.Fatal(err)
 	}
-	// The oldest session's turn is past the bound, the newest's within it.
-	seedRouterTurn(ctx, t, rig, sqlcgen.Session{ID: oldest}, p, fable, fable)
+	// The oldest session's turn is past the bound, the newest's within it: one
+	// ran another model than its pick, the other the pick's, so counting the
+	// wrong one shows.
+	seedRouterTurn(ctx, t, rig, sqlcgen.Session{ID: oldest}, p, fable, "anthropic/claude-opus-5")
 	seedRouterTurn(ctx, t, rig, sqlcgen.Session{ID: newest}, p, fable, fable)
 
 	start := time.Now()
@@ -767,8 +772,8 @@ func TestModelRouterReadout_Bounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("the sessions: the newest of the window, truncated", func(t *testing.T) {
-		if !got.Truncated || got.Sessions.Total != platform.MaxModelRouterReadoutSessions || got.RatedByLevel.XS != platform.MaxModelRouterReadoutSessions {
-			t.Fatalf("truncated %v, %d sessions, XS %d; want true and %d", got.Truncated, got.Sessions.Total, got.RatedByLevel.XS, platform.MaxModelRouterReadoutSessions)
+		if !got.Truncated || got.Sessions.Total != platform.MaxModelRouterReadoutSessions || got.RatedByLevel.XS != platform.MaxModelRouterReadoutSessions || got.RatedByLevel.XL != 0 {
+			t.Fatalf("truncated %v, %d sessions, XS %d, XL %d; want true, %d, all XS, the oldest's XL left out", got.Truncated, got.Sessions.Total, got.RatedByLevel.XS, got.RatedByLevel.XL, platform.MaxModelRouterReadoutSessions)
 		}
 	})
 	t.Run("the turns: those of the sessions counted", func(t *testing.T) {
@@ -782,8 +787,8 @@ func TestModelRouterReadout_Bounds(t *testing.T) {
 		}
 	})
 	t.Run("the labels: the newest of the window, truncated", func(t *testing.T) {
-		if s := got.Suggestion; !s.Truncated || s.Labels != platform.MaxModelRouterReadoutLabels || s.LabelsByLevel.XS != platform.MaxModelRouterReadoutLabels {
-			t.Fatalf("suggestion truncated %v, %d labels, XS %d; want true and %d", s.Truncated, s.Labels, s.LabelsByLevel.XS, platform.MaxModelRouterReadoutLabels)
+		if s := got.Suggestion; !s.Truncated || s.Labels != platform.MaxModelRouterReadoutLabels || s.LabelsByLevel.XS != platform.MaxModelRouterReadoutLabels || s.LabelsByLevel.XL != 0 {
+			t.Fatalf("suggestion truncated %v, %d labels, XS %d, XL %d; want true, %d, all XS, the oldest's XL left out", s.Truncated, s.Labels, s.LabelsByLevel.XS, s.LabelsByLevel.XL, platform.MaxModelRouterReadoutLabels)
 		}
 	})
 }

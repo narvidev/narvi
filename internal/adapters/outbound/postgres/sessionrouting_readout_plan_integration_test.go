@@ -15,17 +15,20 @@ import (
 )
 
 // TestSessionRoutingReadout_PlansOnIndexes: the model router's readout
-// reads session_routing through the indexes migrations/000220 adds, never
-// a scan of the table (technical plan §50.6). Over 100,000 sessions, 70,000
-// under one version, 58,000 of them before the window, 30,000 under
-// another, one in twenty labelled, each with a turn and every other turn
-// recording a pick, then analyzed -- a table that has kept a few months of
-// sessions, of which the readout reads a tenth: the version's sessions are a backward
-// range of session_routing_parameters_considered_idx, stopped by the
-// readout's bound, and so are the sessions whose turns it counts; the
-// labelled sessions a backward range of
-// session_routing_labelled_considered_idx. The plans' scans are logged, the
-// evidence a reader asks for.
+// reads session_routing through the indexes migrations/000220 adds, and
+// turns through its session index, never a scan of either table (technical
+// plan §50.6). Over 100,000 sessions, 70,000 under one version, 58,000 of
+// them before the window, 30,000 under another, one in twenty labelled, each
+// with five turns, which record a pick in every other session, then analyzed
+// -- a table that has kept a few months of sessions, of which the readout
+// reads a tenth: the version's sessions are a backward range of
+// session_routing_parameters_considered_idx, stopped by the readout's bound,
+// and so are the sessions whose turns it counts, each one's turns a probe of
+// turns_session_id_dispatched_message_id_idx; the labelled sessions a
+// backward range of session_routing_labelled_considered_idx. Each statement
+// is planned for its arguments and without them, since a connection that has
+// run it a few times may keep the second plan. The plans' scans are logged,
+// the evidence a reader asks for.
 func TestSessionRoutingReadout_PlansOnIndexes(t *testing.T) {
 	ctx := context.Background()
 	name, connStr := migratedDatabase(ctx, t, "routingreadout", latestMigration)
@@ -54,6 +57,13 @@ func TestSessionRoutingReadout_PlansOnIndexes(t *testing.T) {
 		return id
 	}
 	read, other := version("Rate the work."), version("Rate the work again.")
+	// Autovacuum stays off the measured tables, so every run reads its plans
+	// in one state, the one a busy table is in between two vacuums, its
+	// visibility map unset, rather than in whichever a worker that happened
+	// by left it.
+	for _, table := range []string{"sessions", "session_routing", "turns"} {
+		exec("autovacuum off "+table, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
+	}
 	exec("sessions", `INSERT INTO sessions (spawn_source) SELECT 'web' FROM generate_series(1, 100000)`)
 	exec("routing", `
 		INSERT INTO session_routing (session_id, mode, parameters_id, considered_at, reason, decided_at, rater_model, rating_started_at,
@@ -68,7 +78,8 @@ func TestSessionRoutingReadout_PlansOnIndexes(t *testing.T) {
 		INSERT INTO turns (session_id, status, router_mode, router_applied, router_reason, router_pick_model, router_parameters_id, router_ran_model)
 		SELECT r.session_id, 'pending', 'shadow', false, 'session_pick',
 			CASE WHEN s.g % 2 = 0 THEN 'anthropic/claude-fable-5' END, r.parameters_id, 'anthropic/claude-fable-5'
-		FROM session_routing r JOIN (SELECT id, row_number() OVER (ORDER BY id) AS g FROM sessions) s ON s.id = r.session_id`)
+		FROM session_routing r JOIN (SELECT id, row_number() OVER (ORDER BY id) AS g FROM sessions) s ON s.id = r.session_id
+		CROSS JOIN generate_series(1, 5)`)
 	exec("statistics", `ANALYZE sessions, session_routing, turns, model_router_parameters`)
 
 	since := time.Now().Add(-30 * 24 * time.Hour)
@@ -82,37 +93,54 @@ func TestSessionRoutingReadout_PlansOnIndexes(t *testing.T) {
 		t.Fatalf("LabelledRatings: %d rows (err %v), want the 2,100 labelled within the window", len(labelled), err)
 	}
 	picks, err := store.TurnPicks(ctx, read, since, platform.MaxModelRouterReadoutSessions)
-	if err != nil || picks.WithPick != 5000 || picks.RanPick != 5000 {
-		t.Fatalf("TurnPicks: %+v (err %v), want the 5,000 picks of the newest 10,000 sessions' turns, each run", picks, err)
+	if err != nil || picks.WithPick != 25000 || picks.RanPick != 25000 {
+		t.Fatalf("TurnPicks: %+v (err %v), want the 25,000 picks of the newest 10,000 sessions' turns, each run", picks, err)
 	}
 
 	sinceArg := "'" + since.Format(time.RFC3339Nano) + "'::timestamptz"
 	for _, tc := range []struct {
-		statement, args, index string
+		statement, args string
+		// indexes are those the statement reads its tables through.
+		indexes []string
 	}{
-		{"ListSessionRoutingReadout", fmt.Sprintf("'%s'::uuid, %s, %d", read.String(), sinceArg, platform.MaxModelRouterReadoutSessions+1), "session_routing_parameters_considered_idx"},
-		{"ListLabelledSessionRatings", fmt.Sprintf("%s, %d", sinceArg, platform.MaxModelRouterReadoutLabels+1), "session_routing_labelled_considered_idx"},
-		{"CountSessionRoutingTurnPicks", fmt.Sprintf("'%s'::uuid, %s, %d", read.String(), sinceArg, platform.MaxModelRouterReadoutSessions), "session_routing_parameters_considered_idx"},
+		{
+			"ListSessionRoutingReadout", fmt.Sprintf("'%s'::uuid, %s, %d", read.String(), sinceArg, platform.MaxModelRouterReadoutSessions+1),
+			[]string{"session_routing_parameters_considered_idx"},
+		},
+		{
+			"ListLabelledSessionRatings", fmt.Sprintf("%s, %d", sinceArg, platform.MaxModelRouterReadoutLabels+1),
+			[]string{"session_routing_labelled_considered_idx"},
+		},
+		{
+			"CountSessionRoutingTurnPicks", fmt.Sprintf("'%s'::uuid, %s, %d", read.String(), sinceArg, platform.MaxModelRouterReadoutSessions),
+			[]string{"session_routing_parameters_considered_idx", "turns_session_id_dispatched_message_id_idx"},
+		},
 	} {
-		t.Run(tc.statement, func(t *testing.T) {
-			plan := explainPlan(ctx, t, pool, tc.statement, tc.args)
-			// Every scan, a bitmap heap scan's bitmap index scan included,
-			// which names its index and no relation.
-			scans, _, err := planScans(plan, "")
-			if err != nil {
-				t.Fatalf("read the plan: %v\n%s", err, plan)
-			}
-			onIndex := false
-			for _, scan := range scans {
-				t.Logf("%s", scan)
-				if scan.Node == "Seq Scan" && scan.Relation == "session_routing" {
-					t.Fatalf("%s scans session_routing whole: %s\n%s", tc.statement, scan, plan)
+		for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
+			t.Run(tc.statement+"/"+mode, func(t *testing.T) {
+				exec(mode, "SET plan_cache_mode = "+mode)
+				plan := explainPlan(ctx, t, pool, tc.statement, tc.args)
+				// Every scan, a bitmap heap scan's bitmap index scan included,
+				// which names its index and no relation.
+				scans, buffers, err := planScans(plan, "")
+				if err != nil {
+					t.Fatalf("read the plan: %v\n%s", err, plan)
 				}
-				onIndex = onIndex || scan.Index == tc.index
-			}
-			if !onIndex {
-				t.Fatalf("%s reads session_routing through none of %s: %v\n%s", tc.statement, tc.index, scans, plan)
-			}
-		})
+				t.Logf("%.0f buffers", buffers)
+				read := map[string]bool{}
+				for _, scan := range scans {
+					t.Logf("%s", scan)
+					if scan.Node == "Seq Scan" && (scan.Relation == "session_routing" || scan.Relation == "turns") {
+						t.Fatalf("%s scans %s whole: %s\n%s", tc.statement, scan.Relation, scan, plan)
+					}
+					read[scan.Index] = true
+				}
+				for _, index := range tc.indexes {
+					if !read[index] {
+						t.Fatalf("%s does not read %s: %v\n%s", tc.statement, index, scans, plan)
+					}
+				}
+			})
+		}
 	}
 }

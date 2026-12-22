@@ -157,9 +157,14 @@ LIMIT sqlc.arg('row_limit');
 -- Of the turns of the sessions ListSessionRoutingReadout reads (the newest
 -- row_limit considered under one version since an instant), how many
 -- recorded the session's pick, and how many of them ran the pick's model.
--- The sessions are the same range of the same index; each one's turns are
--- read through turns' session index.
-WITH counted AS (
+-- The sessions are the same range of the same index, in a MATERIALIZED CTE,
+-- which the planner gives no parallel worker: the generic plan otherwise
+-- scanned session_routing whole across workers while its visibility map was
+-- unset. Each session's turns are counted on their own, in a LATERAL that
+-- aggregates, which the planner cannot turn into a join: it probes
+-- turns_session_id_dispatched_message_id_idx once per session counted, at
+-- most row_limit times, where a plain join could read the whole of turns.
+WITH counted AS MATERIALIZED (
     SELECT session_id
     FROM session_routing
     WHERE parameters_id = sqlc.arg('parameters_id')
@@ -168,8 +173,14 @@ WITH counted AS (
     LIMIT sqlc.arg('row_limit')
 )
 SELECT
-    count(*)::bigint AS with_pick,
-    (count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model))::bigint AS ran_pick
+    COALESCE(sum(picks.with_pick), 0)::bigint AS with_pick,
+    COALESCE(sum(picks.ran_pick), 0)::bigint AS ran_pick
 FROM counted c
-JOIN turns t ON t.session_id = c.session_id
-WHERE t.router_pick_model IS NOT NULL;
+CROSS JOIN LATERAL (
+    SELECT
+        count(*) AS with_pick,
+        count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model) AS ran_pick
+    FROM turns t
+    WHERE t.session_id = c.session_id
+      AND t.router_pick_model IS NOT NULL
+) picks;
