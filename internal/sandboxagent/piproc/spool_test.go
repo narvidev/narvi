@@ -4,8 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -18,7 +22,7 @@ func newSpool(t *testing.T) *spool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &spool{dir: filepath.Join(slot, "spool"), own: Ownership{RootUID: os.Getuid(), RuntimeUID: os.Getuid(), RuntimeGID: os.Getgid()}}
+	return &spool{dir: filepath.Join(slot, "spool"), removal: 10 * time.Second, own: Ownership{RootUID: os.Getuid(), RuntimeUID: os.Getuid(), RuntimeGID: os.Getgid()}}
 }
 
 // TestSpool_ReadsOnlyTheAnnouncedFile: a request is read once, whole, from a
@@ -135,7 +139,7 @@ func TestSpool_ExistsOnlyWhileOpen(t *testing.T) {
 	if err := s.close(true); err != nil || there() {
 		t.Fatalf("close as the process stops = %v, directory there %v", err, there())
 	}
-	next := &spool{dir: s.dir, own: s.own}
+	next := &spool{dir: s.dir, own: s.own, removal: s.removal}
 	if err := next.start(); err != nil {
 		t.Fatalf("the slot's next process: start: %v", err)
 	}
@@ -151,5 +155,81 @@ func TestSpool_ExistsOnlyWhileOpen(t *testing.T) {
 	}
 	if data, err := next.read(1, 4); err != nil || string(data) != "next" {
 		t.Fatalf("the slot's next process reads %q, %v", data, err)
+	}
+}
+
+// TestSpool_RemovalIsBounded: a process that keeps writing in a directory of
+// its own under the spool cannot hold its removal: closing gives up at the
+// bound, and so does the next turn's start, which then has no spool; and once
+// that process is gone, as the stopping process's commands are, what is left
+// is removed.
+func TestSpool_RemovalIsBounded(t *testing.T) {
+	s := newSpool(t)
+	s.removal = 200 * time.Millisecond
+	if err := s.start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	sub := filepath.Join(s.dir, "sub")
+	stop := make(chan struct{})
+	var writers errgroup.Group
+	for w := range 4 {
+		writers.Go(func() error {
+			for i := 0; ; i++ {
+				select {
+				case <-stop:
+					return nil
+				default:
+					_ = os.MkdirAll(sub, 0o700)
+					_ = os.WriteFile(filepath.Join(sub, strconv.Itoa(w)+"-"+strconv.Itoa(i)), nil, 0o600)
+				}
+			}
+		})
+	}
+	for _, call := range []struct {
+		name string
+		do   func() error
+	}{{"start", s.start}, {"close", func() error { return s.close(false) }}, {"start once closed", s.start}} {
+		write(t, filepath.Join(s.dir, "1.json"), "x")
+		at := time.Now()
+		if err := call.do(); err == nil {
+			t.Errorf("%s returned nil while the spool is written in", call.name)
+		}
+		if took := time.Since(at); took > 5*time.Second {
+			t.Errorf("%s took %s, with a bound of %s", call.name, took, s.removal)
+		}
+		write(t, filepath.Join(s.dir, "1.json"), "x")
+		if _, err := s.read(1, 1); !errors.Is(err, ErrSpool) {
+			t.Errorf("read after %s failed = %v, want it closed", call.name, err)
+		}
+	}
+	close(stop)
+	_ = writers.Wait()
+	s.removal = 10 * time.Second
+	if err := s.close(true); err != nil {
+		t.Fatalf("close as the process stops: %v", err)
+	}
+	if _, err := os.Lstat(s.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the spool is still there: %v", err)
+	}
+}
+
+// TestSpool_RemovalStaysInside: what a link in the spool names is not
+// removed with it.
+func TestSpool_RemovalStaysInside(t *testing.T) {
+	s := newSpool(t)
+	if err := s.start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	beside := filepath.Join(filepath.Dir(s.dir), "agent")
+	if err := errors.Join(os.Mkdir(beside, 0o700), os.MkdirAll(filepath.Join(s.dir, "a", "b"), 0o700),
+		os.Symlink(beside, filepath.Join(s.dir, "a", "out")), os.Symlink("../agent", filepath.Join(s.dir, "up"))); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(beside, "kept"), "x")
+	if err := s.close(false); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(beside, "kept")); err != nil {
+		t.Fatalf("a file outside the spool went with it: %v", err)
 	}
 }
