@@ -478,7 +478,7 @@ func MergePullRequest(deps decisioninbox.Deps, sourceControl ports.SourceControl
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.MergePullRequestRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -815,7 +815,7 @@ func AcceptReviewVerdict(pool *pgxpool.Pool, deps decisioninbox.Deps, auditLog *
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.AcceptReviewVerdictRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -1047,7 +1047,7 @@ func RevokeReviewVerdictAcceptance(pool *pgxpool.Pool, deps decisioninbox.Deps, 
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.RevokeReviewVerdictAcceptanceRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")

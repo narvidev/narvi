@@ -108,7 +108,7 @@ func PostFreezeAutonomy(pool *pgxpool.Pool, settings *postgres.PlatformSettingsS
 		// with its own error text, and both are the same "reason is
 		// required" here, as is a reason of white space alone
 		// (PostRevokeRepoEntitlement's precedent).
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var body struct {
 			Reason *string `json:"reason"`
 		}

@@ -182,8 +182,9 @@ func CheckInstrumentReaders(registered map[string]RegisteredInstrument, reads []
 	return errs
 }
 
-// metricToken is a word that can name an instrument in a condition.
-var metricToken = regexp.MustCompile(`[a-z][a-z0-9_]*`)
+// metricToken is a word that can name an instrument in a condition: this
+// repository's names, and a library's dotted ones.
+var metricToken = regexp.MustCompile(`[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*`)
 
 // CheckAlertConditions returns a ReaderError for each instrument an
 // alert's condition names that its metrics list omits, and each metrics

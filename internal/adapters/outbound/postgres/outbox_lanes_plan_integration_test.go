@@ -134,9 +134,9 @@ var outboxOneLaneStatements = []outboxLaneStatement{
 		},
 	},
 	{
-		label: "the pending count", name: "CountPendingOutboxEntries", args: "",
+		label: "the pending count", name: "CountPendingOutboxEntriesByKind", args: "",
 		run: func(ctx context.Context, store *narvipg.OutboxStore) error {
-			_, err := store.CountPending(ctx)
+			_, err := store.CountPendingByKind(ctx)
 			return err
 		},
 	},

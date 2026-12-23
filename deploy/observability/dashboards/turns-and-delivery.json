@@ -13,7 +13,7 @@
     {
       "id": "outbox-lag",
       "title": "Outbox delivery lag",
-      "description": "outbox_lag_seconds — age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (internal/app/outboxworker). IMPLEMENTATION_PLAN.md row 77's own 'outbox lag' subject; §5.3's own 'outbox lag'. Zero when nothing is due — watch this alongside outbox-due-backlog below, since this alone reads zero during a sustained outage where every pending row is mid-backoff.",
+      "description": "outbox_lag_seconds: age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (internal/app/outboxworker). IMPLEMENTATION_PLAN.md row 77's own 'outbox lag' subject; §5.3's own 'outbox lag'. Zero when nothing is due — watch this alongside outbox-due-backlog below, since this alone reads zero during a sustained outage where every pending row is mid-backoff. By channel (slack, linear, github, rwx, storage), so the panel says which remote end is failing (technical plan §51.4).",
       "type": "gauge",
       "metrics": ["outbox_lag_seconds"],
       "unit": "s"
@@ -21,7 +21,7 @@
     {
       "id": "outbox-due-backlog",
       "title": "Outbox pending backlog (including mid-backoff)",
-      "description": "outbox_due_backlog_count — total count of 'pending' outbox rows, INCLUDING rows still mid-backoff (next_attempt_at in the future). The audit-fix companion to outbox-lag above: stays visible during a sustained outage where every pending row is currently cooling down and outbox_lag_seconds alone would misleadingly read zero.",
+      "description": "outbox_due_backlog_count: total count of 'pending' outbox rows, INCLUDING rows still mid-backoff (next_attempt_at in the future). The audit-fix companion to outbox-lag above: stays visible during a sustained outage where every pending row is currently cooling down and outbox_lag_seconds alone would misleadingly read zero. By channel (slack, linear, github, rwx, storage), so the panel says which remote end is failing (technical plan §51.4).",
       "type": "gauge",
       "metrics": ["outbox_due_backlog_count"],
       "unit": "{entry}"
@@ -29,7 +29,7 @@
     {
       "id": "outbox-dead-letter-rate",
       "title": "Outbox dead-letters (rate)",
-      "description": "Rate of outbox_dead_letter_total — outbox entries that exhausted domain/outbox.MaxAttempts delivery attempts and were dead-lettered. Every dead-letter is a notification (a Slack/Linear/GitHub update, a plan-approval request, ...) that a user never received.",
+      "description": "Rate of outbox_dead_letter_total: outbox entries that exhausted domain/outbox.MaxAttempts delivery attempts and were dead-lettered. Every dead-letter is a notification (a Slack/Linear/GitHub update, a plan-approval request, ...) that a user never received. By channel (slack, linear, github, rwx, storage), so the panel says which remote end is failing (technical plan §51.4).",
       "type": "counter_rate",
       "metrics": ["outbox_dead_letter_total"],
       "unit": "{entry}/min"
@@ -114,6 +114,22 @@
       "type": "counter_rate",
       "metrics": ["turn_unpriced_steps_total"],
       "unit": "{step}/hour"
+    },
+    {
+      "id": "github-api-errors-rate",
+      "title": "Code-host errors by operation and class (rate)",
+      "description": "Rate of github_api_errors_total by op and class (technical plan §51.4). rate_limited and server_error are the code host refusing or failing everyone, read by GitHubAPIErrorsHigh; authentication is one credential, a person's or the bot's; other holds ordinary answers, a file or a protection rule that does not exist. docs/runbooks/github-api-errors.md says what to do with each.",
+      "type": "counter_rate",
+      "metrics": ["github_api_errors_total"],
+      "unit": "{request}/min"
+    },
+    {
+      "id": "workflow-breaker-escalation-rate",
+      "title": "Workflow runs the circuit breaker escalated (rate)",
+      "description": "Rate of workflow_breaker_escalations_total by lane: review, request, plan (technical plan §25.9, §51.4): runs handed to a person because a needs_fix edge kept firing. The person is told on the run's own channel, so nothing alerts; a lane that climbs has a step whose fix does not converge.",
+      "type": "counter_rate",
+      "metrics": ["workflow_breaker_escalations_total"],
+      "unit": "{run}/day"
     }
   ]
 }
