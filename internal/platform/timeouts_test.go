@@ -1537,6 +1537,42 @@ func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	}
 }
 
+// TestModelRelayCallTimeout pins how long a relayed call may run (technical
+// plan §45.5): 15 minutes, positive and MinTimeoutMargin below TurnDeadline.
+func TestModelRelayCallTimeout(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ModelRelayCallTimeout; got != 15*time.Minute {
+		t.Errorf("ModelRelayCallTimeout = %v, want 15m", got)
+	}
+	for _, tc := range []struct {
+		name  string
+		value func(platform.Timeouts) time.Duration
+		want  string
+	}{
+		{"zero", func(platform.Timeouts) time.Duration { return 0 }, "ModelRelayCallTimeout"},
+		{"at the margin", func(to platform.Timeouts) time.Duration { return to.TurnDeadline - platform.MinTimeoutMargin }, ""},
+		{"within the margin", func(to platform.Timeouts) time.Duration {
+			return to.TurnDeadline - platform.MinTimeoutMargin + time.Second
+		}, "TurnDeadline > ModelRelayCallTimeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			to := platform.DefaultTimeouts()
+			to.ModelRelayCallTimeout = tc.value(to)
+			err := to.Validate()
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate() = %v, want it to name %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // TestValidate_ReportsAllViolations proves Validate collects every broken
 // link (via errors.Join) rather than stopping at the first one.
 func TestValidate_ReportsAllViolations(t *testing.T) {
