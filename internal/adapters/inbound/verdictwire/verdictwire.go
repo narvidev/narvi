@@ -34,6 +34,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // MaxBodyBytes caps a verdict request body: 1 MiB, the cap every REST
@@ -48,9 +49,17 @@ const MaxBodyBytes = 1 << 20
 // so the generated restdtos.PostReviewVerdictRequest.UnmarshalJSON
 // enforces the schema's required fields and enums. A decode error, or a
 // body over the cap (*http.MaxBytesError), is a malformed payload.
+//
+// A NUL the reviewer wrote, as \u0000 in a finding about one, becomes
+// U+FFFD (platform.StorableJSON): Postgres refuses it, and the verdict was
+// answered 500 and the review never posted.
 func Decode(r io.Reader) (restdtos.PostReviewVerdictRequest, error) {
 	var req restdtos.PostReviewVerdictRequest
-	err := json.NewDecoder(http.MaxBytesReader(nil, io.NopCloser(r), MaxBodyBytes)).Decode(&req)
+	var body json.RawMessage
+	if err := json.NewDecoder(http.MaxBytesReader(nil, io.NopCloser(r), MaxBodyBytes)).Decode(&body); err != nil {
+		return req, err
+	}
+	err := json.Unmarshal(platform.StorableJSON(body), &req)
 	return req, err
 }
 
