@@ -57,7 +57,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	// substitution means every surface's direction below is whatever
 	// THIS diff's own head manifest claims, not something an earlier,
 	// reviewed PR established (the same reasoning compat.Compare's own
-	// Genesis handling already applies to openEnums and `retired`; see
+	// Genesis handling already applies to every relaxation; see
 	// its doc comment). That is not a code-path change -- direction has
 	// always come from head in genesis mode, and COMPATIBILITY.md's
 	// "Relaxations" section says the first manifest's directions are a
@@ -158,7 +158,7 @@ func loadInput(baseDir, headDir, routesBasePath, routesHeadPath string) (compat.
 	// CHANGELOG so the strictly-greater-version and CHANGELOG-heading
 	// checks still run meaningfully against a real content diff.
 	//
-	// E8 (round 3): this must NOT extend to openEnums or a `retired`
+	// E8 (round 3): this must NOT extend to openEnums, openPatterns or a `retired`
 	// status -- those are relaxations, and the reasoning "safe because
 	// there IS no prior state to escape scrutiny of" is wrong: the base
 	// SCHEMA FILES genuinely exist and their enums were genuinely
@@ -167,7 +167,7 @@ func loadInput(baseDir, headDir, routesBasePath, routesHeadPath string) (compat.
 	// would let a genesis-mode PR open a closed enum and add a value to
 	// it in the very same diff -- exactly what the merge-base-only rule
 	// (C1, compare.go) exists to prevent. compat.Compare's own Genesis
-	// flag (set below) strips both relaxations from the parsed copy
+	// flag (set below) strips every relaxation from the parsed copy
 	// regardless of what this substituted content says.
 	baseManifest, err := os.ReadFile(filepath.Join(baseDir, "manifest.json"))
 	genesis := false

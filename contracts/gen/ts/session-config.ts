@@ -115,7 +115,7 @@ export interface SessionConfig {
      */
     name: 'opencode' | 'pi';
     /**
-     * The "provider/model" a turn runs on when it names no model, for a runtime that has no default of its own to fall back on: required for pi, whose agent refuses to boot without one or with one pi's generated catalogue does not list, and absent for OpenCode. A turn that names no effort runs at the catalogue's default level for its model.
+     * The "provider/model" a turn runs on when it names no model, for a runtime that has no default of its own to fall back on: required for pi, whose agent refuses to boot without one or with one pi's generated catalogue does not list, and absent for OpenCode. A turn that names no effort runs at the catalogue's default level for its model. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, and an agent that predates it refuses to boot on such a value.
      */
     defaultModel?: string;
   };
