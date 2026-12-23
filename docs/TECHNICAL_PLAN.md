@@ -14861,6 +14861,13 @@ Words used in this section:
   names a model that did not run. Its popover gives the reason, the version and the calibrated
   distribution and, to an administrator, the label select.
 - The mockups draw both: the page under decisions 84 to 86, the chip under decision 87.
+- **As shipped (the chip, the Step's sixth pull request):** the last turn is the last one sent, not the
+  last one with a record: a turn sent while the trigger is off records nothing (§50.6), and ran without
+  the pick unless it names that very model and effort itself. While the session's turns are not read,
+  or when they could not be, the chip gives the level alone. The popover reads the level's limit from
+  the version the session was decided under (`GET /api/model-router`) and says when it could not; it
+  keeps the chances on a session whose last turn is off the pick. A value of an open enum the web does
+  not know is shown as it arrived, and nothing is concluded from it.
 
 ### 50.8 What the shipped code does not give, and what this does not do
 
@@ -14902,9 +14909,10 @@ Words used in this section:
 
 ### 50.10 Phasing
 
-Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
+Step 274, Phase 23, after Steps 273 and 211, in eight pull requests: this section and the plan's
 amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
-shadow record; enforcing; the readout and the labels; the Settings page and the chip.
+shadow record; enforcing; the readout and the labels; the chip on the session; what a version may
+name, served to the form that offers it; the Settings page.
 
 ## 51. Telemetry completeness: what an operator can see (new capability)
 

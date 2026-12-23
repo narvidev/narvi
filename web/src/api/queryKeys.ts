@@ -59,6 +59,13 @@ export const platformSwitchQueryKeys = {
   list: () => ['platform-switches'] as const,
 }
 
+// modelRouterQueryKeys (technical plan §50.7) -- the model router's trigger
+// and every version of its parameters, GET /api/model-router: one key, no
+// params. The Session view reads a version's limits from it.
+export const modelRouterQueryKeys = {
+  detail: () => ['model-router'] as const,
+}
+
 // authQueryKeys (§13.1) -- the sign-in view's own "am I signed
 // in, and as whom" query (GET /api/me). One key, no params: there is only
 // ever one meaningful "current caller" per browser session, unlike
