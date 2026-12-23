@@ -53,9 +53,19 @@ function sentTurns(read: { turns: readonly SessionTurn[]; truncated: boolean }, 
   return read.turns.flatMap((turn, i) => (turn.dispatchedAt === null ? [] : [{ turn, rank: read.truncated ? null : i + 1, onPick: ranPick(turn, routing) }]))
 }
 
-/** The pick with no provider: "claude-sonnet-5 medium" on the chip, "claude-sonnet-5 at medium" in a sentence. */
+/**
+ * shortModel is a model with its provider dropped. A gateway's model keeps
+ * it: "openrouter/anthropic/claude-sonnet-5" without its first part is the
+ * name of another model, the one Anthropic serves itself.
+ */
+export function shortModel(model: string): string {
+  const id = model.slice(model.indexOf('/') + 1)
+  return id.includes('/') ? model : id
+}
+
+/** The pick, its model short: "claude-sonnet-5 medium" on the chip, "claude-sonnet-5 at medium" in a sentence. */
 function shortPick(routing: SessionRoutingDecision, joint: ' ' | ' at ' = ' '): string {
-  const model = routing.pickModel === null ? 'the default model' : routing.pickModel.slice(routing.pickModel.indexOf('/') + 1)
+  const model = routing.pickModel === null ? 'the default model' : shortModel(routing.pickModel)
   return routing.pickEffort === null ? model : `${model}${joint}${routing.pickEffort}`
 }
 
