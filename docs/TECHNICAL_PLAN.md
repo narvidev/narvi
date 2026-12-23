@@ -13237,7 +13237,7 @@ each fact about a provider comes from, are in docs/DECISIONS.md.
 
 The relay speaks the provider's own protocol, so pi keeps its own client and only the address
 changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
-first.
+first, OpenAI's comes next, and Google's before reviews move to the engine by default (Step 281).
 
 - **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
   those the pinned pi sends. Anything else is refused, by its path and never its value, before
@@ -15308,9 +15308,10 @@ and calls it again on the strict-tools fallback). `piruntime/extension/trace.ts`
 API family, `anthropic-messages`: its body is what the Anthropic SDK sends, the payload with `stream`
 set as pi-ai sets it, a deprecated `output_format` moved and `betas`, `user_profile_id` and
 `workspace_id` taken out (`@anthropic-ai/sdk` `resources/beta/messages/messages.js`, `create`), then
-`JSON.stringify` (`internal/request-options.js`). Step 283 has not named its first providers; this is
-the family pi runs Anthropic's models through and the one the rig's loopback fake serves, and any
-other family is recorded as one unsegmented unit with no digest, its bytes not this file's to know.
+`JSON.stringify` (`internal/request-options.js`). Of Step 283's first providers, Anthropic and
+OpenAI, this is the family pi runs Anthropic's models through, and the one the rig's loopback fake
+serves; any other family is recorded as one unsegmented unit with no digest, its bytes not this
+file's to know.
 The serialiser writes what `JSON.stringify` writes, and the result is compared with
 `JSON.stringify` itself, a difference recording the request unsegmented: "exactly" holds by check,
 not by care. A span is a section of pi's system text (each tagged `<name>` section, Narvi's
