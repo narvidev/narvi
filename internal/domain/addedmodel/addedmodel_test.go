@@ -52,6 +52,7 @@ func TestValidate(t *testing.T) {
 		edit   func(*addedmodel.Draft)
 		field  string // "" for no field error
 		listed bool
+		names  string // what ErrListed must name, when listed
 	}{
 		{name: "valid", edit: func(*addedmodel.Draft) {}},
 		{name: "valid with no name, one effort and zero cache prices", edit: func(d *addedmodel.Draft) {
@@ -103,6 +104,9 @@ func TestValidate(t *testing.T) {
 		{name: "no probe repository", edit: func(d *addedmodel.Draft) { d.ProbeRepoURL = "" }, field: "probeRepoUrl"},
 		{name: "an id the generated catalogue lists", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-small" }, listed: true},
 		{name: "an unpriced id the generated catalogue lists", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-free" }, listed: true},
+		{name: "a listed id in other capitals", edit: func(d *addedmodel.Draft) { d.ModelID = "Claude-SMALL" }, listed: true, names: "claude-small"},
+		{name: "a listed id with one character more", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-small-2" }},
+		{name: "a listed id in other capitals, under another provider", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "openai", "Claude-Small" }},
 		{name: "a listed id under another provider", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "openai", "claude-small" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,8 +121,8 @@ func TestValidate(t *testing.T) {
 					t.Fatalf("Validate = %v, want a field error naming %s", err, tc.field)
 				}
 			case tc.listed:
-				if !errors.Is(err, addedmodel.ErrListed) {
-					t.Fatalf("Validate = %v, want ErrListed", err)
+				if !errors.Is(err, addedmodel.ErrListed) || !strings.Contains(err.Error(), tc.names) {
+					t.Fatalf("Validate = %v, want ErrListed naming %q", err, tc.names)
 				}
 			case err != nil:
 				t.Fatalf("Validate = %v, want nil", err)

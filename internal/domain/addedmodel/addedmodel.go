@@ -176,6 +176,16 @@ func (c Catalogue) Lists(provider, id string) bool {
 	return slices.ContainsFunc(c, func(m CatalogueModel) bool { return m.Provider == provider && m.ID == id })
 }
 
+// listedAs is the id under which the catalogue lists provider/id, whatever
+// the capitals of either; false when it lists neither.
+func (c Catalogue) listedAs(provider, id string) (string, bool) {
+	i := slices.IndexFunc(c, func(m CatalogueModel) bool { return m.Provider == provider && strings.EqualFold(m.ID, id) })
+	if i < 0 {
+		return "", false
+	}
+	return c[i].ID, true
+}
+
 // oneAPI reports whether pi serves every chat model of provider through one
 // API, the one a models-file entry names for a model added to it. False for
 // a provider the catalogue does not hold.
@@ -184,7 +194,8 @@ func (c Catalogue) oneAPI(provider string) bool {
 }
 
 // Validate returns the first field d breaks as a *FieldError, in the
-// request body's order, then ErrListed when generated lists the model, and
+// request body's order, then ErrListed when generated lists the model, be it
+// under other capitals, which would offer one model twice at two prices, and
 // nil otherwise. The provider must be one generated serves through one API:
 // which API an added model speaks would be a guess otherwise. The efforts
 // must be pi's levels, unique, in pi's order; the default one of them; the
@@ -220,6 +231,9 @@ func Validate(d Draft, generated Catalogue) error {
 	}
 	if generated.Lists(d.Provider, d.ModelID) {
 		return ErrListed
+	}
+	if id, ok := generated.listedAs(d.Provider, d.ModelID); ok {
+		return fmt.Errorf("%w (as %s: the two ids differ only in their capitals)", ErrListed, id)
 	}
 	return nil
 }
