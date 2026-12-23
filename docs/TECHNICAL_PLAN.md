@@ -15452,7 +15452,9 @@ store call between two events, so each is given up after `RequestStoreCallTimeou
 **As built (Step 327's third pull request, pi's half).** *The spool.* On a turn whose prompt carries
 `requestStore`, the sandbox agent makes `spool/` in the slot of the process that runs it, the runtime
 user's and private, before the prompt, and removes it at the turn's end; a sub-agent's process has its
-own, for its life. Narvi's extension writes there each request it labels, the bytes its entry's digest
+own, for its life. A command left running can keep writing there: the agent takes the directory from
+that user first (its owner and its modes), then removes it within `PiSpoolRemovalTimeout` (2 s), and what
+is left goes once the process has stopped and its commands are killed. Narvi's extension writes there each request it labels, the bytes its entry's digest
 and ranges are of, before it appends the entry. The directory is the only switch: pi serves several turns
 with one process, and without it the write fails and the turn goes on, so a turn that does not store has
 no directory, no file and no segment. The agent reads it as root while the runtime's user, any command
@@ -15466,7 +15468,11 @@ request. *The segments.* They never enter the agent's replayed buffer, where the
 session's own events and be replayed, up to 85 MiB in base64, before a command is read. The bridge writes
 them live, and with each step sends what that step's request holds and no ack of this turn answered: a
 request holds the conversation before it, so what a lost connection, a store that did not answer or one
-that failed left behind goes again with the next step. The control plane answers a `request_segment`
+that failed left behind goes again with the next step. A step sends for `RequestSegmentSendBudget` (1 s)
+at most, read between two events, one event at least, and what is left goes with the next: the control
+plane reads a frame once it has stored the one before, so a turn's end and a Stop would otherwise wait for
+a whole request. On a store 1.8 s slower at each write, a 16 MiB request held its step 82 s, and holds it
+1.8 s with the budget. The control plane answers a `request_segment`
 after its write to the store, and acks it (`ackId`) once the fate of every chunk in it is settled: held,
 or never to be (a turn that does not store, another prompt's, the turn's bound reached). *The groups.*
 One event carries many chunks (`more`), at most `platform.MaxRequestSegmentChunkBytes` (512 KiB) of data
@@ -15477,9 +15483,15 @@ and about 8 s with 0.5 ms added to each round trip; in one event, 18 ms and 37 m
 all. *A step's completeness.* `WriteStep` holds a step's layout even while a segment it cites is missing,
 and the read says whether the request is whole: a step reads `incomplete` until its last segment arrives,
 in whatever order, then `stored`, with nothing written of it again. `turn_budget` stays final: it counts
-the missing segments and the layout. *What is still lost.* The segments new to a turn's last step, or to
-the last before a compaction, when the connection or the store fails at that moment: no later request
-holds them, and that step alone reads `incomplete`. *What is stored.* The one provider API family the
+the bytes still missing, never a chunk already held, and the layout. *What is still lost.* The segments
+new to a turn's last step, or to the last before a compaction, when the connection or the store fails at
+that moment, or the send budget runs out: no later request holds them, and that step alone reads
+`incomplete`. And a step's layout whose write is given up, or not tried in the 5 s after a call given up:
+it travels only in the step's manifest, which is never acked and is sent again only on a reconnect, so
+until then the steps of those seconds read `not_received`, though every segment of theirs is held.
+*What is still replayed.* The layouts, with their manifests, at each reconnect: a manifest of 470 parts
+(300 messages) is 50 KB and costs the actor 20 ms, against 5 ms without its layout (6,000 parts: 628 KB,
+138 ms), so by that measure a hundred such steps are 5 MB and 2 s before a command is read. *What is stored.* The one provider API family the
 extension labels, `anthropic-messages`; a step on any other reads `not_segmented`. Contracts 1.75.0
 (MINOR); no migration.
 
