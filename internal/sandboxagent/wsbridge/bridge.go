@@ -121,8 +121,8 @@ type Bridge struct {
 	// connTerms is what conn's handshake stated, published with conn: the
 	// largest message its peer reads, which every live write on conn is
 	// fitted to (bestEffortSend), as every replayed one is (flushBuffer),
-	// and whether it consumes request_segment events. The zero value while
-	// conn is nil.
+	// and whether it consumes request_segment events (SendRequestSegments).
+	// The zero value while conn is nil.
 	connTerms connTerms
 	// replayDone is non-nil while a fresh connection replays the buffer,
 	// and closed when that replay ends, whether it caught up or failed. A
@@ -136,6 +136,11 @@ type Bridge struct {
 	// by eviction or ack. Never held while taking connMu.
 	warnMu sync.Mutex
 	warned map[uint64]struct{}
+
+	// segMu guards segments, what the control plane acked of the request
+	// segments of the turn they were last sent for (requestsegment.go).
+	segMu    sync.Mutex
+	segments segmentAcks
 
 	// flushWriteHook, when non-nil, runs after flushBuffer writes each
 	// entry; enqueueHeldHook runs when a send has buffered its entry and is
@@ -362,8 +367,6 @@ func (b *Bridge) setConn(c *websocket.Conn) {
 // replay or written live after it -- never live in the middle of it, and
 // never buffered behind a replay that has already made its last check.
 func (b *Bridge) enqueue(ctx context.Context, entry outboundEntry) (outboundEntry, *websocket.Conn, connTerms) {
-	frameType, _ := frameIdentity(entry.payload)
-	entry.requestSegment = frameType == requestSegmentEventType
 	b.connMu.Lock()
 	entry = b.bufferLocked(entry)
 	conn, terms, replay := b.conn, b.connTerms, b.replayDone
