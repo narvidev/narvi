@@ -18,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
+	"github.com/narvidev/narvi/internal/app/requeststore"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
@@ -123,6 +124,14 @@ type Actor struct {
 	// traceKeyer -- see RegistryOptions.TraceKeyer's own doc comment
 	// (stepmanifest.go).
 	traceKeyer *decisiontrace.Keyer
+
+	// requestStore -- see RegistryOptions.RequestStore's own doc comment
+	// (requeststore.go).
+	requestStore *requeststore.Service
+	// requestStorePausedUntil is until when callRequestStore asks the
+	// store nothing, set when a call was given up. Single-goroutine, like
+	// pendingBroadcast.
+	requestStorePausedUntil time.Time
 
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition -- see Registry's own identical field doc comment

@@ -151,6 +151,7 @@ func (r *Registry) hydrateAndAcquire(ctx context.Context, sessionID pgtype.UUID)
 		runtimeOffer:            r.runtimeOffer,
 		openCodeRuntimeVersion:  r.openCodeRuntimeVersion,
 		traceKeyer:              r.traceKeyer,
+		requestStore:            r.requestStore,
 		contractDriftDetected:   r.contractDriftDetected,
 		opsMetrics:              r.opsMetrics,
 		repoAccess:              r.repoAccess,

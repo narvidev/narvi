@@ -117,6 +117,9 @@ func TestSandboxSocket_FrameOverTheLimit_ClosedAndLogged(t *testing.T) {
 			if got := resp.Header.Get(platform.MaxFrameBytesHeader); got != strconv.Itoa(platform.MaxEventFrameBytes) {
 				t.Fatalf("handshake %s = %q, want %d", platform.MaxFrameBytesHeader, got, platform.MaxEventFrameBytes)
 			}
+			if got := resp.Header.Get(platform.RequestSegmentsHeader); got != platform.RequestSegmentsHeaderValue {
+				t.Fatalf("handshake %s = %q, want %q: this control plane consumes request_segment", platform.RequestSegmentsHeader, got, platform.RequestSegmentsHeaderValue)
+			}
 
 			messageID := "w-" + strconv.Itoa(tc.size)
 			if err := conn.Write(ctx, websocket.MessageText, warningFrameOfSize(t, sessionID.String(), messageID, tc.size)); err != nil {

@@ -118,13 +118,12 @@ type Bridge struct {
 	// flushBuffer (run.go).
 	connMu sync.Mutex
 	conn   *websocket.Conn
-	// connBound is the largest message conn's peer reads, published with
-	// conn: the control plane's platform.MaxFrameBytesHeader, or
-	// platform.DefaultFrameReadLimitBytes when its handshake stated none
-	// (frameWriteBound, run.go). Every live write on conn is fitted to it
-	// (bestEffortSend), as every replayed one is (flushBuffer). 0 while
+	// connTerms is what conn's handshake stated, published with conn: the
+	// largest message its peer reads, which every live write on conn is
+	// fitted to (bestEffortSend), as every replayed one is (flushBuffer),
+	// and whether it consumes request_segment events. The zero value while
 	// conn is nil.
-	connBound int
+	connTerms connTerms
 	// replayDone is non-nil while a fresh connection replays the buffer,
 	// and closed when that replay ends, whether it caught up or failed. A
 	// send made meanwhile buffers its entry, then waits on it (enqueue).
@@ -339,13 +338,13 @@ func (b *Bridge) setConn(c *websocket.Conn) {
 	defer b.connMu.Unlock()
 	b.conn = c
 	if c == nil {
-		b.connBound = 0
+		b.connTerms = connTerms{}
 	}
 }
 
 // enqueue buffers entry and returns it as buffered (its seq set), with the
-// connection to write it on right now and the largest message that
-// connection's peer reads (connBound), or nil and 0 when there is none.
+// connection to write it on right now and what that connection's handshake
+// stated (connTerms), or nil and the zero value when there is none.
 //
 // While a fresh connection is still replaying the buffer, the replay
 // itself writes the entry, after every older one, and enqueue HOLDS the
@@ -362,13 +361,15 @@ func (b *Bridge) setConn(c *websocket.Conn) {
 // the replay in one too, so an entry is always either written by the
 // replay or written live after it -- never live in the middle of it, and
 // never buffered behind a replay that has already made its last check.
-func (b *Bridge) enqueue(ctx context.Context, entry outboundEntry) (outboundEntry, *websocket.Conn, int) {
+func (b *Bridge) enqueue(ctx context.Context, entry outboundEntry) (outboundEntry, *websocket.Conn, connTerms) {
+	frameType, _ := frameIdentity(entry.payload)
+	entry.requestSegment = frameType == requestSegmentEventType
 	b.connMu.Lock()
 	entry = b.bufferLocked(entry)
-	conn, bound, replay := b.conn, b.connBound, b.replayDone
+	conn, terms, replay := b.conn, b.connTerms, b.replayDone
 	b.connMu.Unlock()
 	if replay == nil {
-		return entry, conn, bound
+		return entry, conn, terms
 	}
 	if b.enqueueHeldHook != nil {
 		b.enqueueHeldHook()
@@ -377,7 +378,7 @@ func (b *Bridge) enqueue(ctx context.Context, entry outboundEntry) (outboundEntr
 	case <-replay:
 	case <-ctx.Done():
 	}
-	return entry, nil, 0
+	return entry, nil, connTerms{}
 }
 
 // enqueueNoHold buffers entry without waiting on a running replay, and

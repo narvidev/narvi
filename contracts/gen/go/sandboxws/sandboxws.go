@@ -7,6 +7,7 @@ import "fmt"
 import "reflect"
 import "regexp"
 import "time"
+import "unicode/utf8"
 
 // Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1
 // ack protocol).
@@ -1543,6 +1544,20 @@ type Prompt struct {
 	// false: no receipt is asked.
 	ReceiptRequested *bool `json:"receiptRequested,omitempty,omitzero" yaml:"receiptRequested,omitempty" mapstructure:"receiptRequested,omitempty"`
 
+	// Technical plan §52.4, contracts 1.72.0: true when this turn stores its steps'
+	// exact provider requests, decided when the control plane sends it: every
+	// repository of its session has the request store on
+	// (repo_settings.request_store_enabled) and the deployment has a trace key; a
+	// session with no repository never stores. The agent then sends, for each step of
+	// the turn, the segments of its request the turn has not sent yet as
+	// request_segment events, then the step's layout as its step_manifest's
+	// requestParts. Sent only as true, and only on a turn that stores: absent on
+	// every other turn, which sends neither, its prompt byte for byte what it was
+	// before. Absent too when the frame carrying it would be longer than the agent
+	// reads: the prompt is then sent without it. An agent that predates it ignores
+	// the key and sends neither, and the turn's steps then read not stored.
+	RequestStore *bool `json:"requestStore,omitempty,omitzero" yaml:"requestStore,omitempty" mapstructure:"requestStore,omitempty"`
+
 	// Git author email for commit attribution.
 	ScmEmail string `json:"scmEmail" yaml:"scmEmail" mapstructure:"scmEmail"`
 
@@ -2107,6 +2122,178 @@ func (j *Ready) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Technical plan §52.4, contracts 1.72.0: one part of a step's request, as
+// step_manifest's requestParts lays it out: the segment it is, by the hex sha256
+// of its bytes and their length, and the span it holds. No text: a segment's bytes
+// travel only in request_segment. A segment cited more than once is cited with one
+// length.
+type RequestPart struct {
+	// The segment's length in bytes: at most 67108864 (64 MiB), which the control
+	// plane checks.
+	Bytes int `json:"bytes" yaml:"bytes" mapstructure:"bytes"`
+
+	// The span's kind, as a TraceUnit's, or frame for the bytes between two spans. A
+	// pattern, not an enum: a later kind is read, never refused.
+	Kind string `json:"kind" yaml:"kind" mapstructure:"kind"`
+
+	// The span's identifier (a message's or a tool call's), when it has one; never on
+	// a frame part.
+	Ref *string `json:"ref,omitempty,omitzero" yaml:"ref,omitempty" mapstructure:"ref,omitempty"`
+
+	// Sha256 corresponds to the JSON schema field "sha256".
+	Sha256 string `json:"sha256" yaml:"sha256" mapstructure:"sha256"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RequestPart) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["bytes"]; raw != nil && !ok {
+		return fmt.Errorf("field bytes in RequestPart: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in RequestPart: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in RequestPart: required")
+	}
+	type Plain RequestPart
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Bytes {
+		return fmt.Errorf("field %s: must be >= %v", "bytes", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Kind)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Kind", `^[a-z_]{1,32}$`)
+	}
+	if plain.Ref != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(*plain.Ref)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Ref", `^[A-Za-z0-9._:/@+-]{1,256}$`)
+		}
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	*j = RequestPart(plain)
+	return nil
+}
+
+// Technical plan §52.4, contracts 1.72.0: one chunk of one segment of a step's
+// request, on a turn whose prompt set requestStore (sent only then). An agent
+// writes one, live or replayed from its buffer, only on a connection whose
+// handshake response carries X-Request-Segments: 1, which every control plane that
+// consumes the event sends: on any other connection, a control plane built before
+// the event among them, the agent holds it back. A segment is the bytes of one
+// part of the request (step_manifest's requestParts), as the agent cut them at the
+// spans' byte ranges; the turn sends each segment once, before the first
+// step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer
+// when the connection states a smaller read limit), so every frame stays under the
+// event bound. The control plane consumes it into the turn's stored segments,
+// encrypted, each (segment, chunk) held once per turn, a replay stored once; it
+// never stores it in the session's events nor relays it to a page. Nothing is
+// stored for a stale gen, for a prompt that is not the turn processing, for a turn
+// that does not store, once one of the turn's repositories turned the store off,
+// or past the turn's 64 MiB bound. Not critical: it carries no ackId, and a chunk
+// lost leaves the steps citing its segment not stored (incomplete).
+type RequestSegment struct {
+	// This chunk's place in the segment, from 0, below chunks.
+	Chunk int `json:"chunk" yaml:"chunk" mapstructure:"chunk"`
+
+	// How many chunks the segment is sent in, the same on each of them: at most 129,
+	// a turn's 64 MiB bound in chunks of 512 KiB plus one, which the control plane
+	// checks.
+	Chunks int `json:"chunks" yaml:"chunks" mapstructure:"chunks"`
+
+	// The chunk's bytes, in standard base64 with padding: at most 524288 bytes,
+	// 699052 characters, which the control plane checks before it decodes them.
+	Data string `json:"data" yaml:"data" mapstructure:"data"`
+
+	// Gen corresponds to the JSON schema field "gen".
+	Gen int `json:"gen" yaml:"gen" mapstructure:"gen"`
+
+	// MessageId corresponds to the JSON schema field "messageId".
+	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
+
+	// The messageId of the prompt command whose turn this segment belongs to, the key
+	// the control plane joins it to its turn by (turns.dispatched_message_id): a
+	// chunk naming another prompt than the turn processing when it lands, a late
+	// replay of an ended turn's, is dropped.
+	PromptMessageId string `json:"promptMessageId" yaml:"promptMessageId" mapstructure:"promptMessageId"`
+
+	// SessionId corresponds to the JSON schema field "sessionId".
+	SessionId string `json:"sessionId" yaml:"sessionId" mapstructure:"sessionId"`
+
+	// The hex sha256 of the whole segment, every chunk's bytes in order.
+	Sha256 string `json:"sha256" yaml:"sha256" mapstructure:"sha256"`
+
+	// Type corresponds to the JSON schema field "type".
+	Type string `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RequestSegment) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["chunk"]; raw != nil && !ok {
+		return fmt.Errorf("field chunk in RequestSegment: required")
+	}
+	if _, ok := raw["chunks"]; raw != nil && !ok {
+		return fmt.Errorf("field chunks in RequestSegment: required")
+	}
+	if _, ok := raw["data"]; raw != nil && !ok {
+		return fmt.Errorf("field data in RequestSegment: required")
+	}
+	if _, ok := raw["gen"]; raw != nil && !ok {
+		return fmt.Errorf("field gen in RequestSegment: required")
+	}
+	if _, ok := raw["messageId"]; raw != nil && !ok {
+		return fmt.Errorf("field messageId in RequestSegment: required")
+	}
+	if _, ok := raw["promptMessageId"]; raw != nil && !ok {
+		return fmt.Errorf("field promptMessageId in RequestSegment: required")
+	}
+	if _, ok := raw["sessionId"]; raw != nil && !ok {
+		return fmt.Errorf("field sessionId in RequestSegment: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in RequestSegment: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in RequestSegment: required")
+	}
+	type Plain RequestSegment
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Chunk {
+		return fmt.Errorf("field %s: must be >= %v", "chunk", 0)
+	}
+	if 1 > plain.Chunks {
+		return fmt.Errorf("field %s: must be >= %v", "chunks", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Data)) < 4 {
+		return fmt.Errorf("field %s length: must be >= %d", "data", 4)
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.PromptMessageId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "PromptMessageId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	if plain.Type != "request_segment" {
+		return fmt.Errorf("field %s: must be equal to %s", "type", "request_segment")
+	}
+	*j = RequestSegment(plain)
+	return nil
+}
+
 // CRITICAL (requires ackId). Named SandboxErrorEvent rather than Error in this
 // schema — a $def literally named Error generates a TS interface that shadows the
 // built-in Error class for any consumer that imports it unaliased.
@@ -2614,6 +2801,21 @@ type StepManifest struct {
 	// are a delta against the lane's previous step.
 	Rebased bool `json:"rebased" yaml:"rebased" mapstructure:"rebased"`
 
+	// Technical plan §52.4, contracts 1.72.0: the step's request laid out in parts,
+	// in order, on a turn whose prompt set requestStore: each labelled span of the
+	// request one part, each run of bytes between two spans a part of kind frame.
+	// Concatenated in order the parts are the request, whose sha256 and length are
+	// payloadSha256 and payloadBytes, both then set. The control plane records the
+	// layout, sealed, as the step's stored request once every segment it cites is
+	// held whole (each sent before this event as request_segment), and otherwise
+	// records why it is not stored. Absent on every other turn, on a step whose
+	// request was not cut into spans (segmented false), and when the manifest with it
+	// would pass the event bound: the step's request then reads not stored. A layout
+	// over 10240 parts (about what the event bound carries of the shortest ones), or
+	// announcing more than 64 MiB, is refused and the step reads not stored, as it
+	// does when the layout does not decode; the manifest is recorded either way.
+	RequestParts []RequestPart `json:"requestParts,omitempty,omitzero" yaml:"requestParts,omitempty" mapstructure:"requestParts,omitempty"`
+
 	// The model that answered, as the response named it.
 	ResponseModel StepManifestResponseModel `json:"responseModel,omitempty,omitzero" yaml:"responseModel,omitempty" mapstructure:"responseModel,omitempty"`
 
@@ -2715,6 +2917,9 @@ func (j *StepManifest) UnmarshalJSON(value []byte) error {
 	}
 	if 1 > plain.Index {
 		return fmt.Errorf("field %s: must be >= %v", "index", 1)
+	}
+	if plain.RequestParts != nil && len(plain.RequestParts) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "requestParts", 1)
 	}
 	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._:/@+-]{1,256}$`, string(plain.StepId)); !matched {
 		return fmt.Errorf("field %s pattern match: must match %s", "StepId", `^[A-Za-z0-9._:/@+-]{1,256}$`)
