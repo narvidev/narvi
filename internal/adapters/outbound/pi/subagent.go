@@ -284,6 +284,7 @@ func (a *Adapter) runSubAgent(sa *subAgent) {
 		a.endUnannounced(sa, failStart)
 		return
 	}
+	a.storeRequests(sa.ts, l) // until the process stops
 	if err := l.p.SetModel(sa.ctx, sa.ts.provider, sa.ts.model, sa.ts.effort); err != nil {
 		a.log.Warn("pi: a sub-agent's model was refused", "subTaskId", sa.id, "error", err)
 		a.retire(context.Background(), l)

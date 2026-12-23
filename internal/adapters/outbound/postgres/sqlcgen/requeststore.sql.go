@@ -177,41 +177,39 @@ func (q *Queries) GetTurnStepRequest(ctx context.Context, arg GetTurnStepRequest
 	return i, err
 }
 
-const insertTurnRequestChunk = `-- name: InsertTurnRequestChunk :execrows
+const insertTurnRequestChunks = `-- name: InsertTurnRequestChunks :exec
 INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes)
-VALUES ($1, $2, $3, $4, $5,
-        $6, $7, $8)
-ON CONFLICT (turn_id, digest, chunk) DO NOTHING
+SELECT $1, unnest($2::text[]), unnest($3::int[]),
+       unnest($4::int[]), $5, unnest($6::bytea[]),
+       unnest($7::bytea[]), unnest($8::int[])
 `
 
-type InsertTurnRequestChunkParams struct {
-	TurnID     pgtype.UUID `json:"turn_id"`
-	Digest     string      `json:"digest"`
-	Chunk      int32       `json:"chunk"`
-	Chunks     int32       `json:"chunks"`
-	KeyID      string      `json:"key_id"`
-	Nonce      []byte      `json:"nonce"`
-	Ciphertext []byte      `json:"ciphertext"`
-	Bytes      int32       `json:"bytes"`
+type InsertTurnRequestChunksParams struct {
+	TurnID      pgtype.UUID `json:"turn_id"`
+	Digests     []string    `json:"digests"`
+	Places      []int32     `json:"places"`
+	Counts      []int32     `json:"counts"`
+	KeyID       string      `json:"key_id"`
+	Nonces      [][]byte    `json:"nonces"`
+	Ciphertexts [][]byte    `json:"ciphertexts"`
+	Sizes       []int32     `json:"sizes"`
 }
 
-// §52.4: one chunk of one segment of the turn's requests, held once: a
-// replayed chunk conflicts away to nothing. Returns rows inserted.
-func (q *Queries) InsertTurnRequestChunk(ctx context.Context, arg InsertTurnRequestChunkParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertTurnRequestChunk,
+// §52.4: chunks of the turn's requests, in one statement, the arrays one
+// element per chunk. Run under the turn's row lock with the chunks it does
+// not hold yet, so none conflicts.
+func (q *Queries) InsertTurnRequestChunks(ctx context.Context, arg InsertTurnRequestChunksParams) error {
+	_, err := q.db.Exec(ctx, insertTurnRequestChunks,
 		arg.TurnID,
-		arg.Digest,
-		arg.Chunk,
-		arg.Chunks,
+		arg.Digests,
+		arg.Places,
+		arg.Counts,
 		arg.KeyID,
-		arg.Nonce,
-		arg.Ciphertext,
-		arg.Bytes,
+		arg.Nonces,
+		arg.Ciphertexts,
+		arg.Sizes,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }
 
 const insertTurnStepRequest = `-- name: InsertTurnStepRequest :execrows

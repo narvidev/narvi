@@ -141,7 +141,7 @@
     "Ack": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol).",
+      "description": "Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol), or a request_segment whose chunks' fate is settled (§52.4).",
       "required": ["type", "messageId", "sessionId", "gen", "ackId"],
       "properties": {
         "type": { "type": "string", "const": "ack" },
