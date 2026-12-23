@@ -133,6 +133,8 @@ func TestAnthropicStream_Usage(t *testing.T) {
 			Usage{Model: "m", InputTokens: 1, OutputTokens: 5, Geo: "us", Speed: "fast"}},
 		{"a negative count is kept", start(`{"input_tokens":1}`) + delta(`{"output_tokens":-5}`),
 			Usage{Model: "m", InputTokens: 1, OutputTokens: -5}},
+		{"whatever follows it", start(`{"input_tokens":1}`) + delta(`{"output_tokens":-5}`) + delta(`{"output_tokens":7}`),
+			Usage{Model: "m", InputTokens: 1, OutputTokens: -5}},
 		{"no provider's tool", start(in) + delta(`{"output_tokens":5,"server_tool_use":{"web_search_requests":0}}`),
 			Usage{Model: "m", InputTokens: 10, OutputTokens: 5}},
 		{"a provider's tool", start(in) + delta(`{"output_tokens":5,"server_tool_use":{"web_search_requests":0,"web_fetch_requests":1}}`),

@@ -13213,11 +13213,15 @@ first.
 - **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
   those the pinned pi sends. Anything else is refused, by its path and never its value, before
   anything is spent. Two readers must never see two requests in one body, so a key given twice, a
-  key in another case and a byte that is not UTF-8 are refused too. The body leaves as it came,
-  value for value, but for `max_tokens`, held to the relay's cap and the model's own limit, and
-  `fallbacks`, removed.
+  key in another case and a byte that is not UTF-8 are refused too. What a tool takes and was given
+  (`input_schema`, `input`) is data: it is forwarded unread, a key given twice included. The body
+  leaves as it came, value for value, but for `max_tokens`, held to the relay's cap and the model's
+  own limit, and `fallbacks`, removed. The relay names no geography, so the workspace of the
+  deployment's key needs a default one: without it the provider refuses the call
+  (`inference_geo_required`, https://platform.claude.com/docs/en/api/messages/create).
 - **Reservation.** Before the call, the most it can cost: its bytes as tokens, its images apart, at
-  the dearest price a request of its size can reach, with its whole output limit. The ledger adds it
+  the dearest price a request of its size can reach, with its whole output limit. A cache price of 0
+  is read as the provider's own, here and in the call's cost. The ledger adds it
   to what the attempt has spent, and the ceiling is held against the sum, so parallel calls cannot
   pass it together.
 - **Settlement.** After it, what it has cost: its usage at the model's prices, once the provider has

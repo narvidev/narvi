@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 )
 
 // MaxOutputTokens is the most output a relayed call may ask for: a request
@@ -40,6 +42,7 @@ var anthropicBetas = []string{
 
 // Admitted is a request the relay may forward.
 type Admitted struct {
+	// Model is the model asked for, at the prices the call is charged at.
 	Model Model
 	// Body is the request to send: the one received, its output limit held
 	// to the cap and its fallbacks removed, every other value as it came.
@@ -89,7 +92,7 @@ func AdmitAnthropic(body []byte, betas []string, allowed []Model) (Admitted, err
 	case string(top["stream"]) != "true":
 		return Admitted{}, &Refusal{ReasonNotStreaming, "stream"}
 	}
-	model := allowed[i]
+	model := allowed[i].withAnthropicCachePrices()
 	output, ok := count(top["max_tokens"])
 	if !ok {
 		return Admitted{}, &Refusal{ReasonMalformed, "max_tokens"}
@@ -115,25 +118,53 @@ func AdmitAnthropic(body []byte, betas []string, allowed []Model) (Admitted, err
 // forwarded is body, admitted, as it leaves: its members in their order and
 // as they came, but for max_tokens, which is output, and fallbacks, gone.
 func forwarded(body []byte, output int64) []byte {
-	top, _ := members(body)
 	out := bytes.NewBuffer(make([]byte, 0, len(body)+16))
 	sep := byte('{')
-	for _, m := range top {
-		if m.key == "fallbacks" {
+	for key, raw := range members(body) {
+		if key == "fallbacks" {
 			continue
 		}
 		out.WriteByte(sep)
 		sep = ','
-		out.WriteString(strconv.Quote(m.key))
+		out.WriteString(strconv.Quote(key))
 		out.WriteByte(':')
-		if m.key == "max_tokens" {
+		if key == "max_tokens" {
 			out.WriteString(strconv.FormatInt(output, 10))
 		} else {
-			out.Write(m.raw)
+			out.Write(raw)
 		}
 	}
 	out.WriteByte('}')
 	return out.Bytes()
+}
+
+// The provider's published prices of its cache, over a model's input price:
+// a five-minute write is always 1.25 times it, a read at most a tenth.
+const (
+	cacheWriteNum, cacheWriteDen = 5, 4
+	cacheReadNum, cacheReadDen   = 1, 10
+)
+
+// withAnthropicCachePrices is m with the provider's own prices where a cache
+// price is 0. The provider gives no cache away: a 0 is a price nobody
+// entered, on a model added in Settings, and most of an engine's input is
+// cached, so a call's cost would leave most of it out.
+func (m Model) withAnthropicCachePrices() Model {
+	fill := func(p addedmodel.Prices) addedmodel.Prices {
+		if p.CacheWrite == 0 {
+			p.CacheWrite = (p.Input*cacheWriteNum + cacheWriteDen - 1) / cacheWriteDen
+		}
+		if p.CacheRead == 0 {
+			p.CacheRead = (p.Input*cacheReadNum + cacheReadDen - 1) / cacheReadDen
+		}
+		return p
+	}
+	m.Prices = fill(m.Prices)
+	m.Tiers = slices.Clone(m.Tiers)
+	for i := range m.Tiers {
+		m.Tiers[i].Prices = fill(m.Tiers[i].Prices)
+	}
+	return m
 }
 
 // admitBetas reads the anthropic-beta header's values, each a list of
@@ -257,27 +288,26 @@ func (r *anthropicReader) refuse(reason Reason, path string) {
 // read reads raw as an object of s's fields and no other, and returns its
 // values by key.
 func (r *anthropicReader) read(path string, raw json.RawMessage, s shape) map[string]json.RawMessage {
-	got, ok := members(raw)
-	if !ok {
+	if !isObject(raw) {
 		r.refuse(ReasonMalformed, path)
 		return nil
 	}
-	values := make(map[string]json.RawMessage, len(got))
-	for _, m := range got {
-		at := named(m.key)
+	values := make(map[string]json.RawMessage, len(s))
+	for key, value := range members(raw) {
+		at := named(key)
 		if path != "" {
 			at = path + "." + at
 		}
-		field, known := s[m.key]
-		_, twice := values[m.key]
+		field, known := s[key]
+		_, twice := values[key]
 		switch {
 		case !known:
 			r.refuse(ReasonUnknownField, at)
 		case twice:
 			r.refuse(ReasonDuplicateField, at)
 		default:
-			values[m.key] = m.raw
-			field(at, m.raw)
+			values[key] = value
+			field(at, value)
 		}
 		if r.refusal != nil {
 			return nil
@@ -294,38 +324,39 @@ func (r *anthropicReader) object(s shape) check {
 // union accepts an object whose "type" names its shape in kinds.
 func (r *anthropicReader) union(kinds map[string]shape) check {
 	return func(path string, raw json.RawMessage) {
-		got, ok := members(raw)
-		if !ok {
+		if !isObject(raw) {
 			r.refuse(ReasonMalformed, path)
 			return
 		}
-		i := slices.IndexFunc(got, func(m member) bool { return m.key == "type" })
-		if i < 0 {
-			r.refuse(ReasonMalformed, path+".type")
+		for key, value := range members(raw) {
+			if key != "type" {
+				continue
+			}
+			if s, known := kinds[text(value)]; known {
+				r.read(path, raw, s)
+			} else {
+				r.refuse(ReasonNotAllowed, path+".type")
+			}
 			return
 		}
-		s, known := kinds[text(got[i].raw)]
-		if !known {
-			r.refuse(ReasonNotAllowed, path+".type")
-			return
-		}
-		r.read(path, raw, s)
+		r.refuse(ReasonMalformed, path+".type")
 	}
 }
 
 // list accepts an array whose every element passes each.
 func (r *anthropicReader) list(each check) check {
 	return func(path string, raw json.RawMessage) {
-		got, ok := elements(raw)
-		if !ok {
+		if !isArray(raw) {
 			r.refuse(ReasonMalformed, path)
 			return
 		}
-		for i, e := range got {
+		i := 0
+		for e := range elements(raw) {
 			each(path+"["+strconv.Itoa(i)+"]", e)
 			if r.refusal != nil {
 				return
 			}
+			i++
 		}
 	}
 }

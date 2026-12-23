@@ -164,11 +164,11 @@ func (s *AnthropicStream) event(raw []byte) (stop bool, err error) {
 }
 
 // count takes in a usage report. A count is cumulative, so the highest seen
-// is the latest; a negative one is kept, and Model.Cost prices no usage that
-// holds one.
+// is the latest; a negative one stays, whatever follows it, and Model.Cost
+// prices no usage that holds one.
 func (s *AnthropicStream) count(u *anthropicUsage) {
 	take := func(total *int64, n *int64) {
-		if n != nil && (*n > *total || *n < 0) {
+		if n != nil && *total >= 0 && (*n > *total || *n < 0) {
 			*total = *n
 		}
 	}
