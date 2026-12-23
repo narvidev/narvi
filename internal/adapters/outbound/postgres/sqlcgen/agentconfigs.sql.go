@@ -88,6 +88,44 @@ func (q *Queries) GetGlobalAgentConfig(ctx context.Context) (AgentConfig, error)
 	return i, err
 }
 
+const listAgentConfigsForDelivery = `-- name: ListAgentConfigsForDelivery :many
+SELECT id, scope, scope_target_id, document, created_at, updated_at FROM agent_configs
+WHERE scope = 'global'
+   OR (scope = 'environment' AND scope_target_id IS NOT NULL AND scope_target_id = $1)
+`
+
+// The sandbox delivery route's one read (POST /sessions/{sessionID}/
+// agent-config): the global document and the session's environment's, 0,
+// 1 or 2 rows, split by scope by the caller and merged by the sandbox agent
+// (agentconfig.Merge). environment_id is NULL for a session with no
+// environment, which matches no environment row.
+func (q *Queries) ListAgentConfigsForDelivery(ctx context.Context, environmentID *string) ([]AgentConfig, error) {
+	rows, err := q.db.Query(ctx, listAgentConfigsForDelivery, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentConfig
+	for rows.Next() {
+		var i AgentConfig
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ScopeTargetID,
+			&i.Document,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertEnvironmentAgentConfig = `-- name: UpsertEnvironmentAgentConfig :one
 
 INSERT INTO agent_configs (scope, scope_target_id, document)

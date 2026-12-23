@@ -37,8 +37,8 @@ func agentConfigBody(document string) []byte {
 // A document with one server of each kind and an instruction, its
 // canonical form, and its env and header values, which no audit row holds.
 const (
-	agentConfigSample          = `{"instructions":["Run make test before every commit."],"mcpServers":{"tracker":{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer header-value-1"}},"docs-search":{"command":"/usr/local/bin/docs-mcp","args":["--stdio"],"env":{"DOCS_TOKEN":"env-value-1"}}}}`
-	agentConfigSampleCanonical = `{"mcpServers":{"docs-search":{"command":"/usr/local/bin/docs-mcp","args":["--stdio"],"env":{"DOCS_TOKEN":"env-value-1"}},"tracker":{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer header-value-1"}}},"instructions":["Run make test before every commit."]}`
+	agentConfigSample          = `{"instructions":["Run make test before every commit."],"mcpServers":{"tracker":{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer header-value-1"},"secretHeaders":{"X-Api-Key":{"prefix":"key ","secret":"TRACKER_KEY"}}},"docs-search":{"command":"/usr/local/bin/docs-mcp","args":["--stdio"],"env":{"DOCS_TOKEN":"env-value-1"},"secretEnv":{"DOCS_API_KEY":{"secret":"DOCS_API_KEY"}}}}}`
+	agentConfigSampleCanonical = `{"mcpServers":{"docs-search":{"command":"/usr/local/bin/docs-mcp","args":["--stdio"],"env":{"DOCS_TOKEN":"env-value-1"},"secretEnv":{"DOCS_API_KEY":{"secret":"DOCS_API_KEY"}}},"tracker":{"url":"https://mcp.example.test/v1","headers":{"Authorization":"Bearer header-value-1"},"secretHeaders":{"X-Api-Key":{"secret":"TRACKER_KEY","prefix":"key "}}}},"instructions":["Run make test before every commit."]}`
 )
 
 // agentConfigError is a refusal's body.

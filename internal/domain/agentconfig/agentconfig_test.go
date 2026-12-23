@@ -43,7 +43,42 @@ func TestParse_Accepts(t *testing.T) {
 			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "srv", Args: []string{"{env:TOKEN}", "${HOME}", "!whoami"}}}},
 		},
 		{"an empty mcpServers", `{"mcpServers":{}}`, agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{}}},
+		{
+			"a command server's secret env",
+			`{"mcpServers":{"gh":{"command":"gh-mcp","env":{"GH_HOST":"github.test"},"secretEnv":{"GITHUB_TOKEN":{"secret":"GH_PAT"},"WRAPPED":{"secret":"RAW_KEY","prefix":"key="}}}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+				"gh": {Command: "gh-mcp", Env: map[string]string{"GH_HOST": "github.test"}, SecretEnv: map[string]agentconfig.SecretRef{
+					"GITHUB_TOKEN": {Secret: "GH_PAT"},
+					"WRAPPED":      {Secret: "RAW_KEY", Prefix: "key="},
+				}},
+			}},
+		},
+		{
+			"a url server's secret header",
+			`{"mcpServers":{"docs":{"url":"https://mcp.example.test","headers":{"X-Team":"core"},"secretHeaders":{"Authorization":{"secret":"DOCS_TOKEN","prefix":"Bearer "}}}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+				"docs": {URL: "https://mcp.example.test", Headers: map[string]string{"X-Team": "core"}, SecretHeaders: map[string]agentconfig.SecretRef{
+					"Authorization": {Secret: "DOCS_TOKEN", Prefix: "Bearer "},
+				}},
+			}},
+		},
 		{"an empty argument", `{"mcpServers":{"s":{"command":"srv","args":[""]}}}`, agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "srv", Args: []string{""}}}}},
+		{
+			"a ~ past a value's start",
+			`{"mcpServers":{"s":{"command":"/opt/a~b","args":["a~","--home=~/x"]}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{"s": {Command: "/opt/a~b", Args: []string{"a~", "--home=~/x"}}}},
+		},
+		{
+			"secret headers over https and loopback http",
+			`{"mcpServers":{"a":{"url":"http://127.0.0.1:8080","secretHeaders":{"X":{"secret":"T"}}},"b":{"url":"http://[::1]/mcp","secretHeaders":{"X":{"secret":"T"}}},"c":{"url":"http://LocalHost:9/","secretHeaders":{"X":{"secret":"T"}}},"d":{"url":"https://mcp.example.test","secretHeaders":{"X":{"secret":"T"}}},"e":{"url":"http://mcp.example.test","headers":{"X":"not a secret"}}}}`,
+			agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{
+				"a": {URL: "http://127.0.0.1:8080", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"b": {URL: "http://[::1]/mcp", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"c": {URL: "http://LocalHost:9/", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"d": {URL: "https://mcp.example.test", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "T"}}},
+				"e": {URL: "http://mcp.example.test", Headers: map[string]string{"X": "not a secret"}},
+			}},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,6 +101,13 @@ func TestParse_Refuses(t *testing.T) {
 			items[i] = item
 		}
 		return strings.Join(items, ",")
+	}
+	pairs := func(n int, value string) string {
+		entries := make([]string, n)
+		for i := range entries {
+			entries[i] = `"V` + strings.Repeat("X", i) + `":` + value
+		}
+		return strings.Join(entries, ",")
 	}
 	servers := func(n int) string {
 		entries := make([]string, n)
@@ -104,9 +146,11 @@ func TestParse_Refuses(t *testing.T) {
 		// A server is a command or a url.
 		{"both command and url", `{"mcpServers":{"s":{"command":"srv","url":"https://h.test"}}}`, "mcpServers.s", "not both"},
 		{"neither command nor url", `{"mcpServers":{"s":{"args":["x"]}}}`, "mcpServers.s", "names its command or its url"},
-		{"headers on a command server", `{"mcpServers":{"s":{"command":"srv","headers":{"A":"b"}}}}`, "mcpServers.s.headers", "a command server takes args and env only"},
-		{"env on a url server", `{"mcpServers":{"s":{"url":"https://h.test","env":{"A":"b"}}}}`, "mcpServers.s.env", "a url server takes headers only"},
-		{"args on a url server", `{"mcpServers":{"s":{"url":"https://h.test","args":[]}}}`, "mcpServers.s.args", "a url server takes headers only"},
+		{"headers on a command server", `{"mcpServers":{"s":{"command":"srv","headers":{"A":"b"}}}}`, "mcpServers.s.headers", "a command server takes args, env and secretEnv only"},
+		{"secret headers on a command server", `{"mcpServers":{"s":{"command":"srv","secretHeaders":{"A":{"secret":"B"}}}}}`, "mcpServers.s.secretHeaders", "a command server takes args, env and secretEnv only"},
+		{"env on a url server", `{"mcpServers":{"s":{"url":"https://h.test","env":{"A":"b"}}}}`, "mcpServers.s.env", "a url server takes headers and secretHeaders only"},
+		{"secret env on a url server", `{"mcpServers":{"s":{"url":"https://h.test","secretEnv":{"A":{"secret":"B"}}}}}`, "mcpServers.s.secretEnv", "a url server takes headers and secretHeaders only"},
+		{"args on a url server", `{"mcpServers":{"s":{"url":"https://h.test","args":[]}}}`, "mcpServers.s.args", "a url server takes headers and secretHeaders only"},
 
 		// Names.
 		{"an uppercase name", `{"mcpServers":{"Docs":{"command":"srv"}}}`, "mcpServers.Docs", "lowercase letters and digits"},
@@ -125,6 +169,11 @@ func TestParse_Refuses(t *testing.T) {
 		{"an argument not a string", `{"mcpServers":{"s":{"command":"srv","args":[1]}}}`, "mcpServers.s.args[0]", "is a string"},
 		{"an argument null", `{"mcpServers":{"s":{"command":"srv","args":[null]}}}`, "mcpServers.s.args[0]", "is a string"},
 		{"an argument with a line break", `{"mcpServers":{"s":{"command":"srv","args":["a\nb"]}}}`, "mcpServers.s.args[0]", "line break"},
+		{"a command starting with ~/", `{"mcpServers":{"s":{"command":"~/.local/bin/srv"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"a command that is ~", `{"mcpServers":{"s":{"command":"~"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"a command starting with ~user", `{"mcpServers":{"s":{"command":"~ops/bin/srv"}}}`, "mcpServers.s.command", "starts with ~"},
+		{"an argument starting with ~/", `{"mcpServers":{"s":{"command":"srv","args":["--root","~/docs"]}}}`, "mcpServers.s.args[1]", "starts with ~"},
+		{"an argument that is ~", `{"mcpServers":{"s":{"command":"srv","args":["~"]}}}`, "mcpServers.s.args[0]", "starts with ~"},
 		{"too many arguments", `{"mcpServers":{"s":{"command":"srv","args":[` + many(agentconfig.MaxArgs+1, `"a"`) + `]}}}`, "mcpServers.s.args", "over the 64"},
 		{"an env name with a dash", `{"mcpServers":{"s":{"command":"srv","env":{"A-B":"c"}}}}`, "mcpServers.s.env.A-B", "an env name"},
 		{"an env name starting with a digit", `{"mcpServers":{"s":{"command":"srv","env":{"1A":"c"}}}}`, "mcpServers.s.env.1A", "an env name"},
@@ -137,6 +186,25 @@ func TestParse_Refuses(t *testing.T) {
 		{"credentials in the url", `{"mcpServers":{"s":{"url":"https://user:pass@mcp.example.test"}}}`, "mcpServers.s.url", "carries no credentials"},
 		{"a header name with a space", `{"mcpServers":{"s":{"url":"https://h.test","headers":{"X Team":"a"}}}}`, "mcpServers.s.headers.X Team", "an HTTP token"},
 		{"a header value with a line break", `{"mcpServers":{"s":{"url":"https://h.test","headers":{"X":"a\r\nInjected: b"}}}}`, "mcpServers.s.headers.X", "line break"},
+		{"a secret header over http", `{"mcpServers":{"s":{"url":"http://mcp.example.test","secretHeaders":{"Authorization":{"secret":"T","prefix":"Bearer "}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
+		{"a secret header over http to a private address", `{"mcpServers":{"s":{"url":"http://10.0.0.7:8080","secretHeaders":{"X":{"secret":"T"}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
+		{"a secret header over http to a localhost subdomain", `{"mcpServers":{"s":{"url":"http://localhost.example.test","secretHeaders":{"X":{"secret":"T"}}}}}`, "mcpServers.s.secretHeaders", "in clear"},
+
+		// A secret reference names a sandbox secret, and a value is
+		// literal or a secret's, never both.
+		{"secret env not an object", `{"mcpServers":{"s":{"command":"srv","secretEnv":["A"]}}}`, "mcpServers.s.secretEnv", "is a JSON object"},
+		{"a secret reference as a string", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":"B"}}}}`, "mcpServers.s.secretEnv.A", "is a JSON object"},
+		{"a secret reference naming no secret", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"prefix":"x"}}}}}`, "mcpServers.s.secretEnv.A", "names its secret"},
+		{"a secret reference with another key", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"B","value":"c"}}}}}`, "mcpServers.s.secretEnv.A", `unknown key "value"`},
+		{"a secret named in lowercase", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"gh_pat"}}}}}`, "mcpServers.s.secretEnv.A.secret", "not a sandbox secret's name"},
+		{"a secret named in Narvi's namespace", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"NARVI_TOKEN"}}}}}`, "mcpServers.s.secretEnv.A.secret", "not a sandbox secret's name"},
+		{"a secret not a string", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":1}}}}}`, "mcpServers.s.secretEnv.A.secret", "is a string"},
+		{"a prefix with a line break", `{"mcpServers":{"s":{"url":"https://h.test","secretHeaders":{"A":{"secret":"B","prefix":"x\r\nInjected: y"}}}}}`, "mcpServers.s.secretHeaders.A.prefix", "line break"},
+		{"a secret env name with a dash", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A-B":{"secret":"C"}}}}}`, "mcpServers.s.secretEnv.A-B", "an env name"},
+		{"a secret header name with a space", `{"mcpServers":{"s":{"url":"https://h.test","secretHeaders":{"X Y":{"secret":"C"}}}}}`, "mcpServers.s.secretHeaders.X Y", "an HTTP token"},
+		{"a variable both literal and a secret's", `{"mcpServers":{"s":{"command":"srv","env":{"TOKEN":"x"},"secretEnv":{"TOKEN":{"secret":"T"}}}}}`, "mcpServers.s.secretEnv.TOKEN", "literal or a secret's, not both"},
+		{"a header both literal and a secret's, in another case", `{"mcpServers":{"s":{"url":"https://h.test","headers":{"authorization":"x"},"secretHeaders":{"Authorization":{"secret":"T"}}}}}`, "mcpServers.s.secretHeaders.Authorization", "literal or a secret's, not both"},
+		{"too many secret env entries", `{"mcpServers":{"s":{"command":"srv","secretEnv":{` + pairs(agentconfig.MaxPairs+1, `{"secret":"T"}`) + `}}}}`, "mcpServers.s.secretEnv", "over the 64"},
 
 		// Bounds.
 		{"too many servers", servers(agentconfig.MaxServers + 1), "mcpServers", "over the 32"},
@@ -186,6 +254,7 @@ func TestDocument_EncodeRoundTrips(t *testing.T) {
 		{"empty", `{}`, `{}`},
 		{"empty members left out", `{"mcpServers":{},"instructions":[]}`, `{}`},
 		{"keys sorted, whitespace dropped", `{ "instructions": ["b"], "mcpServers": { "z": {"url": "https://h.test"}, "a": {"command": "srv", "env": {"B": "2", "A": "1"}} } }`, `{"mcpServers":{"a":{"command":"srv","env":{"A":"1","B":"2"}},"z":{"url":"https://h.test"}},"instructions":["b"]}`},
+		{"secret references, an empty prefix left out", `{"mcpServers":{"a":{"command":"srv","secretEnv":{"T":{"secret":"S","prefix":""}}},"z":{"url":"https://h.test","secretHeaders":{"Authorization":{"prefix":"Bearer ","secret":"D"}}}}}`, `{"mcpServers":{"a":{"command":"srv","secretEnv":{"T":{"secret":"S"}}},"z":{"url":"https://h.test","secretHeaders":{"Authorization":{"secret":"D","prefix":"Bearer "}}}}}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -232,6 +301,92 @@ func TestDocument_ServerNamesAndKinds(t *testing.T) {
 				t.Errorf("Kind() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSecretRef_Resolve(t *testing.T) {
+	secrets := map[string]string{"DOCS_TOKEN": "t0k3n", "EMPTY": ""}
+	tests := []struct {
+		name   string
+		ref    agentconfig.SecretRef
+		want   string
+		wantOK bool
+	}{
+		{"the secret's value", agentconfig.SecretRef{Secret: "DOCS_TOKEN"}, "t0k3n", true},
+		{"the prefix before it", agentconfig.SecretRef{Secret: "DOCS_TOKEN", Prefix: "Bearer "}, "Bearer t0k3n", true},
+		{"an empty secret is one", agentconfig.SecretRef{Secret: "EMPTY", Prefix: "p"}, "p", true},
+		{"a secret the session does not have", agentconfig.SecretRef{Secret: "MISSING", Prefix: "Bearer "}, "", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := tc.ref.Resolve(secrets)
+			if got != tc.want || ok != tc.wantOK {
+				t.Errorf("Resolve = (%q, %v), want (%q, %v)", got, ok, tc.want, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestMerge(t *testing.T) {
+	cmd := func(c string) agentconfig.MCPServer { return agentconfig.MCPServer{Command: c} }
+	servers := func(kv ...any) map[string]agentconfig.MCPServer {
+		m := map[string]agentconfig.MCPServer{}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i].(string)] = kv[i+1].(agentconfig.MCPServer)
+		}
+		return m
+	}
+	tests := []struct {
+		name                string
+		global, environment agentconfig.Document
+		want                agentconfig.Document
+	}{
+		{"neither", agentconfig.Document{}, agentconfig.Document{}, agentconfig.Document{}},
+		{"global alone", agentconfig.Document{MCPServers: servers("a", cmd("ga")), Instructions: []string{"g"}}, agentconfig.Document{}, agentconfig.Document{MCPServers: servers("a", cmd("ga")), Instructions: []string{"g"}}},
+		{"environment alone", agentconfig.Document{}, agentconfig.Document{MCPServers: servers("b", cmd("eb")), Instructions: []string{"e"}}, agentconfig.Document{MCPServers: servers("b", cmd("eb")), Instructions: []string{"e"}}},
+		{
+			"every server of both, global's instructions first",
+			agentconfig.Document{MCPServers: servers("a", cmd("ga")), Instructions: []string{"g1", "g2"}},
+			agentconfig.Document{MCPServers: servers("b", cmd("eb")), Instructions: []string{"e1"}},
+			agentconfig.Document{MCPServers: servers("a", cmd("ga"), "b", cmd("eb")), Instructions: []string{"g1", "g2", "e1"}},
+		},
+		{
+			"an environment server replaces global's of its name",
+			agentconfig.Document{MCPServers: servers("a", cmd("ga"), "c", cmd("gc"))},
+			agentconfig.Document{MCPServers: servers("a", cmd("ea"))},
+			agentconfig.Document{MCPServers: servers("a", cmd("ea"), "c", cmd("gc"))},
+		},
+		{
+			"- and _ read alike",
+			agentconfig.Document{MCPServers: servers("my-docs", cmd("g"))},
+			agentconfig.Document{MCPServers: servers("my_docs", cmd("e"))},
+			agentconfig.Document{MCPServers: servers("my_docs", cmd("e"))},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := agentconfig.Merge(tc.global, tc.environment); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Merge = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMerge_SharesNothing(t *testing.T) {
+	global := agentconfig.Document{
+		MCPServers: map[string]agentconfig.MCPServer{"a": {
+			Command: "srv", Args: []string{"x"}, Env: map[string]string{"A": "1"},
+			SecretEnv: map[string]agentconfig.SecretRef{"T": {Secret: "S"}},
+		}},
+		Instructions: []string{"g"},
+	}
+	merged := agentconfig.Merge(global, agentconfig.Document{})
+	merged.MCPServers["a"].Args[0] = "changed"
+	merged.MCPServers["a"].Env["A"] = "changed"
+	merged.MCPServers["a"].SecretEnv["T"] = agentconfig.SecretRef{Secret: "CHANGED"}
+	merged.Instructions[0] = "changed"
+	if global.MCPServers["a"].Args[0] != "x" || global.MCPServers["a"].Env["A"] != "1" || global.MCPServers["a"].SecretEnv["T"].Secret != "S" || global.Instructions[0] != "g" {
+		t.Errorf("a change to Merge's result reached its input: %#v", global)
 	}
 }
 

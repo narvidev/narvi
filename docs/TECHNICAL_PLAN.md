@@ -318,12 +318,12 @@ judge join this struct, like every other interval.
 These are the canonical contracts the web UI and the sandbox agent speak. Formalize each in `/contracts` with round-trip tests — `/contracts` is the single source of wire truth.
 
 ### 6.1 Sandbox WS (sandbox-agent ↔ control plane)
-- Connect: `wss://…/sessions/{id}/ws?type=sandbox`, `Authorization: Bearer <sandbox_token>`, `X-Sandbox-ID` (+ NEW: `X-Sandbox-Gen`). Server: 410 when session stopped, 403 on id/gen mismatch. Agent treats 401/403/404/410 as fatal (no retry); else exponential-backoff reconnect. An agent built from a release that carries `MaxPromptFrameBytes` (32 MiB, `internal/platform`) reads messages of up to that size: a review prompt inlines its diff (capped at 4 MiB, up to six times that once JSON-escaped), and the WebSocket library's default of 32 KiB closed the connection on any longer prompt, which was lost. The control plane holds each gen's prompts to the read limit its agent's latest `ready` shows (§3.3), and agents show it in one of three ways. An agent built since Step 228 states it, in every `ready`, as `capabilities.maxFrameBytes`. An agent built since Step 226 but before Step 228 reads 32 MiB too but states nothing; its `ready` advertises `promptReceipt`, which shipped with that read limit, so its gen is held to `MaxPromptFrameBytes`. An agent in an older snapshot or repo image keeps the 32 KiB default, states no limit and advertises no `promptReceipt`: its gen is held to 32 KiB, so a larger prompt fails its turn at dispatch, naming both sizes, instead of being written to be lost, where it used to end at `turn_deadline` with nothing naming why. An agent built since Step 226 but before Step 228 whose prompt journal did not open shows neither, and is held to 32 KiB as well, though it reads more: a larger prompt to it is refused and named rather than delivered. The control plane never writes a prompt frame over its gen's bound, nor over `MaxPromptFrameBytes`. Frames the other way are bounded the same way, by what the reader states (Step 228). The control plane reads agent events of up to `MaxEventFrameBytes` (1 MiB, `internal/platform`) and states it in the handshake's response, `X-Max-Frame-Bytes`; the agent holds every write on that connection to the stated value, and to the library's 32 KiB default when the header is absent or not a positive integer -- a control plane built before it, during a rolling deploy or after a rollback, or a proxy that dropped it. The header bounds what the agent writes, never what it reads. A `token`, `tool_call` or `tool_result` over the connection's bound is written cut: one string -- a `token`'s text, the longest string under a `tool_result`'s output or a `tool_call`'s input -- keeps its longest prefix that fits, at a UTF-8 boundary, and ends with a line of its own, `[text cut at <kept> of <total> bytes on its way from the sandbox]`, and the frame carries an added `cut` property, `{kept, total}`, the bytes of that string kept and its whole length, from which alone readers learn a cut. Each connection gets its own fit, so a frame written cut to one that reads less is written whole to a later one that reads more, and one written whole is cut on a later one that reads less, since the agent cannot know that write was stored. Any other frame over the bound, or one still over it once cut, is not written on that connection: it stays buffered for a later connection, the replay goes on to the entries behind it, and a best-effort `warning` naming its type, `messageId`, size and the bound goes out once per buffered entry. A best-effort event over `MaxEventFrameBytes` is cut to it before it is buffered, or refused with the same warning when it cannot be, so no buffered entry is larger. An agent built before the header bounds nothing it writes: the control plane reads its events up to `MaxEventFrameBytes`, and one larger still closes the connection on every reconnect, now logged at WARN with the limit.
+- Connect: `wss://…/sessions/{id}/ws?type=sandbox`, `Authorization: Bearer <sandbox_token>`, `X-Sandbox-ID` (+ NEW: `X-Sandbox-Gen`). Server: 410 when session stopped, 403 on id/gen mismatch. Agent treats 401/403/404/410 as fatal (no retry); else exponential-backoff reconnect. An agent built from a release that carries `MaxPromptFrameBytes` (32 MiB, `internal/platform`) reads messages of up to that size: a review prompt inlines its diff (capped at 4 MiB, up to six times that once JSON-escaped), and the WebSocket library's default of 32 KiB closed the connection on any longer prompt, which was lost. The control plane holds each gen's prompts to the read limit its agent's latest `ready` shows (§3.3), and agents show it in one of three ways. An agent built since Step 228 states it, in every `ready`, as `capabilities.maxFrameBytes`. An agent built since Step 226 but before Step 228 reads 32 MiB too but states nothing; its `ready` advertises `promptReceipt`, which shipped with that read limit, so its gen is held to `MaxPromptFrameBytes`. An agent in an older snapshot or repo image keeps the 32 KiB default, states no limit and advertises no `promptReceipt`: its gen is held to 32 KiB, so a larger prompt fails its turn at dispatch, naming both sizes, instead of being written to be lost, where it used to end at `turn_deadline` with nothing naming why. An agent built since Step 226 but before Step 228 whose prompt journal did not open shows neither, and is held to 32 KiB as well, though it reads more: a larger prompt to it is refused and named rather than delivered. The control plane never writes a prompt frame over its gen's bound, nor over `MaxPromptFrameBytes`. Frames the other way are bounded the same way, by what the reader states (Step 228). The control plane reads agent events of up to `MaxEventFrameBytes` (1 MiB, `internal/platform`) and states it in the handshake's response, `X-Max-Frame-Bytes`; the agent holds every write on that connection to the stated value, and to the library's 32 KiB default when the header is absent or not a positive integer -- a control plane built before it, during a rolling deploy or after a rollback, or a proxy that dropped it. The header bounds what the agent writes, never what it reads. The same response states `X-Request-Segments: 1` (`platform.RequestSegmentsHeader`): the control plane consumes `request_segment` (§52.4), which the agent writes, live or replayed, only on a connection that states it. A `token`, `tool_call` or `tool_result` over the connection's bound is written cut: one string -- a `token`'s text, the longest string under a `tool_result`'s output or a `tool_call`'s input -- keeps its longest prefix that fits, at a UTF-8 boundary, and ends with a line of its own, `[text cut at <kept> of <total> bytes on its way from the sandbox]`, and the frame carries an added `cut` property, `{kept, total}`, the bytes of that string kept and its whole length, from which alone readers learn a cut. Each connection gets its own fit, so a frame written cut to one that reads less is written whole to a later one that reads more, and one written whole is cut on a later one that reads less, since the agent cannot know that write was stored. Any other frame over the bound, or one still over it once cut, is not written on that connection: it stays buffered for a later connection, the replay goes on to the entries behind it, and a best-effort `warning` naming its type, `messageId`, size and the bound goes out once per buffered entry. A best-effort event over `MaxEventFrameBytes` is cut to it before it is buffered, or refused with the same warning when it cannot be, so no buffered entry is larger. An agent built before the header bounds nothing it writes: the control plane reads its events up to `MaxEventFrameBytes`, and one larger still closes the connection on every reconnect, now logged at WARN with the limit.
 - CP→agent commands: `prompt` (with author scmName/scmEmail for git attribution, and `receiptRequested` when the gen advertised prompt receipts, §3.3), `stop`, `push` (per-repo spec; CP awaits `push_complete`, 360s; `viaControlPlane`, set only for a gen whose `ready` advertised `capabilities.controlPlanePush`, makes the agent push each repo to the control plane's push endpoint, §30.4, rather than to its remote), `snapshot`, `shutdown`, `ack`, `git_sync_complete`, `checkout` (§21.1: per repo, a pull request's head `ref` in the base repository and the `sha` a review turn records, a full SHA-1 name, since SHA-256 repositories are not supported; the agent fetches the ref, forgets any operation a turn left in progress (a stopped merge, rebase, cherry-pick, revert, am or bisect), resets the shared index to the sha's tree plus every entry it had that the sha lacks, and clears the sparse state and every skip-worktree bit the runtime may have left in it, checks the sha out detached and forced, which deletes every path the previous index tracked and the sha lacks, ignored or not, removes untracked files and keeps ignored ones, fails the checkout when a scoped session's tree still holds a path outside its scope, and answers with one `checkout_result`; it answers `busy` while its boot or a turn is running; sent only to a gen whose `ready` advertised `capabilities.reviewCheckout`, and an agent without it skips it as an unknown command).
 - Agent→CP events: `ready` (with `capabilities` — `promptReceipt`, `maxFrameBytes`, the agent's read limit, §3.3, and `reviewCheckout`, §21.1 — on an agent that has any, and `lifetimeRemainingSeconds`, the whole seconds its provider stated it will still let the sandbox run, counted when the frame is written, on an agent whose provider stated a deadline, §35.2), `heartbeat` (30s, carries conversation id + `last_boot_phase`, and `lifetimeRemainingSeconds` as `ready` does; `last_boot_phase` is null only once the whole boot has succeeded, never merely because no phase has been reported yet, and the control plane reads a null as boot completion only after the same `gen` has shown boot evidence, or, for an agent built before the fix that has shown none, once it has been booting past a bound — §3.2), `boot_progress`, `token` (the cumulative text of one text part so far, keyed by `messageId` — the pinned runtime's adapter puts the part id there — each frame superseding the earlier ones of its `messageId` for every reader; stored append-only, one row per **distinct** frame, see **Stored `token` frames** below; the **optional** part id of §35.6 remains only for a runtime whose `messageId` is not already per part), `tool_call`/`tool_result`, `step_start`/`step_finish` (carries `cost`; NOTE: `tokens` is an **object**, not a number — a number-vs-object mismatch here silently zeroes cost tracking, so pin it in the contract test), `sub_task_start`/`sub_task_finish` (§7.1; `sub_task_start` additionally carries an optional `subAgentType`, Step 71, §26.4 — the task tool's own real `subagent_type` dispatch parameter, distinct from `label`'s freeform text, used to corroborate a self-reported `counter-reviewer` dispatch against the persisted trace), `git_sync`, `artifact`, `execution_complete` (with an optional `interruption` since contracts 1.30.0, an open enum with one value, `sandbox_stopping`: the agent's process was told to stop while the turn ran, set only on the turn's own end, never a sub-task's, and only when its outcome is not `completed`, whose `reason` stays the runtime's own; it says what the agent saw, never why the sandbox stopped, which the control plane decides from the deadline it persisted; the control plane decodes the frame without the key and reads the key on its own, leniently, any non-empty value counting as an interruption, so no value can cost the frame, §35.4; and with an optional `promptMessageId` since contracts 1.42.0, a plain string: the `messageId` of the `prompt` whose turn it ends, set on the turn's own end whatever its outcome and never on a sub-task's, the key a reader joins the end to its turn's `dispatched_message_id` by; an older agent's end lacks it and cannot be joined), `push_complete`/`push_error`, `session_title`, `warning` (with an optional `scope` since contracts 1.29.0, a plain string, not an enum: `continuity` on a warning that tells a reader the agent's working context was lost or rewound, §35.5, absent on every other warning; a reader treats a value it does not know as absent), `error`, `snapshot_ready` (with `provenance` on an agent built since contracts 1.25.0: `agentProtocol`, the `contracts` VERSION its binary was compiled with, and `runtimeVersion`, the agent runtime version it discovered at spawn, and since contracts 1.37.0 `runtimeName`, the name its adapter gives the runtime it spawned, `opencode` until sessions move to pi (§45.3) — what the snapshot holds, never a value the control plane supplied, recorded with the snapshot and read before every restore of it, §35.5b), `prompt_received` (§3.3: answers a prompt that set `receiptRequested`, a duplicate too, under the deterministic `messageId` `prompt_received:{prompt messageId}`; not critical), `checkout_result` (§21.1: answers a `checkout`, one entry per repo with its `outcome` -- `checked_out`, `sha_absent`, `fetch_failed`, `busy` or `failed`, an open enum a reader treats as `failed` when it does not know a value -- the `headSha` the worktree holds, the `refSha` the ref was fetched at, and an `error`, under the deterministic `messageId` `checkout_result:{command messageId}`; not critical).
 - **Stored tool events** (defect found and fixed 2026-10-03, Step 229). Every event type but `token` is stored first-wins on a key, the receiver-side dedupe the ack protocol below relies on, and the key is the wire `messageId` for every type but three. The pinned runtime's adapter gives `step_start`, `step_finish`, `tool_call` and `tool_result` their assistant message's id, and the message's `step_start` comes first, so under the wire `messageId` alone every `step_finish`, `tool_call` and `tool_result` of a real runtime deduped onto that `step_start`'s row and was never stored or broadcast, from 2026-07-20 (migration 000019) until the fix. Each of the three is stored under a key the control plane derives from its type, its wire `messageId` and its own correlator (`internal/domain/eventkey`): `messageId#tool_call:callId`, `messageId#tool_result:callId`, `messageId#step_finish:stepId`, and the bare `messageId` when the correlator is missing. A resend carries the same correlator and dedupes; readers take the `messageId` from the payload, never from the key, so the wire and every reader of it are unchanged; and the fix reaches every agent, one in an older snapshot or repo image too, since the key is the control plane's. Every other type keeps its key: re-keying a type already stored would make a sandbox's replay after the deploy store each such event a second time. The three are stored only while their turn is live, by the `token` rule below: a turn is `Processing` and the event's message is that turn's -- the row under its bare `messageId`, its `step_start`, is stored and lies above the turn's `dispatched_event_id`, or anywhere for a turn stamped with none -- so one replayed after its turn's `execution_complete` never lands at the log's tail. A message whose `step_start` is not stored stores none of its tool calls, results or step end: one begun by the agent of a turn the control plane ended, before the next turn's dispatch, stays out of that turn's window, and the cost is a message whose `step_start` was lost or evicted from the agent's replay buffer, none of the four being critical. A `step_start` is a few short ids and is never cut. A `tool_call` or `tool_result` written cut is stored under its key first and keeps its `cut`, and a whole copy written later dedupes onto it. A `step_start` keeps its wire `messageId` but is likewise added only while a turn is `processing`: `turn_deadline` ends a turn without stopping its agent, and one stored after the turn's synthetic end opened a turn on the page that nothing ended. A `sub_task_start` is stored however late, as a `sub_task_finish`, critical, is: a timed-out turn's late review verdict is accepted, and §26.4's corroboration reads that turn's sub-task starts and finishes from its `dispatched_event_id` up to the next dispatched turn's, so a late one counts while no later turn has been dispatched. The page reads a late start or finish into the ended turn without opening a turn. History stored before the fix is not backfilled: those payloads were never kept.
 - **Stored `token` frames** (defect found and fixed 2026-09-27). Applied to `token`, the first-wins rule on the wire `messageId` kept the **first** frame of every text part and dropped the rest, unbroadcast, from 2026-07-20 (migration 000019) until the fix: the pinned runtime sends each part twice, empty when it opens and full when it closes, so stored, live and replayed text parts read as blank or as a prefix, plan-approval notifications carried the placeholder or a prefix, and approved plan snapshots froze that text with NULL structured steps. The fix stores each distinct frame as its own row, so the log stays append-only for every `id > cursor` reader; replacing the payload in place was rejected because the row would keep its id and no cursor-based reader would ever see the newer text. A part's first frame is stored under its bare `messageId`, as before the fix, and each later one under `messageId + "#" + a hash of its text`. The bare key on the first frame is a compatibility contract: a control plane built before the fix dedupes every frame of a part on that key, first wins, with no turn check, and it can still receive a sandbox's replay after a fixed one has stored frames — after a rollback (migration 000144 ships its down migration) or in a mixed fleet during a rolling deploy — so its dedupe must still match; with the first frame hashed too it would find nothing to match and append each replayed frame at the tail of the log, the phantom turn described below. A byte-identical resend of any stored frame adds no row, and neither does an older frame replayed late (a strict prefix of the newest stored one that is missing non-whitespace text). A frame adds a row only while its turn is live: none when no turn is `Processing`, and none for a part whose first stored frame lies at or below the `Processing` turn's `dispatched_event_id` — a part of an earlier turn. The sandbox-agent keeps best-effort events in its outbound buffer until they are evicted and replays all of them on every reconnect, so frames do arrive after their turn's `execution_complete`; stored there, a row would land at the tail of the log, where the web timeline opens a new turn at it — shown as still running, which also disables the composer — and a later turn's window would read it as that turn's text, permanently, since the log is append-only. A sandbox-agent built with the fix holds live sends while it replays its buffer after a reconnect — a send made meanwhile waits until the replay has written it — so a replayed older frame never overtakes a newer one on the wire, and since each sender adds at most one entry to a running replay, the replay, and the reading of commands behind it, stays bounded. A sandbox-agent built before the fix publishes its connection before it replays, so a frame sent during the replay, `execution_complete` included, can reach the control plane ahead of older buffered ones; every sandbox alive at the deploy runs that agent, since the agent is baked into its image. Rows per part are bounded by the runtime's cadence: two, measured against the real binary and pinned by a contract test that needs no credential, so a part's stored bytes stay linear in its final length; a runtime that sends more frames must coalesce them in the adapter before it is pinned (Steps 210 and 272). pi sends a cumulative frame on every delta, so its adapter coalesces them (Step 272, docs/DECISIONS.md): a part's text at its first non-empty delta, then its whole text when the part ends, and, for a part whose end never comes, its whole text once when its message or its turn ends; two frames per part, pinned the same way on the pinned pi against a loopback fake provider, the wire unchanged. History stored before the fix keeps one row per part, its first frame, and a sandbox that still holds the later frames replays them on its first reconnect to the fixed control plane. For a turn that had ended by then they add no row, and that history stays truncated. The turn still `Processing` at the deploy gets back the later frames that reach the control plane before its `execution_complete`: they are stored at the tail of that turn's own window, after the steps that followed each part. Every reader places a text part where its **first** row is, not its newest: the web timeline shows the recovered text in the step it belongs to, and plan content (the Slack/Linear plan approval, `GET /plans`, the approved snapshot) is the part that opened last among those with text, read as its newest frame that yields to no other. A frame the sandbox-agent cut on its way here carries `cut`, `{kept, total}` -- the bytes of the shortened string kept and its whole length -- and readers learn a cut only from that property, never from the text (Step 228). One rule, in Go (`internal/domain/framecut`) and in the web timeline (`tokenCut.ts`), held to one shared vector file, decides between a part's frames: a cut frame yields to the whole text it was taken from (exactly `cut.total` bytes, starting with the bytes it kept) and to a cut of that text keeping more, and never to an earlier, shorter frame. So a part stored whole and then cut, or cut and then whole, reads whole, and a cut frame that yields to the part's first or newest stored row adds no row. A part whose only text is cut reads as cut, its marker visible, and the cut is reported: `GET /plans`, the decision inbox and the session result say so, a cut plan has no structured steps, and no surface approves it -- the approval is refused (`ErrPlanCut`) with its reason on every channel, and no notice offers Approve for it. With an agent that holds live sends, the replay keeps the sandbox's order and precedes the turn's `execution_complete`, so the turn gets back every frame its sandbox still holds, each written to fit what that control plane reads: one over it arrives cut, `cut` set, and the part reads whole again once its whole text is stored (Step 228). With an agent built before the fix, a later part's frame sent live can be stored before an earlier part's replayed one; placing parts by their first row keeps both readers right. That agent's `execution_complete` can also overtake the replay: the turn then ends first, the frames behind it add no row, and the running turn does not get those parts back — each keeps the first frame the previous binary stored, blank for the pinned runtime. The timeline shows those parts blank, with the turn closed and no row after its `execution_complete`; plan content is the plan when its final frame arrived before the `execution_complete`, otherwise the newest-opened part whose replayed frame did (narration where the previous binary showed the placeholder), or the placeholder when none did.
-- **Ack protocol**: 6 critical types (`execution_complete`, `error`, `snapshot_ready`, `push_complete`, `push_error`, `sub_task_finish`) carry deterministic `ackId = "{type}:{messageId}"`; sender buffers (1000 events, evict oldest non-critical) and re-sends on reconnect until acked; receiver dedupes by upsert-on-messageId. A critical frame is never cut, so none is larger than the 32 KiB every control plane reads: the agent refuses one over it, buffering nothing and sending the frame-not-written `warning` in its place, and caps `push_error`'s text, the one critical text nothing else bounds (git push's stderr), at 4096 bytes, its head kept and marked `...[truncated]` (Step 228). `sub_task_finish` joins the critical set because it closes an "active" state the UI tracks (§12.2 item 1's live sub-lane count) exactly like `execution_complete` does at the turn level — a dropped, never-redelivered `sub_task_finish` would leave a sub-lane stuck active forever, live and in history, with no reconciliation path (the same failure class §3.2's two-phase terminalization and §9.3 #4/#7 exist to prevent at the turn level). `prompt_received` is not among them: a lost receipt is answered again by the next copy of its prompt, which the control plane re-sends after the gen's next reconnect (§3.3), so acking it would add nothing but a seventh critical type.
+- **Ack protocol**: 6 critical types (`execution_complete`, `error`, `snapshot_ready`, `push_complete`, `push_error`, `sub_task_finish`) carry deterministic `ackId = "{type}:{messageId}"`; sender buffers (1000 events, evict oldest non-critical) and re-sends on reconnect until acked; receiver dedupes by upsert-on-messageId. An event the control plane fails to store is logged and not acked, and the connection stays open: a critical one is sent again on each reconnect, never in a loop on one connection. A NUL in an event's text, which Postgres refuses, used to end that way; it is now marked U+FFFD as the frame is read (`platform.StorableJSON`). A critical frame is never cut, so none is larger than the 32 KiB every control plane reads: the agent refuses one over it, buffering nothing and sending the frame-not-written `warning` in its place, and caps `push_error`'s text, the one critical text nothing else bounds (git push's stderr), at 4096 bytes, its head kept and marked `...[truncated]` (Step 228). `sub_task_finish` joins the critical set because it closes an "active" state the UI tracks (§12.2 item 1's live sub-lane count) exactly like `execution_complete` does at the turn level — a dropped, never-redelivered `sub_task_finish` would leave a sub-lane stuck active forever, live and in history, with no reconciliation path (the same failure class §3.2's two-phase terminalization and §9.3 #4/#7 exist to prevent at the turn level). `prompt_received` is not among them: a lost receipt is answered again by the next copy of its prompt, which the control plane re-sends after the gen's next reconnect (§3.3), so acking it would add nothing but a seventh critical type.
 - **Sub-task fan-out** (§7.1): every event type emitted during turn processing additionally accepts an optional `subTaskId` (absent/null = the turn's main lane), for envelope uniformity — session/connection-lifecycle events (`ready`, `heartbeat`, `boot_progress`, `git_sync`, `session_title`, `warning`, `snapshot_ready`) never populate it, only turn/tool/step-scoped events do — so a lane is always unambiguous even when several sub-tasks' events interleave on the wire. `sub_task_start` (`subTaskId`, `label`, `parentMessageId` — the `messageId` of the main-lane `tool_call` event whose invocation spawned this sub-task — and, since Step 229, an optional `parentCallId`, that `tool_call`'s own `callId`: a message may hold several tool calls, and a `sub_task_start` may reach the control plane before or after its `tool_call`, so readers pair the two by `parentCallId`, whichever comes first, and without it, from an older agent or the legacy subtask part, by a `task` call of `parentMessageId`'s message) and `sub_task_finish` (`subTaskId`, `outcome`: `completed | failed | cancelled`, reusing the turn's own taxonomy, §3.3) bracket a sub-task's lifetime. The model is flat — a sub-task cannot itself spawn a further-nested sub-task.
 
 **Amendment (§46.4):** no event is added for skills. An activation is the `tool_call` of `read` on a
@@ -2906,6 +2906,21 @@ The rendered verdict is restructured to front-load the decision:
    unverified counter-review additions, and the findings still open from earlier reviews,
    `RenderVerdictComment`, `internal/domain/reviewpost/rendercomment.go`.)
 
+**The comment fits GitHub's limit.** GitHub refuses a comment over 65,536 characters, and a longer
+review was then never posted: nothing bounds the why-line, a finding's description or the number of
+findings. A comment of at most `reviewpost.MaxCommentBytes` (65,536 bytes, which is never more
+characters) renders whole. A longer one is cut (`internal/domain/reviewpost/commentcut.go`): the
+suggested pull request description goes first; each of the review's texts keeps its first 3,000 bytes
+and the architecture decisions 9,000 together; the findings share the rest, their descriptions
+shortened first, then whole findings left out, those no blocker counts (rebutted, optional, confirmed
+fixed) before the least severe of the others. A line right under the header says what is not shown,
+with the findings left out counted by severity, each cut text says where it is cut and by how much, in
+a paragraph of its own, and each list says how many findings it lacks. A cut inside a code block closes
+it, so no section after it is read as code. The header, the class, its blockers and every count are
+never cut. The verdict's row and the stored findings are not cut either, but Narvi's review page is not
+a copy of the comment: it lists every finding, shows the first 4,000 characters of a text and does not
+show the suggested description, so the comment points to it for the findings alone.
+
 **Typed fields, never markers.** All of this rides the verdict-posting tool's structured payload
 (Step 47): `Digest{Summary, ArchDecisions []ArchDecision{Decision, RejectedAlternative,
 ConventionConformance}, StackRisks, UnverifiedLimits}`. Nothing is ever parsed back out of posted
@@ -3139,7 +3154,7 @@ again, fixed again at another head, or of another class. Like the class and the 
 nothing that decides.
 
 The Code review view shows the class, the scope and the escalation (mockups decision 83, contracts
-1.75.0). The review readout serves each finding's `defectClass`, its `repairScope` as the server
+1.73.0). The review readout serves each finding's `defectClass`, its `repairScope` as the server
 answers it (`rethink` when it asks for one, the reviewer's own, also served as
 `reportedRepairScope`, otherwise), a pattern's `repairLocator` as the reviewer wrote it, and
 `rethinkAfter`, the earlier finding and the head its fix reached, under the same condition the
@@ -3333,7 +3348,12 @@ missing scope costs a finding. As built:
   undercounts — guaranteed because the code host adapter cuts a truncated diff back to its last
   line boundary, so no header line cut short at the size cap reads as a path the change never
   touched), and the verdict history and the `review:needs-human` label do not come from the diff
-  at all. So a review with an unreadable input that is also deep for one of those real reasons
+  at all. The adapter also returns the diff as text Postgres can store (`platform.StorableText`): a
+  diff carries files' bytes as they are, and one Latin-1 byte or NUL used to refuse the turn's insert,
+  so the pull request got no review. Each run of invalid UTF-8 or NULs becomes one U+FFFD, and the
+  size cap applies again to the result. Every other text the review reads from the code host arrives as
+  JSON, where only a NUL can get through: it becomes U+FFFD in each webhook, and in each response read,
+  before it is decoded (`platform.StorableJSON`). So a review with an unreadable input that is also deep for one of those real reasons
   records that reason, and floors the next review. An explicit `always_light` override still wins,
   being an admin's decision. The routing record (`turns.review_depth_decision`) carries `inputRead`
   in every case, the override included, beside `diffEmpty`/`diffTruncated`, which alone could not say
@@ -4252,17 +4272,27 @@ change, Step 272's PR 9):
 - **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
   `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
   joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
-  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
-  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  a command (`command`, one executable with no whitespace; `args`; `env`; `secretEnv`) or a url
+  (an absolute `http` or `https` `url` carrying no credentials; `headers`; `secretHeaders`), never
+  both. `instructions` are
   non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
   checks every level before a write and refuses anything else with a `400` naming where; two
   CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
   instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
   value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
-  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
-  A credential, a header's or an environment variable's value, may instead name a sandbox secret
-  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
-  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read; a
+  `command` or an `args` entry starting with `~`, which pi reads as its own home and no escape
+  keeps, is refused.
+  A credential, a header's or an environment variable's value, is instead named in `secretEnv` or
+  `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
+  session's commands see under that name, read at delivery so the document never holds its value,
+  after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
+  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  session does not have at delivery leaves its server out of that sandbox, with one warning at the
+  session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
+  an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
+  with `secretHeaders` has an `https` url, or an `http` one to loopback: a secret never crosses
+  the network in clear.
 - **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
   `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
   `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
@@ -4270,12 +4300,28 @@ change, Step 272's PR 9):
   value) commit together, and a write is refused to a request carrying an MCP grant: an
   agent-held credential never changes what every agent runs. Settings -> Environments edits both
   scopes.
-- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
-  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
-  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
-  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
-  agent. The trust note above holds unchanged: a configured server is code an organization's
-  administrator or maintainer chose to run in its sandboxes.
+- **Delivery to pi** (Step 272's PR 7d; docs/DECISIONS.md "How pi is given the agent
+  configuration"): fetched once at a pi session's boot over `POST /sessions/{sessionID}/agent-config`
+  (the delivery handshake), never for a pull request's review session (Step 257 (1)), which the
+  control plane answers with neither document. The sandbox agent merges the two documents (an
+  environment server replaces global's of its name; global's instructions first), appends the
+  instructions to pi's instructions file after the manifest, and writes `mcp.json` (root's, readable
+  by the runtime's group alone) into the agent directory of each build or sentinel-fix process and
+  general sub-agent, never a plan-mode process or an explore sub-agent: every server exposed
+  `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
+  server's `HOME` the runtime's, pi's provider key variables emptied for it and `BASH_ENV` too (a
+  server that is a bash script would read the session's environment over its own), before the
+  document's own values, so a key the document gives it reaches it. Such a process
+  loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
+  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written, and with an empty
+  store of sign-ins, so a url server is reached whatever header it is given), every process
+  keeps `--no-mcp`, which holds pi's built-in MCP extension off, and its tool list gains
+  `mcp__<server>__*` per server. A server pi cannot start is not silent: its name, its state and
+  a cause, both of closed lists, never the text of its error, are a warning of the turn running
+  then, or of the process's next, and the sandbox log has them with each server's state, its
+  declared tools counted. An OpenCode session never reads this document. The trust note above holds
+  unchanged: a configured server is code an organization's administrator or maintainer chose to run
+  in its sandboxes.
 
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
@@ -5935,7 +5981,8 @@ the private repository, creates the repository's directory with `mkdirat` relati
 (refusing a name that already exists, a symlink included) and hands it to the runtime through a
 descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
 branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
-cloned repository is sandbox-agent's, so it needs no re-own.
+cloned repository is sandbox-agent's, so it needs no re-own. A push takes the way back: the branch is
+read into the private repository, and `git push` runs there (the next paragraph).
 The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
@@ -6004,6 +6051,37 @@ or its parent, with a symlink before a descent, after a directory is opened and 
 before an entry is looked at, and before an entry is re-owned, and the outside tree of the
 list-and-look cases differs from the inside one in names and types; they go red if any listing,
 look, descent or re-own goes by a path instead of through the fd the walk holds.
+
+**Sandbox-agent's git: local as the runtime, network on a private repository, objects over a pipe.**
+Sandbox-agent runs git for a session at every boot, checkout and push, and the runtime owns the
+repository those commands serve, `.git` included: it can replace any path in it, at any depth, by a
+symlink, at any moment. No check makes such a tree safe for root's git, so root's git never opens it.
+
+- *Local commands* (status, stash, checkout, sparse-checkout, clean, rev-parse, diff) run under the
+  runtime's uid on its own `.git` (`gitdir.Runtime`), with an allowlisted environment holding nothing
+  the runtime is not already given. A planted symlink, filter or merge driver acts there with the
+  runtime's rights, which it has anyway.
+- *Network commands* (`ls-remote`, fetch, push), which need the credential helper, run as
+  sandbox-agent on a bare repository of its own, `<git-dir root>/<name>`, 0700, whose configuration
+  it rewrites whole from the session config at each boot (`gitdir.EnsureStore`). A remote url, a proxy
+  or a helper the runtime configures is not read there.
+- *Objects and refs* cross between the two through git's own protocol over a socket pair
+  (`gitdir.Transfer`): `git upload-pack` on the side that sends, `git fetch` on the side that
+  receives, each under the uid that owns the repository it opens. What sandbox-agent receives is
+  checked object by object and lands under `refs/narvi/` only, once all of it is there: a transfer
+  that is refused, cut or out of disk leaves nothing (`internal/sandboxagent/gitdir/incoming.go`).
+
+A push reads the runtime's branch into the private repository, pushes it from there, never forced,
+and, for `origin`, publishes the moved tracking ref back (`pushFromStore`,
+`cmd/sandbox-agent/push.go`). Where the read does not take the branch, the private repository fetches
+origin's branches, once, and reads again: the runtime can hold commits of origin's without their
+history or their files. The sha a push reports is the commit it pushed. An object only root can read, which the runtime names in a commit
+through its `objects/info/alternates`, is therefore never sent: the runtime's own `upload-pack`
+cannot read it. What stays: git's own parser runs as root on bytes the runtime chooses, a pack
+`index-pack` checks and refuses when malformed, as it does for any remote; no size bounds that pack,
+so the runtime can fill the sandbox's disk through it, for the time of the read when it is refused,
+and for good when it is taken, since the private repository runs no gc and the runtime cannot reach
+it; and each repository's objects are on that disk twice.
 
 ### 30.6 The recording model: what a suppressed effect becomes
 
@@ -11455,7 +11533,8 @@ repository's whole chain at its own limits, with `MinTimeoutMargin`: `SnapshotMi
 snapshot command is sent just before the push, and the sandbox agent handles commands one at a time,
 so the push waits behind the mint — which, even when it times out, does not stop the push), then in the
 sandbox `RepoSHADiscoveryTimeout` (the runtime's own remote URL, for a remote other than `origin`),
-`RepoCloneTimeout` (`git push`) and `RepoSHADiscoveryTimeout` again (the pushed head), then
+`RepoCloneTimeout` (the push: its read, `git push` and its publish) and `RepoSHADiscoveryTimeout` again (an
+agent an earlier image carries reads the pushed head's sha; today's reports the commit it pushed), then
 `RepoSHAResolutionTimeout` and `PRCreateTimeout` (`createPRBestEffort`) — 410 s against 600 s as
 shipped. So a slow one-repository delivery still within its timeouts never reads `finished` early (a
 session's repositories are pushed one after another, so several slow ones can outlast it). A
@@ -15279,8 +15358,7 @@ manifests are delivered to the real consumer by
   providercredentialsdelivery.go`) records which credential row and scope it served each gen per
   provider, `sandbox_gen_credentials`; nothing records it today.
 
-**As built (Step 327's first pull request, the store; no dispatch decides a turn and no agent sends a
-segment yet, so nothing is stored in production).** Migration 000218 adds
+**As built (Step 327's first pull request, the store).** Migration 000218 adds
 `repo_settings.request_store_enabled` (false on every existing row), `turns.request_store`,
 `turns.request_store_repos` (the repositories the decision read, lowercased; NULL until decided) and
 `turns.request_store_bytes`, and the tables `turn_request_segments`, `turn_step_requests` and
@@ -15302,9 +15380,9 @@ never by the sha256 itself, which would let anyone holding the database confirm 
 segment. A segment arrives in chunks of at most `platform.MaxRequestSegmentChunkBytes` (512 KiB),
 each stored as it comes, a replayed chunk stored once; a turn holds at most
 `platform.MaxTurnRequestStoreBytes` (64 MiB), each chunk charged 256 bytes more for its row, and a
-step past it reads `not_stored: turn_budget`. The decision is taken once per turn
-(`DecideTurn`, `turns.request_store_repos` written once): a session with no repository never
-stores. Turning the store on is refused without the key (409); turning it off locks the
+step past it reads `not_stored: turn_budget`. The decision is recorded once per turn
+(`DecideTurn`, `turns.request_store_repos` written once), and only for a turn that stores (the
+second pull request, below): a session with no repository never stores. Turning the store on is refused without the key (409); turning it off locks the
 repository's setting, then deletes its turns' segments and marks its steps `deleted` in the same
 transaction; a write takes the setting's lock (`FOR SHARE`) before the turn's row (`FOR UPDATE`), so
 a chunk written while the store is turned off is either deleted with the rest or refused. A step's
@@ -15329,6 +15407,58 @@ records the credential row and scope it serves each gen per provider, once the c
 and before answering; a failed record answers 500 rather than serving an unrecorded credential, and
 the sandbox agent retries the fetch as it retries every delivery (`platform.Retry`, a transport error
 or a 5xx, `ProviderCredentialFetchMaxAttempts`), for OpenCode's spawn and before each pi turn.
+
+**As built (Step 327's second pull request, the transport; no agent sends a segment until pi's half,
+the third, so nothing is stored in production yet).** *The decision.* Every dispatch that sends a
+turn's prompt (a first send, a re-send to a new gen, a receipt's re-send after a same-gen reconnect)
+asks the store once the plan's transaction has committed, never inside it, from the session's
+repositories resolved as the rollout re-check resolves them (`reposource.CheckRepoHost`, then
+`ParseOwnerRepo`); a dispatch asks `DecideTurn`. One that finds no key, no repository, a repository
+that cannot be named, or one repository off writes nothing and takes no lock: two plain reads, the
+turn's and the settings', none without a key. Only when every repository reads on does it lock their settings and, if they are still all on,
+record the decision (`turns.request_store`, `turns.request_store_repos`), which later dispatches read
+back. So a turn that does not store stays undecided, and a later dispatch of it decides again; nothing
+a session runs changes while its store is off. A receipt's re-send decides nothing: it reads what the
+first send recorded (`TurnStores`), since the agent may be running that copy. A turn whose session's
+repositories are no longer the ones it was decided under (a review session moved to its pull
+request's base repository) stores no more, whatever the new ones say; what it stored stays recorded
+under the repositories it was decided under, and goes when one of those is turned off. A storing
+turn's prompt carries `requestStore: true`, unless the field alone would push the frame past what its
+agent reads (§6.1): the prompt is then sent without it, and its steps' requests are not stored. Every
+other prompt is the one built for it, byte for byte (contracts 1.72.0, MINOR).
+*The transport.* `request_segment` carries one chunk of one segment, at most
+`platform.MaxRequestSegmentChunkBytes` (512 KiB) of data in base64, named by the segment's sha256,
+its place and count (at most 129), and `promptMessageId`, the prompt whose turn it belongs to; the
+largest frame, its identifiers at their longest, is about 700,000 bytes, under the event bound. Not
+critical: no ack, and the agent's buffer replays it on a reconnect, stored once. The agent writes one,
+live or replayed, only on a connection whose handshake stated `X-Request-Segments: 1` (§6.1): a
+control plane built before the event, met during a rolling deploy or after a rollback, would keep it
+as an ordinary event. On any other connection it stays in the buffer. The step's layout
+travels as `step_manifest.requestParts` (each part a segment's sha256, length, kind and ref, no text;
+the request's sha256 and length are `payloadSha256` and `payloadBytes`). The session actor reads both
+in the event's transaction, after the gen fence: the turn processing, its decision, and for a segment
+its prompt against `turns.dispatched_message_id`, so a chunk of an ended turn replayed later is
+dropped. It writes nothing there: once the transaction has committed it writes the chunk
+(`WriteChunk`) or the step (`WriteStep`, or `WriteStepNotSegmented` for a request recorded without
+spans) through the store, each in a transaction of the store's own that locks the session before the
+turn, as the actor does. Neither event reaches the session's events nor a page. A segment's data is
+bounded before it is decoded and its place and count before they are narrowed; a layout reaches the
+store only through `WriteStep`, which validates it (at most 64 MiB announced, one length per segment)
+before reading anything, so a layout citing one held segment past the bound records nothing and the
+step reads `not_received`. A turn that does not store, an actor with no store, a stale gen, another
+prompt's segment and a turn no longer processing store nothing; no store call is made for a turn that
+does not store. A manifest a layout cannot be recorded for stays recorded: one whose `requestParts`
+alone do not decode is recorded without them, and one the store failed to write is written when the
+manifest is replayed. A stored step's sealed layout is charged to its turn's 64 MiB as a chunk is, 256
+bytes more for its row, and a layout past it reads `turn_budget`. *The wait.* The actor makes each
+store call between two events, so each is given up after `RequestStoreCallTimeout` (2 s, at most half
+`SandboxEventAckTimeout`) and reads as not storing; the actor then makes none for
+`SandboxEventAckTimeout`, so a store that does not answer costs a session one wait, not one an event.
+
+**To decide before the third pull request.** A segment is never acked, and a best-effort entry leaves
+the agent's buffer only by eviction (1,000 entries), so a storing turn can leave up to its 64 MiB there
+(about 85 MiB in base64), sent again at every reconnect. The third pull request either acks segments
+or keeps them out of the replayed buffer.
 
 ### 52.5 The influence measure
 

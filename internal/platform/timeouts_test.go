@@ -144,6 +144,15 @@ func TestValidate_CatchesEachBrokenLink(t *testing.T) {
 			wantChain: "RequestStoreRetention > RequestStoreSweepInterval",
 		},
 		{
+			// §52.4: an event behind one given-up store call is still
+			// answered within its ack window.
+			name: "SandboxEventAckTimeout not twice RequestStoreCallTimeout",
+			mutate: func(to *platform.Timeouts) {
+				to.RequestStoreCallTimeout = to.SandboxEventAckTimeout/2 + time.Millisecond
+			},
+			wantChain: "SandboxEventAckTimeout > RequestStoreCallTimeout",
+		},
+		{
 			// U1 audit fix (confirmed HIGH finding: "the total budget is
 			// smaller than the retry chain it contains"): shrinking
 			// AutomationDispatchTotalBudget down to exactly 3x a single
@@ -1059,7 +1068,7 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 	}
 }
 
-// TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget
+// TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget
 // is an adversarial-review MEDIUM fix's timing-budget proof,
 // mirroring TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget's
 // own shape exactly (a standalone test, not a new Validate() invariant --
@@ -1078,8 +1087,10 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 // fetches, shares; this test proves the combined worst case leaves
 // meaningful headroom for every OTHER boot-time activity (git clone,
 // hooks, opencode serve's own readiness wait) that shares the same
-// ceiling.
-func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget(t *testing.T) {
+// ceiling. A pi session fetches the agent configuration in place of
+// OpenCode's configuration and provider credentials, so the larger of the
+// two boots' fetches is summed.
+func TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget(t *testing.T) {
 	t.Parallel()
 
 	to := platform.DefaultTimeouts()
@@ -1097,17 +1108,21 @@ func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudge
 	openCodeConfigWorstCase := time.Duration(to.OpenCodeConfigFetchMaxAttempts)*to.OpenCodeConfigFetchTimeout +
 		time.Duration(to.OpenCodeConfigFetchMaxAttempts-1)*to.OpenCodeConfigFetchRetryMaxDelay
 	// The provider credentials are fetched, retried the same way, before
-	// `opencode serve` spawns, inside the same budget (§52.4).
+	// `opencode serve` spawns, inside the same budget (§52.4). A pi
+	// session fetches neither at boot, the agent configuration in their
+	// place, so the larger of the two boots' fetches is summed.
 	providerCredentialWorstCase := time.Duration(to.ProviderCredentialFetchMaxAttempts)*to.ProviderCredentialFetchTimeout +
 		time.Duration(to.ProviderCredentialFetchMaxAttempts-1)*to.ProviderCredentialFetchRetryMaxDelay
-	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase + providerCredentialWorstCase
+	agentConfigWorstCase := time.Duration(to.AgentConfigFetchMaxAttempts)*to.AgentConfigFetchTimeout +
+		time.Duration(to.AgentConfigFetchMaxAttempts-1)*to.AgentConfigFetchRetryMaxDelay
+	combinedWorstCase := sandboxSecretWorstCase + max(openCodeConfigWorstCase+providerCredentialWorstCase, agentConfigWorstCase)
 
 	if combinedWorstCase >= to.FirstConnectBudget {
-		t.Fatalf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v), want < FirstConnectBudget (%v)",
-			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, to.FirstConnectBudget)
+		t.Fatalf("boot fetches' combined worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v, or agent-config %v in their place), want < FirstConnectBudget (%v)",
+			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, agentConfigWorstCase, to.FirstConnectBudget)
 	}
 	if headroom := to.FirstConnectBudget - combinedWorstCase; headroom < minHeadroom {
-		t.Errorf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
+		t.Errorf("boot fetches' combined worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
 			combinedWorstCase, to.FirstConnectBudget, headroom, minHeadroom)
 	}
 }
@@ -1491,8 +1506,9 @@ func TestDefaultTimeouts_Step70StandaloneField(t *testing.T) {
 }
 
 // TestDefaultTimeouts_RequestStoreFields pins the request store's
-// retention and sweep (technical plan §52.4): 14 days, the owner's figure,
-// and a sweep every hour, a positive interval a ticker can run on.
+// retention, sweep and call bound (technical plan §52.4): 14 days, the
+// owner's figure; a sweep every hour, a positive interval a ticker can run
+// on; and 2 seconds for each call the session actor makes.
 func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	t.Parallel()
 
@@ -1504,6 +1520,7 @@ func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	}{
 		{"RequestStoreRetention", to.RequestStoreRetention, 14 * 24 * time.Hour},
 		{"RequestStoreSweepInterval", to.RequestStoreSweepInterval, time.Hour},
+		{"RequestStoreCallTimeout", to.RequestStoreCallTimeout, 2 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

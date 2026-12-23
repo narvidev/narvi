@@ -3080,6 +3080,13 @@ func (a *Actor) executeDispatch(ctx context.Context, plan *dispatchPlan, chainSt
 		})
 	}
 
+	// Technical plan §52.4 (requeststore.go): whether the turn stores its
+	// steps' requests, decided now, outside the plan's transaction, and
+	// asked of the agent on the prompt, unless that would pass the bound
+	// checked next. A turn that does not store is sent exactly as it was
+	// built.
+	a.askForRequests(ctx, plan)
+
 	// Technical plan §3.3, §6.1: no prompt frame longer than the gen's agent
 	// reads is ever written -- its connection would close on it
 	// (StatusMessageTooBig) and the prompt be lost. The bound is the gen's

@@ -403,8 +403,9 @@ func TestInteractivityHandler_ViewSubmission_CreatesRequestChangesTurn(t *testin
 				"values": map[string]any{
 					slackapi.RequestChangesBlockID: map[string]any{
 						slackapi.RequestChangesActionID: map[string]any{
-							"type":  "plain_text_input",
-							"value": "please keep the fallback path",
+							"type": "plain_text_input",
+							// The NUL is marked, not refused by Postgres.
+							"value": "please keep the\x00 fallback path",
 						},
 					},
 				},
@@ -452,7 +453,7 @@ func TestInteractivityHandler_ViewSubmission_CreatesRequestChangesTurn(t *testin
 	// transformation itself (never loosened to a substring/prefix check)
 	// so this still fails if either the modal text stops reaching the
 	// prompt, or the instruction text changes unexpectedly.
-	wantPrompt := plandomain.MaybeInjectStructureInstruction(true, "please keep the fallback path")
+	wantPrompt := plandomain.MaybeInjectStructureInstruction(true, "please keep the\uFFFD fallback path")
 	if newTurn.Prompt == nil || *newTurn.Prompt != wantPrompt {
 		t.Errorf("new turn Prompt = %q, want %q", promptOrNilText(newTurn.Prompt), wantPrompt)
 	}

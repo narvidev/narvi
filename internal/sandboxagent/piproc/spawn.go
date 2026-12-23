@@ -93,6 +93,10 @@ type Config struct {
 	// starts; nil leaves it {}. API keys reach pi through
 	// Environment.APIKeys, never the auth file.
 	ChatGPT *piruntime.ChatGPTToken
+	// MCPFile is the mcp.json of the slot's agent directory
+	// (piruntime.BuildMCP's MCP.File), which PrepareSlot writes: set
+	// exactly when Profile.MCPServers names the servers it configures.
+	MCPFile []byte
 	// Credential is the runtime's uid and gid (§30.5); nil runs pi as the
 	// sandbox agent's own user, as only a test does. pi's reaper runs as
 	// the sandbox agent's user and drops to it for pi alone.
@@ -191,6 +195,9 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 	if err != nil {
 		return nil, err
 	}
+	if (cfg.MCPFile != nil) != (len(cfg.Profile.MCPServers) > 0) {
+		return nil, fmt.Errorf("%w: an MCP configuration is given without the servers it names, or the reverse", piruntime.ErrInvalidProfile)
+	}
 	env, err := piruntime.Env(cfg.Environment)
 	if err != nil {
 		return nil, err
@@ -210,7 +217,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 	if err := prepareSessionDir(cfg.Profile.SessionDir, own); err != nil {
 		return nil, err
 	}
-	if err := PrepareSlot(slot, cfg.ToolsDir, own, cfg.Models, cfg.ChatGPT); err != nil {
+	if err := PrepareSlot(slot, cfg.ToolsDir, own, cfg.Models, cfg.ChatGPT, cfg.MCPFile); err != nil {
 		return nil, err
 	}
 	afterSpawnReset(cfg)

@@ -374,9 +374,9 @@ func setUpServedBareRepo(t *testing.T) (gitServerURL, bareRepoDir string) {
 // the workspace, then ask for a push. The runtime gets no prompt before
 // boot has finished, so they must not touch the workspace before then
 // either. This used to wait only for the clone's own README.md, which
-// exists as soon as `git clone` has checked it out -- while boot still has
-// gitdir.Seed and every ChownWorkspaceForRuntime pass ahead of it (per repo
-// inside gitclone.CloneAll, then over the whole workspace in main.go). The
+// exists as soon as the clone has checked it out -- while boot still had
+// every ChownWorkspaceForRuntime pass ahead of it (per repo inside
+// gitclone.CloneAll then, and over the whole workspace in main.go). The
 // test's `git add`/`git commit` then ran inside those walks, creating and
 // removing .git/index.lock and .git/HEAD.lock under them; in CI a walk hit
 // "lchown .../.git/HEAD.lock: no such file or directory", boot failed, and
@@ -497,6 +497,10 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// testGitDirRoot is where startSandboxAgent has the binary keep its private
+// repositories: beside workspaceDir, which is a t.TempDir() of the test's.
+func testGitDirRoot(workspaceDir string) string { return workspaceDir + "-gitdirs" }
+
 func runSandboxAgent(t *testing.T, binPath, gitServerURL, workspaceDir string, fcp *fakeControlPlane) (out *syncBuffer, exited <-chan struct{}) {
 	t.Helper()
 
@@ -538,9 +542,9 @@ func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir st
 		// /var/lib/narvi/gitdirs, which an ordinary unprivileged `go test`
 		// process cannot create/write on a real dev machine or CI runner --
 		// gitdir.EnsureRoot would fail boot outright. Pointed at a fresh
-		// t.TempDir() instead, exactly like every other *_test.go call site
-		// in this codebase that builds a gitdir.Layout of its own.
-		"NARVI_GIT_DIR_ROOT="+t.TempDir(),
+		// directory of the test's own instead, which a test finds again with
+		// testGitDirRoot.
+		"NARVI_GIT_DIR_ROOT="+testGitDirRoot(workspaceDir),
 		// TECHNICAL_PLAN.md §30.5 ("OS-level isolation between
 		// sandbox-agent and the agent runtime"): this real subprocess
 		// spawns a real `opencode serve` for its own agent runtime, which
@@ -810,18 +814,29 @@ func TestHandlePush_ReviewSessionsReadOnlyCredential_RefusedByTheServer(t *testi
 // carrying git's own reason, which the control plane stores as the event's
 // error (TestResilience_Scenario23_PushErrorOver32KiB_ReportedAndNextTurnCompletes),
 // and the remote's main still at C2. git words the refusal by whether the
-// sandbox has fetched C2 -- a restored sandbox's boot fetch usually has --
-// so both are run.
+// private repository, which the push runs on, holds C2: a restored
+// sandbox's boot fetch usually brought it there. What the runtime fetched
+// into its own tree changes nothing. All three are run.
 func TestHandlePush_BehindItsRemote_RefusedNotForced(t *testing.T) {
 	binPath := buildSandboxAgentBinary(t)
 
 	tests := []struct {
-		name    string
-		fetched bool
-		reason  string
+		name string
+		// fetchedInto is the repository that fetched C2, if any.
+		fetchedInto func(workspaceDir string) string
+		reason      string
 	}{
-		{name: "the sandbox fetched the remote's commit", fetched: true, reason: "(non-fast-forward)"},
-		{name: "the sandbox never saw the remote's commit", fetched: false, reason: "(fetch first)"},
+		{
+			name:        "the private repository fetched the remote's commit",
+			fetchedInto: func(workspaceDir string) string { return filepath.Join(testGitDirRoot(workspaceDir), "widgets") },
+			reason:      "(non-fast-forward)",
+		},
+		{
+			name:        "only the runtime fetched the remote's commit",
+			fetchedInto: func(workspaceDir string) string { return filepath.Join(workspaceDir, "widgets") },
+			reason:      "(fetch first)",
+		},
+		{name: "the sandbox never saw the remote's commit", reason: "(fetch first)"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -850,10 +865,12 @@ func TestHandlePush_BehindItsRemote_RefusedNotForced(t *testing.T) {
 			}
 			mustRunGit(t, repoDir, "add", "ours.txt")
 			mustRunGit(t, repoDir, "commit", "-m", "C3")
-			if tc.fetched {
+			if tc.fetchedInto != nil {
 				// The test server's certificate is self-signed, trusted
 				// here as the agent's own environment trusts it.
-				mustRunGit(t, repoDir, "-c", "http.sslVerify=false", "fetch", "origin")
+				dir := tc.fetchedInto(workspaceDir)
+				mustRunGit(t, dir, "-c", "http.sslVerify=false", "fetch", "origin")
+				mustRunGit(t, dir, "cat-file", "-e", remoteMain)
 			}
 
 			close(fcp.readyToPush)

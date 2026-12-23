@@ -151,8 +151,8 @@ func TestBootFingerprint_EnsureRootFailure_FingerprintLoggedFirst(t *testing.T) 
 // by a git command that runs as the runtime in that repo's own work tree
 // -- `git -C <work tree>` with the runtime's credential, never a git-dir
 // of sandbox-agent's -- and nothing is created under the git-dir root to
-// get it: no agent git-dir is seeded first, and no repo is left out for
-// lack of one.
+// get it: no private repository is built first, and no repo is left out
+// for lack of one.
 func TestBootFingerprint_WarmBootReadsEachRepoAsTheRuntime(t *testing.T) {
 	// Deliberately NOT t.Parallel() -- installDefaultTestLogger installs a
 	// process-global slog.Default(), see its own doc comment.
@@ -196,7 +196,7 @@ func TestBootFingerprint_WarmBootReadsEachRepoAsTheRuntime(t *testing.T) {
 		}
 	}
 	if entries, err := os.ReadDir(gitDirRoot); err != nil || len(entries) != 0 {
-		t.Errorf("git-dir root holds %v (err %v) after the fingerprint, want nothing: no agent git-dir is seeded for it", entries, err)
+		t.Errorf("git-dir root holds %v (err %v) after the fingerprint, want nothing: no private repository is built for it", entries, err)
 	}
 }
 

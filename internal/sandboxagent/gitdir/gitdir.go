@@ -10,13 +10,13 @@
 // only with the runtime's own rights, so a redirected write lands where
 // the runtime could already write.
 //
-// Network git runs as sandbox-agent, root in production. The boot and
-// checkout fetches and ls-remote run on the repository's private store
-// (EnsureStore, Layout.Store), and what they bring reaches the runtime's
-// tree through a pipe whose receiving end runs as the runtime (Transfer);
-// a cold boot builds the runtime's repository that way too, the runtime
-// initializing it in a directory made for it. The pushes keep their own
-// path for now (Seed, RunNetwork).
+// Network git -- the boot and checkout fetches, ls-remote, the pushes --
+// runs as sandbox-agent, root in production, on the repository's private
+// store (EnsureStore, Layout.Store), never on the runtime's tree. What
+// crosses between the two goes through git's own protocol, each end run as
+// the owner of the repository it opens (Transfer): what a fetch brought is
+// published into the runtime's tree, a cold boot's whole history included,
+// and the branch a push sends is read from it.
 package gitdir
 
 import (
@@ -25,39 +25,20 @@ import (
 	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
 )
 
-// Layout is one sandbox's own git-dir root plus its workspace directory --
-// the two inputs Repo needs to build one repository's own githarden.Repo
-// pair. Root is boot.Config.GitDirRoot; WorkspaceDir is boot.Config.
-// WorkspaceDir. Deliberately plain strings, not a *boot.Config: this
-// package must not import internal/sandboxagent/boot (boot itself imports
-// this package, for the fingerprint and deps-ladder git calls it runs as
-// the runtime -- an import the other direction would cycle).
+// Layout is one sandbox's git-dir root, where the private stores live, and
+// its workspace directory, where the runtime's work trees do. Root is
+// boot.Config.GitDirRoot; WorkspaceDir is boot.Config.WorkspaceDir. Plain
+// strings, not a *boot.Config: internal/sandboxagent/boot imports this
+// package, for the fingerprint and setup-rerun git calls it runs as the
+// runtime, so an import the other way would cycle.
 type Layout struct {
 	Root         string
 	WorkspaceDir string
 }
 
-// Repo builds the githarden.Repo pair for one repository name: WorkTree
-// under l.WorkspaceDir (matching every other call site's own
-// filepath.Join(workspaceDir, name) convention -- gitclone.CloneAll/
-// SyncAll, cmd/sandbox-agent's own pushOneRepo), and GitDir under
-// l.Root, at the SAME leaf name -- so a git-dir never collides across
-// repos and never has to be invented or looked up separately from the
-// worktree it belongs to.
-func (l Layout) Repo(name string) githarden.Repo {
-	return githarden.Repo{
-		WorkTree: filepath.Join(l.WorkspaceDir, name),
-		GitDir:   filepath.Join(l.Root, name),
-	}
-}
-
-// storeSuffix ends a store's name under the git-dir root while the agent
-// git-dir the pushes still run on keeps the repository's own name there:
-// the two are different trees and cannot share a path.
-const storeSuffix = ".store"
-
 // Store is the private store (EnsureStore) of the repository named name:
-// <Root>/<name>.store, beside the agent git-dir Repo names.
+// <Root>/<name>, under the work tree's own name, so two repositories never
+// share a store.
 func (l Layout) Store(name string) githarden.Store {
-	return githarden.Store{GitDir: filepath.Join(l.Root, name+storeSuffix)}
+	return githarden.Store{GitDir: filepath.Join(l.Root, name)}
 }

@@ -236,11 +236,8 @@ func TestResilienceScenario_RepoAbsentFromWorkspaceMoved_SetupStillReruns(t *tes
 }
 
 // gitRevParseHEAD returns dir's own checked-out HEAD SHA via a real,
-// direct `git -C dir rev-parse HEAD` call -- deliberately NOT routed
-// through boot.DiscoverRepoSHAs (§30.5 made that function require
-// an already-seeded agent git-dir, which this helper's own callers should
-// not need to set up just to read back a SHA they themselves just
-// committed).
+// direct `git -C dir rev-parse HEAD` call, deliberately NOT routed through
+// boot.DiscoverRepoSHAs, part of the code these tests exercise.
 func gitRevParseHEAD(t *testing.T, dir string) string {
 	t.Helper()
 	cmd := exec.Command("git", "-C", dir, "rev-parse", "HEAD")

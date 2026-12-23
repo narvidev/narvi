@@ -1073,20 +1073,19 @@ func TestCloneAll_RuntimeRepositoryMatchesAPlainClone(t *testing.T) {
 				t.Errorf("the private store keeps %v one file each, want origin's refs packed", storeLoose)
 			}
 			// What a cold boot leaves under the git-dir root: the private
-			// store and the agent git-dir, nothing of the probe of an
-			// unborn HEAD.
+			// store, nothing of the probe of an unborn HEAD.
 			entries, err := os.ReadDir(layout.Root)
 			if err != nil {
 				t.Fatalf("read the git-dir root: %v", err)
 			}
 			var left []string
 			for _, entry := range entries {
-				if name := entry.Name(); name != tc.repo.Name && name != tc.repo.Name+".store" {
+				if name := entry.Name(); name != tc.repo.Name {
 					left = append(left, name)
 				}
 			}
 			if len(left) != 0 {
-				t.Errorf("the cold boot left %v under the git-dir root, want only the private store and the agent git-dir", left)
+				t.Errorf("the cold boot left %v under the git-dir root, want only the private store", left)
 			}
 		})
 	}

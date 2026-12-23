@@ -268,6 +268,23 @@ func TestDecode_CapsTheBody(t *testing.T) {
 	}
 }
 
+// TestDecode_MarksANUL proves a NUL the reviewer escaped reaches the
+// verdict as U+FFFD, and an escaped backslash before the same letters as
+// the text it is.
+func TestDecode_MarksANUL(t *testing.T) {
+	const summary = `"summary": "`
+	if strings.Count(happyBody, summary) == 0 {
+		t.Fatal("the fixture has no summary")
+	}
+	req, err := verdictwire.Decode(strings.NewReader(strings.Replace(happyBody, summary, summary+`a\u0000b \\u0000 `, 1)))
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	if want := "a\uFFFDb \\u0000 "; !strings.HasPrefix(req.Summary, want) {
+		t.Errorf("Summary = %q, want it to start with %q", req.Summary, want)
+	}
+}
+
 // TestDecode_CouldNotRead pins the wire half of a finding's could-not-read
 // field (§26.1): a well-formed one reaches FindingInput as posted; null and
 // absent read as none; the decoder refuses a kind the contract does not
