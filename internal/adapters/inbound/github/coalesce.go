@@ -407,7 +407,7 @@ type SessionCoalescer struct {
 // when headInBase is true (repairHeadBranch).
 //
 // reviewHeadSHA is the commit
-// SHA handler.go's own reviewcontext.Fetch call just anchored req.Prompt's
+// SHA handler.go's own read of the pull request just anchored req.Prompt's
 // own pre-fetched diff to (empty when that fetch failed/never ran) --
 // threaded through to whichever of the two branches below actually
 // creates the new turn (ChildSessionOptions.ReviewHeadSHA on the WINNER
@@ -444,7 +444,7 @@ type SessionCoalescer struct {
 // knowledgeMode/knowledgeDecisionJSON (§31.2/§31.6) mirror
 // reviewDepth/triageRecordJSON's own identical "resolved upstream, just
 // threaded through and persisted here" shape, one pair further --
-// handler.go's own FetchPriorArchDecisions call resolves both BEFORE
+// handler.go's composed attempt (internal/app/reviewattempt) resolves both BEFORE
 // review.RenderTurnPrompt renders req.Prompt, for the identical D2-fix
 // reason reviewDepth/triageRecordJSON already do: the prompt this
 // function's own WINNER/REUSE branches persist is the EXACT text the
@@ -757,8 +757,12 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// and the final count reflects both regardless of that order.
 		// See IncrementMentionCount's own doc comment (postgres/
 		// githubprsession_store.go) for the full "why".
+		//
+		// A failure is logged, never returned: the turn exists, and an error
+		// would release the delivery's claim, so a redelivery would create a
+		// second one.
 		if _, err := c.PRSessions.IncrementMentionCount(ctx, repoFullName, prNumber); err != nil {
-			return sqlcgen.Session{}, sqlcgen.Turn{}, false, fmt.Errorf("github: increment mention count: %w", err)
+			logger.Error("github: increment mention count failed", "error", err, "repo", repoFullName, "pr_number", prNumber, "turn_id", createdTurn.ID)
 		}
 
 		logger.Info("github: coalesced mention onto existing review session",
