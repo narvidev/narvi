@@ -30,13 +30,13 @@ import (
 // (turnUnpricedStepsMigration), and after workflow_advance_holds, which
 // GetSessionActivityFacts reads, and the review checkout's columns
 // (reviewCheckoutGenMigration) -- and set to the latest columns of turns,
-// the stored request's decision (requestStoreMigration), after the model
-// router's (sessionRoutingMigration), which ListTurnsForSession's whole
-// turn rows name; all of them past the one that
+// what a review's dispatch records (reviewDispatchRecordMigration), after
+// the stored request's decision (requestStoreMigration), which
+// ListTurnsForSession's whole turn rows name; all of them past the one that
 // builds turns_session_dispatched_idx (sessionDispatchedMigration), so the
 // test takes that index away and builds it again itself. A migration that
 // adds a column to turns moves it.
-const guardPlanLatestVersion = requestStoreMigration
+const guardPlanLatestVersion = reviewDispatchRecordMigration
 
 // guardReadFixedBuffers and guardReadBuffersPerTurn bound what the session
 // guard's read (GetSessionGuardFacts) reads: a fixed number of key and claim
