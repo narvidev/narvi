@@ -16627,16 +16627,20 @@ func (j *ReviewEngineModel) UnmarshalJSON(value []byte) error {
 // The models the review's passes run on: the review's own, never the model
 // router's pick.
 type ReviewEngineModels struct {
-	// The counter-review's model on the deep path; null on the light path, which runs
-	// no counter-review.
+	// The counter-review's model on the deep path. Null on the light path, which runs
+	// no counter-review, and on the deep path when no known model wrote the pull
+	// request: the counter-review then runs on the primary model, and nothing is said
+	// of its family.
 	CounterReviewer *ReviewEngineModelsCounterReviewer `json:"counterReviewer" yaml:"counterReviewer" mapstructure:"counterReviewer"`
 
 	// Primary corresponds to the JSON schema field "primary".
 	Primary ReviewEngineModel `json:"primary" yaml:"primary" mapstructure:"primary"`
 }
 
-// The counter-review's model on the deep path; null on the light path, which runs
-// no counter-review.
+// The counter-review's model on the deep path. Null on the light path, which runs
+// no counter-review, and on the deep path when no known model wrote the pull
+// request: the counter-review then runs on the primary model, and nothing is said
+// of its family.
 type ReviewEngineModelsCounterReviewer struct {
 	// The counter-reviewer's model id, printable text, bounded at 200 bytes; never
 	// cut.

@@ -1488,7 +1488,7 @@ export interface ReviewEngineBase {
 export interface ReviewEngineModels {
   primary: ReviewEngineModel;
   /**
-   * The counter-review's model on the deep path; null on the light path, which runs no counter-review.
+   * The counter-review's model on the deep path. Null on the light path, which runs no counter-review, and on the deep path when no known model wrote the pull request: the counter-review then runs on the primary model, and nothing is said of its family.
    */
   counterReviewer: ReviewEngineCounterReviewer | null;
 }

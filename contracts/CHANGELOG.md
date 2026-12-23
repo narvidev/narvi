@@ -10,6 +10,15 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.72.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, a description only (PATCH, row 35):
+  `ReviewEngineModels.counterReviewer` is also null on the deep path when no
+  known model wrote the pull request: the counter-review then runs on the
+  primary model.
+
 ## [1.72.0]
 
 ### sandbox-ws/v1/commands.schema.json
