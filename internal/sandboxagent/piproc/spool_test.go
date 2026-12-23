@@ -136,8 +136,16 @@ func TestSpool_ExistsOnlyWhileOpen(t *testing.T) {
 	if err := s.start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	if err := s.close(true); err != nil || there() {
-		t.Fatalf("close as the process stops = %v, directory there %v", err, there())
+	// The process stops with its spool not removed, out of time: the slot's
+	// next process finds it, and it is that process's from then on.
+	write(t, filepath.Join(s.dir, "1.json"), "left")
+	s.removal = 0
+	if err := s.close(true); err == nil || !there() {
+		t.Fatalf("close with no time = %v, directory there %v", err, there())
+	}
+	s.removal = 10 * time.Second
+	if err := os.RemoveAll(s.dir); err != nil { // as PrepareSlot does
+		t.Fatal(err)
 	}
 	next := &spool{dir: s.dir, own: s.own, removal: s.removal}
 	if err := next.start(); err != nil {
