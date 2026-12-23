@@ -132,15 +132,16 @@ func TestPushOneRepo_NonOriginRemote_ValidHTTPSURL_Pushes(t *testing.T) {
 		t.Fatalf("pushOneRepo(%+v) error = %v, want nil (a valid https upstream remote must push)", spec, err)
 	}
 	if reported != wantSHA {
-		t.Errorf("pushOneRepo reported %q, want the runtime's HEAD %q", reported, wantSHA)
+		t.Errorf("pushOneRepo reported %q, want the commit pushed, %q", reported, wantSHA)
 	}
 
-	// Who ran what (technical plan §30.5): the remote's url, the sending
-	// end of the branch's read and the reported head are the runtime's, in
-	// its own work tree; the read's receiving end and the push are
-	// sandbox-agent's, on the private repository. Nothing is published
+	// Who ran what (technical plan §30.5): the remote's url and the sending
+	// end of the branch's read are the runtime's, in its own work tree; the
+	// read's receiving end and the push are sandbox-agent's, on the private
+	// repository. Nothing is published
 	// back: the push named a url, no remote of the private repository's.
-	want := []string{"runtime config", "runtime upload-pack", "sandbox-agent fetch", "sandbox-agent rev-parse", "sandbox-agent push", "runtime rev-parse"}
+	want := []string{"runtime config", "runtime upload-pack", "sandbox-agent fetch",
+		"sandbox-agent for-each-ref", "sandbox-agent update-ref", "sandbox-agent for-each-ref", "sandbox-agent push"}
 	if ran := pushSpawns(t, h, repoDir, specs); !slices.Equal(ran, want) {
 		t.Errorf("spawns = %v, want %v", ran, want)
 	}
