@@ -382,6 +382,13 @@ jobs:
   # model to balance the next split on, from the "ok" lines of a few green
   # runs' logs.
   #
+  # Group 4 has since lost the packages the checks job already runs,
+  # autoapproval first: 855 s of its 1,780 s of package time in run
+  # 51229054858. So it took workflowengine and reviewverdict from group 2,
+  # rather than group 3, whose postgres suite varies the most from run to
+  # run (442 to 862 s). By the model above, the four legs then take about
+  # 17, 17, 15 and 12 minutes.
+  #
   # Still four legs: the default branch's ruleset requires these four by
   # name, and a fifth would add its own compilation to runners every open
   # pull request shares.

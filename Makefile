@@ -165,9 +165,7 @@ INTEGRATION_GROUP_1 := \
 INTEGRATION_GROUP_2 := \
 	$(INTEGRATION_MODULE)/internal/app/decisioninbox \
 	$(INTEGRATION_MODULE)/controlplane \
-	$(INTEGRATION_MODULE)/internal/app/workflowengine \
 	$(INTEGRATION_MODULE)/internal/app/identitylink \
-	$(INTEGRATION_MODULE)/internal/app/reviewverdict \
 	$(INTEGRATION_MODULE)/internal/app/requeststore \
 	$(INTEGRATION_MODULE)/internal/app/reviewtriage \
 	$(INTEGRATION_MODULE)/internal/app/outboxworker \
