@@ -124,8 +124,8 @@ var pullHeadRefPattern = regexp.MustCompile(`^refs/pull/[1-9][0-9]{0,9}/head$`)
 
 // commitSHAPattern is the one shape ValidateCommitSHA accepts: a full
 // SHA-1 object name, lowercase, never abbreviated. A SHA-256 name is
-// refused: the sandbox agent's own git-dir is SHA-1 (gitdir.Seed), so it
-// could never check one out.
+// refused: the sandbox agent's private repositories are SHA-1
+// (gitdir.EnsureStore), so it could never fetch one.
 var commitSHAPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // bareIdentifierCharset matches exactly the characters a "bare identifier"

@@ -4262,17 +4262,27 @@ change, Step 272's PR 9):
 - **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
   `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
   joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
-  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
-  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  a command (`command`, one executable with no whitespace; `args`; `env`; `secretEnv`) or a url
+  (an absolute `http` or `https` `url` carrying no credentials; `headers`; `secretHeaders`), never
+  both. `instructions` are
   non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
   checks every level before a write and refuses anything else with a `400` naming where; two
   CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
   instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
   value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
-  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
-  A credential, a header's or an environment variable's value, may instead name a sandbox secret
-  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
-  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read; a
+  `command` or an `args` entry starting with `~`, which pi reads as its own home and no escape
+  keeps, is refused.
+  A credential, a header's or an environment variable's value, is instead named in `secretEnv` or
+  `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
+  session's commands see under that name, read at delivery so the document never holds its value,
+  after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
+  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  session does not have at delivery leaves its server out of that sandbox, with one warning at the
+  session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
+  an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
+  with `secretHeaders` has an `https` url, or an `http` one to loopback: a secret never crosses
+  the network in clear.
 - **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
   `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
   `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
@@ -4280,12 +4290,28 @@ change, Step 272's PR 9):
   value) commit together, and a write is refused to a request carrying an MCP grant: an
   agent-held credential never changes what every agent runs. Settings -> Environments edits both
   scopes.
-- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
-  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
-  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
-  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
-  agent. The trust note above holds unchanged: a configured server is code an organization's
-  administrator or maintainer chose to run in its sandboxes.
+- **Delivery to pi** (Step 272's PR 7d; docs/DECISIONS.md "How pi is given the agent
+  configuration"): fetched once at a pi session's boot over `POST /sessions/{sessionID}/agent-config`
+  (the delivery handshake), never for a pull request's review session (Step 257 (1)), which the
+  control plane answers with neither document. The sandbox agent merges the two documents (an
+  environment server replaces global's of its name; global's instructions first), appends the
+  instructions to pi's instructions file after the manifest, and writes `mcp.json` (root's, readable
+  by the runtime's group alone) into the agent directory of each build or sentinel-fix process and
+  general sub-agent, never a plan-mode process or an explore sub-agent: every server exposed
+  `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
+  server's `HOME` the runtime's, pi's provider key variables emptied for it and `BASH_ENV` too (a
+  server that is a bash script would read the session's environment over its own), before the
+  document's own values, so a key the document gives it reaches it. Such a process
+  loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
+  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written, and with an empty
+  store of sign-ins, so a url server is reached whatever header it is given), every process
+  keeps `--no-mcp`, which holds pi's built-in MCP extension off, and its tool list gains
+  `mcp__<server>__*` per server. A server pi cannot start is not silent: its name, its state and
+  a cause, both of closed lists, never the text of its error, are a warning of the turn running
+  then, or of the process's next, and the sandbox log has them with each server's state, its
+  declared tools counted. An OpenCode session never reads this document. The trust note above holds
+  unchanged: a configured server is code an organization's administrator or maintainer chose to run
+  in its sandboxes.
 
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
@@ -5945,7 +5971,8 @@ the private repository, creates the repository's directory with `mkdirat` relati
 (refusing a name that already exists, a symlink included) and hands it to the runtime through a
 descriptor opened `O_NOFOLLOW`; the runtime's own git initializes the repository there, receives the
 branches and tags through a publish, and checks out as `git clone` would. Nothing in a freshly
-cloned repository is sandbox-agent's, so it needs no re-own.
+cloned repository is sandbox-agent's, so it needs no re-own. A push takes the way back: the branch is
+read into the private repository, and `git push` runs there (the next paragraph).
 The later passes run while `services.yml` processes
 are already running as the runtime uid and writing in the tree, so the walk must hold against a
 writer that swaps any directory for a symlink at any instant. A path-based walk does not:
@@ -6014,6 +6041,37 @@ or its parent, with a symlink before a descent, after a directory is opened and 
 before an entry is looked at, and before an entry is re-owned, and the outside tree of the
 list-and-look cases differs from the inside one in names and types; they go red if any listing,
 look, descent or re-own goes by a path instead of through the fd the walk holds.
+
+**Sandbox-agent's git: local as the runtime, network on a private repository, objects over a pipe.**
+Sandbox-agent runs git for a session at every boot, checkout and push, and the runtime owns the
+repository those commands serve, `.git` included: it can replace any path in it, at any depth, by a
+symlink, at any moment. No check makes such a tree safe for root's git, so root's git never opens it.
+
+- *Local commands* (status, stash, checkout, sparse-checkout, clean, rev-parse, diff) run under the
+  runtime's uid on its own `.git` (`gitdir.Runtime`), with an allowlisted environment holding nothing
+  the runtime is not already given. A planted symlink, filter or merge driver acts there with the
+  runtime's rights, which it has anyway.
+- *Network commands* (`ls-remote`, fetch, push), which need the credential helper, run as
+  sandbox-agent on a bare repository of its own, `<git-dir root>/<name>`, 0700, whose configuration
+  it rewrites whole from the session config at each boot (`gitdir.EnsureStore`). A remote url, a proxy
+  or a helper the runtime configures is not read there.
+- *Objects and refs* cross between the two through git's own protocol over a socket pair
+  (`gitdir.Transfer`): `git upload-pack` on the side that sends, `git fetch` on the side that
+  receives, each under the uid that owns the repository it opens. What sandbox-agent receives is
+  checked object by object and lands under `refs/narvi/` only, once all of it is there: a transfer
+  that is refused, cut or out of disk leaves nothing (`internal/sandboxagent/gitdir/incoming.go`).
+
+A push reads the runtime's branch into the private repository, pushes it from there, never forced,
+and, for `origin`, publishes the moved tracking ref back (`pushFromStore`,
+`cmd/sandbox-agent/push.go`). Where the read does not take the branch, the private repository fetches
+origin's branches, once, and reads again: the runtime can hold commits of origin's without their
+history or their files. The sha a push reports is the commit it pushed. An object only root can read, which the runtime names in a commit
+through its `objects/info/alternates`, is therefore never sent: the runtime's own `upload-pack`
+cannot read it. What stays: git's own parser runs as root on bytes the runtime chooses, a pack
+`index-pack` checks and refuses when malformed, as it does for any remote; no size bounds that pack,
+so the runtime can fill the sandbox's disk through it, for the time of the read when it is refused,
+and for good when it is taken, since the private repository runs no gc and the runtime cannot reach
+it; and each repository's objects are on that disk twice.
 
 ### 30.6 The recording model: what a suppressed effect becomes
 
@@ -11463,7 +11521,8 @@ repository's whole chain at its own limits, with `MinTimeoutMargin`: `SnapshotMi
 snapshot command is sent just before the push, and the sandbox agent handles commands one at a time,
 so the push waits behind the mint — which, even when it times out, does not stop the push), then in the
 sandbox `RepoSHADiscoveryTimeout` (the runtime's own remote URL, for a remote other than `origin`),
-`RepoCloneTimeout` (`git push`) and `RepoSHADiscoveryTimeout` again (the pushed head), then
+`RepoCloneTimeout` (the push: its read, `git push` and its publish) and `RepoSHADiscoveryTimeout` again (an
+agent an earlier image carries reads the pushed head's sha; today's reports the commit it pushed), then
 `RepoSHAResolutionTimeout` and `PRCreateTimeout` (`createPRBestEffort`) — 410 s against 600 s as
 shipped. So a slow one-repository delivery still within its timeouts never reads `finished` early (a
 session's repositories are pushed one after another, so several slow ones can outlast it). A

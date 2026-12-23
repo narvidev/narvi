@@ -873,7 +873,9 @@ type Timeouts struct {
 	// (internal/sandboxagent/gitclone.CloneAll) before sandbox-agent
 	// kills it: the fetch of the whole history into the private store,
 	// its publish into the runtime's repository, and each local step
-	// after them. Not specified in the plan; chosen generously as 5m
+	// after them. It bounds one push whole too (cmd/sandbox-agent's
+	// pushFromStore): the read of the branch into the private store, the
+	// `git push`, and the publish of its tracking ref. Not specified in the plan; chosen generously as 5m
 	// since a large repo's initial clone can be slow.
 	RepoCloneTimeout time.Duration
 
@@ -3975,6 +3977,22 @@ type Timeouts struct {
 	OpenCodeConfigFetchRetryBaseDelay time.Duration
 	OpenCodeConfigFetchRetryMaxDelay  time.Duration
 
+	// AgentConfigFetchTimeout (§27.2) bounds one attempt at the control
+	// plane's /sessions/{id}/agent-config delivery route
+	// (credentials.CPClient.FetchAgentConfig), tried up to
+	// AgentConfigFetchMaxAttempts times at a pi session's boot, after the
+	// sandbox secrets and in place of the OpenCode configuration, which a
+	// pi session never fetches; AgentConfigFetchRetryBaseDelay and
+	// AgentConfigFetchRetryMaxDelay space the attempts. Not specified;
+	// chosen as OpenCodeConfigFetch*'s values, for a call of the same size
+	// (two documents of at most 256 KiB), so a boot's worst case is
+	// unchanged whichever runtime it runs
+	// (TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget).
+	AgentConfigFetchTimeout        time.Duration
+	AgentConfigFetchMaxAttempts    int
+	AgentConfigFetchRetryBaseDelay time.Duration
+	AgentConfigFetchRetryMaxDelay  time.Duration
+
 	// AutomationEnvVarFetchTimeout (§8 item 4, "automation env vars
 	// reach the process, not just the prompt") bounds a SINGLE ATTEMPT at
 	// CP's /sessions/{id}/automation-env-vars delivery endpoint
@@ -4618,8 +4636,10 @@ type Timeouts struct {
 	// the push waits behind the mint -- which, even when it times out, does
 	// not stop the push), then in the sandbox RepoSHADiscoveryTimeout (the
 	// runtime's own remote URL, for a remote other than origin),
-	// RepoCloneTimeout (git push) and RepoSHADiscoveryTimeout again (the
-	// pushed head's sha), then on the control plane RepoSHAResolutionTimeout
+	// RepoCloneTimeout (the push: its read, git push and its publish) and
+	// RepoSHADiscoveryTimeout again (an agent an earlier image carries reads
+	// the pushed head's sha; today's reports the commit it pushed, and takes
+	// none of it), then on the control plane RepoSHAResolutionTimeout
 	// and PRCreateTimeout (createPRBestEffort). A session's repositories
 	// are pushed one after another, so several slow ones can outlast it.
 	// 10 minutes.
@@ -4633,8 +4653,8 @@ type Timeouts struct {
 	// No sandbox holds a write-capable credential to push with otherwise.
 	// What a slow delivery can still lose to it: the agent pushes its
 	// session's repositories one after another (each push bounded by
-	// RepoSHADiscoveryTimeout, RepoCloneTimeout and RepoSHADiscoveryTimeout
-	// again, 5m10s), and the endpoint checks the window when each push
+	// RepoSHADiscoveryTimeout, RepoCloneTimeout and, for the agent of an
+	// earlier image, RepoSHADiscoveryTimeout again, 5m10s), and the endpoint checks the window when each push
 	// starts. Two repositories pushing at their slowest both start inside
 	// the window (the snapshot mint, one push chain and the next
 	// repository's remote lookup, 6m15s; Validate holds that below the
@@ -4836,9 +4856,9 @@ type Timeouts struct {
 // runs a subset of them, and each field below has kept the value it was
 // added with. A later agent built before the fix (2026-09-28) shows no
 // evidence until that boot_duration either, and its steps are not counted
-// here: since 2026-09-24 (b0bab4a), gitdir.Seed adds up to eleven local
-// git steps to every sync -- an init, six config writes and four
-// sparse-config steps -- which takes one repo_image repo with a moved
+// here: b0bab4a (2026-09-24) added up to eleven local git steps to every
+// sync -- an init, six config writes and four sparse-config steps -- which
+// took one repo_image repo with a moved
 // workspace, every step at its timeout, to at least 60m12s. Such a boot
 // reaches BootEvidenceFallback mid-boot. The bound is kept to the agent
 // that has no other way out of Booting; the later one does, at the end of
@@ -5320,6 +5340,10 @@ func DefaultTimeouts() Timeouts {
 		OpenCodeConfigFetchMaxAttempts:    3,                      // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchMaxAttempts
 		OpenCodeConfigFetchRetryBaseDelay: 500 * time.Millisecond, // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryBaseDelay
 		OpenCodeConfigFetchRetryMaxDelay:  2 * time.Second,        // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryMaxDelay
+		AgentConfigFetchTimeout:           10 * time.Second,       // §27.2; not specified, chosen as OpenCodeConfigFetchTimeout
+		AgentConfigFetchMaxAttempts:       3,                      // §27.2; chosen as OpenCodeConfigFetchMaxAttempts
+		AgentConfigFetchRetryBaseDelay:    500 * time.Millisecond, // §27.2; chosen as OpenCodeConfigFetchRetryBaseDelay
+		AgentConfigFetchRetryMaxDelay:     2 * time.Second,        // §27.2; chosen as OpenCodeConfigFetchRetryMaxDelay
 
 		AutomationEnvVarFetchTimeout:        10 * time.Second,       // §8 item 4; not specified, chosen, matches SandboxSecretFetchTimeout's own reasoning
 		AutomationEnvVarFetchMaxAttempts:    3,                      // mirrors SandboxSecretFetchMaxAttempts

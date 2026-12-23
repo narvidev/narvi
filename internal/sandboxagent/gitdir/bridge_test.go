@@ -150,46 +150,59 @@ func TestTransfer_RootReceiveRefusesAMalformedObject(t *testing.T) {
 	}
 }
 
-// TestTransfer_LegacyObjectsReachOnlyASeedingStore: a store receiving
-// through StoreSideAcceptingLegacyObjects, the seed's, takes a history
-// holding an object an early git or another tool wrote -- a tree mode
-// padded with a zero, a gitlink at the null object name, a NUL in a
-// commit -- which StoreSide refuses. Neither takes a tree entry whose
-// name no checkout may write, nor an object fsck counts as an error.
-func TestTransfer_LegacyObjectsReachOnlyASeedingStore(t *testing.T) {
+// TestTransfer_TheStoreTakesLegacyObjectsAndNoOther: the store takes a
+// history holding an object an early git or another tool wrote -- a tree
+// mode padded with a zero, a gitlink at the null object name, a NUL in a
+// commit, a date or a time zone git would not write -- and refuses a tree
+// entry whose name no checkout may write, a .gitmodules git would not
+// follow, and an object fsck counts as another error.
+func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 	tests := []struct {
 		name string
 		// build writes, in the runtime's repository, a commit holding the
 		// object, and returns the commit's name.
-		build        func(t *testing.T, r bridgeRig) string
-		seedAccepts  bool
-		strictReason string // what the refusal names, for the strict side
+		build   func(t *testing.T, r bridgeRig) string
+		refusal string // what the refusal names; "" when the store takes it
 	}{
-		{name: "a tree mode padded with a zero", seedAccepts: true, strictReason: "zeroPaddedFilemode",
+		{name: "a date with no space before it", build: datedCommit("<author@example.invalid>0 +0000")},
+		{name: "a date padded with a zero", build: datedCommit("<author@example.invalid> 01313584730 +0000")},
+		{name: "a date that is no number", build: datedCommit("<author@example.invalid> yesterday +0000")},
+		{name: "a date out of range", build: datedCommit("<author@example.invalid> 99999999999999999999 +0000")},
+		{name: "a time zone of six digits", build: datedCommit("<author@example.invalid> 1313584730 +051800")},
+		{name: "a tree mode padded with a zero",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "040000 dir\x00"+r.rawName(t, r.emptyTree(t))), "a zero-padded mode\n")
 			}},
-		{name: "a gitlink at the null object name", seedAccepts: true, strictReason: "nullSha1",
+		{name: "a gitlink at the null object name",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "160000 sub\x00"+strings.Repeat("\x00", 20)), "a null gitlink\n")
 			}},
-		{name: "a NUL in a commit", seedAccepts: true, strictReason: "nulInCommit",
+		{name: "a NUL in a commit",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.emptyTree(t), "a message with a NUL \x00 in it\n")
 			}},
-		{name: "a tree entry named .git", strictReason: "hasDotgit",
+		{name: "a tree entry named .git", refusal: "hasDotgit",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "100644 .git\x00"+r.rawName(t, r.blob(t))), "a .git entry\n")
 			}},
-		{name: "a tree entry named ..", strictReason: "hasDotdot",
+		{name: "a tree entry named ..", refusal: "hasDotdot",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "40000 ..\x00"+r.rawName(t, r.emptyTree(t))), "a .. entry\n")
 			}},
-		{name: "a tree entry holding a /", strictReason: "fullPathname",
+		{name: "a tree entry holding a /", refusal: "fullPathname",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "100644 a/b\x00"+r.rawName(t, r.blob(t))), "a / in a name\n")
 			}},
-		{name: "a commit with no author", strictReason: "missingAuthor",
+		{name: "a .gitmodules that is a symlink", refusal: "gitmodulesSymlink",
+			build: func(t *testing.T, r bridgeRig) string {
+				return r.literalCommit(t, r.literalTree(t, "120000 .gitmodules\x00"+r.rawName(t, r.blob(t))), "a linked .gitmodules\n")
+			}},
+		{name: "a submodule whose name leaves its directory", refusal: "gitmodulesName", build: submodule("../../x", "path = x", "url = https://example.invalid/x.git")},
+		{name: "a submodule whose url is an option", refusal: "gitmodulesUrl", build: submodule("x", "path = x", "url = --upload-pack=x")},
+		{name: "a submodule whose path is an option", refusal: "gitmodulesPath", build: submodule("x", "path = -x", "url = https://example.invalid/x.git")},
+		{name: "a submodule whose update is a command", refusal: "gitmodulesUpdate", build: submodule("x", "path = x", "url = https://example.invalid/x.git", "update = !x")},
+		{name: "an author with no email", refusal: "missingEmail", build: datedCommit("0 +0000")},
+		{name: "a commit with no author", refusal: "missingAuthor",
 			build: func(t *testing.T, r bridgeRig) string {
 				commit := "tree " + r.emptyTree(t) + "\ncommitter Nobody <nobody@example.invalid> 0 +0000\n\na commit with no author\n"
 				return r.l.Git(t, r.workTree, "hash-object", "-t", "commit", "--literally", "-w", writeTemp(t, r.l, commit))
@@ -201,25 +214,36 @@ func TestTransfer_LegacyObjectsReachOnlyASeedingStore(t *testing.T) {
 			commit := tc.build(t, r)
 			r.l.Git(t, r.workTree, "update-ref", "refs/heads/legacy", commit)
 
-			// The strict receive first: once the store holds the objects,
-			// a later receive does not move them again.
 			err := r.transfer(supervisor.New(), gitdir.RuntimeSide(r.rt, r.workTree), gitdir.StoreSide(r.store), "+refs/heads/legacy:refs/narvi/push/legacy")
-			if err == nil || !strings.Contains(err.Error(), tc.strictReason) {
-				t.Errorf("StoreSide receive = %v, want a refusal naming %s", err, tc.strictReason)
-			}
-			if got := r.storeRef(t, "refs/narvi/push/legacy"); got != "" {
-				t.Errorf("store refs/narvi/push/legacy = %q after the strict receive, want no ref", got)
-			}
-
-			err = r.transfer(supervisor.New(), gitdir.RuntimeSide(r.rt, r.workTree), gitdir.StoreSideAcceptingLegacyObjects(r.store), "+refs/heads/legacy:refs/narvi/seed/heads/legacy")
-			got := r.storeRef(t, "refs/narvi/seed/heads/legacy")
+			got := r.storeRef(t, "refs/narvi/push/legacy")
 			switch {
-			case tc.seedAccepts && (err != nil || got != commit):
-				t.Errorf("seeding receive = %v, store ref %q, want the commit %s taken", err, got, commit)
-			case !tc.seedAccepts && (err == nil || got != ""):
-				t.Errorf("seeding receive = %v, store ref %q, want a refusal and no ref", err, got)
+			case tc.refusal == "" && (err != nil || got != commit):
+				t.Errorf("receive = %v, store ref %q, want the commit %s taken", err, got, commit)
+			case tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), tc.refusal) || got != ""):
+				t.Errorf("receive = %v, store ref %q, want a refusal naming %s and no ref", err, got, tc.refusal)
 			}
 		})
+	}
+}
+
+// datedCommit builds a commit whose author and committer lines end with
+// tail after their name.
+func datedCommit(tail string) func(t *testing.T, r bridgeRig) string {
+	return func(t *testing.T, r bridgeRig) string {
+		t.Helper()
+		commit := "tree " + r.emptyTree(t) + "\nauthor A U Thor " + tail + "\ncommitter A U Thor " + tail + "\n\nan old commit\n"
+		return r.l.Git(t, r.workTree, "hash-object", "-t", "commit", "--literally", "-w", writeTemp(t, r.l, commit))
+	}
+}
+
+// submodule builds a commit whose .gitmodules configures one submodule,
+// name, with lines.
+func submodule(name string, lines ...string) func(t *testing.T, r bridgeRig) string {
+	return func(t *testing.T, r bridgeRig) string {
+		t.Helper()
+		config := "[submodule \"" + name + "\"]\n\t" + strings.Join(lines, "\n\t") + "\n"
+		modules := r.l.Git(t, r.workTree, "hash-object", "-w", writeTemp(t, r.l, config))
+		return r.literalCommit(t, r.literalTree(t, "100644 .gitmodules\x00"+r.rawName(t, modules)), "a submodule\n")
 	}
 }
 
