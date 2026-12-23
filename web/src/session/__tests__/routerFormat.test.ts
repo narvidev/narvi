@@ -57,6 +57,7 @@ describe('the chip otherwise', () => {
     ['in shadow, what it would run', routing({ mode: 'shadow', level: 'S', pickModel: 'anthropic/claude-haiku-4-5', pickEffort: 'high' }), 'Router (shadow) · S · would run claude-haiku-4-5 high'],
     ["in shadow, the runtime's own default", routing({ mode: 'shadow', source: 'default', pickModel: null, pickEffort: null }), 'Router (shadow) · M · would run the default model'],
     ['a pick at the default level', routing({ mode: 'shadow', pickEffort: null }), 'Router (shadow) · M · would run claude-sonnet-5'],
+    ["a gateway's model keeps its provider, or it would read as another model", routing({ mode: 'shadow', pickModel: 'openrouter/anthropic/claude-sonnet-5' }), 'Router (shadow) · M · would run openrouter/anthropic/claude-sonnet-5 medium'],
     ['being rated', routing({ reason: null, level: null, pickModel: null, pickEffort: null, source: null, calibrated: null }), 'rating'],
     ['never considered', null, null],
     ['a read that leaves it out', undefined, null],
