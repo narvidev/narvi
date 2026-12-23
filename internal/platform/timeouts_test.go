@@ -4922,6 +4922,28 @@ func TestValidate_ProcessOutputWaitDelay(t *testing.T) {
 	}
 }
 
+// TestValidate_ProcessGroupPollInterval: a stop looks at the members a
+// leader left behind every 10ms by default, always, and within its grace.
+func TestValidate_ProcessGroupPollInterval(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ProcessGroupPollInterval; got != 10*time.Millisecond {
+		t.Errorf("ProcessGroupPollInterval = %v, want 10ms", got)
+	}
+	never := platform.DefaultTimeouts()
+	never.ProcessGroupPollInterval = 0
+	var pos *platform.TimeoutMustBePositiveError
+	if err := never.Validate(); !errors.As(err, &pos) || pos.Field != "ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want a zero ProcessGroupPollInterval refused", err)
+	}
+	once := platform.DefaultTimeouts()
+	once.ProcessGroupPollInterval = once.ProcessStopGracePeriod
+	var inv *platform.TimeoutInvariantError
+	if err := once.Validate(); !errors.As(err, &inv) || inv.Chain != "ProcessStopGracePeriod > ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want an interval as long as the grace refused", err)
+	}
+}
+
 // TestValidate_AddedModelProbe pins the probe's bounds (technical plan
 // §45.3): its deadline outlasts a first turn's boot and own deadline by
 // MinTimeoutMargin, its retry cap is at least one, its pump interval and

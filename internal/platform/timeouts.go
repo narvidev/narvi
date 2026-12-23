@@ -837,6 +837,14 @@ type Timeouts struct {
 	// reaped within its own grace.
 	ProcessOutputWaitDelay time.Duration
 
+	// ProcessGroupPollInterval is how often sandbox-agent's supervisor
+	// asks the kernel, while it stops a process group whose leader has
+	// already exited, whether the group still exists, so the stop ends with
+	// its last member rather than with its whole grace. Not specified in
+	// the plan; chosen as 10ms: each look is one signal 0. Strictly below
+	// ProcessStopGracePeriod.
+	ProcessGroupPollInterval time.Duration
+
 	// SupervisorShutdownTimeout is the outer bound across ALL of
 	// sandbox-agent's supervised processes during its own bounded
 	// shutdown (Supervisor.StopAll), distinct from the per-process
@@ -5139,11 +5147,12 @@ func DefaultTimeouts() Timeouts {
 		ActorLockServerKeepaliveInterval: 5 * time.Second,  // not specified; chosen
 		ActorLockServerKeepaliveCount:    3,                // not specified; chosen -- a reap time of 25 s, under TimerClaimDuration
 
-		HookTimeout:               10 * time.Minute, // not specified; chosen generously (setup.sh may install deps)
-		ProcessStopGracePeriod:    10 * time.Second, // not specified; chosen
-		ProcessOutputWaitDelay:    2 * time.Second,  // not specified; chosen, see the field's doc comment
-		SupervisorShutdownTimeout: 30 * time.Second, // not specified; chosen
-		RepoSHADiscoveryTimeout:   5 * time.Second,  // not specified; chosen
+		HookTimeout:               10 * time.Minute,      // not specified; chosen generously (setup.sh may install deps)
+		ProcessStopGracePeriod:    10 * time.Second,      // not specified; chosen
+		ProcessOutputWaitDelay:    2 * time.Second,       // not specified; chosen, see the field's doc comment
+		ProcessGroupPollInterval:  10 * time.Millisecond, // not specified; chosen
+		SupervisorShutdownTimeout: 30 * time.Second,      // not specified; chosen
+		RepoSHADiscoveryTimeout:   5 * time.Second,       // not specified; chosen
 
 		ServiceReadinessTimeout:      30 * time.Second,       // not specified; chosen
 		ServiceReadinessPollInterval: 250 * time.Millisecond, // not specified; chosen
@@ -6189,6 +6198,10 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ProcessOutputWaitDelay", t.ProcessOutputWaitDelay)
 	strictlyBelow("ProcessStopGracePeriod > ProcessOutputWaitDelay",
 		"ProcessOutputWaitDelay", t.ProcessOutputWaitDelay, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
+	// See ProcessGroupPollInterval's doc comment.
+	mustBePositive("ProcessGroupPollInterval", t.ProcessGroupPollInterval)
+	strictlyBelow("ProcessStopGracePeriod > ProcessGroupPollInterval",
+		"ProcessGroupPollInterval", t.ProcessGroupPollInterval, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

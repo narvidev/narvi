@@ -583,10 +583,8 @@ var beforeReaperStop = func(*Process) {}
 // has exited: SIGTERM, then SIGKILL after ReaperExit, which ctx never
 // shortens. The reaper can exit on its own after Stop saw it running (pi
 // died at start, or mid-session as its stream ended, or Kill landed): the
-// supervisor, finding its leader already gone, would then wait out the
-// whole bound for group members before returning, and the reaper's group
-// holds the reaper alone. So the supervisor's wait also ends once the
-// reaper has exited.
+// reaper's group holds the reaper alone, so the supervisor's wait also ends
+// once the reaper has exited.
 func (p *Process) stopReaper(ctx context.Context) error {
 	stopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
