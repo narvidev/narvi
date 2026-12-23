@@ -13066,7 +13066,10 @@ kind among the provider's priced models in the running binary's generated catalo
 of 0 always in band. A price outside it is never probed until an administrator other than the one
 who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
 later price edit; on a deployment with one administrator, such a model cannot be activated while
-that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+that administrator is the one who set its prices, and the Settings screen tells them so. A cache
+price of 0 makes those tokens cost nothing, so the form fills none in and asks for both, and, beside
+a paid input, a row warns of a cache read of 0, and of a cache write of 0 for Anthropic, whose every
+generated model prices it (mockups decision 88). **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
 probes of its current revision recorded at this binary's pin and the band, in this precedence:
 `retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
 `unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
