@@ -867,6 +867,45 @@ func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
 	}
 }
 
+// TestRequestStore_StepWriteGivenUp proves the bound on what a manifest
+// writes to the store: while the store does not answer, the manifest is
+// recorded, its write is given up after RequestStoreCallTimeout, and the
+// actor goes on to the next event (send returns only then). The step has no
+// stored request.
+func TestRequestStore_StepWriteGivenUp(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*sandboxws.StepManifest)
+	}{
+		{"a layout", func(*sandboxws.StepManifest) {}},
+		{"a request not segmented", func(m *sandboxws.StepManifest) { m.RequestParts, m.Segmented = nil, false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureDefaultLoggerJSONSync(t)
+			ctx := context.Background()
+			rig := newTransportRig(ctx, t, true, true, func(to *platform.Timeouts) { to.RequestStoreCallTimeout = 200 * time.Millisecond })
+			layout, _, err := decisiontrace.Cut([]byte(`{"system":"rules"}`), []decisiontrace.RequestSpan{{Kind: "runtime_prompt", Start: 11, End: 16}})
+			if err != nil {
+				t.Fatalf("Cut: %v", err)
+			}
+			manifest := standInManifest(t, rig.sessionID.String(), "s1", layout)
+			tc.edit(&manifest)
+			release := holdRepoSettings(ctx, t, rig.pool)
+			defer release()
+			rig.send(ctx, t, 1, manifest)
+			if got := countLogLines(t, logs, "sessionactor: recording a step's stored request failed"); got != 1 {
+				t.Fatalf("%d writes to the held store logged as failed, want the one given up", got)
+			}
+			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_manifests WHERE session_id = $1`, rig.sessionID); n != 1 {
+				t.Fatalf("%d manifests recorded, want 1: it never depends on the store", n)
+			}
+			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_step_requests`); n != 0 {
+				t.Fatalf("%d steps' requests recorded by a write given up, want none", n)
+			}
+		})
+	}
+}
+
 // TestRequestStore_StopsATurnWhoseRepositoriesCannotBeNamedAnyMore proves
 // that a turn decided under repositories its session no longer has is
 // stopped at its next dispatch, even when the new ones cannot be named:

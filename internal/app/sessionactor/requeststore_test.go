@@ -2,10 +2,13 @@ package sessionactor
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -176,5 +179,30 @@ func TestReadRequestStep(t *testing.T) {
 				t.Fatalf("readRequestStep = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestCallRequestStore_PauseLength holds how long the store is left alone
+// after a call given up: SandboxEventAckTimeout from when it was given up,
+// not the call's own, shorter bound.
+func TestCallRequestStore_PauseLength(t *testing.T) {
+	const pause = time.Hour
+	a := &Actor{timeouts: platform.Timeouts{RequestStoreCallTimeout: 10 * time.Millisecond, SandboxEventAckTimeout: pause}}
+	start := time.Now()
+	err := a.callRequestStore(context.Background(), func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	end := time.Now()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a call that never answers returned %v, want it given up", err)
+	}
+	if until := a.requestStorePausedUntil; until.Before(start.Add(pause)) || until.After(end.Add(pause)) {
+		t.Fatalf("the store is left alone for %s after the call, want %s", until.Sub(end), pause)
+	}
+	asked := false
+	err = a.callRequestStore(context.Background(), func(context.Context) error { asked = true; return nil })
+	if asked || !errors.Is(err, errRequestStorePaused) {
+		t.Fatalf("during the pause: asked %v, error %v; want the store not asked", asked, err)
 	}
 }
