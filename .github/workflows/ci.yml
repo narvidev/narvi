@@ -268,6 +268,11 @@ jobs:
       - name: Lint (custom checks)
         run: go run ./tools/lint/narvichecks ./...
 
+      # Every package the integration suite holds is in exactly one of the
+      # four test-integration legs (below).
+      - name: Integration groups
+        run: make integration-groups-check
+
       - name: Test
         run: make test
 
@@ -311,37 +316,39 @@ jobs:
   # group-N targets for the WITHIN-group -p value each group actually
   # runs at (verified per group, not uniform across all four).
   #
-  # Groups are bin-packed by measured per-package duration (real green CI
-  # run 30875940504, 2026-08-04, the merge of ba24c5d itself onto main):
-  # internal/adapters/inbound/httpapi alone is ~508s -- roughly as heavy as
-  # everything else in the repo COMBINED (~1270s across the other ~70
-  # packages), because it spins up its own throwaway Postgres container
-  # per test function (~170 of them, no reuse) -- so it gets its own group,
-  # and the rest are bin-packed (longest-processing-time greedy) into three
-  # more groups of ~420s each. That caps the matrix at 4 legs, each roughly
-  # comparable to httpapi's own ~508s floor: adding a 5th+ leg to shave the
-  # other three groups down further wouldn't shorten the matrix's overall
-  # wall-clock (still bottlenecked by httpapi's own single-package ~508s),
-  # it would just multiply GitHub Actions' fixed per-leg overhead (checkout
-  # + Go setup + OpenCode install, ~30-45s each) for no benefit -- see this
-  # PR's own description for the full timing table this was based on.
+  # The groups are balanced on measured durations: the four legs start
+  # together once checks is green, so the longest one sets how long a pull
+  # request waits. Measured on 2026-12-23 over eight green runs
+  # (51211678385, 51212698852, 51213305186, 51214017981, 51214677539,
+  # 51214704519, 51216102082, 51216333130), each leg's whole job, median
+  # and slowest:
   #
-  # By 2026-10-06 that balance had gone: group 4's leg ran 14-19 minutes,
-  # groups 1-3 4-8, and within group 4 the postgres adapter's suite took
-  # 380-603s, passing go test's default 10-minute budget once on main.
-  # Group 3's leg, the shortest, now also runs that suite, alone, once its
-  # own packages are done, on a budget of its own (test-integration-postgres
-  # in the Makefile). httpapi and sessionactor run on budgets of their own
-  # too: the Makefile's "Time budgets" holds the rule and the timings.
+  #   group 1  11.8 min  12.1 min
+  #   group 2   9.1 min  12.6 min
+  #   group 3  24.1 min  25.9 min
+  #   group 4  29.8 min  30.7 min
+  #
+  # on a split that dated from 2026-08-04. Where the time went (the
+  # package's own time, median): postgres 777 s, httpapi 512 s,
+  # autoapproval 486 s, sessionactor 382 s, cmd/sandbox-agent 343 s,
+  # decisioninbox 330 s, controlplane 249 s, opencode 193 s, mcp 155 s,
+  # test/resilience 148 s, workflowengine 137 s, identitylink 124 s,
+  # reviewverdict 119 s, and about 1,500 s over the other packages. A leg
+  # takes about half the sum of its -p 2 packages, plus the whole of the
+  # package it runs alone, plus 130 to 250 s of compilation: that is the
+  # model to balance the next split on, from the "ok" lines of a few green
+  # runs' logs.
+  #
   # Still four legs: the default branch's ruleset requires these four by
-  # name, and group 4 is still the longest of them.
+  # name, and a fifth would add its own compilation to runners every open
+  # pull request shares.
   #
   # The exact package groupings live in the Makefile (test-integration-
   # group-1..4), not here, so there's one source of truth for "which
   # packages are in which group" -- see the Makefile's own comment above
-  # those targets for how group 4 (the catch-all for everything not
-  # explicitly bin-packed into 1-3) is computed, so a newly added package
-  # is never silently skipped.
+  # those targets for how group 4 (the catch-all for everything the other
+  # three don't name) is computed. The checks job's "Integration groups"
+  # step fails if a package is in no group, or in two.
   # contracts-compat (§6.3, technical plan's "make /contracts a stable
   # external API") is the required CI gate that classifies every change
   # under /contracts and controlplane/testdata/routes.golden against the
@@ -656,8 +663,7 @@ jobs:
       # leg is a fully independent runner VM -- this group doesn't need
       # contracts/'s npm dependencies (that's contracts-check only, which
       # stays in the "ci" job), just the opencode binary itself for
-      # whichever of groups 2/3/4 exercises the opencode/opencodeproc
-      # packages.
+      # whichever groups hold a package that spawns it.
       - name: Install OpenCode
         run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
 

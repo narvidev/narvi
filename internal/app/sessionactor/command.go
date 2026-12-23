@@ -211,10 +211,11 @@ func (EnsureDispatched) isCommand() {}
 // back on SandboxEvent.Reply once its own transaction has committed (or
 // deliberately skipped persisting a stale-gen event, or a frame typed as
 // one of the control plane's own events -- serverEventTypes, see
-// sandboxevent.go).
+// sandboxevent.go), or has failed: the zero value then.
 //
 //   - Persisted reports whether the event was actually appended to the
-//     events table (false only for those two rejection paths).
+//     events table (false only for those two rejection paths, and for a
+//     transaction that failed).
 //   - AckID is the original critical event's own deterministic ackId
 //     (contracts/gen/go/sandboxws's own "{type}:{messageId}" convention),
 //     non-empty only when the inbound wire message was one of the 6
@@ -222,7 +223,8 @@ func (EnsureDispatched) isCommand() {}
 //     fresh sandboxws.Ack{AckId: outcome.AckID, ...} on the same
 //     connection when non-empty; an empty AckID means "do not send an
 //     ack for this message" (either it was never a critical type, or it
-//     was rejected by one of those two paths and never persisted at all).
+//     was rejected by one of those two paths and never persisted at all, or
+//     its transaction failed and its agent is to send it again).
 type SandboxEventOutcome struct {
 	Persisted bool
 	AckID     string

@@ -10,6 +10,27 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.73.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): five optional properties of
+  `ReviewReadoutFinding`. `defectClass` is what fails, as the finding's
+  latest publication named it. `repairScope` is how wide its fix must be, as
+  the server answers it: `rethink` when the server asks for one,
+  `reportedRepairScope`, the reviewer's own, otherwise. `repairLocator` is a
+  `pattern`'s search. `rethinkAfter` (`FindingRethinkAfter`) is the earlier
+  finding whose class came back after its fix, and the head that fix
+  reached. Each is absent when there is nothing to say.
+- Changed: `ReviewReadoutFinding.couldNotRead`'s `reference` is served as
+  the reviewer wrote it, `<` and `>` no longer entity-escaped, as
+  `repairLocator` is. A consumer renders both as text.
+
+### manifest.json
+
+- Added: `ReviewReadoutFinding`'s `defectClass`, `repairScope` and
+  `reportedRepairScope` join `openEnums`.
+
 ## [1.72.0]
 
 ### sandbox-ws/v1/commands.schema.json

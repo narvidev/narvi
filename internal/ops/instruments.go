@@ -18,6 +18,8 @@ import (
 // value is still self-describing if ever extracted from the map).
 type RegisteredInstrument struct {
 	Name string
+	// Kind is the constructor that registers it, "Int64Counter" say.
+	Kind string
 	File string
 	Line int
 }
@@ -109,7 +111,7 @@ func ScanRegisteredInstruments(roots ...string) (map[string]RegisteredInstrument
 				}
 				if pkg, ok := sel.X.(*ast.Ident); ok {
 					if name := libraryInstruments[pkg.Name][sel.Sel.Name]; name != "" {
-						found[name] = RegisteredInstrument{Name: name, File: path, Line: fset.Position(call.Pos()).Line}
+						found[name] = RegisteredInstrument{Name: name, Kind: "Float64Histogram", File: path, Line: fset.Position(call.Pos()).Line}
 						return true
 					}
 				}
@@ -128,7 +130,7 @@ func ScanRegisteredInstruments(roots ...string) (map[string]RegisteredInstrument
 					return true
 				}
 				pos := fset.Position(call.Pos())
-				found[name] = RegisteredInstrument{Name: name, File: path, Line: pos.Line}
+				found[name] = RegisteredInstrument{Name: name, Kind: sel.Sel.Name, File: path, Line: pos.Line}
 				return true
 			})
 			return nil

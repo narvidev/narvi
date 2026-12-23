@@ -208,6 +208,11 @@ func (a *Actor) decideFreshLineage(
 		if err := a.stores.sandbox.WithTx(tx).MarkFreshLineage(ctx, a.sessionID, int32(newGen)); err != nil {
 			return nil, fmt.Errorf("sessionactor: mark the fresh lineage: %w", err)
 		}
+		if hasSandbox {
+			if err := a.stores.sandbox.WithTx(tx).MarkReplacedByFreshLineage(ctx, a.sessionID, sandboxRow.Gen); err != nil {
+				return nil, fmt.Errorf("sessionactor: record the fresh lineage in the replaced gen's history: %w", err)
+			}
+		}
 	}
 	return note, nil
 }

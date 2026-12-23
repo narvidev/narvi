@@ -2614,6 +2614,8 @@ type SandboxHistory struct {
 	ArchivedAt                 pgtype.Timestamptz `json:"archived_at"`
 	SnapshotID                 *string            `json:"snapshot_id"`
 	SnapshotSuppressedInShadow bool               `json:"snapshot_suppressed_in_shadow"`
+	ReplacedBy                 *string            `json:"replaced_by"`
+	LastSeenAt                 pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 type SandboxSecret struct {

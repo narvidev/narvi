@@ -86,8 +86,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -99,8 +101,9 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// SetupOTel builds a resource identifying this process as serviceName,
-// constructs a TracerProvider and a MeterProvider together, registers both
+// SetupOTel builds a resource identifying this process as serviceName and,
+// among that service's replicas, by an instance id of its own
+// (serviceInstanceID), constructs a TracerProvider and a MeterProvider together, registers both
 // globally (otel.SetTracerProvider / otel.SetMeterProvider), and returns a
 // shutdown func that flushes and shuts down both providers, joining any
 // errors from either.
@@ -135,9 +138,10 @@ import (
 // Callers should defer/invoke the returned shutdown before exiting so
 // buffered spans/metrics are flushed rather than lost.
 func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(context.Context) error, error) {
+	instance := serviceInstanceID()
 	res, err := resource.New(ctx,
 		resource.WithSchemaURL(semconv.SchemaURL),
-		resource.WithAttributes(semconv.ServiceName(serviceName)),
+		resource.WithAttributes(semconv.ServiceName(serviceName), semconv.ServiceInstanceID(instance)),
 	)
 	if err != nil {
 		return nil, err
@@ -177,6 +181,7 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 		if err != nil {
 			return nil, fmt.Errorf("construct otlp metric exporter: %w", err)
 		}
+		slog.Info("telemetry: this process exports under its own instance id", "service_instance_id", instance)
 	}
 
 	tracerProvider := sdktrace.NewTracerProvider(append(tracing, sdktrace.WithResource(res))...)
@@ -221,6 +226,20 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 	}
 
 	return shutdown, nil
+}
+
+// serviceInstanceID is this process's service.instance.id: the one the
+// operator set in OTEL_RESOURCE_ATTRIBUTES (a pod's name, say), or one drawn
+// here, at each start. Without it every replica exports the same series: a
+// collector reads their counters as one that keeps restarting, and what one
+// replica stops doing hides behind the others (technical plan §51.5's
+// WorkerStalled). A backend that keeps Prometheus's labels shows it as
+// instance.
+func serviceInstanceID() string {
+	if set, ok := resource.Environment().Set().Value(semconv.ServiceInstanceIDKey); ok && set.AsString() != "" {
+		return set.AsString()
+	}
+	return uuid.NewString()
 }
 
 // otlpSignalURL joins one signal's OTLP/HTTP route ("/v1/traces",

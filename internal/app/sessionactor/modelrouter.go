@@ -264,18 +264,21 @@ func (a *Actor) considerRouting(ctx context.Context, tx pgx.Tx, sessionRow sqlcg
 }
 
 // pendingRouting is what one evaluation's consideration makes true once
-// that evaluation commits: the session considered, and the rating to start.
+// that evaluation commits: the session considered, and the rating to start,
+// or the one counted at once when none could be.
 type pendingRouting struct {
 	considered bool
 	launch     *appmodelrouter.RateInput
+	rated      routerRating
 }
 
 // settleRouting applies the last committed evaluation's consideration:
 // the session is considered for good, its rating starts, and the actor's
-// deadline for it is armed.
-func (a *Actor) settleRouting() {
+// deadline for it is armed; or the rating it could not ask for is counted.
+func (a *Actor) settleRouting(ctx context.Context) {
 	p := a.pendingRouting
 	a.pendingRouting = pendingRouting{}
+	a.countRouterRating(ctx, p.rated)
 	if p.considered {
 		a.routingConsidered = true
 	}
@@ -344,7 +347,10 @@ func (a *Actor) considerRoutingIn(ctx context.Context, tx pgx.Tx, sessionRow sql
 	}
 	if a.registry == nil || a.registry.routerRater == nil {
 		// No rating call can be made: decided at once, as a failed call.
-		return pendingRouting{considered: true}, a.decideRouting(ctx, tx, row, modelrouter.Rating{Status: modelrouter.RatingFailed})
+		// Not through decideRouting: a count owed inside this savepoint
+		// would survive its rollback (routerratings.go).
+		rated, err := a.decideSession(ctx, tx, row, modelrouter.Rating{Status: modelrouter.RatingFailed})
+		return pendingRouting{considered: true, rated: rated}, err
 	}
 	return pendingRouting{considered: true, launch: &appmodelrouter.RateInput{
 		Rater:        active.params.Rater,
@@ -371,6 +377,10 @@ func (a *Actor) startRating(in appmodelrouter.RateInput) {
 		out := rater.Rate(ctx, in)
 		if ctx.Err() != nil {
 			return nil
+		}
+		if out.Failure != "" {
+			logger.Warn("sessionactor: the model router's rating call failed; the session is decided without one",
+				"code", out.Failure, "rater_model", in.Rater.Model, "latency_ms", out.Latency.Milliseconds())
 		}
 		actor, err := r.GetOrSpawn(ctx, sessionID)
 		if err == nil {
@@ -532,37 +542,50 @@ func (a *Actor) heldUnderOff(ctx context.Context, tx pgx.Tx) (bool, error) {
 	return heldFirstTurn(got.SessionRouting), nil
 }
 
-// decideRouting decides a routed session (§50.4, §50.5) under the version
+// decideRouting is decideSession in a transaction of the actor's own (tx is
+// transact's, never a savepoint of it), which owes the rating's count
+// (routerratings.go).
+func (a *Actor) decideRouting(ctx context.Context, tx pgx.Tx, row sqlcgen.SessionRouting, rating modelrouter.Rating) error {
+	rated, err := a.decideSession(ctx, tx, row, rating)
+	if err != nil {
+		return err
+	}
+	a.owedOnCommit(func(ctx context.Context) { a.countRouterRating(ctx, rated) })
+	return nil
+}
+
+// decideSession decides a routed session (§50.4, §50.5) under the version
 // it was considered with, reading what can be picked for it now with its
 // credentials, and writes the pick onto its turns already dispatched and
-// following it.
-func (a *Actor) decideRouting(ctx context.Context, tx pgx.Tx, row sqlcgen.SessionRouting, rating modelrouter.Rating) error {
+// following it. It returns the rating to count once tx has committed: none
+// for a session that was decided already.
+func (a *Actor) decideSession(ctx context.Context, tx pgx.Tx, row sqlcgen.SessionRouting, rating modelrouter.Rating) (routerRating, error) {
 	if !row.ParametersID.Valid {
-		return nil
+		return routerRating{}, nil
 	}
 	version, err := a.stores.platformSettings.WithTx(tx).ModelRouterParameters(ctx, row.ParametersID)
 	if err != nil {
-		return fmt.Errorf("sessionactor: read the session's model router version: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: read the session's model router version: %w", err)
 	}
 	var params modelrouter.Parameters
 	if err := json.Unmarshal(version.Content, &params); err != nil {
-		return fmt.Errorf("sessionactor: decode the session's model router version: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: decode the session's model router version: %w", err)
 	}
 	sessionRow, err := a.stores.session.WithTx(tx).Get(ctx, a.sessionID)
 	if err != nil {
-		return fmt.Errorf("sessionactor: read the session: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: read the session: %w", err)
 	}
 	creds, _, err := a.routerCredentials(ctx, tx, sessionRow, &credentialReads{})
 	if err != nil {
-		return err
+		return routerRating{}, err
 	}
 	resolver, err := a.modelResolver()
 	if err != nil {
-		return err
+		return routerRating{}, err
 	}
 	candidates, err := appmodelrouter.Candidates(ctx, resolver, a.addedModels(tx), creds, params.Models())
 	if err != nil {
-		return fmt.Errorf("sessionactor: read the model router's candidates: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: read the model router's candidates: %w", err)
 	}
 	d := modelrouter.Decide(modelrouter.DecideInput{Params: params, Rating: rating, Candidates: candidates, Default: a.piDefaultModel()})
 	decide := sqlcgen.DecideSessionRoutingParams{
@@ -572,19 +595,19 @@ func (a *Actor) decideRouting(ctx context.Context, tx pgx.Tx, row sqlcgen.Sessio
 	}
 	if d.Calibrated != nil {
 		if decide.CalibratedDistribution, err = json.Marshal(d.Calibrated); err != nil {
-			return fmt.Errorf("sessionactor: encode the calibrated rating: %w", err)
+			return routerRating{}, fmt.Errorf("sessionactor: encode the calibrated rating: %w", err)
 		}
 	}
 	if _, err := a.stores.sessionRouting.WithTx(tx).Decide(ctx, decide); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return routerRating{}, nil
 		}
-		return fmt.Errorf("sessionactor: record the model router's decision: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: record the model router's decision: %w", err)
 	}
 	if err := a.stores.turn.WithTx(tx).FillRouterPicks(ctx, a.sessionID, nonEmpty(d.PickModel), nonEmpty(d.PickEffort)); err != nil {
-		return fmt.Errorf("sessionactor: write the pick onto the session's turns: %w", err)
+		return routerRating{}, fmt.Errorf("sessionactor: write the pick onto the session's turns: %w", err)
 	}
-	return nil
+	return ratingOf(row, d.Reason), nil
 }
 
 // recordRouterTurn writes target's model router record at its first

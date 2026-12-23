@@ -1,6 +1,6 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-two-uids test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
-	test-integration-postgres test-integration-postgres-floor \
+	integration-group-4-packages integration-groups-check test-integration-postgres test-integration-postgres-floor \
 	sqlc-generate sqlc-check sqlc-install \
 	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog pi-relay-requests \
 	pi-extension-data pi-extension-test dev \
@@ -120,65 +120,71 @@ test-integration:
 # runner, to claw back the wall-clock `-p 1` gave up above WITHOUT
 # reintroducing the same-host container contention that caused the hangs
 # -p 1 fixed in the first place. See ci.yml's own comment on the
-# `test-integration` job for the bin-packing rationale, the timing data
-# it's based on, and how these four groups were chosen. Group 3's leg also
-# runs the postgres adapter's suite, alone and on a time budget of its own,
-# once group 3's packages are done: see test-integration-postgres below.
-# Three packages run on budgets of their own: see "Time budgets" below.
+# `test-integration` job for how the four were balanced and the timings that
+# rests on. Three packages run alone, on budgets of their own (see "Time
+# budgets" below): httpapi in group 1, sessionactor in group 2, the postgres
+# adapter in group 3.
 #
-# Groups 2-4 run at -p 2 (group 1 is httpapi alone -- a single package, so
-# -p has no effect there, left at -p 1; sessionactor, in group 2, and the
-# postgres adapter, in group 3's leg, run alone after their group's other
-# packages). This was verified, not assumed: group 3 alone ran 5
-# independent real CI repeats at -p 2 (4m56s-5m13s, vs. a 7m32s -p 1
-# baseline -- a consistent ~33% improvement) with zero hang recurrence
-# before this was extended to groups 2 and 4 as well.
-# Groups 2 and 4 were not individually put through that same 5-repeat
-# verification -- the extension rests on group 3's result plus the same
-# per-VM isolation PR #133's own job-matrix split already provides (no
-# cross-group Docker daemon contention, only WITHIN-group contention is
-# still possible at -p 2). If a hang symptom (a "test timed out" panic, at
-# go test's default 10 minutes or at a package's own budget) resurfaces on
-# group 2 or 4 specifically, that's a real signal this extension went too
-# far for those groups' own package mix -- drop that one group back to -p 1
-# rather than reverting all of them.
+# Every other package runs at -p 2, in whichever group it is. This was
+# verified, not assumed: the group 3 of August 2026 ran 5 independent real
+# CI repeats at -p 2 (4m56s-5m13s, vs. a 7m32s -p 1 baseline -- a consistent
+# ~33% improvement) with zero hang recurrence before this was extended to
+# the other groups, which rest on that result plus the per-VM isolation of
+# the legs (only WITHIN-group contention is still possible at -p 2). If a
+# hang symptom (a "test timed out" panic, at go test's default 10 minutes or
+# at a package's own budget) resurfaces on one group, that's a real signal
+# this extension went too far for that group's own package mix -- drop that
+# one group back to -p 1 rather than reverting all of them.
 #
-# Groups 1-3 are deliberately short, explicit package lists -- the handful
-# of packages heavy enough to matter for balancing. Group 4 is everything
-# else (but the postgres adapter, which group 3's leg runs), computed from
-# `go list -tags=integration ./...` (the same package
-# universe `go test -tags=integration ./...` would use -- test/resilience,
-# for instance, only exists as a package at all under that tag) rather than
-# hand-listed, so a newly added package is automatically covered (in group
-# 4) the moment it exists, instead of silently never running in CI until
-# someone remembers to add it to a group.
+# INTEGRATION_GROUP_1 and _2 are short, explicit lists -- the packages heavy
+# enough to matter for balancing. Group 4 is everything no other group names
+# (integration-group-4-packages), computed from `go list -tags=integration
+# ./...`, the package universe `go test -tags=integration ./...` would use
+# (test/resilience, for instance, only exists as a package at all under that
+# tag), so a newly added package is covered, in group 4, the moment it
+# exists. integration-groups-check holds the four recipes to that: every
+# package run whole, in one group.
 INTEGRATION_MODULE := github.com/narvidev/narvi
 
-INTEGRATION_GROUP_1 := $(INTEGRATION_MODULE)/internal/adapters/inbound/httpapi
-
+# The packages that run alone in their group.
+INTEGRATION_HTTPAPI := $(INTEGRATION_MODULE)/internal/adapters/inbound/httpapi
 INTEGRATION_SESSIONACTOR := $(INTEGRATION_MODULE)/internal/app/sessionactor
 
+# go test starts the packages in the order they are listed: the longest
+# first, so that none is left to run by itself at the end.
+INTEGRATION_GROUP_1 := \
+	$(INTEGRATION_MODULE)/cmd/sandbox-agent \
+	$(INTEGRATION_MODULE)/internal/adapters/outbound/opencode \
+	$(INTEGRATION_MODULE)/test/resilience \
+	$(INTEGRATION_MODULE)/internal/adapters/inbound/auth \
+	$(INTEGRATION_MODULE)/internal/app/imagebuild
+
 INTEGRATION_GROUP_2 := \
-	$(INTEGRATION_SESSIONACTOR) \
+	$(INTEGRATION_MODULE)/internal/app/decisioninbox \
+	$(INTEGRATION_MODULE)/controlplane \
+	$(INTEGRATION_MODULE)/internal/app/workflowengine \
+	$(INTEGRATION_MODULE)/internal/app/identitylink \
+	$(INTEGRATION_MODULE)/internal/app/reviewverdict \
+	$(INTEGRATION_MODULE)/internal/app/requeststore \
+	$(INTEGRATION_MODULE)/internal/app/reviewtriage \
 	$(INTEGRATION_MODULE)/internal/app/outboxworker \
 	$(INTEGRATION_MODULE)/internal/app/actorauthz \
 	$(INTEGRATION_MODULE)/internal/app/reconciler
 
-INTEGRATION_GROUP_3 := \
-	$(INTEGRATION_MODULE)/internal/adapters/inbound/slack \
-	$(INTEGRATION_MODULE)/internal/adapters/outbound/opencode \
-	$(INTEGRATION_MODULE)/internal/app/imagebuild \
-	$(INTEGRATION_MODULE)/internal/adapters/inbound/auth \
-	$(INTEGRATION_MODULE)/cmd/sandbox-agent \
-	$(INTEGRATION_MODULE)/test/resilience
-
-# The review bench's live OpenCode executor runs in group 3's leg, beside
-# the OpenCode adapter, verbosely: its two tests on the pinned binary
+# The review bench's live OpenCode executor runs in group 3, before the
+# postgres adapter's suite, verbosely: its two tests on the pinned binary
 # (TestReadOnlyProfile_OnThePinnedOpenCode,
 # TestProjectConfigPrecedence_OnThePinnedOpenCode) settle what the
 # read-only profile rests on, and the leg's log is where what they found
-# is read. Group 4 leaves it out.
+# is read. ci.yml installs what it needs, ripgrep, in that leg alone.
 INTEGRATION_EVAL_LIVE := $(INTEGRATION_MODULE)/internal/evalbench/opencodelive
+
+# Every package a group names: group 4 runs the rest. A go list that fails
+# fails the target, instead of leaving it a shorter list.
+INTEGRATION_NAMED = $(INTEGRATION_HTTPAPI) $(INTEGRATION_GROUP_1) \
+	$(INTEGRATION_SESSIONACTOR) $(INTEGRATION_GROUP_2) \
+	$(INTEGRATION_EVAL_LIVE) $(INTEGRATION_POSTGRES)
+INTEGRATION_GROUP_4_PACKAGES = all="$$(go list -tags=integration ./...)" && printf '%s\n' "$$all" | grep -vxF $(addprefix -e ,$(INTEGRATION_NAMED))
 
 # Time budgets. go test's -timeout panics a test binary that runs past it,
 # and the groups here read that panic as a hang -- which it is only while a
@@ -190,57 +196,86 @@ INTEGRATION_EVAL_LIVE := $(INTEGRATION_MODULE)/internal/evalbench/opencodelive
 # meaning a hang: make the suite faster or split it, measure again, and only
 # then move the budget, with the new numbers here.
 #
-# Slowest green runs, in CI runs 37197596784, 37198329408, 37199845054,
-# 37322887438, 37432205678, 37445859200 and 37494268063 (main, 2026-10-04
-# to 2026-10-06) and 37508303728 and 37518094978 (the change that set these
-# budgets), against each package's budget:
+# Slowest green runs, over the eight CI runs ci.yml's comment on the
+# `test-integration` job names (2026-12-23), against each package's budget,
+# with the slowest of 2026-10-04 to 2026-10-06, which set the budgets:
 #
-#   internal/adapters/outbound/postgres  559 s alone, Postgres 16   20m
-#                                        (run 37473730187; see
-#                                        test-integration-postgres)
-#   internal/app/sessionactor            338 s in group 2, at -p 2  15m
-#   internal/adapters/inbound/httpapi    310 s alone, in group 1    15m
-#   internal/app/decisioninbox           220 s in group 4           10m (default)
-#   internal/adapters/outbound/opencode  203 s in group 3           10m
-#   controlplane                         183 s in group 4           10m
-#   cmd/sandbox-agent                    140 s in group 3           10m
-#   every other package                  125 s or less              10m
+#                                        2026-12-23   2026-10      budget
+#   internal/adapters/outbound/postgres  862 s        559 s        20m
+#   internal/app/sessionactor            537 s        338 s        15m
+#   internal/adapters/inbound/httpapi    528 s        310 s        15m
+#   cmd/sandbox-agent                    361 s        140 s        10m (default)
+#   internal/app/decisioninbox           341 s        220 s        10m
+#   controlplane                         256 s        183 s        10m
+#   internal/adapters/outbound/opencode  212 s        203 s        10m
+#   every other package                  158 s        125 s        10m
 #
-# sessionactor's runs shared the runner with group 2's other packages; it
-# now runs after them, alone. The floor job's runs of a few of sessionactor's
-# and controlplane's tests (52 s and 15 s at most) keep the default.
+# internal/domain/autoapproval, 505 s here and 576 s in the checks job, is
+# left out: its two grid tests now run split in parallel subtests.
+#
+# The first five are past half of their budget. No budget moved with these
+# numbers: by the rule above, making the suite faster or splitting it comes
+# first. The floor job's runs of a few of sessionactor's and controlplane's
+# tests (59 s and 17 s at most) keep the default.
 HTTPAPI_SUITE_TIMEOUT := 15m
 SESSIONACTOR_SUITE_TIMEOUT := 15m
 
+# In each group, every go test runs whatever the ones before it do, and the
+# leg fails if any fails.
+#
+# Group 1: httpapi alone, on its own budget, then the group's packages.
 test-integration-group-1:
-	go test -tags=integration -race -p 1 -timeout $(HTTPAPI_SUITE_TIMEOUT) $(INTEGRATION_GROUP_1)
+	status=0; \
+	go test -tags=integration -race -p 1 -timeout $(HTTPAPI_SUITE_TIMEOUT) $(INTEGRATION_HTTPAPI) || status=1; \
+	go test -tags=integration -race -p 2 $(INTEGRATION_GROUP_1) || status=1; \
+	exit $$status
 
-# Group 2's other packages first, then sessionactor alone, on its own
-# budget: the second runs whatever the first does, and the leg fails if
-# either fails.
+# Group 2: the group's packages, then sessionactor alone, on its own budget.
 test-integration-group-2:
 	status=0; \
-	go test -tags=integration -race -p 2 $(filter-out $(INTEGRATION_SESSIONACTOR),$(INTEGRATION_GROUP_2)) || status=1; \
+	go test -tags=integration -race -p 2 $(INTEGRATION_GROUP_2) || status=1; \
 	go test -tags=integration -race -p 1 -timeout $(SESSIONACTOR_SUITE_TIMEOUT) $(INTEGRATION_SESSIONACTOR) || status=1; \
 	exit $$status
 
-# Group 3's packages first, then the live OpenCode executor's, verbosely
+# Group 3: the live OpenCode executor's package, verbosely
 # (INTEGRATION_EVAL_LIVE), then the postgres adapter's suite alone
-# (test-integration-postgres): each runs whatever the others do, and the
-# leg fails if any fails.
+# (test-integration-postgres).
 test-integration-group-3:
 	status=0; \
-	go test -tags=integration -race -p 2 $(INTEGRATION_GROUP_3) || status=1; \
 	go test -tags=integration -race -v $(INTEGRATION_EVAL_LIVE) || status=1; \
 	$(POSTGRES_SUITE_TEST) || status=1; \
 	exit $$status
 
+# Group 4: every package no other group names.
 test-integration-group-4:
-	@tmp="$$(mktemp)"; \
-	printf '%s\n' $(INTEGRATION_GROUP_1) $(INTEGRATION_GROUP_2) $(INTEGRATION_GROUP_3) $(INTEGRATION_EVAL_LIVE) $(INTEGRATION_POSTGRES) > "$$tmp"; \
-	pkgs="$$(go list -tags=integration ./... | grep -vxF -f "$$tmp")"; \
-	rm -f "$$tmp"; \
+	@pkgs="$$($(INTEGRATION_GROUP_4_PACKAGES))" || exit 1; \
 	go test -tags=integration -race -p 2 $$pkgs
+
+integration-group-4-packages:
+	@$(INTEGRATION_GROUP_4_PACKAGES)
+
+# integration-groups-check fails unless CI's four legs together run every
+# package `go test -tags=integration ./...` would, each once and with none of
+# its tests filtered out. It reads the packages off the commands the targets
+# run (make -n), not off the lists above, so a package a list names and no
+# command runs is reported as CI would leave it: not run.
+integration-groups-check:
+	@set -eu; dir="$$(mktemp -d)"; trap 'rm -rf "$$dir"' EXIT; \
+	grep -qxF '        group: [1, 2, 3, 4]' .github/workflows/ci.yml && \
+	grep -qxF '        run: make test-integration-group-$${{ matrix.group }}' .github/workflows/ci.yml || \
+		{ echo "ci.yml's test-integration job no longer runs the groups 1 to 4: update this check with it"; exit 1; }; \
+	$(MAKE) --no-print-directory -n test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 > "$$dir/recipes"; \
+	grep -o 'go test [^;|&]*' "$$dir/recipes" > "$$dir/commands"; \
+	if grep -E -e ' --?(run|skip|short|list)([ =]|$$)' "$$dir/commands"; then echo "a group runs only part of its packages' tests (above)"; exit 1; fi; \
+	grep -qE ' \$$pkgs *$$' "$$dir/commands" || { echo "group 4 no longer runs the packages integration-group-4-packages prints"; exit 1; }; \
+	tr ' ' '\n' < "$$dir/commands" | grep '^$(INTEGRATION_MODULE)' > "$$dir/run"; \
+	$(MAKE) --no-print-directory -s integration-group-4-packages >> "$$dir/run"; \
+	go list -tags=integration ./... > "$$dir/all"; \
+	sort "$$dir/run" > "$$dir/run.sorted"; sort "$$dir/all" > "$$dir/all.sorted"; \
+	if ! diff "$$dir/all.sorted" "$$dir/run.sorted"; then \
+		echo "the integration groups do not run every package once (above: '<' is in no group, '>' is in two groups or is no package): see INTEGRATION_NAMED"; exit 1; \
+	fi; \
+	echo "the 4 integration groups run $$(wc -l < "$$dir/all" | tr -d ' ') packages, each once"
 
 # test-integration-postgres runs the postgres adapter's suite
 # (internal/adapters/outbound/postgres) alone, with a time budget of its own,
@@ -254,12 +289,9 @@ test-integration-group-4:
 # test's default 10-minute budget killed it mid-test -- not hung, slow -- as
 # it had once already on that commit's own pull request (run 37443723157).
 # Alone on a runner, as the floor job runs it on Postgres 16, the same suite
-# took 439-559 s. Group 4's leg ran 14-19 minutes, the matrix's longest by
-# far (groups 1-3: 4-8 minutes), so the suite moves out of group 4 to group
-# 3's leg, the shortest, after group 3's packages: it runs alone there, and
-# group 4 sheds its longest package. Not a fifth leg: the default branch's
-# ruleset requires the four test-integration legs by name, and group 4 stays
-# the longest leg either way.
+# took 439-559 s. So it left group 4 for group 3's leg, where it runs alone.
+# Not a fifth leg: the default branch's ruleset requires the four
+# test-integration legs by name.
 #
 # Why this budget. POSTGRES_SUITE_TIMEOUT follows the rule under "Time
 # budgets" above. Alone, after migrated templates

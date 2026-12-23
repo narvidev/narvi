@@ -124,13 +124,21 @@ func RenderCompositionReviewPrompt(template string, ctx PreFetchedContext) strin
 // PromptIsCompositionReview reports whether prompt -- a turn's stored
 // prompt (turns.prompt), rendered once at creation and re-sent as stored,
 // its placeholders substituted only inside the sandbox -- is the release
-// composition review's: its findings tool's URL placeholder, which
-// compositionFindingsToolInstructions renders unconditionally. Such a turn
+// composition review's: it names its findings tool's URL placeholder,
+// which compositionFindingsToolInstructions renders unconditionally, and
+// not the verdict tool's, which RenderTurnPrompt renders in every review
+// request's prompt. The second half is what a request cannot forge: the
+// text of a mention enters its prompt as written, so it may name the
+// findings tool, but the verdict tool's block follows it all the same;
+// and the diff a composition prompt embeds, the one text in it a pull
+// request controls, holds no placeholder (sanitizeDiffField). Such a turn
 // runs on the release pull request's review session and records a head,
 // but it posts to its own findings tool, never a verdict, so it owes no
-// answer (turn.IsNarrowedRequest).
+// answer (turn.IsNarrowedRequest) and needs no review capability
+// (turn.IsCompositionPass).
 func PromptIsCompositionReview(prompt string) bool {
-	return strings.Contains(prompt, CompositionFindingsToolURLPlaceholder)
+	return strings.Contains(prompt, CompositionFindingsToolURLPlaceholder) &&
+		!strings.Contains(prompt, VerdictToolURLPlaceholder)
 }
 
 // compositionFindingsToolInstructions is RenderCompositionReviewPrompt's
