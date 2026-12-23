@@ -9,8 +9,7 @@
 // generates it, with no network, from the bundled model data of the pi-ai
 // package pinned in piruntime/package-lock.json
 // (piruntime/catalog/generate.mjs): the providers pi runs a model of (the
-// three, openai-codex, and the providers opened on 2026-12-18, which pi
-// declares only once Narvi's credential table holds them), chat models
+// eighteen Narvi stores an API key for, and openai-codex), chat models
 // only, each model's thinking levels and default level computed by pi-ai's
 // own functions, base prices plus tiers, and a model pi prices at 0 left
 // unpriced (a nil Cost), never free. CI regenerates it and fails on any

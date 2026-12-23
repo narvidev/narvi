@@ -2,7 +2,7 @@
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	integration-group-4-packages integration-groups-check test-integration-postgres test-integration-postgres-floor \
 	sqlc-generate sqlc-check sqlc-install \
-	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
+	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog pi-relay-requests \
 	pi-extension-data pi-extension-test dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
@@ -137,13 +137,16 @@ test-integration:
 # one group back to -p 1 rather than reverting all of them.
 #
 # INTEGRATION_GROUP_1 and _2 are short, explicit lists -- the packages heavy
-# enough to matter for balancing. Group 4 is everything no other group names
-# (integration-group-4-packages), computed from `go list -tags=integration
-# ./...`, the package universe `go test -tags=integration ./...` would use
-# (test/resilience, for instance, only exists as a package at all under that
-# tag), so a newly added package is covered, in group 4, the moment it
-# exists. integration-groups-check holds the four recipes to that: every
-# package run whole, in one group.
+# enough to matter for balancing. Group 4 is every other package that holds a
+# file the integration tag adds or removes (integration-group-4-packages),
+# computed from `go list` with and without the tag (test/resilience, for
+# instance, only exists as a package at all under it), so a package that
+# gains its first integration test is covered, in group 4, the moment it
+# does. A package the tag does not change is left to CI's checks job, whose
+# `make test` runs it whole: its test binary is the same with and without
+# the tag, so a leg would only run the same tests again.
+# integration-groups-check holds the recipes to that: between checks and the
+# legs, every test runs.
 INTEGRATION_MODULE := github.com/narvidev/narvi
 
 # The packages that run alone in their group.
@@ -162,9 +165,7 @@ INTEGRATION_GROUP_1 := \
 INTEGRATION_GROUP_2 := \
 	$(INTEGRATION_MODULE)/internal/app/decisioninbox \
 	$(INTEGRATION_MODULE)/controlplane \
-	$(INTEGRATION_MODULE)/internal/app/workflowengine \
 	$(INTEGRATION_MODULE)/internal/app/identitylink \
-	$(INTEGRATION_MODULE)/internal/app/reviewverdict \
 	$(INTEGRATION_MODULE)/internal/app/requeststore \
 	$(INTEGRATION_MODULE)/internal/app/reviewtriage \
 	$(INTEGRATION_MODULE)/internal/app/outboxworker \
@@ -179,12 +180,15 @@ INTEGRATION_GROUP_2 := \
 # is read. ci.yml installs what it needs, ripgrep, in that leg alone.
 INTEGRATION_EVAL_LIVE := $(INTEGRATION_MODULE)/internal/evalbench/opencodelive
 
-# Every package a group names: group 4 runs the rest. A go list that fails
-# fails the target, instead of leaving it a shorter list.
+# Every package a group names: of the rest, group 4 runs those the tag
+# changes, the lines two go lists do not share. A go list that fails fails
+# the target, instead of leaving it a shorter list.
 INTEGRATION_NAMED = $(INTEGRATION_HTTPAPI) $(INTEGRATION_GROUP_1) \
 	$(INTEGRATION_SESSIONACTOR) $(INTEGRATION_GROUP_2) \
 	$(INTEGRATION_EVAL_LIVE) $(INTEGRATION_POSTGRES)
-INTEGRATION_GROUP_4_PACKAGES = all="$$(go list -tags=integration ./...)" && printf '%s\n' "$$all" | grep -vxF $(addprefix -e ,$(INTEGRATION_NAMED))
+INTEGRATION_LIST_FILES := -f '{{.ImportPath}} {{.GoFiles}} {{.CgoFiles}} {{.TestGoFiles}} {{.XTestGoFiles}}' ./...
+INTEGRATION_GROUP_4_PACKAGES = both="$$(go list $(INTEGRATION_LIST_FILES) && go list -tags=integration $(INTEGRATION_LIST_FILES))" && \
+	printf '%s\n' "$$both" | sort | uniq -u | cut -d' ' -f1 | sort -u | grep -vxF $(addprefix -e ,$(INTEGRATION_NAMED))
 
 # Time budgets. go test's -timeout panics a test binary that runs past it,
 # and the groups here read that panic as a hang -- which it is only while a
@@ -246,7 +250,7 @@ test-integration-group-3:
 	$(POSTGRES_SUITE_TEST) || status=1; \
 	exit $$status
 
-# Group 4: every package no other group names.
+# Group 4: every package the integration tag changes and no other group names.
 test-integration-group-4:
 	@pkgs="$$($(INTEGRATION_GROUP_4_PACKAGES))" || exit 1; \
 	go test -tags=integration -race -p 2 $$pkgs
@@ -254,16 +258,25 @@ test-integration-group-4:
 integration-group-4-packages:
 	@$(INTEGRATION_GROUP_4_PACKAGES)
 
-# integration-groups-check fails unless CI's four legs together run every
-# package `go test -tags=integration ./...` would, each once and with none of
-# its tests filtered out. It reads the packages off the commands the targets
-# run (make -n), not off the lists above, so a package a list names and no
+# integration-groups-check fails unless CI's checks job and its four legs
+# together run every test that `go test ./...` and `go test
+# -tags=integration ./...` would, none filtered out, and the legs run no
+# package twice. It reads what runs off the commands the targets run
+# (make -n), not off the lists above, so a package a list names and no
 # command runs is reported as CI would leave it: not run.
+#
+# A package may be in no leg only if checks runs the very same tests: every
+# package and file its test binary is built from, dependencies included, is
+# the same with and without the tag. That is compared here on its own, not
+# taken from how group 4 picks its packages.
 integration-groups-check:
 	@set -eu; dir="$$(mktemp -d)"; trap 'rm -rf "$$dir"' EXIT; \
-	grep -qxF '        group: [1, 2, 3, 4]' .github/workflows/ci.yml && \
-	grep -qxF '        run: make test-integration-group-$${{ matrix.group }}' .github/workflows/ci.yml || \
-		{ echo "ci.yml's test-integration job no longer runs the groups 1 to 4: update this check with it"; exit 1; }; \
+	for line in 'group: [1, 2, 3, 4]' 'run: make test-integration-group-$${{ matrix.group }}' 'run: make test'; do \
+		grep -qxF "        $$line" .github/workflows/ci.yml || \
+			{ echo "ci.yml no longer holds the line '$$line', which runs the tests this check counts on: update the check with it"; exit 1; }; \
+	done; \
+	unit="$$($(MAKE) --no-print-directory -n test)"; \
+	[ "$$unit" = 'go test -race ./...' ] || { echo "make test is no longer every test of every package, which the legs rest on: $$unit"; exit 1; }; \
 	$(MAKE) --no-print-directory -n test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 > "$$dir/recipes"; \
 	grep -o 'go test [^;|&]*' "$$dir/recipes" > "$$dir/commands"; \
 	if grep -E -e ' --?(run|skip|short|list)([ =]|$$)' "$$dir/commands"; then echo "a group runs only part of its packages' tests (above)"; exit 1; fi; \
@@ -272,10 +285,20 @@ integration-groups-check:
 	$(MAKE) --no-print-directory -s integration-group-4-packages >> "$$dir/run"; \
 	go list -tags=integration ./... > "$$dir/all"; \
 	sort "$$dir/run" > "$$dir/run.sorted"; sort "$$dir/all" > "$$dir/all.sorted"; \
-	if ! diff "$$dir/all.sorted" "$$dir/run.sorted"; then \
-		echo "the integration groups do not run every package once (above: '<' is in no group, '>' is in two groups or is no package): see INTEGRATION_NAMED"; exit 1; \
+	uniq -d "$$dir/run.sorted" > "$$dir/bad"; comm -13 "$$dir/all.sorted" "$$dir/run.sorted" >> "$$dir/bad"; \
+	if [ -s "$$dir/bad" ]; then \
+		cat "$$dir/bad"; echo "the groups run these twice, or they are no package: see INTEGRATION_NAMED"; exit 1; \
 	fi; \
-	echo "the 4 integration groups run $$(wc -l < "$$dir/all" | tr -d ' ') packages, each once"
+	comm -23 "$$dir/all.sorted" "$$dir/run.sorted" > "$$dir/unit-only"; \
+	built='{{.ImportPath}}{{"\t"}}{{.GoFiles}} {{.CgoFiles}}'; \
+	go list -deps -test -tags=integration -f "$$built" $$(cat "$$dir/unit-only") > "$$dir/built"; \
+	go list -e -deps -test -f "$$built" $$(cat "$$dir/unit-only") >> "$$dir/built"; \
+	sort "$$dir/built" | uniq -u | cut -f1 | sort -u > "$$dir/bad"; \
+	if [ -s "$$dir/bad" ]; then \
+		grep '^$(INTEGRATION_MODULE)' "$$dir/bad" || cat "$$dir/bad"; \
+		echo "the integration tag changes what these are built from, and they are, or are part of, the tests of a package no leg runs, so checks does not run the same tests: name that package in a group (INTEGRATION_NAMED)"; exit 1; \
+	fi; \
+	echo "of $$(wc -l < "$$dir/all" | tr -d ' ') packages, the 4 integration groups run $$(wc -l < "$$dir/run" | tr -d ' '), each once; the other $$(wc -l < "$$dir/unit-only" | tr -d ' ') are the same with and without the integration tag, and checks runs them"
 
 # test-integration-postgres runs the postgres adapter's suite
 # (internal/adapters/outbound/postgres) alone, with a time budget of its own,
@@ -501,7 +524,7 @@ contracts-compat:
 # dir with every diff option a git config could change pinned (attributes
 # included: no global or system attributes file is read), and has
 # narvi-eval recompute every case's triage signals from it with
-# production's parsers. The required checks job runs it. Fails on a commit it cannot read (fetch the
+# production's parsers. CI's fast-checks job runs it. Fails on a commit it cannot read (fetch the
 # case's fetchRef first) or on a mismatch; EVAL_TRIAGE_UPDATE=1 rewrites
 # the signals instead. git runs here, never in the Go command
 # (tools/lint/narvichecks/execimportban).
@@ -592,7 +615,7 @@ sqlc-generate:
 # sqlc-check fails when the committed code is not what sqlc generates. It
 # compares whole directories: `sqlc diff` reads only the files it would
 # write, so it passes with the generated file of a deleted query file still
-# there. CI's checks job runs it.
+# there. CI's fast-checks job runs it.
 sqlc-check:
 	@$(sqlc-render); \
 	if ! diff -ru $(SQLC_OUT) "$$tmp/$(SQLC_OUT)"; then \
@@ -616,18 +639,27 @@ sqlc-install:
 # from the bundled model data of the pi-ai package pinned in
 # piruntime/package-lock.json, with no network. It assumes
 # `cd piruntime && npm ci --ignore-scripts` has already been run, as
-# contracts-generate assumes contracts/node_modules. CI's checks job runs
-# it on the pinned Node and fails on any difference, so the file is never
-# edited by hand.
+# contracts-generate assumes contracts/node_modules. CI's fast-checks job
+# runs it on the pinned Node and fails on any difference, so the file is
+# never edited by hand.
 pi-catalog:
 	node piruntime/catalog/generate.mjs internal/app/modelcatalog/snapshot.json
+
+# pi-relay-requests (technical plan §45.5, docs/DECISIONS.md) records the
+# Messages requests the pinned pi-ai sends, with no network, into the test
+# data of internal/domain/modelrelay: the model relay refuses a field it does
+# not know, so its tests must read what the pinned pi sends today. Same
+# prerequisite as pi-catalog. CI's checks job runs it on the pinned Node and
+# fails on any difference, so the files are never edited by hand.
+pi-relay-requests:
+	node piruntime/relay/record.mjs internal/domain/modelrelay/testdata
 
 # pi-extension-data (technical plan §17.2, §45.3, docs/DECISIONS.md)
 # writes the data files Narvi's pi extension reads beside its index.ts,
 # rendered from the Go values they come from (tools/piextensiondata):
 # today piruntime/extension/sentinel-fix-paths.json, §17.2's sentinel-fix
 # path patterns (piruntime.SentinelFixEditPatterns). Go only, no network.
-# CI's checks job runs it and fails on any difference, so the file is
+# CI's fast-checks job runs it and fails on any difference, so the file is
 # never edited by hand; piruntime's TestSentinelPatternsGenerated compares
 # it too.
 pi-extension-data:

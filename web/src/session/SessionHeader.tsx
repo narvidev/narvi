@@ -2,7 +2,8 @@
 // mockups decision 71 draws it (§12.2 item 1): the title, the status
 // chip, who is here; then the repository and branch, the source (decision
 // 31), the cost, the plan's link and each pull request's with its review
-// beside it. The chip comes from the session's activity (the status read,
+// beside it; the model router's decision closes it (decision 87,
+// RouterChip.tsx). The status chip comes from the session's activity (the status read,
 // decision 1), never from Session.status, which is derived only when a turn
 // ends and can read completed while a turn runs: until the read answers, or
 // when it fails, the chip claims no state (sessionStatus.ts's headerChip).
@@ -14,6 +15,8 @@ import type { CostRollup } from './costRollup'
 import { formatUsd } from './money'
 import type { Participant } from './participants'
 import { initials } from './participants'
+import { RouterChip } from './RouterChip'
+import type { RoutedTurns } from './routerFormat'
 import type { StatusChip } from './sessionStatus'
 import { reviewChip } from './statePanelModel'
 import { SourceIcon } from './SourceIcon'
@@ -52,6 +55,8 @@ export interface HeaderPlan {
   awaitingApproval: boolean
 }
 
+const TURNS_NOT_READ: RoutedTurns = { state: 'pending' }
+
 export function SessionHeader({
   session,
   chip,
@@ -60,6 +65,8 @@ export function SessionHeader({
   participants,
   outcome = null,
   plan = null,
+  turns = TURNS_NOT_READ,
+  isAdmin = false,
 }: {
   session: Session
   /** The status chip: headerChip over the status read (sessionStatus.ts). */
@@ -72,6 +79,10 @@ export function SessionHeader({
   outcome?: SessionOutcome | null
   /** The newest plan, for the plan's link; null when the session has none or the plans read has not answered. */
   plan?: HeaderPlan | null
+  /** The turns read, for what each ran of the model router's pick; not read when absent, and the chip then names no model as run. */
+  turns?: RoutedTurns
+  /** Whether the reader is an administrator, who alone labels a session for the router. */
+  isAdmin?: boolean
 }) {
   const title = model.latestTitle ?? session.title ?? '(untitled session)'
   const primaryRepo = session.repos[0]
@@ -144,6 +155,7 @@ export function SessionHeader({
             </span>
           )
         })}
+        <RouterChip key={session.id} sessionId={session.id} routing={session.routing} turns={turns} isAdmin={isAdmin} />
       </div>
     </header>
   )

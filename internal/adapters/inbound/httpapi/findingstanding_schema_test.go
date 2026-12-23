@@ -15,12 +15,14 @@ import (
 // enums a finding's standing reaches (§26.1) against what the server sends:
 // FindingCouldNotRead.kind is reviewpost's four kinds, the ones
 // ValidateFindingInput admits; ReviewReadoutFinding.standing is the six
-// standings StoredFinding.Standing returns, dismissed included; and
-// ShippableBlocker.input names every input ComputeShippable can raise a
-// blocker for, in its order, could_not_read included. kind, standing and
-// input are open enums (manifest.json's openEnums), so a later value is
-// added without a MAJOR; so are the four finding-status enums, which name
-// every reviewpost.FindingStatus, so a later status is too.
+// standings StoredFinding.Standing returns, dismissed included, its
+// defectClass every class a list version names, and its two repair scopes
+// the domain's three; and ShippableBlocker.input names every input
+// ComputeShippable can raise a blocker for, in its order, could_not_read
+// included. All of them are open enums (manifest.json's openEnums), so a
+// later value is added without a MAJOR; so are the four finding-status
+// enums, which name every reviewpost.FindingStatus, so a later status is
+// too.
 func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 	t.Parallel()
 
@@ -67,6 +69,26 @@ func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 		t.Errorf("ReviewReadoutFinding.standing enum = %v, want %v", got, standings)
 	}
 
+	// A stored class keeps the name its own list version gave it, so the
+	// readout may serve a class of any version.
+	var classes []string
+	for version := 1; version <= review.DefectClassListVersion; version++ {
+		for _, c := range review.DefectClasses(version) {
+			if !slices.Contains(classes, string(c)) {
+				classes = append(classes, string(c))
+			}
+		}
+	}
+	if got := schema.Defs["ReviewReadoutFinding"].Properties["defectClass"].Enum; !slices.Equal(got, classes) {
+		t.Errorf("ReviewReadoutFinding.defectClass enum = %v, want %v", got, classes)
+	}
+	scopes := []string{string(review.RepairScopeLocal), string(review.RepairScopePattern), string(review.RepairScopeRethink)}
+	for _, property := range []string{"repairScope", "reportedRepairScope"} {
+		if got := schema.Defs["ReviewReadoutFinding"].Properties[property].Enum; !slices.Equal(got, scopes) {
+			t.Errorf("ReviewReadoutFinding.%s enum = %v, want %v", property, got, scopes)
+		}
+	}
+
 	statuses := []string{
 		string(reviewpost.FindingStatusOpen),
 		string(reviewpost.FindingStatusRebutted),
@@ -105,6 +127,9 @@ func TestFindingStandingSchema_MatchesTheDomainAndStaysOpen(t *testing.T) {
 	pointers := []string{
 		"rest/v1/dtos.schema.json#/$defs/FindingCouldNotRead/properties/kind",
 		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/standing",
+		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/defectClass",
+		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/repairScope",
+		"rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/reportedRepairScope",
 		"rest/v1/dtos.schema.json#/$defs/ShippableBlocker/properties/input",
 	}
 	for _, def := range statusDefs {

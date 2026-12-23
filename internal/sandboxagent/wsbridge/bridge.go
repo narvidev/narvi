@@ -76,8 +76,8 @@ type Bridge struct {
 	// controlPlanePush: every ready advertises
 	// capabilities.controlPlanePush (AdvertiseControlPlanePush).
 	controlPlanePush bool
-	// modelsFile: every ready advertises capabilities.modelsFile
-	// (AdvertiseModelsFile).
+	// modelsFile: every ready advertises capabilities.modelsFile and
+	// modelsFileOpened (AdvertiseModelsFile).
 	modelsFile bool
 	// runtimeName: every ready states it as runtimeName when set
 	// (AdvertiseRuntimeName).
@@ -121,8 +121,8 @@ type Bridge struct {
 	// connTerms is what conn's handshake stated, published with conn: the
 	// largest message its peer reads, which every live write on conn is
 	// fitted to (bestEffortSend), as every replayed one is (flushBuffer),
-	// and whether it consumes request_segment events. The zero value while
-	// conn is nil.
+	// and whether it consumes request_segment events (SendRequestSegments).
+	// The zero value while conn is nil.
 	connTerms connTerms
 	// replayDone is non-nil while a fresh connection replays the buffer,
 	// and closed when that replay ends, whether it caught up or failed. A
@@ -136,6 +136,11 @@ type Bridge struct {
 	// by eviction or ack. Never held while taking connMu.
 	warnMu sync.Mutex
 	warned map[uint64]struct{}
+
+	// segMu guards segments, what the control plane acked of the request
+	// segments of the turn they were last sent for (requestsegment.go).
+	segMu    sync.Mutex
+	segments segmentAcks
 
 	// flushWriteHook, when non-nil, runs after flushBuffer writes each
 	// entry; enqueueHeldHook runs when a send has buffered its entry and is
@@ -228,10 +233,11 @@ func (b *Bridge) AdvertiseControlPlanePush() {
 }
 
 // AdvertiseModelsFile makes every ready this Bridge sends advertise
-// capabilities.modelsFile: the runtime adapter of the agent it serves
-// declares a prompt's models to pi through its models file, prices their
-// steps from it and sets execution_complete's refusal (technical plan
-// §45.3). The control plane sends a prompt's models only to a gen
+// capabilities.modelsFile, and modelsFileOpened, since this build reads an
+// entry of every provider the contract names: the runtime adapter of the
+// agent it serves declares a prompt's models to pi through its models file,
+// prices their steps from it and sets execution_complete's refusal
+// (technical plan §45.3). The control plane sends a prompt's models only to a gen
 // whose ready does. Call it once, before Run.
 func (b *Bridge) AdvertiseModelsFile() {
 	b.modelsFile = true
@@ -362,8 +368,6 @@ func (b *Bridge) setConn(c *websocket.Conn) {
 // replay or written live after it -- never live in the middle of it, and
 // never buffered behind a replay that has already made its last check.
 func (b *Bridge) enqueue(ctx context.Context, entry outboundEntry) (outboundEntry, *websocket.Conn, connTerms) {
-	frameType, _ := frameIdentity(entry.payload)
-	entry.requestSegment = frameType == requestSegmentEventType
 	b.connMu.Lock()
 	entry = b.bufferLocked(entry)
 	conn, terms, replay := b.conn, b.connTerms, b.replayDone

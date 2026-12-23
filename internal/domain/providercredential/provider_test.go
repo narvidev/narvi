@@ -14,8 +14,12 @@ func TestIsValidProvider(t *testing.T) {
 		{"google", ProviderGoogle, true},
 		{"anthropic", ProviderAnthropic, true},
 		{"openai", ProviderOpenAI, true},
+		{"an opened provider", ProviderVercelAIGateway, true},
 		{"empty", Provider(""), false},
-		{"unrecognized", Provider("mistral"), false},
+		{"unrecognized", Provider("otherlab"), false},
+		{"left out: a subscription plan's endpoint", Provider("zai"), false},
+		{"left out: shares moonshotai's variable", Provider("moonshotai-cn"), false},
+		{"the ChatGPT link's models, on openai's credential", Provider("openai-codex"), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -35,7 +39,8 @@ func TestEnvVarNames(t *testing.T) {
 		{"google maps to all 3 catalog names", ProviderGoogle, []string{"GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY"}},
 		{"anthropic maps to 1 name", ProviderAnthropic, []string{"ANTHROPIC_API_KEY"}},
 		{"openai maps to 1 name", ProviderOpenAI, []string{"OPENAI_API_KEY"}},
-		{"unrecognized provider maps to nil", Provider("mistral"), nil},
+		{"huggingface maps to its token's name", ProviderHuggingFace, []string{"HF_TOKEN"}},
+		{"unrecognized provider maps to nil", Provider("otherlab"), nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,13 +65,27 @@ func TestEnvVarNames_ReturnsDefensiveCopy(t *testing.T) {
 	}
 }
 
+// TestAllProviders_EveryEntryIsValid: the list and the variables' map hold
+// one set of providers, each once, and no two providers share a variable,
+// since a sandbox's environment holds one key per name.
 func TestAllProviders_EveryEntryIsValid(t *testing.T) {
-	if len(AllProviders) != 3 {
-		t.Fatalf("len(AllProviders) = %d, want 3", len(AllProviders))
+	if len(AllProviders) != len(envVarNames) {
+		t.Errorf("AllProviders holds %d providers and the variables' map %d", len(AllProviders), len(envVarNames))
 	}
+	seen, owner := map[Provider]bool{}, map[string]Provider{}
 	for _, p := range AllProviders {
 		if !IsValidProvider(p) {
 			t.Errorf("AllProviders contains %q, which IsValidProvider rejects", p)
+		}
+		if seen[p] {
+			t.Errorf("AllProviders lists %q twice", p)
+		}
+		seen[p] = true
+		for _, name := range EnvVarNames(p) {
+			if other, taken := owner[name]; taken {
+				t.Errorf("%s and %s share %s", other, p, name)
+			}
+			owner[name] = p
 		}
 	}
 }
@@ -82,6 +101,9 @@ func TestAllEnvVarNames_IsTheUnionAcrossEveryProvider(t *testing.T) {
 		"GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GEMINI_API_KEY",
 		"ANTHROPIC_API_KEY",
 		"OPENAI_API_KEY",
+		"BASETEN_API_KEY", "CEREBRAS_API_KEY", "DEEPSEEK_API_KEY", "FIREWORKS_API_KEY", "GROQ_API_KEY",
+		"HF_TOKEN", "MINIMAX_API_KEY", "MINIMAX_CN_API_KEY", "MISTRAL_API_KEY", "MOONSHOT_API_KEY",
+		"OPENROUTER_API_KEY", "TOGETHER_API_KEY", "AI_GATEWAY_API_KEY", "XAI_API_KEY", "XIAOMI_API_KEY",
 	}
 	got := AllEnvVarNames()
 	if !reflect.DeepEqual(got, want) {

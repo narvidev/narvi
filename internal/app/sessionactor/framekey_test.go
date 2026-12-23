@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
@@ -238,23 +239,56 @@ func TestReportedRuntimeName(t *testing.T) {
 	}
 }
 
+// TestDeclaresModel_OfTheLiveGenAlone: a gen recorded for either
+// capability counts only while it is the sandbox's live gen. An older
+// replica that handles a respawned gen's ready records models_file_gen
+// alone, and leaves models_file_opened_gen at the gen before it.
+func TestDeclaresModel_OfTheLiveGenAlone(t *testing.T) {
+	t.Parallel()
+	gen := func(n int32) *int32 { return &n }
+	const first, opened = "openai/large-1", "groq/large-1"
+	for _, tc := range []struct {
+		name                  string
+		modelsFile, opensGen  *int32
+		wantFirst, wantOpened bool
+	}{
+		{"both of the live gen", gen(2), gen(2), true, true},
+		{"the models file alone", gen(2), nil, true, false},
+		{"the opened entries of the gen before", gen(2), gen(1), true, false},
+		{"both of the gen before", gen(1), gen(1), false, false},
+		{"the opened entries without the models file", nil, gen(2), false, false},
+		{"neither", nil, nil, false, false},
+	} {
+		row := sqlcgen.Sandbox{Gen: 2, ModelsFileGen: tc.modelsFile, ModelsFileOpenedGen: tc.opensGen}
+		if got := declaresModel(row, first); got != tc.wantFirst {
+			t.Errorf("%s: declaresModel(%s) = %v, want %v", tc.name, first, got, tc.wantFirst)
+		}
+		if got := declaresModel(row, opened); got != tc.wantOpened {
+			t.Errorf("%s: declaresModel(%s) = %v, want %v", tc.name, opened, got, tc.wantOpened)
+		}
+	}
+}
+
 // TestReadyAdvertisesModelsFile: a ready advertises the models file only
-// with capabilities.modelsFile true; a ready that fails its decode counts
-// as not advertising it.
+// with capabilities.modelsFile true, and the opened providers' entries only
+// with modelsFileOpened true; a ready that fails its decode counts as
+// advertising neither.
 func TestReadyAdvertisesModelsFile(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		raw  string
-		want bool
+		raw              string
+		want, wantOpened bool
 	}{
-		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":true}}`, true},
-		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":false}}`, false},
-		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{}}`, false},
-		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown"}`, false},
-		{`{"type":"ready","gen":"one","capabilities":{"modelsFile":true}}`, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":true,"modelsFileOpened":true}}`, true, true},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":true,"modelsFileOpened":false}}`, true, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":true}}`, true, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{"modelsFile":false}}`, false, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown","capabilities":{}}`, false, false},
+		{`{"type":"ready","messageId":"m","sessionId":"s","gen":1,"timestamp":"2026-10-01T12:00:00Z","agentVersion":"dev","imageDigest":"unknown"}`, false, false},
+		{`{"type":"ready","gen":"one","capabilities":{"modelsFile":true,"modelsFileOpened":true}}`, false, false},
 	} {
-		if got := readyAdvertisesModelsFile(json.RawMessage(tc.raw)); got != tc.want {
-			t.Errorf("readyAdvertisesModelsFile(%s) = %v, want %v", tc.raw, got, tc.want)
+		if got, opened := readyAdvertisesModelsFile(json.RawMessage(tc.raw)); got != tc.want || opened != tc.wantOpened {
+			t.Errorf("readyAdvertisesModelsFile(%s) = %v, %v, want %v, %v", tc.raw, got, opened, tc.want, tc.wantOpened)
 		}
 	}
 }

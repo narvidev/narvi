@@ -91,10 +91,19 @@ func TestValidateParameters(t *testing.T) {
 		{name: "a range of one effort", edit: setPick(modelrouter.LevelXS, func(pick *modelrouter.LevelPick) {
 			pick.EffortMin, pick.EffortMax = "low", "low"
 		})},
+		{name: "a model whose id names its maker", edit: func(p *modelrouter.Parameters, facts map[string]modelrouter.CandidateFacts) {
+			pick := p.Levels[modelrouter.LevelXS]
+			facts["openrouter/some-maker/small"] = facts[pick.Model]
+			pick.Model = "openrouter/some-maker/small"
+			p.Levels[modelrouter.LevelXS] = pick
+		}},
 		{name: "no fallback", edit: setPick(modelrouter.LevelXS, func(pick *modelrouter.LevelPick) { pick.Fallback = "" })},
 
 		{name: "rater model without a provider", edit: func(p *modelrouter.Parameters, _ map[string]modelrouter.CandidateFacts) {
 			p.Rater.Model = "rater-small"
+		}, wantField: "parameters.rater.model", wantIn: "provider/model"},
+		{name: "rater model whose id names a maker", edit: func(p *modelrouter.Parameters, _ map[string]modelrouter.CandidateFacts) {
+			p.Rater.Model = "anthropic/some-maker/rater"
 		}, wantField: "parameters.rater.model", wantIn: "provider/model"},
 		{name: "rater model with a space", edit: func(p *modelrouter.Parameters, _ map[string]modelrouter.CandidateFacts) {
 			p.Rater.Model = "anthropic/rater small"

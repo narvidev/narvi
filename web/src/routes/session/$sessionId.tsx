@@ -441,6 +441,9 @@ function SessionWorkspaceOf({ sessionId, railUnderDetails }: { sessionId: string
               participants={participants}
               outcome={reads.result.state === 'answered' ? reads.result.outcome : null}
               plan={newestPlan === null ? null : { version: newestPlan.version, awaitingApproval: newestPlan.status === 'awaiting_approval' }}
+              // A read again that failed leaves an older answer, which may miss the last turn: it is not read.
+              turns={turnsQuery.isError ? { state: 'failed' } : turnsRead === undefined ? { state: 'pending' } : { state: 'answered', ...turnsRead }}
+              isAdmin={reader?.role === 'admin'}
             />
             <StatePanelView sessionId={sessionId} model={panel} targets={targets} actions={actions} stop={stop} onReadAgain={readAgain} onOpen={openInTimeline} />
             {/* The sync and connection banners overlay the top of the reading

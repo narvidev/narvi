@@ -58,6 +58,9 @@ func (b *Bridge) dispatch(ctx context.Context, msgType string, data []byte) erro
 			slog.Warn("wsbridge: dropping malformed ack", "error", err)
 			return nil
 		}
+		if b.segmentsAcked(cmd.AckId) {
+			return nil
+		}
 		if seq, removed := b.buffer.ack(cmd.AckId); removed {
 			b.forgetWarned(seq)
 		}

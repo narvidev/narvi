@@ -18,8 +18,10 @@ package sessionactor
 //   - The prompt of such a turn carries the model's models-file entry
 //     alone (Prompt.models, contracts 1.44.0), with every declared effort
 //     and its default (probeModels), and only to a gen whose latest ready
-//     advertised capabilities.modelsFile (sandboxes.models_file_gen): pi
-//     knows the model from that entry, and prices its steps from it.
+//     advertised capabilities.modelsFile (sandboxes.models_file_gen), and
+//     modelsFileOpened for an entry an earlier agent would not read
+//     (declaresModel): pi knows the model from that entry, and prices its
+//     steps from it.
 //   - Such a turn to a gen that did not advertise it is not sent
 //     (applyModelsFileGate, in the runtime gate's proceed path): refused
 //     before it starts when pending, failed forward when re-sent, its
@@ -144,23 +146,30 @@ func addedModelEntry(s addedmodel.Stored, efforts []string) sandboxws.ModelsFile
 	return entry
 }
 
-// modelsFileCapable reports whether row's live gen advertised, in its
-// latest ready, that its agent declares models to pi through a models
-// file (sandboxes.models_file_gen).
-func modelsFileCapable(row sqlcgen.Sandbox) bool {
-	return row.ModelsFileGen != nil && *row.ModelsFileGen == row.Gen
+// declaresModel reports whether row's live gen advertised, in its latest
+// ready, that its agent declares model ("<provider>/<model id>") to pi
+// through a models file: any model of the first three providers named as
+// they name theirs once it declares models at all
+// (sandboxes.models_file_gen), every other only once it reads the opened
+// providers' entries too (models_file_opened_gen). An agent that does not
+// would drop the whole prompt, not the entry.
+func declaresModel(row sqlcgen.Sandbox, model string) bool {
+	advertised := func(gen *int32) bool { return gen != nil && *gen == row.Gen }
+	return advertised(row.ModelsFileGen) && (addedmodel.InFirstModelsFile(model) || advertised(row.ModelsFileOpenedGen))
 }
 
 // readyAdvertisesModelsFile reports whether a ready event advertises
-// capabilities.modelsFile. A ready that fails its schema decode counts as
-// not advertising it -- the safe direction, in which no probe turn is
-// sent -- as readyAdvertisesReviewCheckout does.
-func readyAdvertisesModelsFile(raw json.RawMessage) bool {
+// capabilities.modelsFile, and capabilities.modelsFileOpened. A ready that
+// fails its schema decode counts as advertising neither -- the safe
+// direction, in which no probe turn is sent -- as
+// readyAdvertisesReviewCheckout does.
+func readyAdvertisesModelsFile(raw json.RawMessage) (modelsFile, opened bool) {
 	evt, err := decodeReady(raw)
-	if err != nil {
-		return false
+	if err != nil || evt.Capabilities == nil {
+		return false, false
 	}
-	return evt.Capabilities != nil && evt.Capabilities.ModelsFile != nil && *evt.Capabilities.ModelsFile
+	isTrue := func(b *bool) bool { return b != nil && *b }
+	return isTrue(evt.Capabilities.ModelsFile), isTrue(evt.Capabilities.ModelsFileOpened)
 }
 
 // declaredModels is what a prompt declares to pi of models added in
@@ -205,7 +214,7 @@ func (a *Actor) promptModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 // model, one pi's generated catalogue lists (read nowhere), a model not
 // added or not active, or a gen that did not advertise the models file.
 func (a *Actor) servedModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn) (declaredModels, error) {
-	if target.ModelID == nil || sessionAgentRuntime(sessionRow) != agentruntime.Pi || !modelsFileCapable(sandboxRow) {
+	if target.ModelID == nil || sessionAgentRuntime(sessionRow) != agentruntime.Pi || !declaresModel(sandboxRow, *target.ModelID) {
 		return declaredModels{}, nil
 	}
 	resolver, err := a.modelResolver()
@@ -233,7 +242,7 @@ func (a *Actor) servedModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.
 // as any turn on an active model is (servedModels): at the efforts the
 // probe kept, never at every declared one.
 func (a *Actor) probeModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn) ([]sandboxws.ModelsFileEntry, error) {
-	if !sessionRow.AddedModelProbeID.Valid || !modelsFileCapable(sandboxRow) {
+	if !sessionRow.AddedModelProbeID.Valid || target.ModelID == nil || !declaresModel(sandboxRow, *target.ModelID) {
 		return nil, nil
 	}
 	p, ok, err := a.readProbedModel(ctx, tx, sessionRow)
@@ -249,8 +258,8 @@ func (a *Actor) probeModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.S
 
 // applyModelsFileGate decides, once the runtime gate let target proceed
 // to sandboxRow's gen, whether a turn on a model pi's generated catalogue
-// does not list may be sent there: only to a gen that advertised the
-// models file, since that model reaches pi only through it. Otherwise the
+// does not list may be sent there: only to a gen that declares it
+// (declaresModel), since that model reaches pi only so. Otherwise the
 // turn is refused before it starts when pending, and failed forward when
 // re-sent, its reason naming why. A probe session's turn on its probed
 // model is refused naming the probe's remedy (the sandbox image); any
@@ -261,7 +270,7 @@ func (a *Actor) probeModels(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.S
 // lists, with no read.
 func (a *Actor) applyModelsFileGate(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, turns []sqlcgen.Turn, target sqlcgen.Turn, now time.Time) (reviewCheckoutResult, error) {
 	proceed := reviewCheckoutResult{decision: reviewCheckoutNotNeeded}
-	if target.ModelID == nil || modelsFileCapable(sandboxRow) || sessionAgentRuntime(sessionRow) != agentruntime.Pi ||
+	if target.ModelID == nil || declaresModel(sandboxRow, *target.ModelID) || sessionAgentRuntime(sessionRow) != agentruntime.Pi ||
 		modelcatalog.Lists(agentruntime.Pi, *target.ModelID) {
 		return proceed, nil
 	}
@@ -270,7 +279,7 @@ func (a *Actor) applyModelsFileGate(ctx context.Context, tx pgx.Tx, sessionRow s
 		return proceed, err
 	}
 	if turn.State(target.Status) != turn.StatePending {
-		a.logger.Warn("sessionactor: a turn re-sent to a new gen is failed: its agent does not declare models added in Settings",
+		a.logger.Warn("sessionactor: a turn re-sent to a new gen is failed: its agent cannot declare its model",
 			"turn_id", target.ID.String(), "gen", sandboxRow.Gen, "model", *target.ModelID)
 		return reviewCheckoutResult{
 			decision: reviewCheckoutFailForward,
@@ -282,7 +291,7 @@ func (a *Actor) applyModelsFileGate(ctx context.Context, tx pgx.Tx, sessionRow s
 	if err := a.refusePendingTurn(ctx, tx, sessionRow, turns, target, refusal, int(sandboxRow.Gen), now); err != nil {
 		return reviewCheckoutResult{}, err
 	}
-	a.logger.Warn("sessionactor: a turn is refused: its sandbox's agent does not declare models added in Settings",
+	a.logger.Warn("sessionactor: a turn is refused: its sandbox's agent cannot declare its model",
 		"turn_id", target.ID.String(), "gen", sandboxRow.Gen, "model", *target.ModelID)
 	return reviewCheckoutResult{decision: reviewCheckoutEnded}, nil
 }
@@ -300,9 +309,8 @@ func (a *Actor) modelsFileRefusal(ctx context.Context, tx pgx.Tx, sessionRow sql
 		}
 		if ok && p.onProbedModel(target) {
 			return reviewCheckoutRefusalText{
-				reason: "this probe session's sandbox runs an agent that does not declare models added in Settings, so it cannot run the model `" + p.name() + "`",
-				warning: "This turn was not run: this probe session's sandbox runs an agent that does not declare models added in Settings, " +
-					"so it cannot run the model `" + p.name() + "`. Rebuild the sandbox image so it carries a current agent; the probe runs again.",
+				reason:      "this probe session's sandbox runs an agent that cannot declare the model `" + p.name() + "` to pi",
+				warning:     "This turn was not run: this probe session's sandbox runs an agent that cannot declare the model `" + p.name() + "` to pi. Rebuild the sandbox image so it carries a current agent; the probe runs again.",
 				notAssessed: reviewcheck.NotAssessedRuntimeModel,
 			}, true, nil
 		}

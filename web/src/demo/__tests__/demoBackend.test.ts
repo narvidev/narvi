@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import * as endpoints from '../../api/endpoints'
 import { ApiError } from '../../api/http'
+import { routerChip } from '../../session/routerFormat'
 import { buildTimelineModel } from '../../session/timelineModel'
 import { parseSandboxSnapshot } from '../../session/sandboxSnapshot'
 import { RESUME_PROMPT } from '../../session/Timeline'
@@ -225,6 +226,21 @@ describe('the decision inbox', () => {
     const row = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1187)
     expect([row?.findings, row?.couldNotReadFindings]).toEqual([2, 1])
   })
+
+  // §26.1 (mockups decision 83): one finding whose cause shows in several
+  // places, and one whose class came back after a finding this review
+  // confirmed fixed, as the server would escalate it.
+  it('shows a pattern with its search, and a rethink after a fix the same review confirmed', async () => {
+    open('admin')
+    const readout = await endpoints.getReviewReadout(SESSION_IDS.review)
+    const pattern = readout.findings.filter((f) => f.repairScope === 'pattern')
+    expect(pattern.map((f) => [f.status, Boolean(f.repairLocator)])).toEqual([['open', true]])
+    const rethink = readout.findings.filter((f) => f.repairScope === 'rethink')
+    expect(rethink.map((f) => [f.status, f.reportedRepairScope])).toEqual([['open', 'local']])
+    const earlier = readout.findings.find((f) => f.identityHash === rethink[0]?.rethinkAfter?.identityHash)
+    expect([earlier?.status, earlier?.defectClass, earlier?.fixedHeadSha]).toEqual(['fixed', rethink[0]?.defectClass, rethink[0]?.rethinkAfter?.headSha])
+    expect(earlier?.fixedHeadSha).toBe(readout.latestVerdict?.headSha)
+  })
 })
 
 describe('sign-in', () => {
@@ -313,5 +329,55 @@ describe('the live session stream, through the real SessionStream', () => {
     const harness = open('admin')
     const { token } = await endpoints.mintWsToken(SESSION_IDS.done)
     expect(harness.backend.subscribe(SESSION_IDS.live, token, () => {})).toBeNull()
+  })
+})
+
+describe("the model router's decisions in the demo", () => {
+  const chipOf = async (id: string) => {
+    const [session, turns] = await Promise.all([endpoints.getSession(id), endpoints.listSessionTurns(id)])
+    return routerChip(session.routing, { state: 'answered', ...turns })
+  }
+
+  it('shows one session decided in shadow and one whose last turn is off the pick, and none elsewhere', async () => {
+    open('viewer')
+    expect(await chipOf(SESSION_IDS.routedInShadow)).toMatchObject({ head: 'Router (shadow) · S', model: 'would run claude-haiku-4-5 high' })
+    expect(await chipOf(SESSION_IDS.routedOffPick)).toMatchObject({ head: 'Routed · M', model: null, offPick: 'not turn 3' })
+    expect((await endpoints.getSession(SESSION_IDS.done)).routing).toBeNull()
+    for (const row of (await endpoints.listSessions('all')).sessions) expect(row).not.toHaveProperty('routing')
+  })
+
+  it('returns to the pick on the next turn that names no model', async () => {
+    const harness = open('admin')
+    await endpoints.createTurn(SESSION_IDS.routedOffPick, { prompt: 'Also cover zero', modelId: null, effort: null, planMode: false })
+    await harness.scheduler.advance(10 * 60_000)
+    expect((await endpoints.listSessionTurns(SESSION_IDS.routedOffPick)).turns.at(-1)).toMatchObject({ modelId: 'anthropic/claude-sonnet-5', effort: 'medium', router: { applied: true, reason: 'session_pick' } })
+    expect(await chipOf(SESSION_IDS.routedOffPick)).toMatchObject({ model: 'claude-sonnet-5 medium', offPick: null })
+  })
+
+  it('leaves a session decided in shadow alone once the trigger enforces', async () => {
+    const harness = open('admin')
+    await endpoints.createTurn(SESSION_IDS.routedInShadow, { prompt: 'Also the README', modelId: null, effort: null, planMode: false })
+    await harness.scheduler.advance(10 * 60_000)
+    expect((await endpoints.listSessionTurns(SESSION_IDS.routedInShadow)).turns.map((t) => [t.modelId, t.router?.mode, t.router?.reason])).toEqual([
+      [null, 'shadow', 'session_pick'],
+      [null, 'shadow', 'session_pick'],
+      [null, 'enforcing', 'decided_in_shadow'],
+    ])
+  })
+
+  it('keeps an administrator’s label, and refuses the others as the server does', async () => {
+    open('admin')
+    expect((await endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'M' })).label).toBe('M')
+    expect((await endpoints.getSession(SESSION_IDS.routedInShadow)).routing?.label).toBe('M')
+    // The label it already has writes nothing more.
+    await endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'M' })
+    const audited = (await endpoints.listAuditLog({ limit: 50, offset: 0 })).entries.filter((e) => e.action === 'model_router.session_labelled')
+    expect(audited.map((e) => [e.resourceId, e.detail])).toEqual([[SESSION_IDS.routedInShadow, { from: null, to: 'M' }]])
+    await expect(endpoints.labelModelRouterSession(SESSION_IDS.done, { level: 'M' })).rejects.toMatchObject({ status: 409 })
+  })
+
+  it.each<DemoRole>(['maintainer', 'member', 'viewer'])('refuses a label from a %s', async (persona) => {
+    open(persona)
+    expect(await statusOf(() => endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'M' }))).toBe(403)
   })
 })

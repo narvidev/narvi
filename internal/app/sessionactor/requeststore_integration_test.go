@@ -23,7 +23,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -225,11 +230,16 @@ type transportRig struct {
 // builds an actor with no store. edits change the actor's timeouts.
 func newTransportRig(ctx context.Context, t *testing.T, storing, wired bool, edits ...func(*platform.Timeouts)) *transportRig {
 	t.Helper()
+	return newTransportRigOn(ctx, t, newTestPool(t), storing, wired, edits...)
+}
+
+// newTransportRigOn is newTransportRig on pool.
+func newTransportRigOn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, storing, wired bool, edits ...func(*platform.Timeouts)) *transportRig {
+	t.Helper()
 	timeouts := platform.DefaultTimeouts()
 	for _, edit := range edits {
 		edit(&timeouts)
 	}
-	pool := newTestPool(t)
 	store, keyer := requestStoreForTest(t, pool, true)
 	rig := &transportRig{pool: pool, store: store, promptID: uuid.NewString()}
 	rig.sessionID = createSessionWithRepos(ctx, t, pool, "["+appRepo+"]")
@@ -303,14 +313,26 @@ func standInSegments(sessionID, promptID string, segments []decisiontrace.Reques
 		chunks := (len(seg.Data) + platform.MaxRequestSegmentChunkBytes - 1) / platform.MaxRequestSegmentChunkBytes
 		for i := range chunks {
 			end := min((i+1)*platform.MaxRequestSegmentChunkBytes, len(seg.Data))
+			id := promptID + ":" + seg.SHA256 + ":" + strconv.Itoa(i)
+			ackID := "request_segment:" + id
 			out = append(out, sandboxws.RequestSegment{
-				Type: "request_segment", MessageId: "request_segment:" + seg.SHA256 + ":" + string(rune('a'+i)),
+				Type: "request_segment", MessageId: id, AckId: &ackID,
 				SessionId: sessionID, Gen: 1, PromptMessageId: promptID, Sha256: seg.SHA256, Chunk: i, Chunks: chunks,
 				Data: base64.StdEncoding.EncodeToString(seg.Data[i*platform.MaxRequestSegmentChunkBytes : end]),
 			})
 		}
 	}
 	return out
+}
+
+// inOneEvent is what events carry in a single one, the first's ids its own,
+// as the agent groups them.
+func inOneEvent(events []sandboxws.RequestSegment) sandboxws.RequestSegment {
+	one := events[0]
+	for _, e := range events[1:] {
+		one.More = append(one.More, sandboxws.RequestSegmentChunk{Sha256: e.Sha256, Chunk: e.Chunk, Chunks: e.Chunks, Data: e.Data})
+	}
+	return one
 }
 
 // standInManifest is the step_manifest pi's adapter sends after a step of
@@ -382,14 +404,19 @@ func TestRequestStore_ThroughTheActor(t *testing.T) {
 	if len(chunks) != len(segments)+1 {
 		t.Fatalf("%d chunks for %d segments, want the tool result in two", len(chunks), len(segments))
 	}
-	for _, c := range chunks {
-		if out := rig.send(ctx, t, 1, c); !out.Persisted || out.AckID != "" {
-			t.Fatalf("a request_segment's outcome = %+v, want consumed and never acked", out)
+	// The tool result's first chunk is an event's whole bound; the rest
+	// travel together.
+	big := slices.IndexFunc(chunks, func(c sandboxws.RequestSegment) bool { return c.Chunks == 2 && c.Chunk == 0 })
+	rest := slices.Delete(slices.Clone(chunks), big, big+1)
+	events := []sandboxws.RequestSegment{chunks[big], inOneEvent(rest)}
+	for _, c := range events {
+		if out := rig.send(ctx, t, 1, c); !out.Persisted || out.AckID != *c.AckId {
+			t.Fatalf("a request_segment's outcome = %+v, want consumed and acked", out)
 		}
 	}
-	// Replayed, as the agent's buffer replays every best-effort entry on a
-	// reconnect: stored once.
-	for _, c := range chunks {
+	// Sent again, as the agent does when a reconnect lost the ack: stored
+	// once.
+	for _, c := range events {
 		rig.send(ctx, t, 1, c)
 	}
 	held := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments WHERE turn_id = $1`, rig.turnID)
@@ -454,13 +481,16 @@ func TestRequestStore_ThroughTheActor(t *testing.T) {
 // TestRequestSegment_DroppedWhenNotTheTurnsOwn proves that the transport
 // stores a chunk only for the turn processing under the prompt it names,
 // on a turn that stores, from the current gen, within its bounds -- and
-// that an actor with no store reads nothing at all.
+// that an actor with no store reads nothing at all. A chunk dropped is
+// acked, so the agent never sends it again, but a stale gen's, which is
+// answered nothing as any stale event is.
 func TestRequestSegment_DroppedWhenNotTheTurnsOwn(t *testing.T) {
 	data := []byte("the system prompt " + requestMarker)
 	sum := sha256.Sum256(data)
+	ackID := "request_segment:x"
 	chunk := func(rig *transportRig) sandboxws.RequestSegment {
 		return sandboxws.RequestSegment{
-			Type: "request_segment", MessageId: uuid.NewString(), SessionId: rig.sessionID.String(), Gen: 1,
+			Type: "request_segment", MessageId: uuid.NewString(), AckId: &ackID, SessionId: rig.sessionID.String(), Gen: 1,
 			PromptMessageId: rig.promptID, Sha256: hex.EncodeToString(sum[:]), Chunk: 0, Chunks: 1,
 			Data: base64.StdEncoding.EncodeToString(data),
 		}
@@ -480,6 +510,10 @@ func TestRequestSegment_DroppedWhenNotTheTurnsOwn(t *testing.T) {
 		{"data past the bound", true, true, 1, func(_ *testing.T, _ *transportRig, e *sandboxws.RequestSegment) {
 			e.Data = base64.StdEncoding.EncodeToString(make([]byte, platform.MaxRequestSegmentChunkBytes+1))
 		}, 0},
+		{"data past the bound, one byte in more", true, true, 1, func(_ *testing.T, _ *transportRig, e *sandboxws.RequestSegment) {
+			e.Data = base64.StdEncoding.EncodeToString(make([]byte, platform.MaxRequestSegmentChunkBytes))
+			e.More = []sandboxws.RequestSegmentChunk{{Sha256: strings.Repeat("cd", 32), Chunks: 1, Data: "AA=="}}
+		}, 0},
 		{"no turn processing", true, true, 1, func(t *testing.T, r *transportRig, _ *sandboxws.RequestSegment) {
 			if _, err := r.pool.Exec(context.Background(), `UPDATE turns SET status = 'completed', completed_at = now() WHERE id = $1`, r.turnID); err != nil {
 				t.Fatalf("end the turn: %v", err)
@@ -494,14 +528,20 @@ func TestRequestSegment_DroppedWhenNotTheTurnsOwn(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(t, rig, &evt)
 			}
-			rig.send(ctx, t, tc.gen, evt)
+			wantAck := ackID
+			if tc.gen != 1 {
+				wantAck = ""
+			}
+			if out := rig.send(ctx, t, tc.gen, evt); out.AckID != wantAck {
+				t.Fatalf("acked %q, want %q", out.AckID, wantAck)
+			}
 			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != tc.want {
 				t.Fatalf("%d chunks held, want %d", n, tc.want)
 			}
 			if n := rig.count(ctx, t, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'request_segment'`, rig.sessionID); n != 0 {
 				t.Fatalf("%d request_segment events stored", n)
 			}
-			if got := countLogLines(t, logs, "sessionactor: a request segment's chunk was not stored"); got != 0 {
+			if got := countLogLines(t, logs, "sessionactor: a request segment's chunks were not stored"); got != 0 {
 				t.Fatalf("the store refused %d chunks, want the actor to drop them without asking it", got)
 			}
 		})
@@ -815,12 +855,11 @@ func TestDispatch_RequestStoreThatDoesNotAnswer(t *testing.T) {
 
 // TestRequestStore_CallGivenUpPausesTheNext proves the bound on the store
 // calls an event makes: while the store does not answer, the first chunk's
-// event is answered before its call, which is given up, and the next
-// chunk's call is not made, so the actor goes on to the events behind them;
-// and once the pause is over and the store answers, a chunk is stored
-// again.
+// call is given up and the next chunk's is not made, neither acked, so the
+// actor goes on to the events behind them; and once the pause is over and
+// the store answers, a chunk is stored again, and acked.
 func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
-	const failed = "sessionactor: storing a request segment's chunk failed"
+	const failed = "sessionactor: storing a request segment's chunks failed"
 	logs := captureDefaultLoggerJSONSync(t)
 	ctx := context.Background()
 	pause := 3 * time.Second
@@ -836,34 +875,145 @@ func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
 	release := holdRepoSettings(ctx, t, rig.pool)
 	defer release()
 	start := time.Now() // before the call is given up, and givenUp after
-	one := chunk("one")
-	raw, err := json.Marshal(one)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
+	if out := rig.send(ctx, t, 1, chunk("one")); !out.Persisted || out.AckID != "" {
+		t.Fatalf("a chunk whose write was given up is answered %+v, want it taken and not acked", out)
 	}
-	sendSandboxEventForTest(ctx, t, rig.actor, SandboxEvent{Type: one.Type, Gen: 1, MessageID: one.MessageId, Raw: raw})
-	if got := countLogLines(t, logs, failed); got != 0 {
-		t.Fatal("the event was answered only once its call to the store was over")
-	}
-	barrier(ctx, t, rig.actor)
 	givenUp := time.Now()
 	if got := countLogLines(t, logs, failed); got != 1 {
 		t.Fatalf("%d calls to the held store logged as failed, want the one given up", got)
 	}
 	// The store answers again, but the pause is not over: not asked.
 	release()
-	rig.send(ctx, t, 1, chunk("two"))
+	two := rig.send(ctx, t, 1, chunk("two"))
 	paused := held()
+	if (two.AckID != "") != (paused == 1) {
+		t.Fatalf("a chunk sent during the pause is acked %q with %d held", two.AckID, paused)
+	}
 	if took := time.Since(start); paused != 0 && took < pause {
 		t.Fatalf("%d chunks held %s after a call was given up, want the store left alone for %s", paused, took, pause)
 	}
 	time.Sleep(time.Until(givenUp.Add(pause)))
-	rig.send(ctx, t, 1, chunk("three"))
+	if out := rig.send(ctx, t, 1, chunk("three")); out.AckID == "" {
+		t.Fatal("a chunk stored once the pause is over is not acked")
+	}
 	if n := held(); n != paused+1 {
 		t.Fatalf("%d chunks held once the pause is over, want %d: the last one stored", n, paused+1)
 	}
 	if got := countLogLines(t, logs, failed); got != 1 {
 		t.Fatalf("%d calls logged as failed, want 1: one not made is not a warning", got)
+	}
+}
+
+// TestRequestSegment_AckedOnceItsFateIsSettled proves what a chunk's ack
+// says: the chunk is held, or never will be. One the store holds, a replay
+// of it, one past the turn's bound and one of a turn whose repository was
+// turned off since are acked; one whose write failed is
+// not, its step reads incomplete, and once it is sent again the step reads
+// stored, though its manifest came before.
+func TestRequestSegment_AckedOnceItsFateIsSettled(t *testing.T) {
+	ctx := context.Background()
+	rig := newTransportRig(ctx, t, true, true)
+	exec := func(stmt string, args ...any) {
+		t.Helper()
+		if _, err := rig.pool.Exec(ctx, stmt, args...); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	body := []byte(`{"system":"rules","messages":[]}`)
+	layout, segments, err := decisiontrace.Cut(body, []decisiontrace.RequestSpan{{Kind: "runtime_prompt", Start: 11, End: 16}})
+	if err != nil {
+		t.Fatalf("Cut: %v", err)
+	}
+	chunks := standInSegments(rig.sessionID.String(), rig.promptID, segments)
+	send := func(name string, c sandboxws.RequestSegment, acked bool) {
+		t.Helper()
+		want := ""
+		if acked {
+			want = *c.AckId
+		}
+		if out := rig.send(ctx, t, 1, c); out.AckID != want {
+			t.Fatalf("%s: acked %q, want %q", name, out.AckID, want)
+		}
+	}
+	reads := func(want requeststore.ReadState) {
+		t.Helper()
+		if read, err := rig.store.Read(ctx, rig.sessionID, "s1"); err != nil || read.State != want {
+			t.Fatalf("the step reads %s (%s), %v; want %s", read.State, read.Reason, err, want)
+		}
+	}
+	send("held", chunks[0], true)
+	send("replayed", chunks[0], true)
+	for _, c := range chunks[2:] {
+		send("held", c, true)
+	}
+	exec(`CREATE FUNCTION refuse_chunk() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	exec(`CREATE TRIGGER refuse_chunk BEFORE INSERT ON turn_request_segments FOR EACH ROW EXECUTE FUNCTION refuse_chunk()`)
+	send("its write failed", chunks[1], false)
+	exec(`DROP TRIGGER refuse_chunk ON turn_request_segments`)
+	rig.send(ctx, t, 1, standInManifest(t, rig.sessionID.String(), "s1", layout))
+	reads(requeststore.ReadNotStored)
+	send("sent again", chunks[1], true)
+	reads(requeststore.ReadStored)
+
+	exec(`UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, rig.turnID, platform.MaxTurnRequestStoreBytes)
+	past := standInSegments(rig.sessionID.String(), rig.promptID, []decisiontrace.RequestSegment{{SHA256: strings.Repeat("ab", 32), Data: []byte("past the bound")}})
+	send("past the turn's bound", past[0], true)
+	if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != len(chunks) {
+		t.Fatalf("%d chunks held, want the request's %d", n, len(chunks))
+	}
+
+	exec(`UPDATE turns SET request_store_bytes = 0 WHERE id = $1`, rig.turnID)
+	setRequestStore(ctx, t, rig.store, "acme/app", false)
+	send("its repository turned off since", past[0], true)
+	if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != 0 {
+		t.Fatalf("%d chunks held once the store is off", n)
+	}
+}
+
+// commitCutter closes the next connection that commits once armed, before
+// the COMMIT leaves.
+type commitCutter struct{ armed atomic.Bool }
+
+type cutConn struct {
+	net.Conn
+	cutter *commitCutter
+}
+
+func (c cutConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("commit\x00")) && c.cutter.armed.CompareAndSwap(true, false) {
+		_ = c.Close()
+		return 0, errors.New("connection lost")
+	}
+	return c.Conn.Write(b)
+}
+
+// TestRequestSegment_NotAckedWhenItsEventIsLost proves that an event whose
+// own transaction failed at its commit, so that its chunks were never handed
+// to the store, is not acked: the agent sends them again, and they are held.
+func TestRequestSegment_NotAckedWhenItsEventIsLost(t *testing.T) {
+	ctx := context.Background()
+	cutter := &commitCutter{}
+	config := newTestPool(t).Config()
+	config.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, network, addr)
+		return cutConn{conn, cutter}, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatalf("NewWithConfig: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	rig := newTransportRigOn(ctx, t, pool, true, true)
+	sum := sha256.Sum256([]byte("one"))
+	chunk := standInSegments(rig.sessionID.String(), rig.promptID, []decisiontrace.RequestSegment{{SHA256: hex.EncodeToString(sum[:]), Data: []byte("one")}})[0]
+	cutter.armed.Store(true)
+	for i, want := range []string{"", *chunk.AckId} {
+		out := rig.send(ctx, t, 1, chunk)
+		held := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`)
+		if out.AckID != want || held != i || cutter.armed.Load() {
+			t.Fatalf("send %d: acked %q with %d chunks held (commit cut: %v), want %q and %d", i+1, out.AckID, held, !cutter.armed.Load(), want, i)
+		}
 	}
 }
 
@@ -1035,7 +1185,7 @@ func TestRequestSegment_OutOfBoundsRefusedBeforeItIsDecoded(t *testing.T) {
 		msg   string
 	}{
 		{"longer base64 than a chunk's", platform.MaxRequestSegmentChunkBytes + 3, "sessionactor: request_segment announces more than its bounds; storing nothing"},
-		{"one byte past a chunk", platform.MaxRequestSegmentChunkBytes + 1, "sessionactor: request_segment data past a chunk's bound; storing nothing"},
+		{"one byte past a chunk", platform.MaxRequestSegmentChunkBytes + 1, "sessionactor: request_segment data past an event's bound; storing nothing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureDefaultLoggerJSONSync(t)
@@ -1051,7 +1201,7 @@ func TestRequestSegment_OutOfBoundsRefusedBeforeItIsDecoded(t *testing.T) {
 			if got := countLogLines(t, logs, tc.msg); got != 1 {
 				t.Fatalf("%d refusals %q by the actor, want 1", got, tc.msg)
 			}
-			if got := countLogLines(t, logs, "sessionactor: storing a request segment's chunk failed"); got != 0 {
+			if got := countLogLines(t, logs, "sessionactor: storing a request segment's chunks failed"); got != 0 {
 				t.Fatalf("the store was asked to write an out-of-bounds chunk %d times", got)
 			}
 			if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != 0 {
