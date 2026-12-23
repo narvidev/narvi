@@ -215,3 +215,76 @@ func TestRenderVerdictComment_NarrativeSummaryIsEscaped(t *testing.T) {
 		})
 	}
 }
+
+// TestRenderVerdictComment_ClosesACodeBlockLeftOpen proves no text leaves a
+// code block open around what the comment renders after it: the block is
+// closed at the end of the text, wherever the text stands.
+func TestRenderVerdictComment_ClosesACodeBlockLeftOpen(t *testing.T) {
+	decision := func(d reviewpost.ArchDecision) func(in *reviewpost.VerdictInput) {
+		return func(in *reviewpost.VerdictInput) { in.Digest.ArchDecisions = []reviewpost.ArchDecision{d} }
+	}
+	tests := []struct {
+		name   string
+		change func(in *reviewpost.VerdictInput)
+		want   string
+	}{
+		{"the summary, whose list marker is escaped", func(in *reviewpost.VerdictInput) { in.Summary = "- ```go\nx\n```" },
+			"\n\n\\- ```go\nx\n```\n```\n\n### What this PR does\n"},
+		{"the digest's summary", func(in *reviewpost.VerdictInput) { in.Digest.Summary = "a\n~~~~ go\nx\n~~~" },
+			"\n\na\n~~~~ go\nx\n~~~\n~~~~\n\n### Architecture choices\n"},
+		{"the suggested description", func(in *reviewpost.VerdictInput) { in.Digest.ProposedBody = "a\n```\nx\n~~~" },
+			"\n\na\n```\nx\n~~~\n```\n\n</details>\n\n### Architecture choices\n"},
+		{"a decision, in its item", decision(reviewpost.ArchDecision{Decision: "a\n  ```\n  x", RejectedAlternative: "b", ConventionConformance: "c"}),
+			"- **Decision**: a\n  ```\n  x\n  ```\n  **Alternative rejected**: b\n  **Convention conformance**: c\n\n### "},
+		{"a decision that starts with the block", decision(reviewpost.ArchDecision{Decision: "```\nx\n```", RejectedAlternative: "b", ConventionConformance: "c"}),
+			"- **Decision**: ```\nx\n```\n```\n  **Alternative rejected**: b\n"},
+		{"the alternative rejected", decision(reviewpost.ArchDecision{Decision: "a", RejectedAlternative: "b\n```\nx", ConventionConformance: "c"}),
+			"  **Alternative rejected**: b\n```\nx\n```\n  **Convention conformance**: c\n"},
+		{"the convention conformance", decision(reviewpost.ArchDecision{Decision: "a", RejectedAlternative: "b", ConventionConformance: "c\n```\nx"}),
+			"  **Convention conformance**: c\n```\nx\n```\n\n### Risks to the stack\n"},
+		{"stack risks that start with the block", func(in *reviewpost.VerdictInput) {
+			in.Digest.StackRisks, in.Digest.UnverifiedLimits = "```go\nx\n```", "b"
+		}, "- **Stack risks**: ```go\nx\n```\n```\n- **Not verified**: b\n"},
+		{"what was not verified", func(in *reviewpost.VerdictInput) { in.Digest.UnverifiedLimits = "```go\nx\n```" },
+			"- **Not verified**: ```go\nx\n```\n```\n\n<details>\n"},
+		{"contested points", func(in *reviewpost.VerdictInput) { in.Digest.ContestedPoints = "a\r\n```\r\nx" },
+			"### Contested points\n\na\r\n```\r\nx\n```\n\n<details>\n"},
+		{"but not a block its item's end closes", func(in *reviewpost.VerdictInput) {
+			in.Digest.StackRisks, in.Digest.UnverifiedLimits = "a\n  ```\n  x", "b"
+		}, "- **Stack risks**: a\n  ```\n  x\n- **Not verified**: b\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := validInput()
+			tt.change(&in)
+			_, _, body := renderBuilt(in, nil)
+			checkCutFrame(t, body)
+			if !strings.Contains(body, tt.want) {
+				t.Errorf("the comment does not hold %q:\n%s", tt.want, body)
+			}
+		})
+	}
+}
+
+// TestRenderVerdictComment_ClosingACodeBlockCountsTowardTheLimit proves the
+// line that closes a block is part of what must fit in one comment.
+func TestRenderVerdictComment_ClosingACodeBlockCountsTowardTheLimit(t *testing.T) {
+	in := validInput()
+	in.Summary = "```\n"
+	in.Summary += strings.Repeat("x", reviewpost.MaxCommentBytes-len(renderedWithSummary(in, "```\nx"))+1)
+	whole := renderedWithSummary(in, in.Summary)
+	if len(whole) != reviewpost.MaxCommentBytes || !strings.Contains(whole, in.Summary+"\n```\n\n### What this PR does\n") {
+		t.Fatalf("a comment of exactly the limit is not rendered whole: %d bytes", len(whole))
+	}
+	cut := renderedWithSummary(in, in.Summary+"x")
+	checkCutFrame(t, cut)
+	if !strings.Contains(cut, cutNoticeStart) {
+		t.Error("one byte more is not cut")
+	}
+}
+
+func renderedWithSummary(in reviewpost.VerdictInput, summary string) string {
+	in.Summary = summary
+	_, _, body := renderBuilt(in, nil)
+	return body
+}

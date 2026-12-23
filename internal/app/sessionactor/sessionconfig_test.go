@@ -322,11 +322,10 @@ func TestPullRequestRef(t *testing.T) {
 }
 
 // TestAssembleSessionConfig_SkipRepoHooksFailsClosedOnAClaimReadFailure:
-// SESSION_CONFIG's skipRepoHooks is decided from the session's pull
-// request claim (technical plan §6.4, §27.1), and a claim that could not
-// be read is not known to be in the base, so the session boots without
-// the repository's hooks; with no claim, or a same-repository claim
-// recorded in the base, it boots with them.
+// SESSION_CONFIG's skipRepoHooks is set for every session with a pull
+// request claim, wherever the pull request's head is, and for one whose
+// claim could not be read, which may be a review (technical plan §6.4);
+// with no claim the session boots with the hooks.
 func TestAssembleSessionConfig_SkipRepoHooksFailsClosedOnAClaimReadFailure(t *testing.T) {
 	t.Parallel()
 	inBase, notInBase := true, false
@@ -339,7 +338,7 @@ func TestAssembleSessionConfig_SkipRepoHooksFailsClosedOnAClaimReadFailure(t *te
 	}{
 		{name: "no claim", want: false},
 		{name: "a claim read that failed", readFailed: true, want: true},
-		{name: "a same-repository claim recorded in the base", claim: &sqlcgen.GithubPrSession{RepoFullName: "acme/widgets", PrNumber: 7, HeadInBase: &inBase}, want: false},
+		{name: "a same-repository claim recorded in the base", claim: &sqlcgen.GithubPrSession{RepoFullName: "acme/widgets", PrNumber: 7, HeadInBase: &inBase}, want: true},
 		{name: "a claim recorded not in the base", claim: &sqlcgen.GithubPrSession{RepoFullName: "acme/widgets", PrNumber: 7, HeadInBase: &notInBase}, want: true},
 		{name: "a claim nothing has recorded", claim: &sqlcgen.GithubPrSession{RepoFullName: "acme/widgets", PrNumber: 7}, want: true},
 	} {

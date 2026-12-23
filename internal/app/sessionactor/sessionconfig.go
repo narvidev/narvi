@@ -543,13 +543,10 @@ func (a *Actor) assembleSessionConfigWithClaim(
 		// the credentials it resolves -- see reviewCounterReviewer's own
 		// doc comment, above.
 		ReviewCounterReviewerModel: counterReview.sessionConfigModel(),
-		// SkipRepoHooks (technical plan §6.4, §27.1, §30.4): a pull
-		// request's review session whose head is not in its base
-		// repository boots without the repository's hooks, so code the
-		// pull request brings never runs at boot -- decided from the claim
-		// as it is at this spawn or restore (repohooksgate.go). A claim
-		// that could not be read is not known to be in the base: fail
-		// closed.
-		SkipRepoHooks: claimReadFailed || sessionSkipsRepoHooks(prSession, sessionRow.Repos),
+		// SkipRepoHooks (technical plan §6.4): a pull request's review
+		// session boots without the repository's hooks, wherever its head
+		// is (repohooksgate.go). A claim that could not be read may be one:
+		// fail closed.
+		SkipRepoHooks: claimReadFailed || prSession != nil,
 	}, counterReview, nil
 }

@@ -7,7 +7,7 @@ import (
 
 func TestComputeOutputWithReason(t *testing.T) {
 	phases := []Phase{PhaseQueued, PhaseRunning, PhaseStale, PhaseTerminalAssessed, PhaseTerminalNotAssessed, Phase("bogus")}
-	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedRuntimeCapability, NotAssessedRuntimeModel, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedNoProgress, NotAssessedReason("a_reason_this_binary_does_not_know")}
+	reasons := []NotAssessedReason{"", NotAssessedPersonalLinkOnly, NotAssessedRolloutNotEnrolled, NotAssessedSubstrateUnsupported, NotAssessedPromptNotDelivered, NotAssessedRepoEntitlementRevoked, NotAssessedReviewCheckoutUnsupported, NotAssessedReviewCheckoutFailed, NotAssessedRuntimeCapability, NotAssessedRuntimeModel, NotAssessedNoVerdict, NotAssessedSpendCap, NotAssessedNoProgress, NotAssessedRelayCeiling, NotAssessedReason("a_reason_this_binary_does_not_know")}
 	for _, p := range phases {
 		for _, r := range reasons {
 			t.Run(string(p)+"/"+string(r), func(t *testing.T) {
@@ -22,7 +22,7 @@ func TestComputeOutputWithReason(t *testing.T) {
 				extended := got.Summary != base.Summary
 				named := r == NotAssessedPersonalLinkOnly || r == NotAssessedRolloutNotEnrolled || r == NotAssessedSubstrateUnsupported || r == NotAssessedPromptNotDelivered || r == NotAssessedRepoEntitlementRevoked ||
 					r == NotAssessedReviewCheckoutUnsupported || r == NotAssessedReviewCheckoutFailed || r == NotAssessedRuntimeCapability || r == NotAssessedRuntimeModel ||
-					r == NotAssessedNoVerdict || r == NotAssessedSpendCap || r == NotAssessedNoProgress
+					r == NotAssessedNoVerdict || r == NotAssessedSpendCap || r == NotAssessedNoProgress || r == NotAssessedRelayCeiling
 				wantExtended := p == PhaseTerminalNotAssessed && named
 				if extended != wantExtended {
 					t.Errorf("summary extended = %v, want %v (summary %q)", extended, wantExtended, got.Summary)
@@ -131,6 +131,25 @@ func TestReasonExplanation_RuntimeModel(t *testing.T) {
 	}
 	if NotAssessedRuntimeModel != "runtime_model" || NotAssessedRuntimeModel == NotAssessedRuntimeCapability {
 		t.Errorf("NotAssessedRuntimeModel = %q, want runtime_model, a reason of its own", NotAssessedRuntimeModel)
+	}
+}
+
+// TestReasonExplanation_RelayCeiling pins the sentence a review check adds
+// when the review's model calls reached the relay's bound on one attempt
+// (technical plan §45.5): what stopped it, and that a new request has a limit
+// of its own. It never reads as the session's cap, which it is not.
+func TestReasonExplanation_RelayCeiling(t *testing.T) {
+	if NotAssessedRelayCeiling != "relay_ceiling" {
+		t.Errorf("NotAssessedRelayCeiling = %q, want relay_ceiling", NotAssessedRelayCeiling)
+	}
+	got := ComputeOutputWithReason(PhaseTerminalNotAssessed, NotAssessedRelayCeiling)
+	for _, want := range []string{"stopped before its verdict", "the most one review attempt may make or spend", "starts a new attempt, with its own limit"} {
+		if !strings.Contains(got.Summary, want) {
+			t.Errorf("summary = %q, want it to contain %q", got.Summary, want)
+		}
+	}
+	if strings.Contains(got.Summary, "spend cap") {
+		t.Errorf("summary = %q, must not say %q", got.Summary, "spend cap")
 	}
 }
 

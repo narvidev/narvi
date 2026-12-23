@@ -2856,15 +2856,15 @@ func runBootSequence(
 	// own separate budget and a slower, network-bound failure profile.
 	// Equal values today are a coincidence of tuning, not one concept.
 	//
-	// skipRepoHooks (technical plan §6.4, §27.1, §30.4): a session whose
-	// SESSION_CONFIG sets it boots without the repository's hooks -- a pull
-	// request's review session whose head is not in its base repository,
-	// so code the pull request brings never runs at boot. RunBoot is the
+	// skipRepoHooks (technical plan §6.4): a session whose SESSION_CONFIG
+	// sets it boots without the repository's hooks -- a pull request's
+	// review session, which reads the tree and runs none of it, so a
+	// start.sh the pull request breaks never stops its review. RunBoot is the
 	// one place this agent runs anything the checked-out tree provides --
 	// setup.sh, sync.sh and start.sh, or the services .narvi/services.yml
 	// declares in their place -- so none of it runs, in any boot mode.
 	if skipRepoHooks(cfg) {
-		slog.Info("sandbox-agent: booting without the repository's hooks: the session's head is not in its base repository",
+		slog.Info("sandbox-agent: booting without the repository's hooks, as the session's configuration says",
 			"boot_mode", string(cfg.BootMode), "repos", len(repos))
 	} else if err := boot.RunBoot(ctx, sup, cfg.WorkspaceDir, repos, cfg.BootMode, workspaceMoved, setupRerunLadder, secretEnv, reportBootProgress, onHookRerunTiming,
 		timeouts.HookTimeout, timeouts.ProcessStopGracePeriod,
@@ -2913,7 +2913,7 @@ func runBootSequence(
 }
 
 // skipRepoHooks reports whether cfg's SESSION_CONFIG asks this boot to run
-// none of the repository's hooks (technical plan §6.4, §27.1, §30.4). A
+// none of the repository's hooks (technical plan §6.4). A
 // boot with no SESSION_CONFIG has no repository to run them from.
 func skipRepoHooks(cfg boot.Config) bool {
 	return cfg.SessionConfig != nil && cfg.SessionConfig.SkipRepoHooks
@@ -2921,9 +2921,9 @@ func skipRepoHooks(cfg boot.Config) bool {
 
 // repoHooksSkippedNote is the AGENTS.md notice of a boot without the
 // repository's hooks.
-const repoHooksSkippedNote = "repository hooks: this session booted without the repository's hooks -- setup.sh, sync.sh and start.sh did not run, " +
-	"and no service .narvi/services.yml declares was started -- because its pull request's head is not in its base repository, " +
-	"so code the pull request brings never runs at boot. Dependencies they would install and services they would start are absent."
+const repoHooksSkippedNote = "repository hooks: this session booted without the repository's hooks, as every review does: setup.sh, sync.sh and start.sh did not run, " +
+	"and no service .narvi/services.yml declares was started. Dependencies are the sandbox image's, if it has any, and may not match this checkout; " +
+	"the services are absent."
 
 // repoCodeIdentity is who a repository's own code runs as at this boot
 // (boot.RepoCodeIdentity): the runtime's credential and home, in every
