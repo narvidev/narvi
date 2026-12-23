@@ -4088,8 +4088,10 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
   unrepresentable. **(Amended 2026-12-22, Step 272's pull request 7f: the table holds the providers
   opened to pi, so their key variables, `HF_TOKEN` and `GROQ_API_KEY` among them, are rejected too.
-  A secret stored under one before is dropped at injection, by the rule below, and `control-plane
-  runtime-references` names it with who may edit it.)**
+  A secret stored under one before is dropped at injection, by the rule below; `AGENTS.md`'s boot
+  notes name it, never its value, with the provider the name is reserved for, as they name an
+  automation's variable or a generic cloud identity binding's dropped the same way; and
+  `control-plane runtime-references` names it with who may edit it.)**
 - **The same validation runs again at the injection boundary**, not only at save time:
   sandbox-agent re-runs it over the map the delivery endpoint returns and drops what fails,
   per-entry, warn-and-continue. Save-time validation alone would make the reservation a rule
@@ -4263,7 +4265,8 @@ change, Step 272's PR 9):
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
   write refuses a name no sandbox secret could have, never one not created yet; a document stored
   before its name was reserved (a provider's key variable, §27.1) is still read
-  (`agentconfig.ParseStored`), and that secret is one no session has; a secret the
+  (`agentconfig.ParseStored`), and that secret is one no session has, which the warning below says,
+  naming the provider; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
@@ -13155,11 +13158,14 @@ the reserved names derive: a key is stored for one in Settings at the three scop
 `anthropic`, and its generated models pass `CheckModel` and may be `NARVI_PI_DEFAULT_MODEL`. Their
 key variables are reserved (§27.1), so every variable of `piruntime`'s key table is unset in the
 commands pi runs after the session's entries, and a sandbox secret or an automation variable stored
-under one before reaches no session: the sandbox agent drops it, and `control-plane
-runtime-references` names each, never its value, with the provider whose credential replaces it. A
-model may be added in Settings under any of the eighteen that pi serves through one API (not
+under one before reaches no session: the sandbox agent drops it, says so in `AGENTS.md`, and
+`control-plane runtime-references` names each, never its value, with the provider whose credential
+replaces it, and each MCP server, generic cloud identity binding and static cluster binding that
+names such a variable. A key holding a line break or a NUL is refused at the write (400), for every
+provider; one stored before leaves its own provider out of pi's environment, logged by the
+provider's name, where it stopped every pi turn. A model may be added in Settings under any of the eighteen that pi serves through one API (not
 `fireworks` or `openrouter`), its id at most 128 characters of segments split by `/`, in either
-case. **An agent built before this reads none of these entries, and drops the whole prompt that
+case, and not one of the generated catalogue's in other capitals (409). **An agent built before this reads none of these entries, and drops the whole prompt that
 carries one**, so the control plane sends an entry of an opened provider, or whose id holds a slash
 or a capital, only to a gen whose `ready` advertised `capabilities.modelsFileOpened`; any other
 gen's turn on such a model is refused before it starts, or failed forward when re-sent, naming that
