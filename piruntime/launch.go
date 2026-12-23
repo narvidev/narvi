@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // The files the sandbox agent writes for pi, under a directory owned by
@@ -476,7 +477,7 @@ func Env(e Environment) ([]string, error) {
 			add("no key variable for provider %q", k.Provider)
 		case seen[k.Provider]:
 			add("provider %q is given two keys", k.Provider)
-		case k.Key == "" || strings.ContainsAny(k.Key, "\x00\n\r"):
+		case k.Key == "" || providercredential.ValidateKey(k.Key) != nil:
 			add("provider %q's key is empty or holds a NUL or a line break", k.Provider)
 		default:
 			keys = append(keys, name+"="+k.Key)
