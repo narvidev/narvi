@@ -147,7 +147,7 @@ func TestStallAlertsReadTheShippedTimeouts(t *testing.T) {
 	want := map[string]string{
 		"TurnProcessingStuck": fmt.Sprintf("max(turn_processing_oldest_seconds) > %d for 5m", int(timeouts.TurnProcessingStuckAfter().Seconds())),
 		"TimerPumpBehind":     fmt.Sprintf("max(session_timer_due_oldest_seconds) > %d for 5m", int(timeouts.TimerPumpBehindAfter().Seconds())),
-		"WorkerStalled": `for each worker on each replica: increase(worker_ticks_total{outcome="ok"}[W]) == 0 and worker_ticks_total{outcome="ok"} offset W >= 0, W by worker: ` +
+		"WorkerStalled": `for each worker on each replica: increase(worker_ticks_total{outcome="ok"}[W]) == 0 and worker_ticks_total{outcome="ok"} >= 0 and worker_ticks_total{outcome="ok"} offset W >= 0, W by worker: ` +
 			strings.Join(windows, ", "),
 	}
 	alerts, err := LoadAlerts("../../deploy/observability/alerts")

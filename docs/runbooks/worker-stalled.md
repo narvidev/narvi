@@ -18,7 +18,10 @@ loop does.
 ```
 
 `worker_ticks_total{worker, outcome}` moved by no `ok` on the replica for the
-worker's window, which the alert's condition lists.
+worker's window, which the alert's condition lists. The replica is the
+series' `service.instance.id` (`instance` in a Prometheus-style backend): the
+process logged it at its start, as `service_instance_id`. It is running: the
+alert leaves out a replica that a deploy replaced.
 
 - `error` rising instead: the loop runs and each tick fails. Its `ERROR`
   line (`tick failed`, or `sweep failed` for the request store) carries the

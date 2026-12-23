@@ -14987,7 +14987,7 @@ on the `security` and `turns-and-delivery` dashboards.
 
 As shipped (Step 320's fifth pull request). **History:** `UpsertSandboxForSpawn`, the one statement
 every spawn, restore and resume runs, archives the gen it supersedes itself, so no path can replace a
-gen and leave no row. Migration 000225 adds `replaced_by` (`internal/domain/sandbox.Replacement`:
+gen and leave no row. Migration 000223 adds `replaced_by` (`internal/domain/sandbox.Replacement`:
 `spawn`, `fresh_lineage`, `force_respawn`, `restore`, `resume`, `rotation`) and `last_seen_at`, without
 which a gen's life would count the hours a stopped sandbox waited to be needed; `created_at` is when
 the gen began, NULL when the release before replaced its predecessor. Never the token's hash.
@@ -15000,13 +15000,20 @@ automation engine's four and the image builder's two counted apart, with the loc
 expired-credential cleanup and the request store's sweep beside the ones named above
 (`internal/platform/workerticks.go`). `ok` or `error`, a tick counted when it ends, so a loop that
 hangs counts nothing; a zero recorded as each loop starts, so one that never ticks has a series.
-`WorkerStalled` reads each worker on each replica over a window of its own, a multiple of its interval
-longer than its longest legitimate tick, once the replica is older than the window. A composed
+`WorkerStalled` reads each worker on each replica over a window of its own, a multiple of its interval,
+longer than the batch where a tick is a batch of slow outside calls, once the replica is older than
+the window and while it still exports: one a deploy replaced is not a stalled loop. A composed
 module's workers are the module's to count. `internal/ops` fails a function of the control plane that
 opens a ticker and counts no tick, and an alert whose numbers are not the shipped timeouts'.
+**Replicas:** each process exports under a `service.instance.id` of its own, drawn at its start unless
+the operator sets one, where every replica used to write the same series. So every alert says how it
+combines them, and a check fails one that does not: counters and histograms are added, a gauge that
+every replica reads from the same rows keeps its largest value, and a limit or a loop of a replica's
+own is read on each. A gauge panel says the same in its `replicas` field.
 **Review latency:** the query also counts the attempts that ended with no verdict, are still open, or
-were kept unposted by shadow mode, since the times are the answered ones' alone, and times a request
-whose pull request moved from when it was first made (§24.9). **Scenario 20:** its cap half runs on the
+were kept unposted by shadow mode, since the times are the answered ones' alone, and those whose pull
+request moved before they ran: their request is asked again as another turn (§24.9), timed from that
+second ask, since nothing ties the two for certain. **Scenario 20:** its cap half runs on the
 freeze half's rig, a cap set and raised through the admin route.
 
 ### 51.6 The router's ratings, once it enforces

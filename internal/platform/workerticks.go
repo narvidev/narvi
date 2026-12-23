@@ -58,25 +58,28 @@ type workerCadence struct {
 	stallTicks int
 }
 
-// workerCadences is every Worker's. A stall is never under three intervals,
-// nor under WorkerStallFloor, nor within the longest tick the worker can
-// legitimately take: the outbox's batch of deliveries, the release review's
-// of manifest checks, the image builder's of builds, which their own
-// packages' tests hold against this table.
+// workerCadences is every Worker's. A stall is never under three intervals
+// nor ten minutes. Where a tick makes a bounded batch of slow outside calls
+// one after the other -- the outbox's deliveries, the release review's
+// checks, the image builder's builds and rebuilds, auto-merge's candidates,
+// the timer pump's hydrations -- it is also longer than that batch at its
+// slowest, which those packages' own tests hold against this table. The
+// other ticks are database work and short provider calls, with no such
+// bound: their windows are chosen.
 var workerCadences = map[Worker]workerCadence{
 	WorkerTimerPump:           {func(t Timeouts) time.Duration { return t.TimerPumpInterval }, 120},
 	WorkerActorLockProbe:      {func(t Timeouts) time.Duration { return t.ActorLockProbeInterval }, 60},
 	WorkerExpiredCredentials:  {func(t Timeouts) time.Duration { return t.ExpiredCredentialCleanupInterval }, 3},
-	WorkerReconciler:          {func(t Timeouts) time.Duration { return t.ReconcilerInterval }, 10},
+	WorkerReconciler:          {func(t Timeouts) time.Duration { return t.ReconcilerInterval }, 30},
 	WorkerImageBuild:          {func(t Timeouts) time.Duration { return t.ImageBuildPumpInterval }, 120},
-	WorkerImageRefresh:        {func(t Timeouts) time.Duration { return t.ImageRefreshCheckInterval }, 3},
+	WorkerImageRefresh:        {func(t Timeouts) time.Duration { return t.ImageRefreshCheckInterval }, 12},
 	WorkerOutbox:              {func(t Timeouts) time.Duration { return t.OutboxPumpInterval }, 120},
 	WorkerReleaseReview:       {func(t Timeouts) time.Duration { return t.ReleaseManifestCheckPumpInterval }, 120},
 	WorkerAutomationFanOut:    {func(t Timeouts) time.Duration { return t.AutomationEnginePumpInterval }, 10},
 	WorkerAutomationReconcile: {func(t Timeouts) time.Duration { return t.AutomationEnginePumpInterval }, 10},
 	WorkerAutomationSweep:     {func(t Timeouts) time.Duration { return t.AutomationSweepInterval }, 10},
 	WorkerAutomationTriggers:  {func(t Timeouts) time.Duration { return t.AutomationEnginePumpInterval }, 10},
-	WorkerAutoMerge:           {func(t Timeouts) time.Duration { return t.AutoMergePumpInterval }, 30},
+	WorkerAutoMerge:           {func(t Timeouts) time.Duration { return t.AutoMergePumpInterval }, 60},
 	WorkerWorkflowRelease:     {func(t Timeouts) time.Duration { return t.AutonomyFreezeRecheckInterval }, 10},
 	WorkerModelProbe:          {func(t Timeouts) time.Duration { return t.AddedModelProbePumpInterval }, 20},
 	WorkerDigest:              {func(t Timeouts) time.Duration { return t.DigestPumpInterval }, 6},

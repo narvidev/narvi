@@ -15,6 +15,7 @@
       "title": "Outbox delivery lag",
       "description": "outbox_lag_seconds: age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (internal/app/outboxworker). IMPLEMENTATION_PLAN.md row 77's own 'outbox lag' subject; §5.3's own 'outbox lag'. Zero when nothing is due — watch this alongside outbox-due-backlog below, since this alone reads zero during a sustained outage where every pending row is mid-backoff. By channel (slack, linear, github, rwx, storage), so the panel says which remote end is failing (technical plan §51.4).",
       "type": "gauge",
+      "replicas": "max",
       "metrics": ["outbox_lag_seconds"],
       "unit": "s"
     },
@@ -23,6 +24,7 @@
       "title": "Outbox pending backlog (including mid-backoff)",
       "description": "outbox_due_backlog_count: total count of 'pending' outbox rows, INCLUDING rows still mid-backoff (next_attempt_at in the future). The audit-fix companion to outbox-lag above: stays visible during a sustained outage where every pending row is currently cooling down and outbox_lag_seconds alone would misleadingly read zero. By channel (slack, linear, github, rwx, storage), so the panel says which remote end is failing (technical plan §51.4).",
       "type": "gauge",
+      "replicas": "max",
       "metrics": ["outbox_due_backlog_count"],
       "unit": "{entry}"
     },
@@ -136,6 +138,7 @@
       "title": "Oldest turn processing",
       "description": "turn_processing_oldest_seconds (technical plan §51.5): the age of the oldest processing turn, since its first dispatch; 0 when none is. turn_deadline ends a turn at 3600, and TurnProcessingStuck fires past 3900. Every replica reports the same age: show the maximum. No point means the read failed, not that nothing is stuck.",
       "type": "gauge",
+      "replicas": "max",
       "metrics": ["turn_processing_oldest_seconds"],
       "unit": "s"
     }
