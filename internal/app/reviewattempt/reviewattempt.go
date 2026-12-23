@@ -16,9 +16,11 @@ import (
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
+	"github.com/narvidev/narvi/internal/domain/falsepositive"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
@@ -56,9 +58,18 @@ type Request struct {
 	Read    bool
 }
 
-// Attempt is a composed review attempt: its prompt, and what the turn that
-// carries it records.
+// Attempt is a composed review attempt: what its prompt shows, that prompt,
+// and what the turn that carries it records.
 type Attempt struct {
+	Request Request
+	// Findings are the pull request's findings already answered, each
+	// marked when its file left the diff, Patterns the repository's learned
+	// false positives, and Decisions its prior architecture decisions, each
+	// in the order its block lists them.
+	Findings  []reviewpost.ReconciledFinding
+	Patterns  []falsepositive.Pattern
+	Decisions []knowledge.Candidate
+	// Prompt is what render makes of them.
 	Prompt string
 	// Context is the request's, with the three fields the depth sets
 	// (reviewcontext.ApplyReviewDepth).
@@ -113,7 +124,7 @@ func Read(ctx context.Context, logger *slog.Logger, fetcher reviewcontext.Fetche
 func (c Composer) Compose(ctx context.Context, logger *slog.Logger, req Request) Attempt {
 	log := logger.With("repo_full_name", req.RepoFullName, "pr_number", req.PRNumber)
 	pr := req.Context
-	out := Attempt{KnowledgeMode: knowledge.ModeA}
+	out := Attempt{Request: req, KnowledgeMode: knowledge.ModeA}
 
 	decision, config, prior := appreviewtriage.ComputeDecision(ctx, c.Triage, req.RepoFullName, req.PRNumber, pr)
 	provenance := appreviewtriage.ResolveProvenance(ctx, c.Triage, req.RepoFullName, req.PRNumber)
@@ -138,25 +149,48 @@ func (c Composer) Compose(ctx context.Context, logger *slog.Logger, req Request)
 		BaseRef: pr.BaseRef, BaseSHA: pr.BaseSHA, AncestorChain: pr.AncestorChain, PolicyVersion: pr.PolicyVersion,
 	})
 
-	var blocks reviewcontext.ReviewPromptBlocks
-	blocks.Advisory = reviewcontext.FetchFalsePositivePatterns(ctx, logger, c.Patterns, req.RepoFullName)
+	out.Patterns = reviewcontext.FetchFalsePositivePatterns(ctx, logger, c.Patterns, req.RepoFullName)
 	if c.Decisions != nil {
 		var injected knowledge.InjectedRecord
-		blocks.PriorDecisions, injected = reviewcontext.FetchPriorArchDecisions(ctx, logger, c.Decisions, c.Ranker, c.Timeouts, knowledge.Query{
+		out.Decisions, injected = reviewcontext.FetchPriorArchDecisions(ctx, logger, c.Decisions, c.Ranker, c.Timeouts, knowledge.Query{
 			RepoFullName: req.RepoFullName, Tags: tags, Roots: roots, ChangedPaths: pr.ChangedPaths, Title: pr.Title, PRNumber: req.PRNumber,
 		})
 		out.KnowledgeDecision = encode(log, "the prior decisions shown", injected)
 	}
+	out.Findings = reviewpost.MarkRetired(reviewcontext.FetchAlreadyAnswered(ctx, logger, c.Findings, req.RepoFullName, req.PRNumber), pr.ChangedPaths, pr.DiffTruncated)
+	out.GivenFindings = identities(out.Findings)
+	out.Context = reviewcontext.ApplyReviewDepth(pr, config, depth)
+
+	blocks := out.blocks()
 	// Recorded for an empty prompt too, so the distribution is not that of
 	// the turns that had something to show (§31.2).
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, blocks.Advisory, blocks.PriorDecisions)
-	blocks.AlreadyAnswered, out.GivenFindings = reviewcontext.FetchAlreadyAnswered(ctx, logger, c.Findings, req.RepoFullName, req.PRNumber, pr.ChangedPaths, pr.DiffTruncated)
+	out.Prompt = out.render()
+	return out
+}
 
-	out.Context = reviewcontext.ApplyReviewDepth(pr, config, depth)
-	if req.Read {
-		out.Prompt = reviewcontext.ComposeReviewTurnPrompt(blocks, req.Text, out.Context)
-	} else {
-		out.Prompt = reviewcontext.PrependReviewBlocks(blocks, req.Text)
+// blocks are the context blocks a's prompt opens with.
+func (a Attempt) blocks() reviewcontext.ReviewPromptBlocks {
+	return reviewcontext.ReviewPromptBlocks{
+		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(a.Findings),
+		PriorDecisions:  knowledge.RenderPriorDecisionsBlock(a.Decisions),
+		Advisory:        falsepositive.RenderAdvisoryBlock(a.Patterns),
+	}
+}
+
+// render is a's prompt, from its request, its lists and its context alone.
+func (a Attempt) render() string {
+	if !a.Request.Read {
+		return reviewcontext.PrependReviewBlocks(a.blocks(), a.Request.Text)
+	}
+	return reviewcontext.ComposeReviewTurnPrompt(a.blocks(), a.Request.Text, a.Context)
+}
+
+// identities are findings' identity hashes, in order, never nil.
+func identities(findings []reviewpost.ReconciledFinding) []string {
+	out := make([]string, len(findings))
+	for i, f := range findings {
+		out[i] = f.IdentityHash
 	}
 	return out
 }

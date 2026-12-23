@@ -84,9 +84,9 @@ func TestReviewRetriggerDebounceTimer_PromptIsTheSharedComposition(t *testing.T)
 	fetched := reviewcontext.Fetch(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), diffFetcher, platform.DefaultTimeouts(), owner, repo, f.prNumber, "test-token", nil)
 	prCtx := reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.ReviewDepth(*turns[0].ReviewDepth))
 	want := reviewcontext.ReviewPromptBlocks{
-		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{{
+		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{{
 			IdentityHash: finding.IdentityHash, FilePath: finding.FilePath, Description: finding.Description, Status: reviewpost.FindingStatusOpen,
-		}}, prCtx.ChangedPaths, prCtx.DiffTruncated),
+		}}, prCtx.ChangedPaths, prCtx.DiffTruncated)),
 		PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{{
 			PRNumber: otherPR, Decision: decision.Decision, RejectedAlternative: decision.RejectedAlternative, ConventionConformance: decision.ConventionConformance,
 		}}),

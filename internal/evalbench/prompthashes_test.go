@@ -86,10 +86,10 @@ func renderReviewPrompts(t *testing.T) map[string]string {
 	blocks := reviewcontext.ReviewPromptBlocks{
 		// Rendered with the same changed paths and truncation as the
 		// context it is composed with, as FetchAlreadyAnswered is.
-		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
+		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{
 			{IdentityHash: "0123456789abcdef0123456789abcdef", FilePath: "internal/app/retry.go", Description: "The retry loop has no upper bound.", Status: reviewpost.FindingStatusRebutted, RebuttalText: &rebuttal},
 			{IdentityHash: "fedcba9876543210fedcba9876543210", SentinelKind: &sentinel, FilePath: "internal/app/gone.go", Description: "No test covers the new branch.", Status: reviewpost.FindingStatusOpen},
-		}, fetched.ChangedPaths, fetched.DiffTruncated),
+		}, fetched.ChangedPaths, fetched.DiffTruncated)),
 		PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{{
 			ID: "c1", VerdictID: "v1", RepoFullName: "acme/app", PRNumber: 12, HeadSHA: "4444444444444444444444444444444444444444",
 			Decision: "Retries live in one helper.", RejectedAlternative: "A retry loop per call site.", ConventionConformance: "Follows the platform's timeout table.",

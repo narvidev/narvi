@@ -94,10 +94,10 @@ func TestCompose(t *testing.T) {
 			if !tc.noStores {
 				composer.Findings, composer.Patterns, composer.Decisions = lists, lists, lists
 				blocks = reviewcontext.ReviewPromptBlocks{
-					AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
+					AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{
 						{IdentityHash: gone.IdentityHash, FilePath: gone.FilePath, Description: gone.Description, Status: reviewpost.FindingStatusOpen},
 						{IdentityHash: finding.IdentityHash, FilePath: finding.FilePath, Description: finding.Description, Status: reviewpost.FindingStatusOpen},
-					}, tc.pr.ChangedPaths, false),
+					}, tc.pr.ChangedPaths, false)),
 					PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{decision}),
 					Advisory:       falsepositive.RenderAdvisoryBlock([]falsepositive.Pattern{{Reason: "A bounded loop is not unbounded."}}),
 				}

@@ -119,9 +119,9 @@ func TestRetriggerReview_PromptIsTheSharedComposition(t *testing.T) {
 	prCtx := reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.DepthLight)
 	prCtx.ReviewCostBudgetUSD = 1.25
 	want := reviewcontext.ReviewPromptBlocks{
-		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{{
+		AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{{
 			IdentityHash: finding.IdentityHash, FilePath: finding.FilePath, Description: finding.Description, Status: reviewpost.FindingStatusOpen,
-		}}, prCtx.ChangedPaths, prCtx.DiffTruncated),
+		}}, prCtx.ChangedPaths, prCtx.DiffTruncated)),
 		PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{{
 			PRNumber: otherPR, Decision: decision.Decision, RejectedAlternative: decision.RejectedAlternative, ConventionConformance: decision.ConventionConformance,
 		}}),
