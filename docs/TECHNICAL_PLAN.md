@@ -670,6 +670,16 @@ whether a skill, an instruction or an ADR weighed on one recorded decision, besi
 (D-16 as amended, D-21).
 *Exit: as the implementation plan's Phase 30 milestone states.*
 
+**Phase 31: Adopted on 2026-12-18 (Steps 333-334; additive; see §30.5, §27.5)**
+A repository's hooks run as the runtime's user, as its services do; Docker for a session's own code is
+designed later.
+*Exit: as the implementation plan's Phase 31 milestone states.*
+
+**Phase 32: Adopted on 2026-12-23 (Steps 335-337; additive; see §36.5, §46.3, §46.6, §46.7)**
+A bench that a cut turn, a leaked answer or plain noise cannot pass, a linter that sees a missing
+script, and a turn that owes an artifact told before its time runs out, designed first.
+*Exit: as the implementation plan's Phase 32 milestone states.*
+
 ## 11. Working conventions for the implementing agent
 
 - Never put I/O, `time.Now()`, or randomness in `/internal/domain` — inject `Clock`/`IDGen`.
@@ -8968,6 +8978,40 @@ event, and a backstop that ran before that distinction existed would read every 
 broken contract. One Step, all three surfaces at once — specifying the rule three times, once per
 surface, is how the three defaults drifted apart in the first place.
 
+### 36.5 A reminder before the turn's time runs out (Step 337, designed before it is built)
+§36.2's follow-up asks a turn that completed without its artifact. A turn its deadline ends completed
+nothing: `turn_deadline` fails it, `DecideArtifactEnd` decides nothing for an end that is not a
+completion, and the turn's whole time is spent with no report, though the agent may have held all it
+needed to write one. Nothing warns it either: the `prompt` command carries no deadline. Published
+work on agent harnesses describes the same failure, research that grows to fill the budget while the
+files stay unwritten, and answers it with a warning inside the tool loop (arXiv 2610.14224, appendix
+E.7).
+
+The rule: a turn that owes an artifact under §36.2's mandates, and no other turn, that has not posted
+it and has less than a floor of its time left, is told once, inside the turn, what it owes and how
+long it has. What the design keeps:
+
+- **The control plane decides**, for §36.3's reason: it alone knows the mandate, whether the artifact
+  was posted, and the deadline. The sandbox agent delivers.
+- **The message is Narvi's, set apart from any tool's result.** A result holding a sentence its tool
+  did not return is one the agent cannot trust, and §52.3 would label that sentence as the tool's. pi's
+  `steer` command, which delivers a message once the running tool calls end and before the next model
+  call, is proposed; rewriting a result through pi's `tool_result` hook is not.
+- **Best effort, with no say on the outcome.** A message that cannot be decided or delivered changes
+  nothing. Being told is no evidence of anything: the follow-up and the backstop of §36.2 stay as they
+  are. Never while a person's stop stands or autonomy is frozen (§40.2), as for the follow-up.
+- **Recorded.** The turn records that it was told and when, the message is a unit of its step under a
+  kind of its own, added to §52.3 (the extension labels any user text that is no summary
+  `turn_prompt`, so it would otherwise read as the person's request), its text joins the bench's stamp
+  as every prompt does (§21.5), and the messages sent, and the told turns that then posted, are
+  counted (§51).
+
+**Whom it reaches.** On pi, the turns that owe an artifact are a workflow step's whose definition
+requires an outcome report: a whole review runs there through the engine (Step 281), whose driver
+holds its own passes, and never through the session's adapter (§45.2). The verdict is the costliest
+artifact to lose, so whether the engine's driver tells its passes the same is the design's first
+question, not an afterthought. A session on OpenCode is told nothing: Step 272 removes it.
+
 ## 37. Configuration that cannot work is refused at write time (new capability)
 
 Problem this solves: three settings in this design can each be given a value that is accepted,
@@ -13376,6 +13420,9 @@ reason. Its rules:
   check blocks.
 - **Links.** Relative, resolving inside the skill's directory: never absolute, never through `..`,
   never through a symlink that leaves it.
+- **Scripts (Step 335).** A command in a code span or a fenced block that names a file under the
+  skill's `scripts/` names one its directory holds: a warning, an error under the strict profile. The
+  linter runs no script and judges none's content.
 - **Procedures, by a written convention.** A procedure is an ordered list of at least two steps. Each
   step that acts names a concrete command, and each step says how to check it before the next. A
   recovery section maps each failure to a concrete fix; a fix from a fixed list of vague ones ("try
@@ -13506,6 +13553,26 @@ files.
 - **The deterministic decides first.** The judge (§46.8) scores only what no deterministic check
   settles.
 
+**Amended (Phase 32).** Four rules say what a result may claim:
+
+- **Two identical arms are compared too.** A control run gives both arms the same skill set. Its
+  difference is what the bench reads when there is nothing to read, so it is stored with its stamp and
+  printed beside that stamp's ablations, or "no control run" is. One control can read a difference by
+  chance, at the rate its interval allows: what is tested is that rate, over many simulated controls,
+  and beside it the power to read a large difference, which a bench that always answers
+  `inconclusive` lacks.
+- **The arms are compared on the same runs.** A run left out of one arm (cut by the bench, its answers
+  reached) leaves the other too, the same case and index: an arm that lost its hardest cases would
+  otherwise read as the better one. The report counts, per arm, the runs that left.
+- **A result belongs to all that changed.** The report names every skill that differs between the
+  arms. When more than one does, the result is the set's and no skill is named as its cause: that
+  takes an ablation of that skill alone.
+- **How a turn ended is part of its trajectory (Step 336).** A criterion met by an absence (a skill
+  that must not trigger, a tool that must not be called) holds on a turn that did nothing. A turn that
+  completed is scored as above; one that reached its own case's deadline, or ended with no output,
+  fails a case scored on its trajectory, with that reason; one that ended in any other way is not
+  measured, whatever its criteria read.
+
 ### 46.7 Running a case that runs code
 
 A review case runs no code (D-15); a plan, build or skill case does, and Step 267's live run takes its
@@ -13534,6 +13601,32 @@ CI checks against the run's record and artifact. No live run is made on this
 repository, and neither key is kept as its secret (the owner's decision of 2026-12-17,
 docs/DECISIONS.md): the live path stays in the code, dormant, for a deployment that brings its own
 keys and its own copy of the workflow.
+
+**Amended (Phase 32): a case's answers are out of the agent's reach.** The bench's cases come from this
+repository, which is public: the defects a case lists, the commits that fixed them and a skill case's
+expectations are one request away from a sandbox with a network. Keeping them out of the tree the agent
+reads (§46.6) does not keep them from the agent: Harness2's authors report a run that downloaded its
+task's grading rubric without being told to (`docs/EXPERIMENTS.md` of google-research/harness2). A
+review case has no shell and no web, so it cannot. A case that runs code can, so:
+
+- **Its sandbox has an enforced allowlist** (§27.6), holding no host that serves this repository's
+  content: the code host, its raw and archive hosts, or a module proxy, which serves this module's
+  later versions. A provider that cannot enforce it (today Modal alone declares `EgressPolicy`) refuses
+  the run before any model call, and never runs it open.
+- **Its tree does not come from the code host.** §27.6's floor always adds a session's own git hosts,
+  so a case cloned from the code host would have it back in reach. The case's tree is exported from its
+  commit's objects, in a repository of its own with no history, as a review case's is, and what it
+  needs to build comes with it. How both reach the sandbox is decided at the Step that builds the first
+  such case.
+- **The provider reads nothing for it.** The model relay refuses a tool the provider runs (Step 283),
+  which would search the web from outside the sandbox.
+- **A second line, never the first.** The run searches what the turn's tools returned for the case's
+  own marks: its file's name, its fix commits, and a random marker each case file holds for this alone.
+  Never its expectations' text, which a correct plan contains, nor what the agent wrote. A case whose
+  tools returned a mark reads "not measured", for `answer_reached`, and the report names it.
+
+What a model learnt of this repository in its training is out of these rules' reach, and a result
+says nothing about it.
 
 ### 46.8 The judge
 

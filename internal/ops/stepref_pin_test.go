@@ -165,6 +165,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "333", "a repository's hooks run as the runtime's user, as its services do (shipped)"},
 	{"docs/DECISIONS.md", "334", "Docker in a session, under the runtime's user, designed later"},
 	{"docs/DECISIONS.md", "48", "sentinels + suggestions"},
+	{"docs/DECISIONS.md", "337", "a turn that owes an artifact is told before its time runs out, designed before it is built"},
 	{"docs/guides/README.md", "64", "plan mode: follow-up intent classification (amend vs answer)"},
 	{"docs/guides/README.md", "77", "ops"},
 	{"docs/guides/README.md", "78", "launch readiness"},
