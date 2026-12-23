@@ -5,16 +5,38 @@ import (
 	"strings"
 )
 
-// openCodeFence returns the code fence s leaves open, or "" when what
-// follows s, on a line of its own, is not inside a code block. A block
-// open inside a list item counts as closed: a paragraph after s, at the
-// start of its line, ends the item and the block with it.
-func openCodeFence(s string) string {
-	var top markdownBlock
+// openCodeFence returns the line that closes the code block s leaves open,
+// or "" when what follows s, on a line of its own indented by indent
+// columns, is not inside one. A list item that line is not indented enough
+// for ends there, and a block open in the item with it.
+func openCodeFence(s string, indent int) string {
+	b := &markdownBlock{}
 	for _, line := range strings.Split(lineEnds.Replace(s), "\n") {
-		top.next(expandTabs(line))
+		b.next(expandTabs(line))
 	}
-	return top.fence
+	margin := ""
+	for b.item != nil && indent >= len(margin)+b.indent {
+		margin += strings.Repeat(" ", b.indent)
+		b = b.item
+	}
+	if b.fence == "" {
+		return ""
+	}
+	return margin + b.fence
+}
+
+// closeCodeBlock returns s, then the line that closes the code block it
+// would leave open around what the comment renders next, indented by indent
+// columns. rendered is commentCut.text's.
+func closeCodeBlock(s string, rendered func(string) string, indent int) string {
+	before := s
+	if rendered != nil {
+		before = rendered(s)
+	}
+	if fence := openCodeFence(before, indent); fence != "" {
+		return s + "\n" + fence
+	}
+	return s
 }
 
 // lineEnds turns every CommonMark line ending into LF.
@@ -25,14 +47,22 @@ var lineEnds = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 // fences are open: the fences, the list items that can hold one, and the
 // paragraphs that can hold a list item open. Block quotes and HTML blocks
 // are left out, since the comment escapes every '<' and '>' of the texts
-// this reads.
+// this reads. Tables and link definitions are read as paragraphs, which can
+// misplace a fence only when one of them stands in, or right before, a list
+// item.
 type markdownBlock struct {
 	fence     string         // the open code fence, "" for none
 	paragraph bool           // the last line belongs to a paragraph
 	item      *markdownBlock // the open list item
 	indent    int            // the column where item's content starts
-	blank     bool           // this item's first line was blank, and no other came
+	blank     bool           // this item has had blank lines only
+	depth     int            // how many items this block is in
 }
+
+// maxItemDepth is how many list items deep a text is followed; a marker in
+// the last one is read as text. A line is read again for each item it opens,
+// so a line of markers alone would take the square of its length.
+const maxItemDepth = 100
 
 // listMarker matches a list item's marker and what follows it.
 var listMarker = regexp.MustCompile(`^([-+*]|[0-9]{1,9}[.)])( .*)?$`)
@@ -53,12 +83,9 @@ func (b *markdownBlock) next(line string) {
 
 	if b.item != nil {
 		switch {
-		case text == "" && !b.item.blank:
-			b.item.next("")
-			return
-		case text != "" && indent >= b.indent:
-			b.item.blank = false
-			b.item.next(line[b.indent:])
+		case indent >= b.indent, text == "" && !b.item.blank:
+			b.item.blank = b.item.blank && text == ""
+			b.item.next(line[min(b.indent, len(line)):])
 			return
 		case text != "" && b.item.inParagraph() && (indent > 3 || !opensBlock(text)):
 			// A paragraph goes on without its item's indentation.
@@ -76,6 +103,9 @@ func (b *markdownBlock) next(line string) {
 	}
 
 	marker := listMarker.FindStringSubmatch(text)
+	if b.depth == maxItemDepth {
+		marker = nil
+	}
 	if marker != nil && b.paragraph {
 		// Only an item with content, and numbered 1 if at all, can follow
 		// a paragraph's line.
@@ -101,7 +131,7 @@ func (b *markdownBlock) next(line string) {
 			spaces = 1
 		}
 		b.paragraph = false
-		b.item = &markdownBlock{blank: content == ""}
+		b.item = &markdownBlock{blank: content == "", depth: b.depth + 1}
 		b.indent = indent + len(marker[1]) + spaces
 		if content != "" {
 			b.item.next(line[b.indent:])
