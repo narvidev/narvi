@@ -88,7 +88,9 @@ const openEnumTestSession = `{
 		"source": "level",
 		"parametersVersion": "rp-0123456789ab",
 		"calibrated": null,
-		"late": false
+		"late": false,
+		"rated": true,
+		"label": null
 	}
 }`
 
@@ -126,7 +128,9 @@ const openEnumTestListedSession = `{
 		"source": "fallback",
 		"parametersVersion": "rp-0123456789ab",
 		"calibrated": null,
-		"late": true
+		"late": true,
+		"rated": true,
+		"label": "XL"
 	}
 }`
 

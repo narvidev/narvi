@@ -385,6 +385,47 @@ func (q *Queries) ListProviderCredentialsForResolution(ctx context.Context, arg 
 	return items, nil
 }
 
+const listServedNonPersonalProviderCredentialKinds = `-- name: ListServedNonPersonalProviderCredentialKinds :many
+SELECT DISTINCT provider, kind
+FROM provider_credentials
+WHERE scope <> 'user'
+  AND (kind <> 'oauth' OR oauth_needs_relink = false)
+ORDER BY provider, kind
+`
+
+type ListServedNonPersonalProviderCredentialKindsRow struct {
+	Provider ProviderCredentialProvider `json:"provider"`
+	Kind     ProviderCredentialKind     `json:"kind"`
+}
+
+// Every (provider, kind) a credential that is not a person's own is
+// stored and still served for, at any scope but the user's: what the model
+// router's replay reads (technical plan §50.6) to know whether some
+// session could reach a model's provider, as the router's own pick
+// requires a credential resolved for it and not a person's own (§50.5). A
+// needs-relink oauth row is not served, as
+// ListProviderCredentialsForResolution leaves it out. Reads no
+// credential's value and no person's own row.
+func (q *Queries) ListServedNonPersonalProviderCredentialKinds(ctx context.Context) ([]ListServedNonPersonalProviderCredentialKindsRow, error) {
+	rows, err := q.db.Query(ctx, listServedNonPersonalProviderCredentialKinds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServedNonPersonalProviderCredentialKindsRow
+	for rows.Next() {
+		var i ListServedNonPersonalProviderCredentialKindsRow
+		if err := rows.Scan(&i.Provider, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markProviderCredentialNeedsRelink = `-- name: MarkProviderCredentialNeedsRelink :one
 UPDATE provider_credentials
 SET oauth_needs_relink = true, updated_at = now()
