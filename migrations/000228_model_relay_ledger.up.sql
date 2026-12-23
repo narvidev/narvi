@@ -45,7 +45,7 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 227"). With the control plane scaled to zero, either keep the
+-- version 228"). With the control plane scaled to zero, either keep the
 -- tables (`migrate force` to the previous binary's last version; this file,
 -- run again, keeps their rows) or run the down, which drops them with every
 -- cost they recorded.

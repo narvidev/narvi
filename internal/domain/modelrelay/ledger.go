@@ -25,20 +25,25 @@ const (
 	ReasonTokenReplaced Reason = "token_replaced"
 	// ReasonTokenExpired is a token past its deadline.
 	ReasonTokenExpired Reason = "token_expired"
-	// ReasonCallsInFlight is a call past MaxCallsInFlight. It alone passes
-	// with time: a call that ends makes room.
+	// ReasonCallsInFlight is a call past MaxCallsInFlight. It passes with
+	// time: a call that ends makes room.
 	ReasonCallsInFlight Reason = "calls_in_flight"
+	// ReasonCeilingHeld is a call the ceiling has room for, once the calls
+	// still running give back what they hold beyond their cost. It passes
+	// with time too.
+	ReasonCeilingHeld Reason = "ceiling_held"
 	// ReasonCallLimit is a call past MaxCalls.
 	ReasonCallLimit Reason = "call_limit"
 	// ReasonCeiling is a call whose reservation would take the attempt past
-	// its ceiling.
+	// its ceiling, whatever the calls still running end up costing.
 	ReasonCeiling Reason = "ceiling"
 )
 
-// EndsAttempt reports whether r is a bound that ends the attempt with no
-// verdict: the ledger keeps the first one an attempt met. The ceiling counts
-// the reservations of the calls in flight, so it can refuse a call that what
-// they really cost would have left room for.
+// EndsAttempt reports whether r is a bound that waiting does not lift, and
+// that ends the attempt when it has no verdict: the ledger keeps the first
+// one an attempt met. A smaller call can still pass under a ceiling that
+// refused a larger one, so an attempt that has its verdict keeps it, whatever
+// the ledger kept.
 func (r Reason) EndsAttempt() bool {
 	return r == ReasonCeiling || r == ReasonCallLimit
 }
@@ -55,10 +60,13 @@ type Attempt struct {
 	// Models are the models the attempt may call, each "provider/model".
 	Models []string
 	// Charged is what the attempt's calls have cost under every issuance,
-	// a call still open counting its reservation.
-	Ceiling, Charged MicroUSD
-	// Calls counts every call the attempt has made, InFlight those that can
-	// still be running.
+	// a call still open counting its reservation. Running is the part of it
+	// that calls still running hold, under any issuance: what each does not
+	// cost in the end comes back.
+	Ceiling, Charged, Running MicroUSD
+	// Calls counts every call the attempt has made, InFlight those of its
+	// current issuance that can still be running: the run an earlier one was
+	// issued to is gone, and does not take the places of the one after it.
 	Calls, InFlight int64
 }
 
@@ -77,8 +85,7 @@ func (a Attempt) CheckToken(now time.Time) Reason {
 }
 
 // CheckCall is why a call of model, reserved at reservation, is not made at
-// now, "" when it is. Too many calls in flight is said before the ceiling:
-// once they end, what they really cost can leave room.
+// now, "" when it is. The bounds that waiting does not lift are said first.
 func (a Attempt) CheckCall(now time.Time, model string, reservation MicroUSD) Reason {
 	if r := a.CheckToken(now); r != "" {
 		return r
@@ -88,10 +95,12 @@ func (a Attempt) CheckCall(now time.Time, model string, reservation MicroUSD) Re
 		return ReasonModelNotAllowed
 	case a.Calls >= MaxCalls:
 		return ReasonCallLimit
+	case reservation > a.Ceiling-(a.Charged-a.Running):
+		return ReasonCeiling
 	case a.InFlight >= MaxCallsInFlight:
 		return ReasonCallsInFlight
 	case reservation > a.Ceiling-a.Charged:
-		return ReasonCeiling
+		return ReasonCeilingHeld
 	}
 	return ""
 }

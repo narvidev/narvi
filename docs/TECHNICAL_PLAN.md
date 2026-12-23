@@ -13233,10 +13233,10 @@ first.
 A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
 and the attempt's next call is the one refused.
 
-**The ledger** (migration `000227`) holds, for one attempt, keyed by its turn:
+**The ledger** (migration `000228`) holds, for one attempt, keyed by its turn:
 
 - **Its scope** (`model_relay_scopes`): the models it may call, its ceiling, what its calls are
-  charged, a deadline. Every reservation and every settlement takes this row's lock and holds it for
+  charged, and the turn's deadline. Every reservation and every settlement takes this row's lock and holds it for
   a few statements, never during a call.
 - **Its tokens** (`model_relay_tokens`): one per engine pass, kept as a sha256 alone. A call counts
   for the pass whose token it was made under. Issued again, for another run of the same attempt, the
@@ -13247,8 +13247,9 @@ and the attempt's next call is the one refused.
 
 The ingest of a run record reads `reviewengine.RelayLedger` from it: for each pass, the calls of the
 current issuance that the provider answered. A read that fails gives an unread ledger, never an empty
-one. An attempt stopped by its ceiling, or by the number of calls it may make, keeps that reason, and
-its review check then says so (`relay_ceiling`).
+one. An attempt whose ceiling, or whose number of calls, refused a call for good keeps that reason, and
+its review check says so when it ends with no verdict (`relay_ceiling`). A call the ceiling refuses
+only for what the running calls hold is told to wait, and nothing is kept.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 

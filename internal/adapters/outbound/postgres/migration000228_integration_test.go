@@ -16,7 +16,7 @@ import (
 )
 
 // modelRelayLedgerMigration is model_relay_ledger's version.
-const modelRelayLedgerMigration = 227
+const modelRelayLedgerMigration = 228
 
 // TestMigrationModelRelayLedger_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated to
