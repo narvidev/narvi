@@ -7,6 +7,7 @@
       "title": "Session actors live",
       "description": "session_actors_live: the session actors this replica hosts right now, each holding one advisory lock on the replica's one lock connection and no query-pool connection. A replica whose count drops to 0 while its peers' rise lost its lock connection or is draining for a deploy; a count that only climbs is actors that never reach ActorIdleTTL.",
       "type": "gauge",
+      "replicas": "sum",
       "metrics": ["session_actors_live"],
       "unit": "{actor}"
     },
@@ -23,6 +24,7 @@
       "title": "Lock connection losses (rate)",
       "description": "Rate of session_actor_lock_conn_lost: times this replica lost the one connection holding every one of its actors' advisory locks (§2, §5.1). Each loss stops every actor the replica hosts; each rehydrates on its session's next command once the lost backend lets its lock go, within ActorLockServerReapTime. Any loss alerts (ActorLockConnLostAny).",
       "type": "counter_rate",
+      "replicas": "each",
       "metrics": ["session_actor_lock_conn_lost"],
       "unit": "{connection}/hour"
     },
@@ -39,6 +41,7 @@
       "title": "Query pool: connections checked out",
       "description": "db_pool_acquired_conns: the query-pool connections checked out right now. Actors hold none (their locks live on the separate lock connection, Step 216), so this is query load alone. Read against the pool's size below: at db_pool_max_conns every further acquire waits.",
       "type": "gauge",
+      "replicas": "each",
       "metrics": ["db_pool_acquired_conns"],
       "unit": "{connection}"
     },
@@ -47,6 +50,7 @@
       "title": "Query pool: size",
       "description": "db_pool_max_conns: the query pool's size (NARVI_DB_POOL_MAX_CONNS). The replica opens one more connection beside it for the actors' advisory locks; the fleet needs replicas times (this plus one), with headroom, from Postgres.",
       "type": "gauge",
+      "replicas": "each",
       "metrics": ["db_pool_max_conns"],
       "unit": "{connection}"
     },
@@ -55,6 +59,7 @@
       "title": "Query pool: acquires that waited (rate)",
       "description": "Rate of db_pool_empty_acquires: acquires that found no idle connection and waited for one to be released or opened. A rate while the pool is below its size is the pool growing; a rate while every connection is checked out is callers queueing on the pool, which DBPoolSaturated alerts on once it holds.",
       "type": "counter_rate",
+      "replicas": "each",
       "metrics": ["db_pool_empty_acquires"],
       "unit": "{acquire}/min"
     },
@@ -63,6 +68,7 @@
       "title": "MCP session waits open",
       "description": "mcp_session_waits_active: the bounded session waits (GET /api/sessions/{sessionID}/status?waitSeconds=, narvi_wait_for_session; technical plan §43.20) blocked on this replica right now. Each is capped per caller and per replica and holds no database connection while it sleeps; at the per-replica cap a further wait answers at once with reason capacity, so a count pinned there is callers that cannot wait and fall back to polling.",
       "type": "gauge",
+      "replicas": "each",
       "metrics": ["mcp_session_waits_active"],
       "unit": "{wait}"
     },
@@ -98,6 +104,24 @@
       "metrics": ["http.server.request.duration"],
       "quantile": 0.95,
       "unit": "s"
+    },
+    {
+      "id": "session-timer-due-oldest",
+      "title": "Oldest due timer",
+      "description": "session_timer_due_oldest_seconds (technical plan §51.5): how long the oldest due session timer has waited for a pump to claim it; 0 when none is due. A few seconds is ordinary, and TimerPumpBehind fires past 60. Every replica reports the same age: show the maximum. No point means the read failed, not that nothing waits.",
+      "type": "gauge",
+      "replicas": "max",
+      "metrics": ["session_timer_due_oldest_seconds"],
+      "unit": "s"
+    },
+    {
+      "id": "worker-ticks-rate",
+      "title": "Loop ticks by worker and outcome (rate)",
+      "description": "Rate of worker_ticks_total by worker and outcome (technical plan §51.5): the loops each replica runs on an interval. Every worker has a line, at zero from its start. ok falling to zero is a loop that stopped or hangs, with error rising in its place one that fails each time; WorkerStalled reads the first over a window of each worker's own.",
+      "type": "counter_rate",
+      "replicas": "each",
+      "metrics": ["worker_ticks_total"],
+      "unit": "{tick}/min"
     }
   ]
 }

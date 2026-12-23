@@ -133,8 +133,8 @@ func TestGuardReadout_CoversRegistry(t *testing.T) {
 	}
 	for _, part := range []string{
 		`readout="alert"`,
-		fmt.Sprintf("increase(%s{host}[%dd]) >= %d", guardHostCasesMetric, guard.ReadoutWindowDays, guard.ReadoutMinimumCases),
-		fmt.Sprintf("increase(%s{guard, host}[%dd]) == 0", guardEvaluatedMetric, guard.ReadoutWindowDays),
+		fmt.Sprintf("sum(increase(%s{host}[%dd])) >= %d", guardHostCasesMetric, guard.ReadoutWindowDays, guard.ReadoutMinimumCases),
+		fmt.Sprintf("sum(increase(%s{guard, host}[%dd])) == 0", guardEvaluatedMetric, guard.ReadoutWindowDays),
 	} {
 		if !strings.Contains(alert.Condition, part) {
 			t.Errorf("%s's condition %q does not read %q", guardReadoutAlertName, alert.Condition, part)

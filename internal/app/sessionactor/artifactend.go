@@ -358,23 +358,12 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 			break
 		}
 	}
-	prompt := ""
-	if processing.Prompt != nil {
-		prompt = *processing.Prompt
-	}
 	evidence = turn.ArtifactEvidence{
-		AgentCompleted: true,
-		Readable:       true,
-		ReviewSession:  inReview,
-		WholeAttempt:   attributed.IsReviewAttempt,
-		Narrowed: turn.IsNarrowedRequest(turn.NarrowedRequestFacts{
-			ReviewSession:     inReview,
-			IsReviewAttempt:   processing.IsReviewAttempt,
-			HasReviewHead:     processing.ReviewHeadSha != nil && *processing.ReviewHeadSha != "",
-			HasRequestTrigger: processing.RequestTrigger != nil,
-			IsReminder:        processing.ReminderOf.Valid,
-			CompositionPass:   review.PromptIsCompositionReview(prompt),
-		}),
+		AgentCompleted:    true,
+		Readable:          true,
+		ReviewSession:     inReview,
+		WholeAttempt:      attributed.IsReviewAttempt,
+		Narrowed:          turn.IsNarrowedRequest(narrowedRequestFacts(processing, inReview)),
 		VerdictPosted:     attributed.VerdictPostedAt.Valid,
 		StepMandated:      stepMandated,
 		StepOutcomePosted: stepPosted,
@@ -394,6 +383,24 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 		evidence.Frozen = frozen
 	}
 	return evidence, true, sp.Commit(ctx)
+}
+
+// narrowedRequestFacts are t's columns as turn.IsNarrowedRequest and
+// turn.IsCompositionPass read them; inReview is whether its session is a
+// pull request's review session.
+func narrowedRequestFacts(t sqlcgen.Turn, inReview bool) turn.NarrowedRequestFacts {
+	prompt := ""
+	if t.Prompt != nil {
+		prompt = *t.Prompt
+	}
+	return turn.NarrowedRequestFacts{
+		ReviewSession:     inReview,
+		IsReviewAttempt:   t.IsReviewAttempt,
+		HasReviewHead:     t.ReviewHeadSha != nil && *t.ReviewHeadSha != "",
+		HasRequestTrigger: t.RequestTrigger != nil,
+		IsReminder:        t.ReminderOf.Valid,
+		CompositionPass:   review.PromptIsCompositionReview(prompt),
+	}
 }
 
 // insertArtifactReminder creates the one follow-up turn that reminds

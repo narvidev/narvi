@@ -5,7 +5,8 @@
 // auto-merge candidates pending -> no merge, no auto-fix spawn, no
 // re-review enqueue and no automation invocation occurs while frozen,
 // every candidate is still a candidate after unfreeze, a human command
-// still works, and no running turn is severed." The cap half is Step 148's.
+// still works, and no running turn is severed." The cap half is
+// scenario20_cap_test.go's, on this file's rig.
 //
 // One database, the real components the control plane runs: a session
 // actor registry whose sandboxes are real wsbridge agents on the real
@@ -319,6 +320,10 @@ func newScenario20(ctx context.Context, t *testing.T) *scenario20 {
 		r.Post("/freeze", httpapi.PostFreezeAutonomy(h.Pool, settings, auditLog))
 		r.Post("/unfreeze", httpapi.PostUnfreezeAutonomy(h.Pool, settings, auditLog))
 	})
+	adminRouter.Route("/api/repos/{owner}/{repo}/session-spend-cap", func(r chi.Router) {
+		r.Use(auth.Middleware(userSessions, users))
+		r.Put("/", httpapi.PutSessionSpendCap(h.Pool, narvipg.NewRepoSettingsStore(h.Pool), auditLog, narvipg.NewGitHubPRSessionStore(h.Pool)))
+	})
 	adminServer := httptest.NewServer(adminRouter)
 	t.Cleanup(adminServer.Close)
 	admin, err := users.Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: "s20-admin@example.com", DisplayName: "Scenario Admin", Role: sqlcgen.UserRoleAdmin})
@@ -359,8 +364,15 @@ func newScenario20(ctx context.Context, t *testing.T) *scenario20 {
 	}
 }
 
-// admin calls one admin route and returns its status.
+// admin POSTs to one admin route and returns its status.
 func (s *scenario20) admin(t *testing.T, path string, body string) int {
+	t.Helper()
+	return s.adminCall(t, http.MethodPost, path, body)
+}
+
+// adminCall calls one admin route as the administrator and returns its
+// status.
+func (s *scenario20) adminCall(t *testing.T, method, path, body string) int {
 	t.Helper()
 	var reader *bytes.Reader
 	if body != "" {
@@ -368,7 +380,7 @@ func (s *scenario20) admin(t *testing.T, path string, body string) int {
 	} else {
 		reader = bytes.NewReader(nil)
 	}
-	req, err := http.NewRequest(http.MethodPost, s.adminURL+path, reader)
+	req, err := http.NewRequest(method, s.adminURL+path, reader)
 	if err != nil {
 		t.Fatalf("build request: %v", err)
 	}
@@ -376,7 +388,7 @@ func (s *scenario20) admin(t *testing.T, path string, body string) int {
 	req.AddCookie(&http.Cookie{Name: platform.AuthSessionCookieName, Value: s.adminToken})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("POST %s: %v", path, err)
+		t.Fatalf("%s %s: %v", method, path, err)
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode

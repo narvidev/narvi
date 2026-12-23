@@ -160,6 +160,7 @@ func TestNeeds(t *testing.T) {
 		{"a plan-mode turn", TurnFacts{PlanMode: true}, with(PlanMode)},
 		{"a sentinel fix", TurnFacts{SentinelFix: true}, with(SentinelFixRestriction)},
 		{"a review", TurnFacts{Review: true}, with(VerdictTool, ReviewSubAgents, SubTasks)},
+		{"the release composition pass", TurnFacts{Review: true, CompositionPass: true}, base},
 		{"a session with skills", TurnFacts{Skills: true}, with(Skills)},
 		{"a plan-mode sentinel fix", TurnFacts{PlanMode: true, SentinelFix: true}, with(PlanMode, SentinelFixRestriction)},
 		{"everything", TurnFacts{PlanMode: true, SentinelFix: true, Review: true, Skills: true}, slices.DeleteFunc(slices.Clone(AllCapabilities), func(c Capability) bool { return c == DecisionTrace })},
@@ -184,8 +185,8 @@ func TestNeeds_NeverAsksForDecisionTrace(t *testing.T) {
 	if openCode.Allows(DecisionTrace) {
 		t.Fatal("OpenCode declares decision_trace; only pi's adapter records a step's manifest")
 	}
-	for mask := range 16 {
-		facts := TurnFacts{PlanMode: mask&1 != 0, SentinelFix: mask&2 != 0, Review: mask&4 != 0, Skills: mask&8 != 0}
+	for mask := range 32 {
+		facts := TurnFacts{PlanMode: mask&1 != 0, SentinelFix: mask&2 != 0, Review: mask&4 != 0, Skills: mask&8 != 0, CompositionPass: mask&16 != 0}
 		if need := Needs(facts); slices.Contains(need, DecisionTrace) {
 			t.Errorf("Needs(%+v) = %v asks for decision_trace", facts, need)
 		}
@@ -211,6 +212,8 @@ func TestMissing(t *testing.T) {
 		{"a sentinel fix's plan-mode turn on pi", TurnFacts{PlanMode: true, SentinelFix: true}, pi, nil, ""},
 		{"a review on pi", TurnFacts{Review: true}, pi, []Capability{ReviewSubAgents, VerdictTool}, "this session's runtime `pi` does not declare `review_sub_agents`"},
 		{"a review on OpenCode", TurnFacts{Review: true}, openCode, nil, ""},
+		{"the release composition pass on pi", TurnFacts{Review: true, CompositionPass: true}, pi, nil, ""},
+		{"the release composition pass on OpenCode", TurnFacts{Review: true, CompositionPass: true}, openCode, nil, ""},
 		{"skills on OpenCode", TurnFacts{Skills: true}, openCode, []Capability{Skills}, "this session's runtime `opencode` does not declare `skills`"},
 	}
 	for _, tc := range tests {

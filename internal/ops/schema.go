@@ -33,6 +33,24 @@ const (
 	PanelTypeRatio PanelType = "ratio"
 )
 
+// Replicas is how a panel reads the series its replicas each export: every
+// control-plane process exports its own, told apart by service.instance.id
+// (technical plan §51.5).
+type Replicas string
+
+const (
+	// ReplicasSum adds them: counts, and what each replica holds of a whole.
+	// It is how every counter_rate, histogram_quantile (the buckets are added,
+	// then the quantile taken) and ratio (each side is added) reads unless it
+	// says otherwise.
+	ReplicasSum Replicas = "sum"
+	// ReplicasMax keeps the largest: a value every replica reads from the
+	// same rows, which a sum would multiply.
+	ReplicasMax Replicas = "max"
+	// ReplicasEach draws one line a replica: a limit or a loop of its own.
+	ReplicasEach Replicas = "each"
+)
+
 // Panel is one chart on a Dashboard.
 type Panel struct {
 	// ID is a stable, unique-within-its-dashboard slug — the identifier
@@ -55,6 +73,10 @@ type Panel struct {
 	// Quantile is required (0, 1) exclusive when Type ==
 	// PanelTypeHistogramQuantile; zero-valued and ignored otherwise.
 	Quantile float64 `json:"quantile,omitempty"`
+	// Replicas is how the panel reads its replicas' series. Required for a
+	// gauge, which has no default: a sum is right for some and wrong for
+	// others. Optional otherwise, ReplicasSum when empty.
+	Replicas Replicas `json:"replicas,omitempty"`
 	// Unit is a short display unit ("s", "ratio", "{event}", ...) — not
 	// cross-checked against the instrument's own registered OTel unit
 	// (metric.WithUnit) by this Step's own drift check; a mismatch there
@@ -121,6 +143,15 @@ func (d Dashboard) Validate() error {
 		}
 		if p.Unit == "" {
 			return fmt.Errorf("ops: dashboard %q: panel %q: unit is required", d.Title, p.ID)
+		}
+		switch p.Replicas {
+		case ReplicasSum, ReplicasMax, ReplicasEach:
+		case "":
+			if p.Type == PanelTypeGauge {
+				return fmt.Errorf("ops: dashboard %q: panel %q: a gauge says how it reads its replicas' series (replicas: sum, max or each)", d.Title, p.ID)
+			}
+		default:
+			return fmt.Errorf("ops: dashboard %q: panel %q: unknown replicas %q", d.Title, p.ID, p.Replicas)
 		}
 	}
 	return nil

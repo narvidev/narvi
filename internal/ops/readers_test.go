@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,12 +141,86 @@ func TestCheckAlertConditions(t *testing.T) {
 	}
 }
 
+// TestCheckReplicaReads: a condition adds the replicas' counters and
+// histograms, keeps the largest of their gauges, or says it means each one.
+func TestCheckReplicaReads(t *testing.T) {
+	t.Parallel()
+	registered := map[string]RegisteredInstrument{
+		"a_total": {Kind: "Int64Counter"}, "b_total": {Kind: "Float64ObservableCounter"}, "live": {Kind: "Int64UpDownCounter"},
+		"lag_seconds": {Kind: "Int64Gauge"}, "oldest_seconds": {Kind: "Float64ObservableGauge"}, "a.library.duration": {Kind: "Float64Histogram"},
+	}
+	for _, tc := range []struct {
+		name, condition string
+		want            []string
+	}{
+		{"a counter added", "sum(increase(a_total[5m])) > 0", nil},
+		{"a counter bare", "increase(a_total[5m]) > 0", []string{"a_total"}},
+		{"a counter beside a closed sum", "sum(increase(a_total[1h])) > 3 * increase(b_total[7d])", []string{"b_total"}},
+		{"a counter kept by its largest", "max(increase(a_total[5m])) > 0", []string{"a_total"}},
+		{"an up-down counter bare", "live > 4", []string{"live"}},
+		{"a ratio of sums", "ratio(sum(a_total{reason}), sum(a_total)) > 0.2", nil},
+		{"a ratio half added", "ratio(a_total{reason}, sum(a_total)) > 0.2", []string{"a_total"}},
+		{"a gauge's largest", "for each channel: p95(max(lag_seconds{channel})) > 2400s", nil},
+		{"a gauge added", "sum(oldest_seconds) > 60", []string{"oldest_seconds"}},
+		{"a histogram bare", "p95(a.library.duration) > 2s", []string{"a.library.duration"}},
+		{"a histogram added", "p95(sum(a.library.duration)) > 2s", nil},
+		{"each replica on its own", "on each replica: increase(a_total[5m]) > 0 and lag_seconds >= 1", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, e := range CheckReplicaReads([]Alert{{Name: "X", Condition: tc.condition}}, registered) {
+				got = append(got, e.Metric)
+			}
+			if strings.Join(got, "|") != strings.Join(tc.want, "|") {
+				t.Errorf("errors on %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSLOsQuoteTheShippedConditions: each SLO's alert paragraph quotes the
+// condition in prose, which no other check reads: the quote is the alert's
+// own.
+func TestSLOsQuoteTheShippedConditions(t *testing.T) {
+	t.Parallel()
+	root := repoRoot(t)
+	alerts, err := LoadAlerts(filepath.Join(root, "deploy", "observability", "alerts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "SLOS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := 0
+	for _, paragraph := range strings.Split(string(raw), "\n\n") {
+		text := strings.Join(strings.Fields(paragraph), " ")
+		if !strings.HasPrefix(text, "**Alert.**") {
+			continue
+		}
+		for _, a := range alerts {
+			if !strings.Contains(text, "`"+a.Name+"`") {
+				continue
+			}
+			quoted++
+			if condition := strings.TrimPrefix(a.Condition, "for each channel: "); !strings.Contains(text, "`"+condition+"`") {
+				t.Errorf("docs/SLOS.md's alert paragraph names %s and does not quote its condition, %s", a.Name, condition)
+			}
+		}
+	}
+	if quoted < 5 {
+		t.Errorf("docs/SLOS.md's alert paragraphs name %d alerts, want its five SLOs' at least", quoted)
+	}
+}
+
 // TestEveryInstrumentIsRead is technical plan §51.1's check on the real
 // tree: every instrument internal/, cmd/ and controlplane/ register is
 // named by an alert, a dashboard panel, an SLO or a runbook narvi-metrics
 // block, or excused in deploy/observability/unread.json; every reader names
 // registered instruments only; every excuse is current; and every alert's
-// condition reads exactly the instruments it lists.
+// condition reads exactly the instruments it lists, and says how it
+// combines what each replica exports of them.
 func TestEveryInstrumentIsRead(t *testing.T) {
 	root := repoRoot(t)
 	registered, err := ScanRegisteredInstruments(
@@ -183,6 +258,7 @@ func TestEveryInstrumentIsRead(t *testing.T) {
 
 	errs := CheckInstrumentReaders(registered, CollectMetricReads(dashboards, alerts, runbooks, slos), excuses)
 	errs = append(errs, CheckAlertConditions(alerts, registered)...)
+	errs = append(errs, CheckReplicaReads(alerts, registered)...)
 	for _, e := range errs {
 		t.Error(e)
 	}
