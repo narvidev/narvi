@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	"golang.org/x/sync/semaphore"
 
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -21,18 +20,9 @@ import (
 	"github.com/narvidev/narvi/internal/platform"
 )
 
-// The bounds on what one replica holds for the calls it relays, whoever
-// makes them.
 const (
 	// MaxBodyBytes is the longest request body the relay reads.
 	MaxBodyBytes = 16 << 20
-	// maxCalls is how many calls a replica relays at once.
-	maxCalls = 16
-	// maxHeldBytes bounds the bodies a replica holds at once, from their
-	// first byte until the provider has begun its answer. A body is held
-	// twice while it is admitted, as it came and as it leaves, and counts so:
-	// 16 of the longest kind would be the whole memory a replica is given.
-	maxHeldBytes = 64 << 20
 	// maxErrorBytes bounds what is read of a provider's error.
 	maxErrorBytes = 64 << 10
 )
@@ -78,7 +68,7 @@ type Relay struct {
 	provider ports.ModelProvider
 	timeouts platform.Timeouts
 
-	places, held *semaphore.Weighted
+	room room
 	// draining is set once this process shuts down, and cutting done once
 	// Drain ends the calls in progress.
 	draining atomic.Bool
@@ -90,7 +80,6 @@ type Relay struct {
 func NewRelay(ledger *Service, keys Keys, models modelcatalog.Resolver, added modelcatalog.AddedReader, anthropic ports.ModelProvider, timeouts platform.Timeouts) *Relay {
 	r := &Relay{
 		ledger: ledger, keys: keys, models: models, added: added, provider: anthropic, timeouts: timeouts,
-		places: semaphore.NewWeighted(maxCalls), held: semaphore.NewWeighted(maxHeldBytes),
 	}
 	r.cutting, r.cut = context.WithCancel(context.Background())
 	return r
@@ -128,18 +117,13 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 	if size < 0 {
 		size = MaxBodyBytes
 	}
-	if !r.places.TryAcquire(1) {
-		host.Answer(busy)
-		return
-	}
-	defer r.places.Release(1)
 	counted := 2 * size
-	if !r.held.TryAcquire(counted) {
-		host.Answer(busy)
+	if err := r.room.take(grant.run, counted); err != nil {
+		host.Answer(r.refusal(ctx, err))
 		return
 	}
-	release := func(n int64) { r.held.Release(n); counted -= n }
-	defer func() { release(counted) }()
+	release := func(n int64) { r.room.give(grant.run, share{bytes: n}); counted -= n }
+	defer func() { r.room.give(grant.run, share{calls: 1, bytes: counted}) }()
 
 	admitted, err := r.admit(ctx, in, grant, string(provider))
 	if err != nil {

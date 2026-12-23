@@ -124,10 +124,10 @@ func TestRealPi_AWholeTurnThroughTheRelay(t *testing.T) {
 func TestRealPi_TheCeilingIsNotRetried(t *testing.T) {
 	fake := pitest.NewAnthropic(t, nil)
 	r := newRelayRig(t, 1e7, fakeAnthropic(fake), nil)
-	if _, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + pitest.RealModel}, Ceiling: 1}); err != nil {
+	if _, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + pitest.RealModel}, Ceiling: 1, Deadline: r.now.Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	tokens, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + pitest.RealModel}, Ceiling: 1})
+	tokens, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + pitest.RealModel}, Ceiling: 1, Deadline: r.now.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestRealPi_TheCeilingIsNotRetried(t *testing.T) {
 // issueFor issues the attempt again for an Anthropic model.
 func (r *relayRig) issueFor(model string) map[reviewengine.Pass]string {
 	r.t.Helper()
-	tokens, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + model}, Ceiling: 1e7})
+	tokens, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/" + model}, Ceiling: 1e7, Deadline: r.now.Add(time.Hour)})
 	if err != nil {
 		r.t.Fatalf("IssueAttempt: %v", err)
 	}

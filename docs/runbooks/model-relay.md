@@ -71,4 +71,7 @@ stays far lower.
 
 A replica holds 64 MiB of request bodies at most and relays 16 calls at once.
 Past either, a call is answered 503 and comes back by itself; if reviews wait
-on it, add a replica.
+on it, add a replica. One review takes half of each at most: past that it is
+answered 429 and counted as `calls_in_flight`. A body sent with no
+`Content-Length` counts as the longest: a proxy in front that removes the
+header has a review send its bodies one at a time.

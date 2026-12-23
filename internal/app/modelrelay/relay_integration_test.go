@@ -842,3 +842,60 @@ func TestDo_BoundsAReplica(t *testing.T) {
 		})
 	}
 }
+
+// TestDo_OneRunLeavesTheOthersRoom: a host whose bodies never finish coming,
+// under every token of its attempt, is stopped at its part of the replica,
+// and another review's call goes through.
+func TestDo_OneRunLeavesTheOthersRoom(t *testing.T) {
+	for name, tc := range map[string]struct {
+		length int64
+		room   int
+	}{
+		"calls":                    {length: 1, room: 8},
+		"bodies with no length":    {length: -1, room: 1},
+		"bodies of the most bytes": {length: modelrelay.MaxBodyBytes, room: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRelayRig(t, 1e9, answers(http.StatusOK, start+delta+stop, nil), nil)
+			var tokens []string
+			attempt := newRig(t)
+			for _, token := range attempt.issue(1e9) {
+				tokens = append(tokens, token)
+			}
+			waiting, release := make(chan struct{}), make(chan struct{})
+			var group errgroup.Group
+			slow := func(i int, h *host) {
+				in := incoming(tokens[i%len(tokens)])
+				in.Length, in.Body = tc.length, func() ([]byte, error) {
+					waiting <- struct{}{}
+					<-release
+					return nil, modelrelay.ErrBodySlow
+				}
+				r.Do(context.Background(), in, h)
+			}
+			for i := range tc.room {
+				group.Go(func() error {
+					slow(i, &host{})
+					return nil
+				})
+				<-waiting
+			}
+			h := &host{}
+			slow(tc.room, h)
+			if h.answer == nil || h.answer.Status != http.StatusTooManyRequests || h.answer.ShouldRetry != "true" || h.answer.RetryAfter == "" {
+				t.Errorf("one more of that run got %+v, want to be told to come back", h.answer)
+			}
+			other := &host{}
+			if r.Do(context.Background(), incoming(r.token), other); other.answer != nil || !strings.HasSuffix(other.events(), stop) {
+				t.Errorf("another review's call got %+v and %q, want its whole answer", other.answer, other.events())
+			}
+			// The same attempt's next run has a part of its own.
+			next, again := attempt.issue(1e9)[reviewengine.PassPrimary], &host{}
+			if r.Do(context.Background(), incoming(next), again); again.answer != nil {
+				t.Errorf("the attempt's next run got %+v", again.answer)
+			}
+			close(release)
+			_ = group.Wait()
+		})
+	}
+}

@@ -89,7 +89,7 @@ func newRelayRig(t *testing.T, provider ports.ModelProvider, edit func(*platform
 	relay := modelrelay.NewRelay(r.ledger, modelrelay.Keys{
 		Sessions: narvipg.NewSessionStore(r.pool), PRSessions: narvipg.NewGitHubPRSessionStore(r.pool), Credentials: credentials, EncryptionKey: key,
 	}, modelcatalog.NewResolver("", 1), narvipg.NewAddedModelStore(r.pool), provider, timeouts)
-	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e7}); err != nil {
+	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e7, Deadline: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatalf("IssueAttempt: %v", err)
 	}
 	mux := http.NewServeMux()
@@ -324,14 +324,14 @@ func TestModelRelay_Usage(t *testing.T) {
 	do(t, r.request(ctx, strings.NewReader(relayRequest)))
 	earlier := r.tokens[reviewengine.PassPrimary]
 	var err error
-	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e6}); err != nil {
+	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e6, Deadline: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	model := domain.Model{ID: "claude-sonnet-5"}
 	if _, err := r.ledger.Reserve(ctx, r.tokens[reviewengine.PassFactCheck], "anthropic", domain.Admitted{Model: model, Reservation: 900_000}); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
-	if _, err := r.ledger.Reserve(ctx, r.tokens[reviewengine.PassFactCheck], "anthropic", domain.Admitted{Model: model, Reservation: 900_000}); err == nil {
+	if _, err := r.ledger.Reserve(ctx, r.tokens[reviewengine.PassFactCheck], "anthropic", domain.Admitted{Model: model, Reservation: 1_100_000}); err == nil {
 		t.Fatal("a call past the ceiling was reserved")
 	}
 	code, got := usage(r.tokens[reviewengine.PassPrimary])

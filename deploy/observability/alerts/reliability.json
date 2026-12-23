@@ -202,7 +202,7 @@
       "name": "ModelRelayCallsCutHigh",
       "description": "A meaningful share of the reviews' model calls end before the provider's message does, or fail in a way that may have been billed: each is charged the most it could cost, so reviews reach their ceiling early and end with no verdict.",
       "metrics": ["model_relay_calls_total"],
-      "condition": "ratio(increase(model_relay_calls_total{outcome=~\"reserved|unrecorded\"}[1h]), increase(model_relay_calls_total[1h])) > 0.10, minimum 20 calls in the window",
+      "condition": "ratio(sum(increase(model_relay_calls_total{outcome=~\"reserved|unrecorded\"}[1h])), sum(increase(model_relay_calls_total[1h]))) > 0.10, minimum 20 calls in the window",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. A deploy cuts the few calls in progress and a provider drops one now and then, so the ordinary share is a few percent; one call in ten is a cause that repeats: a proxy that times out, a provider in trouble, a database that does not record. The floor of 20 keeps one cut on a quiet hour from firing. An overload the provider reports itself is unbilled, and is not in the share.",
       "runbook": "docs/runbooks/model-relay.md"

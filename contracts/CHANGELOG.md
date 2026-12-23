@@ -18,7 +18,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   what a review attempt has spent on model calls through the model relay
   and every call it made. New `$defs` entries: MINOR (row 32).
 
-### Routes
+### controlplane/testdata/routes.golden
 
 - Added: `POST /model-relay/anthropic/v1/messages`, a model call through
   the relay. Its request, its answer and its errors are Anthropic's

@@ -69,6 +69,8 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 		default:
 			return final(http.StatusUnauthorized, modelrelay.AnthropicAuthentication, "the token is refused")
 		}
+	case errors.Is(err, errNoRoom):
+		return busy
 	case errors.Is(err, ErrBodyTooLarge):
 		return final(http.StatusRequestEntityTooLarge, modelrelay.AnthropicTooLarge, "the request is too large")
 	case errors.Is(err, ErrBodySlow):

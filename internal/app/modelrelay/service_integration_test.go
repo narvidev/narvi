@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -249,8 +250,8 @@ func TestIssueAttempt_OneTokenPerPassKeptAsAHash(t *testing.T) {
 		}
 		seen[token] = true
 		grant, err := r.Authenticate(ctx, token)
-		if want := (modelrelay.Grant{SessionID: r.session, Pass: pass, Models: []string{sonnet}}); err != nil || !reflect.DeepEqual(grant, want) {
-			t.Errorf("Authenticate(%s's token) = %+v, %v; want %+v", pass, grant, err, want)
+		if err != nil || grant.SessionID != r.session || grant.Pass != pass || !slices.Equal(grant.Models, []string{sonnet}) {
+			t.Errorf("Authenticate(%s's token) = %+v, %v; want its session, its pass and the attempt's models", pass, grant, err)
 		}
 		for _, table := range []string{"model_relay_scopes", "model_relay_tokens", "model_relay_calls"} {
 			var held int

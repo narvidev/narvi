@@ -31,7 +31,7 @@ WHERE turn_id = sqlc.arg('turn_id') AND revoked_at IS NULL;
 
 -- name: GetModelRelayToken :one
 -- A token's pass, its attempt and the attempt's session, without a lock.
-SELECT t.issuance AS token_issuance, t.pass, s.issuance, s.models, s.expires_at, s.revoked_at, u.session_id
+SELECT t.issuance AS token_issuance, t.pass, s.id AS scope_id, s.issuance, s.models, s.expires_at, s.revoked_at, u.session_id
 FROM model_relay_tokens AS t
 JOIN model_relay_scopes AS s ON s.id = t.scope_id
 JOIN turns AS u ON u.id = s.turn_id

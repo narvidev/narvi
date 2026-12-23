@@ -178,6 +178,7 @@ type Grant struct {
 	Pass      reviewengine.Pass
 	// Models are the models a call may name, each "provider/model".
 	Models []string
+	run    run
 }
 
 // Authenticate reads a presented token, a *Denial when it opens no call.
@@ -192,7 +193,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Grant, error)
 	if r := at.CheckToken(s.now()); r != "" {
 		return Grant{}, &Denial{Reason: r}
 	}
-	return Grant{SessionID: row.SessionID, Pass: reviewengine.Pass(row.Pass), Models: row.Models}, nil
+	return Grant{SessionID: row.SessionID, Pass: reviewengine.Pass(row.Pass), Models: row.Models, run: run{row.ScopeID, row.Issuance}}, nil
 }
 
 // Call is a call the ledger let through, to settle once.

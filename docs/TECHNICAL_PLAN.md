@@ -13299,7 +13299,8 @@ the provider; its events, each given whole as it comes; the record of the cost; 
   shutdown has begun.
 - **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting twice
   while it is admitted and once until the provider has begun its answer. Past either, a call is told
-  to come back.
+  to come back. One run takes half of each at most, so a host that sends slowly leaves the other
+  reviews theirs.
 - **An error keeps the provider's shape, and says whether trying again can help**, in the relay's own
   words. The provider's are never passed on: the four that pi acts on are said again from a closed
   list. An error the provider sends in the middle of an answer is held back like its last event, and
