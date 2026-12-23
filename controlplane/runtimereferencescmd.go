@@ -21,8 +21,9 @@ import (
 // runtime-references [-json]` prints every stored model and effort pi
 // cannot run, as text or, with -json, as one JSON document
 // (internal/app/runtimereferences), and every environment variable stored
-// for a session's commands, a sandbox secret's or an automation's, that the
-// sandbox agent drops for its name. An operator runs it before pi becomes
+// for a session that the sandbox agent drops for its name: a sandbox
+// secret's, an automation's, or one an MCP server, a cloud identity binding
+// or a cluster binding names. An operator runs it before pi becomes
 // the default runtime and again before OpenCode is removed. It reads the
 // configuration as serve does (pi's offer, its default model, the deep
 // review path's model), refuses a server below the supported floor, then

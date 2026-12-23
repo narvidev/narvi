@@ -14,11 +14,13 @@
 // decides nothing; the gate and the entries refuse the same references,
 // naming them, to whoever meets them.
 //
-// The report also names every environment variable stored for a session's
-// commands that the sandbox agent drops (StoredName, DroppedName): a
-// provider that joins Narvi's credential table takes its key variable with
-// it (§27.1, one owner per name), so a sandbox secret or an automation's
-// variable stored under that name before reaches no session any more.
+// The report also names every environment variable stored for a session
+// that the sandbox agent drops (StoredName, DroppedName): a provider that
+// joins Narvi's credential table takes its key variable with it (§27.1, one
+// owner per name), so a sandbox secret or an automation's variable stored
+// under that name before reaches no session any more, and neither does what
+// names such a variable: an MCP server of an agent configuration, a generic
+// cloud identity binding, a static cluster binding.
 package runtimereferences
 
 import (
@@ -26,7 +28,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
@@ -44,10 +45,13 @@ const (
 	OwnerSessionCreator = "session creator"
 	// OwnerAutomationOwner is the user an automation's runs act for.
 	OwnerAutomationOwner = "automation owner"
-	// OwnerMaintainers is who edits a workflow definition, or a sandbox
-	// secret of a repository or an environment, which record no creator.
+	// OwnerMaintainers is who edits a workflow definition, a sandbox
+	// secret of a repository or an environment, an environment's agent
+	// configuration, or a cloud identity or cluster binding, which record
+	// no creator.
 	OwnerMaintainers = "maintainers"
-	// OwnerAdministrators is who edits a global sandbox secret.
+	// OwnerAdministrators is who edits a global sandbox secret or the
+	// global agent configuration.
 	OwnerAdministrators = "administrators"
 	// OwnerBuiltIn is a built-in workflow definition, which nobody edits.
 	OwnerBuiltIn = "built in"
@@ -61,9 +65,22 @@ const ConfigurationTable = "configuration"
 
 // The tables a StoredName is read from.
 const (
-	SandboxSecretsTable = "sandbox_secrets"
-	AutomationsTable    = "automations"
+	SandboxSecretsTable        = "sandbox_secrets"
+	AutomationsTable           = "automations"
+	AgentConfigsTable          = "agent_configs"
+	CloudIdentityBindingsTable = "cloud_identity_bindings"
+	ClusterBindingsTable       = "cluster_bindings"
 )
+
+// renamed is what to do, by table, with a name that is now a provider's key
+// variable, after "it is the key variable of provider ...: ".
+var renamed = map[string]string{
+	SandboxSecretsTable:        "store the key as that provider's credential, and what a command needs under another name",
+	AutomationsTable:           "store the key as that provider's credential, and what a command needs under another name",
+	AgentConfigsTable:          "no session holds a sandbox secret of that name, so store the value under another one and name that one here",
+	CloudIdentityBindingsTable: "publish the token's path under another variable",
+	ClusterBindingsTable:       "no session holds a sandbox secret of that name, so store the kubeconfig under another one and name that one here",
+}
 
 // The environment variables a configured reference is read from.
 const (
@@ -115,10 +132,10 @@ type Refused struct {
 	Why    string                          `json:"why"`
 }
 
-// StoredName is one environment variable stored for the commands a session
-// runs: its name, never its value.
+// StoredName is one environment variable a row stores for a session, or
+// names: its name, never its value.
 type StoredName struct {
-	// Table is SandboxSecretsTable or AutomationsTable, and ID the row's.
+	// Table is one of the five above, and ID the row's.
 	Table string
 	ID    string
 	// About says in words what holds the variable.
@@ -127,8 +144,8 @@ type StoredName struct {
 	Name  string
 }
 
-// DroppedName is a stored variable the sandbox agent gives no session, and
-// why.
+// DroppedName is a stored variable the sandbox agent gives no session, or
+// a reference to one, and why.
 type DroppedName struct {
 	Table string `json:"table"`
 	ID    string `json:"id"`
@@ -228,8 +245,9 @@ func Check(ctx context.Context, refs []Reference, pi agentruntime.Offered, resol
 
 // CheckNames checks every stored name as the sandbox agent does when it
 // injects a session's environment, by the same rules
-// (sandboxsecret.ValidateName, automation.ValidateEnvVarShapeAndReservation),
-// and adds to r the ones it drops.
+// (automation.ValidateEnvVarShapeAndReservation for an automation's
+// variable, sandboxsecret.ValidateName for every other), and adds to r the
+// ones it drops.
 func (r *Report) CheckNames(names []StoredName) {
 	for _, n := range names {
 		check := sandboxsecret.ValidateName
@@ -242,23 +260,12 @@ func (r *Report) CheckNames(names []StoredName) {
 			continue
 		}
 		dropped := DroppedName{Table: n.Table, ID: n.ID, About: n.About, Owner: n.Owner, Name: n.Name, Why: err.Error()}
-		if provider, ok := keyProvider(n.Name); ok {
+		if provider, ok := providercredential.ProviderOfEnvVar(n.Name); ok {
 			dropped.Provider = string(provider)
-			dropped.Why = "it is the key variable of provider `" + string(provider) + "`: store the key as that provider's credential, and what a command needs under another name"
+			dropped.Why = "it is the key variable of provider `" + string(provider) + "`: " + renamed[n.Table]
 		}
 		r.DroppedNames = append(r.DroppedNames, dropped)
 	}
-}
-
-// keyProvider is the provider of Narvi's credential table whose key the
-// variable name holds.
-func keyProvider(name string) (providercredential.Provider, bool) {
-	for _, p := range providercredential.AllProviders {
-		if slices.Contains(providercredential.EnvVarNames(p), name) {
-			return p, true
-		}
-	}
-	return "", false
 }
 
 // WriteJSON writes r as one indented JSON document.

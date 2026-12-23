@@ -90,8 +90,9 @@ func (s *RuntimeReferenceStore) Stored(ctx context.Context) ([]runtimereferences
 }
 
 // Names returns the name of every environment variable stored for a
-// session's commands, never a value: the sandbox secrets', then the
-// automations', each with its owner.
+// session, never a value: the sandbox secrets', the automations', then those
+// only named, by an agent configuration's MCP servers, a generic cloud
+// identity binding and a static cluster binding, each with its owner.
 func (s *RuntimeReferenceStore) Names(ctx context.Context) ([]runtimereferences.StoredName, error) {
 	secrets, err := s.q.ListSandboxSecretNames(ctx)
 	if err != nil {
@@ -118,6 +119,46 @@ func (s *RuntimeReferenceStore) Names(ctx context.Context) ([]runtimereferences.
 		names = append(names, runtimereferences.StoredName{
 			Table: runtimereferences.AutomationsTable, ID: v.ID.String(), About: "a variable of automation " + strconv.Quote(v.AutomationName),
 			Owner: referenceOwner(runtimereferences.OwnerAutomationOwner, v.OwnerID, v.OwnerEmail, v.OwnerName), Name: v.EnvVarName,
+		})
+	}
+	references, err := s.q.ListAgentConfigSecretNames(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the sandbox secrets the agent configurations name: %w", err)
+	}
+	for _, r := range references {
+		document, owner := "the global agent configuration", runtimereferences.Owner{Role: runtimereferences.OwnerAdministrators}
+		if r.ScopeTargetID != nil {
+			document, owner.Role = "the agent configuration of environment "+*r.ScopeTargetID, runtimereferences.OwnerMaintainers
+		}
+		names = append(names, runtimereferences.StoredName{
+			Table: runtimereferences.AgentConfigsTable, ID: r.ID.String(),
+			About: r.ValueKind + " " + r.ValueName + " of MCP server " + strconv.Quote(r.ServerName) + " in " + document,
+			Owner: owner, Name: r.SecretName,
+		})
+	}
+	identities, err := s.q.ListCloudIdentityBindingEnvVarNames(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the variables the cloud identity bindings name: %w", err)
+	}
+	for _, b := range identities {
+		about := "the global generic cloud identity binding"
+		if b.ScopeTargetID != nil {
+			about = "the generic cloud identity binding of environment " + *b.ScopeTargetID
+		}
+		names = append(names, runtimereferences.StoredName{
+			Table: runtimereferences.CloudIdentityBindingsTable, ID: b.ID.String(), About: about,
+			Owner: runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}, Name: b.EnvVarName,
+		})
+	}
+	clusters, err := s.q.ListClusterBindingSecretNames(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list the sandbox secrets the cluster bindings name: %w", err)
+	}
+	for _, b := range clusters {
+		names = append(names, runtimereferences.StoredName{
+			Table: runtimereferences.ClusterBindingsTable, ID: b.ID.String(),
+			About: "the static cluster binding " + strconv.Quote(b.ClusterName) + " of environment " + b.EnvironmentID,
+			Owner: runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}, Name: b.SecretName,
 		})
 	}
 	return names, nil

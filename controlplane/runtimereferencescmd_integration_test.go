@@ -5,6 +5,8 @@
 // owner, an unlisted model, an unserved effort, a model added in Settings
 // that is not active, OpenCode's translatable none, and rows it must not
 // read (a turn already run, an archived session, a row naming nothing);
+// every place that stores or names a variable a session is given, each with
+// one that no session is;
 // the JSON document and the text; and the exit status, 0 with references
 // refused.
 package controlplane
@@ -117,7 +119,7 @@ func TestRuntimeReferences(t *testing.T) {
 	// Variables stored for a session's commands: a repository's and a
 	// global secret under two providers' key variables, and one under a
 	// name of its own; Bob's automation, one under a third provider's.
-	const secretValue, varValue = "encrypted-secret-value", "automation-variable-value"
+	const secretValue, varValue, literalValue = "encrypted-secret-value", "automation-variable-value", "literal-header-value"
 	secret := func(scope string, target *string, name string) string {
 		return insertID(ctx, t, pool, `INSERT INTO sandbox_secrets (scope, scope_target_id, name, value_encrypted) VALUES ($1, $2, $3, $4) RETURNING id::text`, scope, target, name, []byte(secretValue))
 	}
@@ -129,11 +131,35 @@ func TestRuntimeReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// What only names a variable: MCP servers of the global and of an
+	// environment's agent configuration, two generic cloud identity
+	// bindings and two static cluster bindings, each with one that a
+	// session is given beside one that none is; another kind of cloud
+	// identity binding and another of cluster binding name none.
+	const envA, envB = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+	globalConfig := insertID(ctx, t, pool, `INSERT INTO agent_configs (scope, document) VALUES ('global', $1) RETURNING id::text`,
+		`{"instructions":["Be brief."],"mcpServers":{"docs":{"url":"https://mcp.example.test","headers":{"X-Team":"`+literalValue+`"},"secretHeaders":{"Authorization":{"secret":"XAI_API_KEY","prefix":"Bearer "},"X-Key":{"secret":"DOCS_KEY"}}},"plain":{"command":"srv"}}}`)
+	envConfig := insertID(ctx, t, pool, `INSERT INTO agent_configs (scope, scope_target_id, document) VALUES ('environment', $1, $2) RETURNING id::text`, envA,
+		`{"mcpServers":{"gh":{"command":"gh-mcp","env":{"GROQ_API_KEY":"`+literalValue+`"},"secretEnv":{"TOKEN":{"secret":"TOGETHER_API_KEY"}}}}}`)
+	insertID(ctx, t, pool, `INSERT INTO agent_configs (scope, scope_target_id, document) VALUES ('environment', $1, '{"instructions":["No server."]}') RETURNING id::text`, envB)
+	identity := func(target *string, scope, kind, params string) string {
+		return insertID(ctx, t, pool, `INSERT INTO cloud_identity_bindings (scope, scope_target_id, kind, audience, params) VALUES ($1, $2, $3, 'aud', $4) RETURNING id::text`, scope, target, kind, params)
+	}
+	globalIdentity := identity(nil, "global", "generic", `{"envVar":"DEEPSEEK_API_KEY"}`)
+	identity(new(envA), "environment", "generic", `{"envVar":"VAULT_TOKEN_PATH"}`)
+	identity(new(envA), "environment", "aws", `{"roleArn":"arn:aws:iam::123456789012:role/narvi"}`)
+	cluster := func(environment, kind, params string) string {
+		return insertID(ctx, t, pool, `INSERT INTO cluster_bindings (environment_id, name, server_url, ca_bundle, auth_kind, params) VALUES ($1, 'prod', 'https://k8s.example.test', 'ca', $2, $3) RETURNING id::text`, environment, kind, params)
+	}
+	staticCluster := cluster(envA, "static", `{"secretName":"KUBECONFIG"}`)
+	cluster(envB, "static", `{"secretName":"PROD_KUBECONFIG"}`)
+	cluster("33333333-3333-3333-3333-333333333333", "oidc", `{"secretName":"HF_TOKEN"}`)
+
 	var out bytes.Buffer
 	if err := runRuntimeReferencesCommand(ctx, []string{"-json"}, &out); err != nil {
 		t.Fatalf("runRuntimeReferencesCommand: %v", err)
 	}
-	if strings.Contains(out.String(), secretValue) || strings.Contains(out.String(), varValue) {
+	if strings.Contains(out.String(), secretValue) || strings.Contains(out.String(), varValue) || strings.Contains(out.String(), literalValue) {
 		t.Errorf("the report prints a stored value:\n%s", out.String())
 	}
 	var report runtimereferences.Report
@@ -183,13 +209,17 @@ func TestRuntimeReferences(t *testing.T) {
 		{runtimereferences.SandboxSecretsTable, repoSecret, "GROQ_API_KEY", "groq", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}},
 		{runtimereferences.SandboxSecretsTable, globalSecret, "HF_TOKEN", "huggingface", runtimereferences.Owner{Role: runtimereferences.OwnerAdministrators}},
 		{runtimereferences.AutomationsTable, automation, "MISTRAL_API_KEY", "mistral", runtimereferences.Owner{Role: runtimereferences.OwnerAutomationOwner, UserID: bob, Email: "bob@example.com", Name: "Bob"}},
+		{runtimereferences.AgentConfigsTable, envConfig, "TOGETHER_API_KEY", "together", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}},
+		{runtimereferences.AgentConfigsTable, globalConfig, "XAI_API_KEY", "xai", runtimereferences.Owner{Role: runtimereferences.OwnerAdministrators}},
+		{runtimereferences.CloudIdentityBindingsTable, globalIdentity, "DEEPSEEK_API_KEY", "deepseek", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}},
+		{runtimereferences.ClusterBindingsTable, staticCluster, "KUBECONFIG", "", runtimereferences.Owner{Role: runtimereferences.OwnerMaintainers}},
 	}
 	var gotNames []name
 	for _, n := range report.DroppedNames {
 		gotNames = append(gotNames, name{n.Table, n.ID, n.Name, n.Provider, n.Owner})
 	}
-	if !slices.Equal(gotNames, wantNames) || report.NamesChecked != 5 {
-		t.Errorf("dropped names\n%+v\nof %d, want\n%+v\nof 5", gotNames, report.NamesChecked, wantNames)
+	if !slices.Equal(gotNames, wantNames) || report.NamesChecked != 12 {
+		t.Errorf("dropped names\n%+v\nof %d, want\n%+v\nof 12", gotNames, report.NamesChecked, wantNames)
 	}
 
 	// The text names every refused reference, then every dropped name, one
@@ -199,12 +229,20 @@ func TestRuntimeReferences(t *testing.T) {
 		t.Fatalf("runRuntimeReferencesCommand: %v", err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 2+len(want)+len(wantNames) || !strings.Contains(lines[0], "6 of 11 references checked cannot run on pi") || !strings.Contains(lines[1+len(want)], "3 of 5 stored environment variable names") {
-		t.Fatalf("text report\n%s\nwant a summary of 6 of 11, one line per refused reference, a summary of 3 of 5 and one line per dropped name", out.String())
+	if len(lines) != 2+len(want)+len(wantNames) || !strings.Contains(lines[0], "6 of 11 references checked cannot run on pi") || !strings.Contains(lines[1+len(want)], "7 of 12 stored environment variable names") {
+		t.Fatalf("text report\n%s\nwant a summary of 6 of 11, one line per refused reference, a summary of 7 of 12 and one line per dropped name", out.String())
 	}
 	for i, w := range wantNames {
 		if line := lines[2+len(want)+i]; !strings.HasPrefix(line, w.table+" "+w.id+" ") || !strings.Contains(line, w.name) {
 			t.Errorf("line %q, want it to name %s %s's %s", line, w.table, w.id, w.name)
+		}
+	}
+	for _, where := range []string{
+		`header Authorization of MCP server "docs" in the global agent configuration`, `env TOKEN of MCP server "gh" in the agent configuration of environment ` + envA,
+		"the global generic cloud identity binding", `the static cluster binding "prod" of environment ` + envA,
+	} {
+		if !strings.Contains(out.String(), where) {
+			t.Errorf("the text report does not say where %q names its variable:\n%s", where, out.String())
 		}
 	}
 	for i, w := range want {

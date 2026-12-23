@@ -371,9 +371,9 @@ func TestReport_Text(t *testing.T) {
 
 // TestCheckNames: a stored variable is dropped as the sandbox agent drops
 // it: under every provider's key variable, naming the provider whose
-// credential replaces it, from a sandbox secret and from an automation
-// alike; under another reserved name, naming no provider; and a lower-case
-// name from a sandbox secret alone. Every other name is kept, and each is
+// credential replaces it, from every table alike, each saying what to do
+// there; under another reserved name, naming no provider; and a lower-case
+// name from any but an automation. Every other name is kept, and each is
 // counted.
 func TestCheckNames(t *testing.T) {
 	t.Parallel()
@@ -381,7 +381,8 @@ func TestCheckNames(t *testing.T) {
 	var names []StoredName
 	type key struct{ table, name string }
 	want := map[key]string{}
-	for _, table := range []string{SandboxSecretsTable, AutomationsTable} {
+	tables := []string{SandboxSecretsTable, AutomationsTable, AgentConfigsTable, CloudIdentityBindingsTable, ClusterBindingsTable}
+	for _, table := range tables {
 		for _, p := range providercredential.AllProviders {
 			for _, name := range providercredential.EnvVarNames(p) {
 				names = append(names, StoredName{Table: table, ID: "r1", About: "a variable", Owner: owner, Name: name})
@@ -392,15 +393,17 @@ func TestCheckNames(t *testing.T) {
 			names = append(names, StoredName{Table: table, ID: "r1", About: "a variable", Owner: owner, Name: name})
 		}
 		want[key{table, "PATH"}] = ""
+		if table != AutomationsTable {
+			want[key{table, "lower_case"}] = ""
+		}
 	}
-	want[key{SandboxSecretsTable, "lower_case"}] = ""
 
 	var report Report
 	report.CheckNames(names)
 	got := map[key]string{}
 	for _, d := range report.DroppedNames {
 		got[key{d.Table, d.Name}] = d.Provider
-		if d.ID != "r1" || d.About != "a variable" || d.Owner != owner || d.Why == "" || (d.Provider != "" && !strings.Contains(d.Why, "`"+d.Provider+"`")) {
+		if d.ID != "r1" || d.About != "a variable" || d.Owner != owner || d.Why == "" || (d.Provider != "" && (!strings.Contains(d.Why, "`"+d.Provider+"`") || renamed[d.Table] == "" || !strings.HasSuffix(d.Why, renamed[d.Table]))) {
 			t.Errorf("dropped %+v does not carry what holds it and why", d)
 		}
 	}
