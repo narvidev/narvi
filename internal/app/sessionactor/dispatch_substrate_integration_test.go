@@ -25,6 +25,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // createTestEnvironmentWithDocker inserts an environments row directly
@@ -90,6 +91,7 @@ func TestDispatch_RefusesDockerRequiredSessionWhenProviderUnsupported(t *testing
 	if err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
+	refused := metrictest.SumFrom(t, otelReader, "sandbox_capability_refused_total", metrictest.Attrs{"capability": "docker"})
 	sendEnsureDispatched(ctx, t, a)
 
 	// A generous, fixed window (matching this package's own established
@@ -97,6 +99,9 @@ func TestDispatch_RefusesDockerRequiredSessionWhenProviderUnsupported(t *testing
 	// own several 300ms sleeps) -- long enough that a real CreateSandbox
 	// call, had the refusal NOT fired, would already have been recorded.
 	time.Sleep(300 * time.Millisecond)
+	if got := metrictest.SumFrom(t, otelReader, "sandbox_capability_refused_total", metrictest.Attrs{"capability": "docker"}) - refused; got != 1 {
+		t.Errorf("sandbox_capability_refused_total for docker moved by %d, want 1: the refusal ended the turn once", got)
+	}
 
 	if got := provider.callCount(); got != 0 {
 		t.Errorf("provider.callCount() = %d, want 0 -- CreateSandbox must never be called for a docker-required session against a provider that does not support it", got)
@@ -174,9 +179,13 @@ func TestDispatch_RefusesEgressAllowlistSessionWhenProviderUnsupported(t *testin
 	if err != nil {
 		t.Fatalf("GetOrSpawn: %v", err)
 	}
+	refused := metrictest.SumFrom(t, otelReader, "sandbox_capability_refused_total", metrictest.Attrs{"capability": "egress_policy"})
 	sendEnsureDispatched(ctx, t, a)
 
 	time.Sleep(300 * time.Millisecond)
+	if got := metrictest.SumFrom(t, otelReader, "sandbox_capability_refused_total", metrictest.Attrs{"capability": "egress_policy"}) - refused; got != 1 {
+		t.Errorf("sandbox_capability_refused_total for egress_policy moved by %d, want 1: the refusal ended the turn once", got)
+	}
 
 	if got := provider.callCount(); got != 0 {
 		t.Errorf("provider.callCount() = %d, want 0 -- CreateSandbox must never be called for an enforced-egress session against a provider that does not support it", got)

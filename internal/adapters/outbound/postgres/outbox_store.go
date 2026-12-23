@@ -139,13 +139,22 @@ func (s *OutboxStore) RenewClaim(ctx context.Context, id pgtype.UUID, nextAttemp
 	})
 }
 
-// CountPending returns the number of 'pending' outbox rows total,
+// CountPendingByKind returns the number of 'pending' outbox rows of each
+// kind that has one,
 // deliberately NOT restricted to next_attempt_at <= now() -- audit fix
 // M15/M17's own outbox_due_backlog_count gauge query, run standalone
 // (outside claimBatch's own transaction) once per outboxworker.Builder
 // pump tick.
-func (s *OutboxStore) CountPending(ctx context.Context) (int64, error) {
-	return s.q.CountPendingOutboxEntries(ctx)
+func (s *OutboxStore) CountPendingByKind(ctx context.Context) (map[string]int64, error) {
+	rows, err := s.q.CountPendingOutboxEntriesByKind(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pending := make(map[string]int64, len(rows))
+	for _, row := range rows {
+		pending[row.Kind] = row.Pending
+	}
+	return pending, nil
 }
 
 // ListDeadLetter returns up to limit 'dead_letter' outbox rows, most-

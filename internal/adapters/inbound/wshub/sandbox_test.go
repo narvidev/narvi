@@ -19,6 +19,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // baseHeaders returns a fresh, valid set of the 3 sandbox-ws handshake
@@ -104,6 +105,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 		query      string
 		headers    map[string]string
 		wantStatus int
+		wantReason string
 	}{
 		{
 			name:       "missing type query param",
@@ -111,6 +113,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "",
 			headers:    baseHeaders(),
 			wantStatus: http.StatusBadRequest,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "malformed type query param (client, not yet implemented)",
@@ -118,6 +121,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=client",
 			headers:    baseHeaders(),
 			wantStatus: http.StatusBadRequest,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "malformed session id",
@@ -125,6 +129,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    baseHeaders(),
 			wantStatus: http.StatusNotFound,
+			wantReason: "unknown_session",
 		},
 		{
 			name:       "missing authorization header",
@@ -132,6 +137,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersWithout("Authorization"),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "malformed authorization scheme",
@@ -139,6 +145,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersOverride("Authorization", "Basic abc123"),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "empty bearer token",
@@ -146,6 +153,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersOverride("Authorization", "Bearer "),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "missing X-Sandbox-ID",
@@ -153,6 +161,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersWithout("X-Sandbox-ID"),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "missing X-Sandbox-Gen",
@@ -160,6 +169,7 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersWithout("X-Sandbox-Gen"),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 		{
 			name:       "malformed X-Sandbox-Gen",
@@ -167,15 +177,17 @@ func TestSandboxHandler_HandshakeRejections(t *testing.T) {
 			query:      "type=sandbox",
 			headers:    headersOverride("X-Sandbox-Gen", "not-a-number"),
 			wantStatus: http.StatusUnauthorized,
+			wantReason: "malformed_handshake",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := doHandshake(t, wsURL, tc.path, tc.query, tc.headers)
-			if got != tc.wantStatus {
-				t.Errorf("status = %d, want %d", got, tc.wantStatus)
-			}
+			metrictest.Moved(t, "sandbox_ws_rejected_total", metrictest.Attrs{"reason": tc.wantReason}, func() {
+				if got := doHandshake(t, wsURL, tc.path, tc.query, tc.headers); got != tc.wantStatus {
+					t.Errorf("status = %d, want %d", got, tc.wantStatus)
+				}
+			})
 		})
 	}
 }
@@ -197,7 +209,10 @@ func TestSandboxHandler_SessionNotFound(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	const nonexistentID = "11111111-1111-1111-1111-111111111111"
-	got := doHandshake(t, wsURL, "/sessions/"+nonexistentID+"/ws", "type=sandbox", baseHeaders())
+	var got int
+	metrictest.Moved(t, "sandbox_ws_rejected_total", metrictest.Attrs{"reason": "unknown_session"}, func() {
+		got = doHandshake(t, wsURL, "/sessions/"+nonexistentID+"/ws", "type=sandbox", baseHeaders())
+	})
 	if got != http.StatusNotFound {
 		t.Errorf("status = %d, want %d", got, http.StatusNotFound)
 	}
@@ -223,7 +238,10 @@ func TestSandboxHandler_DeadSandboxStatus(t *testing.T) {
 	server, wsURL := newTestServer(registry, sandboxStore, platform.DefaultTimeouts())
 	t.Cleanup(server.Close)
 
-	got := doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox", baseHeaders())
+	var got int
+	metrictest.Moved(t, "sandbox_ws_rejected_total", metrictest.Attrs{"reason": "sandbox_stopped"}, func() {
+		got = doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox", baseHeaders())
+	})
 	if got != http.StatusGone {
 		t.Errorf("status = %d, want %d (dead sandbox status)", got, http.StatusGone)
 	}
@@ -247,8 +265,11 @@ func TestSandboxHandler_GenMismatch(t *testing.T) {
 	server, wsURL := newTestServer(registry, sandboxStore, platform.DefaultTimeouts())
 	t.Cleanup(server.Close)
 
-	got := doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox",
-		headersOverride("X-Sandbox-Gen", "999"))
+	var got int
+	metrictest.Moved(t, "sandbox_ws_rejected_total", metrictest.Attrs{"reason": "stale_gen"}, func() {
+		got = doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox",
+			headersOverride("X-Sandbox-Gen", "999"))
+	})
 	if got != http.StatusForbidden {
 		t.Errorf("status = %d, want %d (gen mismatch)", got, http.StatusForbidden)
 	}
@@ -275,8 +296,11 @@ func TestSandboxHandler_BadToken(t *testing.T) {
 	server, wsURL := newTestServer(registry, sandboxStore, platform.DefaultTimeouts())
 	t.Cleanup(server.Close)
 
-	got := doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox",
-		headersOverride("Authorization", "Bearer wrong-token"))
+	var got int
+	metrictest.Moved(t, "sandbox_ws_rejected_total", metrictest.Attrs{"reason": "invalid_token"}, func() {
+		got = doHandshake(t, wsURL, "/sessions/"+sessionID.String()+"/ws", "type=sandbox",
+			headersOverride("Authorization", "Bearer wrong-token"))
+	})
 	if got != http.StatusUnauthorized {
 		t.Errorf("status = %d, want %d (wrong token against a real stored hash)", got, http.StatusUnauthorized)
 	}

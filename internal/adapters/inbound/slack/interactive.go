@@ -280,17 +280,20 @@ func NewInteractivityHandler(deps InteractiveDeps) http.HandlerFunc {
 		// URL-encoded JSON.
 		values, err := url.ParseQuery(string(body))
 		if err != nil {
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "malformed form-encoded body")
 			return
 		}
 		rawPayload := values.Get("payload")
 		if rawPayload == "" {
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "missing payload field")
 			return
 		}
 
 		var envelope interactionEnvelope
 		if err := json.Unmarshal([]byte(rawPayload), &envelope); err != nil {
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "malformed payload JSON")
 			return
 		}

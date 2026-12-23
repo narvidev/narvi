@@ -293,7 +293,7 @@ func agentConfigWrite(w http.ResponseWriter, r *http.Request, scopeOf agentConfi
 // returns the document's raw bytes for agentconfig.Parse, which reads them
 // key by key. 400 and false when the body is not that.
 func readAgentConfigDocument(w http.ResponseWriter, r *http.Request) (json.RawMessage, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body")

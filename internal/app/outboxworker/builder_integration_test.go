@@ -35,6 +35,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/outboxworker"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // newTestPool returns this package's own single, shared Postgres pool --
@@ -178,7 +179,13 @@ func readInt64Gauge(ctx context.Context, t *testing.T, reader *sdkmetric.ManualR
 			if len(gauge.DataPoints) == 0 {
 				return 0, false
 			}
-			return gauge.DataPoints[len(gauge.DataPoints)-1].Value, true
+			// One data point per channel, every one recorded at each tick:
+			// the largest is the reading over all of them.
+			largest := gauge.DataPoints[0].Value
+			for _, dp := range gauge.DataPoints[1:] {
+				largest = max(largest, dp.Value)
+			}
+			return largest, true
 		}
 	}
 	return 0, false
@@ -338,6 +345,8 @@ func TestPumpOnce_DeadLettersAfterMaxAttempts(t *testing.T) {
 	}
 
 	before := readDeadLetterCount(ctx, t, otelReader)
+	slack := metrictest.Attrs{"channel": "slack"}
+	slackBefore := metrictest.SumFrom(t, otelReader, "outbox_dead_letter_total", slack)
 
 	// domain/outbox.MaxAttempts is 10 -- pump enough times, with a sleep
 	// between ticks that comfortably clears the backoff window's own worst
@@ -364,6 +373,9 @@ func TestPumpOnce_DeadLettersAfterMaxAttempts(t *testing.T) {
 	after := readDeadLetterCount(ctx, t, otelReader)
 	if after-before != 1 {
 		t.Fatalf("outbox_dead_letter_total delta = %d, want 1", after-before)
+	}
+	if got := metrictest.SumFrom(t, otelReader, "outbox_dead_letter_total", slack) - slackBefore; got != 1 {
+		t.Errorf("outbox_dead_letter_total%v moved by %d, want 1: the count names the channel that failed", slack, got)
 	}
 
 	// A dead-lettered row must never be re-claimed by a later tick.
@@ -738,6 +750,18 @@ func TestPumpOnce_OutboxDueBacklogCount_ReflectsBacklogIndependentOfCurrentTickC
 	}
 	if backlog != backlogSize {
 		t.Errorf("outbox_due_backlog_count = %d, want %d (every 'pending' row, regardless of next_attempt_at)", backlog, backlogSize)
+	}
+
+	// Once the rows are gone the gauge says so on their channel too: a
+	// channel left out of a tick would keep its last value.
+	if _, err := pool.Exec(ctx, `DELETE FROM outbox`); err != nil {
+		t.Fatal(err)
+	}
+	if err := builder.PumpOnce(ctx); err != nil {
+		t.Fatalf("PumpOnce: %v", err)
+	}
+	if backlog, _ := readInt64Gauge(ctx, t, otelReader, "outbox_due_backlog_count"); backlog != 0 {
+		t.Errorf("outbox_due_backlog_count = %d with nothing pending, want 0 on every channel", backlog)
 	}
 }
 

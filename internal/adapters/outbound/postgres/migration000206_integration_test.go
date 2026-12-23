@@ -174,7 +174,7 @@ func TestUpsertReviewFinding_RestatedAfterFixLanded(t *testing.T) {
 	// Each reach brings the finding from open to its status through the
 	// store's own writes, as the endpoints and workers that own them do.
 	applied := func(t *testing.T, pr int32, _ pgtype.UUID) {
-		if _, err := findings.MarkFixApplied(ctx, repo, pr, refoundHash); err != nil {
+		if _, err := findings.MarkFixApplied(ctx, repo, pr, refoundHash, ""); err != nil {
 			t.Fatalf("apply the suggestion: %v", err)
 		}
 	}

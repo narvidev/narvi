@@ -98,3 +98,32 @@ func notAMeterMethod(s string) string { return s }
 		t.Errorf("found %d instruments, want 0 (neither call site is a literal-named instrument registration): %v", len(got), got)
 	}
 }
+
+// TestScanRegisteredInstruments_NamesALibrarysOwn: a call of otelhttp's
+// middleware stands for the instrument it registers, which no source here
+// names, and nothing else named NewHandler does.
+func TestScanRegisteredInstruments_NamesALibrarysOwn(t *testing.T) {
+	for _, tc := range []struct {
+		name, call string
+		want       bool
+	}{
+		{"the middleware", `otelhttp.NewMiddleware("")`, true},
+		{"the handler", `otelhttp.NewHandler(nil, "")`, true},
+		{"the client transport", `otelhttp.NewTransport(nil)`, false},
+		{"another package's handler", `mcp.NewHandler(nil)`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "fake.go"), []byte("package fake\n\nvar x = "+tc.call+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ScanRegisteredInstruments(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := got["http.server.request.duration"]; ok != tc.want || len(got) > 1 {
+				t.Errorf("found %v, want the request metric: %v", got, tc.want)
+			}
+		})
+	}
+}

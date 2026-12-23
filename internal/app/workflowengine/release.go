@@ -405,7 +405,9 @@ func (r *HeldAdvanceReleaser) releaseHold(ctx context.Context, h sqlcgen.Workflo
 	}
 	stepID := workflow.ID(stepRun.StepDefinitionID.String())
 
+	var counts CommitCounts
 	deps := Deps{
+		OnCommit:            counts.Owe,
 		Workflows:           workflows,
 		Turns:               r.turns.WithTx(tx),
 		SlackThreadSessions: r.slackThreadSessions.WithTx(tx),
@@ -428,6 +430,7 @@ func (r *HeldAdvanceReleaser) releaseHold(ctx context.Context, h sqlcgen.Workflo
 	if err := tx.Commit(ctx); err != nil {
 		return releaseGone, fmt.Errorf("commit: %w", err)
 	}
+	counts.Run(ctx)
 	dispatched := ""
 	if applied.DispatchedTurnID != nil {
 		dispatched = applied.DispatchedTurnID.String()

@@ -106,6 +106,11 @@ type Deps struct {
 	// internal/app/sessionactor keeps every caller wiring it.
 	Autonomy *autonomy.Bound
 
+	// OnCommit queues a count to add once the caller's transaction has
+	// committed, and never otherwise (technical plan §51.4): the session
+	// actor's own queue, or a CommitCounts.
+	OnCommit func(count func(ctx context.Context))
+
 	// EpistemicCheckDefault (F6, adversarial review) is the SAME
 	// platform.Config.EpistemicCheckDefault value every other
 	// createTurnLocked-reaching caller in this codebase now threads

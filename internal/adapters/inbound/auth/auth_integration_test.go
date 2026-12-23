@@ -1241,6 +1241,63 @@ func TestMiddleware(t *testing.T) {
 	}
 }
 
+// TestMiddleware_ASessionThatCannotBeReadIsAFailure: when the session or
+// its user cannot be read, a signed-in person is answered 500, never the
+// 401 of a signed-out one, and the route never runs. Without a cookie
+// there is nothing to read, so the answer is still 401.
+func TestMiddleware_ASessionThatCannotBeReadIsAFailure(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	users, sessions := narvipg.NewUserStore(pool), narvipg.NewUserSessionStore(pool)
+	user, err := users.Create(ctx, sqlcgen.CreateUserParams{PrimaryEmail: "outage@example.com", DisplayName: "Outage", Role: sqlcgen.UserRoleMember})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := platform.GenerateToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.Create(ctx, sqlcgen.CreateUserSessionParams{UserID: user.ID, TokenHash: platform.HashToken(token), ExpiresAt: pgtypeTimestamptz(time.Now().Add(time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	unreachable, err := pgxpool.NewWithConfig(ctx, pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable.Close()
+
+	for _, tc := range []struct {
+		name     string
+		sessions *narvipg.UserSessionStore
+		users    *narvipg.UserStore
+		cookie   string
+		want     int
+		wantBody string
+	}{
+		{"both read", sessions, users, token, http.StatusOK, ""},
+		{"the session cannot be read", narvipg.NewUserSessionStore(unreachable), users, token, http.StatusInternalServerError, `{"error":"internal error"}`},
+		{"its user cannot be read", sessions, narvipg.NewUserStore(unreachable), token, http.StatusInternalServerError, `{"error":"internal error"}`},
+		{"no cookie, nothing to read", narvipg.NewUserSessionStore(unreachable), users, "", http.StatusUnauthorized, `{"error":"unauthorized"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ran := false
+			h := auth.Middleware(tc.sessions, tc.users)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { ran = true }))
+			req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: platform.AuthSessionCookieName, Value: tc.cookie})
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want || rec.Body.String() != tc.wantBody {
+				t.Errorf("answered %d %q, want %d %q", rec.Code, rec.Body.String(), tc.want, tc.wantBody)
+			}
+			if wantRan := tc.want == http.StatusOK; ran != wantRan {
+				t.Errorf("the route ran = %v, want %v", ran, wantRan)
+			}
+		})
+	}
+}
+
 // --- (h) logout ---
 
 func TestLogout(t *testing.T) {

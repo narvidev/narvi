@@ -89,6 +89,7 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		// (1) ?type=sandbox -- the client-hub type is §6.2's own job,
 		// not yet implemented; this route only serves the sandbox half.
 		if r.URL.Query().Get("type") != "sandbox" {
+			recordSandboxRejected(r.Context(), rejectedMalformedHandshake)
 			http.Error(w, "unsupported or missing ws type", http.StatusBadRequest)
 			return
 		}
@@ -99,6 +100,7 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		rawSessionID := chi.URLParam(r, "sessionID")
 		var sessionID pgtype.UUID
 		if err := sessionID.Scan(rawSessionID); err != nil {
+			recordSandboxRejected(r.Context(), rejectedUnknownSession)
 			http.Error(w, "session not found", http.StatusNotFound)
 			return
 		}
@@ -106,12 +108,14 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		// (3) Authorization: Bearer <token>
 		token, ok := bearerToken(r)
 		if !ok {
+			recordSandboxRejected(r.Context(), rejectedMalformedHandshake)
 			http.Error(w, "missing or malformed authorization header", http.StatusUnauthorized)
 			return
 		}
 
 		// (4) X-Sandbox-ID: presence only (honest gap, see doc comment).
 		if r.Header.Get("X-Sandbox-ID") == "" {
+			recordSandboxRejected(r.Context(), rejectedMalformedHandshake)
 			http.Error(w, "missing X-Sandbox-ID", http.StatusUnauthorized)
 			return
 		}
@@ -119,6 +123,7 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		// (5) X-Sandbox-Gen: base-10 integer.
 		gen, err := strconv.Atoi(r.Header.Get("X-Sandbox-Gen"))
 		if err != nil {
+			recordSandboxRejected(r.Context(), rejectedMalformedHandshake)
 			http.Error(w, "missing or malformed X-Sandbox-Gen", http.StatusUnauthorized)
 			return
 		}
@@ -137,10 +142,12 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		row, err := sandboxes.Get(ctx, sessionID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
+				recordSandboxRejected(ctx, rejectedUnknownSession)
 				http.Error(w, "session not found", http.StatusNotFound)
 				return
 			}
 			logger.Error("wshub: get sandbox failed", "error", err)
+			recordSandboxRejected(ctx, rejectedError)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
@@ -149,6 +156,7 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		// Suspect sandbox is deliberately NOT dead (IsDeadSandboxStatus is
 		// a deny-list) -- it must still be allowed to reconnect.
 		if sandbox.IsDeadSandboxStatus(sandbox.State(row.Status)) {
+			recordSandboxRejected(ctx, rejectedSandboxStopped)
 			http.Error(w, "session stopped", http.StatusGone)
 			return
 		}
@@ -157,12 +165,14 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		if gen != int(row.Gen) {
 			logger.Warn("wshub: rejecting sandbox ws connect: gen mismatch",
 				"presented_gen", gen, "sandbox_gen", row.Gen)
+			recordSandboxRejected(ctx, rejectedStaleGen)
 			http.Error(w, "gen mismatch", http.StatusForbidden)
 			return
 		}
 
 		// (9) token verification.
 		if !verifySandboxToken(token, row.TokenHash) {
+			recordSandboxRejected(ctx, rejectedInvalidToken)
 			http.Error(w, "invalid sandbox token", http.StatusUnauthorized)
 			return
 		}
@@ -173,16 +183,19 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		if err != nil {
 			if errors.Is(err, sessionactor.ErrSessionActorElsewhere) {
 				logger.Warn("wshub: session actor owned elsewhere; no cross-pod routing built yet", "error", err)
+				recordSandboxRejected(ctx, rejectedActorElsewhere)
 				http.Error(w, "session actor owned elsewhere", http.StatusServiceUnavailable)
 				return
 			}
 			if errors.Is(err, sessionactor.ErrActorUnavailable) {
 				logger.Warn("wshub: session actor unavailable on this replica; asking the sandbox to reconnect later", "error", err)
 				setRetryAfter(w, timeouts.ActorHydrateTimeout)
+				recordSandboxRejected(ctx, rejectedActorUnavailable)
 				http.Error(w, "session actor unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			logger.Error("wshub: GetOrSpawn failed", "error", err)
+			recordSandboxRejected(ctx, rejectedError)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}

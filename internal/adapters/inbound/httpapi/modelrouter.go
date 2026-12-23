@@ -147,7 +147,7 @@ func modelRouterWrite(w http.ResponseWriter, r *http.Request) (pgtype.UUID, bool
 // outside its enum) and decodes it strictly into into, refusing a key the
 // contract does not name. 400 and false when either refuses.
 func readModelRouterBody(w http.ResponseWriter, r *http.Request, contract, into any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body")

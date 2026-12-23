@@ -254,7 +254,7 @@ func TestVerdictFindings_RecordsClassAndScope(t *testing.T) {
 		Status: reviewpost.FindingStatusOpen,
 	}
 	stored := []reviewpost.StoredFinding{{Finding: reported[0], Status: reviewpost.FindingStatusOpen}, carried}
-	rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(reported, stored), stored, nil, nil)
+	rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(reported, stored), stored, nil, true, nil)
 	if len(rows) != 2 {
 		t.Fatalf("rows = %+v, want one reported and one carried over", rows)
 	}
@@ -507,7 +507,7 @@ func TestVerdictFindings_AnsweredRowRecordsTheStoredClass(t *testing.T) {
 		Status: reviewpost.FindingStatusRebutted,
 	}
 	stored := []reviewpost.StoredFinding{answered}
-	rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(nil, stored), stored, nil,
+	rows := reviewpost.VerdictFindings(reviewpost.BuildFindingsView(nil, stored), stored, nil, true,
 		[]reviewpost.MatchedOutcome{{IdentityHash: "answered", Outcome: reviewpost.OutcomeFixed}})
 	if len(rows) != 1 || rows[0].Presence != reviewpost.PresenceAnswered {
 		t.Fatalf("rows = %+v, want one answered row", rows)

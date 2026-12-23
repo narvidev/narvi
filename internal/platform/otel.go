@@ -92,11 +92,11 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/exporters/stdout/stdoutmetric"
-	"go.opentelemetry.io/otel/exporters/stdout/stdouttrace"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.37.0"
+	"golang.org/x/sync/errgroup"
 )
 
 // SetupOTel builds a resource identifying this process as serviceName,
@@ -107,9 +107,9 @@ import (
 //
 // otlpEndpoint is §33's control-plane-only opt-in (platform.Config.
 // OTLPEndpoint's own doc comment has the full gating rule and every
-// validation detail). Empty (the default) keeps building the stdouttrace/
-// stdoutmetric exporters this file has always used -- byte-identical to
-// every deployment before §33, dev and CI included. A non-empty value (a
+// validation detail). Empty (the default) keeps building the stdoutmetric
+// exporter this file has always used and samples no span (§51.4) -- the
+// same stdout as every deployment before §33, dev and CI included. A non-empty value (a
 // validated absolute http(s) URL with no path of its own, guaranteed by
 // Config.OTLPEndpoint's own boot-time validation, never accepted raw from a
 // caller) swaps in otlptracehttp/otlpmetrichttp instead, both built from
@@ -143,16 +143,16 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 		return nil, err
 	}
 
-	var traceExporter sdktrace.SpanExporter
+	var tracing []sdktrace.TracerProviderOption
 	var metricExporter metric.Exporter
 	if otlpEndpoint == "" {
 		// Baseline/dev-friendly default (§5.3), unchanged since before §33:
 		// every instrument this process registers is written as JSON to
-		// its own stdout.
-		traceExporter, err = stdouttrace.New()
-		if err != nil {
-			return nil, err
-		}
+		// its own stdout. Spans are not: since §51.4 every request starts
+		// one, and with no collector to read them they would fill the
+		// process's log with a JSON document per request, so none is
+		// sampled. stdout stays what it was when no span was ever started.
+		tracing = append(tracing, sdktrace.WithSampler(sdktrace.NeverSample()))
 		metricExporter, err = stdoutmetric.New()
 		if err != nil {
 			return nil, err
@@ -166,24 +166,26 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 		if err != nil {
 			return nil, err
 		}
-		traceExporter, err = otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(tracesURL))
+		traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(tracesURL))
 		if err != nil {
 			return nil, fmt.Errorf("construct otlp trace exporter: %w", err)
 		}
+		// Library-default batch timeout and sampler: every request, unless
+		// the operator sets OTEL_TRACES_SAMPLER, which the SDK reads.
+		tracing = append(tracing, sdktrace.WithBatcher(traceExporter))
 		metricExporter, err = otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpointURL(metricsURL))
 		if err != nil {
 			return nil, fmt.Errorf("construct otlp metric exporter: %w", err)
 		}
 	}
 
-	tracerProvider := sdktrace.NewTracerProvider(
-		sdktrace.WithBatcher(traceExporter), // library-default batch timeout (§ scope note: no new Timeouts field)
-		sdktrace.WithResource(res),
-	)
+	tracerProvider := sdktrace.NewTracerProvider(append(tracing, sdktrace.WithResource(res))...)
 
 	meterProvider := metric.NewMeterProvider(
-		metric.WithReader(metric.NewPeriodicReader(metricExporter)), // library-default export interval
+		// Library-default export interval.
+		metric.WithReader(metric.NewPeriodicReader(metricExporter, metric.WithCardinalityLimitSelector(cardinalityLimit))),
 		metric.WithResource(res),
+		metric.WithView(httpServerDurationView()),
 	)
 
 	otel.SetTracerProvider(tracerProvider)
@@ -206,16 +208,16 @@ func SetupOTel(ctx context.Context, serviceName, otlpEndpoint string) (func(cont
 		// flush is a real network call to an operator's collector, and a
 		// down/unreachable collector must cost a bounded wait, never hang
 		// process shutdown and never fail the process outright.
-		var errs []error
-
-		if err := tracerProvider.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-		if err := meterProvider.Shutdown(ctx); err != nil {
-			errs = append(errs, err)
-		}
-
-		return errors.Join(errs...)
+		//
+		// Both at once, and neither waits for the other or stops at its
+		// error: they share one deadline, and in turn, a traces route that
+		// does not answer would spend it all and lose the last metrics.
+		var tracesErr, metricsErr error
+		var flush errgroup.Group
+		flush.Go(func() error { tracesErr = tracerProvider.Shutdown(ctx); return nil })
+		flush.Go(func() error { metricsErr = meterProvider.Shutdown(ctx); return nil })
+		_ = flush.Wait()
+		return errors.Join(tracesErr, metricsErr)
 	}
 
 	return shutdown, nil

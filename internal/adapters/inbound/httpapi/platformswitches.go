@@ -142,7 +142,7 @@ func PostTurnPlatformSwitchOff(deps PlatformSwitchesDeps) http.HandlerFunc {
 
 		// Decoded into a local shape, as PostFreezeAutonomy does: a missing,
 		// empty or blank reason is the same "reason is required".
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var body struct {
 			Reason *string `json:"reason"`
 		}

@@ -204,7 +204,7 @@ type setAddedModelDefaultBody struct {
 // contract does not name: a field the form does not have never reaches a
 // row. It answers 400 and returns false on a malformed body.
 func decodeAddedModelBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	dec.UseNumber()

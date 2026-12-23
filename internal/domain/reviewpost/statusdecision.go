@@ -130,11 +130,12 @@ type StatusChange struct {
 	From, To     FindingStatus
 }
 
-// lapsesAtAStatedHead reports whether a finding in status s returns to open
-// at a head where it was stated: each claims a fix that reached the head
-// (a confirmation, an applied suggestion, a merged sentinel fix), and a
-// head where the finding was stated is code without that fix.
-func lapsesAtAStatedHead(s FindingStatus) bool {
+// fixReachedHead reports whether status s claims a fix that reached the
+// head: a confirmation, an applied suggestion or a merged sentinel fix. Such
+// a finding returns to open at a head where it was stated, which is code
+// without that fix (DecideFindingStatuses), and a finding of its class
+// raised after it asks for a rethink (EscalateRepairScopes).
+func fixReachedHead(s FindingStatus) bool {
 	switch s {
 	case FindingStatusFixed, FindingStatusFixApplied, FindingStatusFixMerged:
 		return true
@@ -194,7 +195,7 @@ func DecideFindingStatuses(in FindingStatusInput) []StatusChange {
 			}
 		}
 		switch {
-		case stated && lapsesAtAStatedHead(f.Status):
+		case stated && fixReachedHead(f.Status):
 			changes = append(changes, StatusChange{IdentityHash: f.IdentityHash, From: f.Status, To: FindingStatusOpen})
 		case in.Whole && in.NewestCreated && in.Head != "" && !stated && f.Outcome == OutcomeFixed && confirmableFrom(f.Status) &&
 			f.CodeChange == CodeChanged && f.HistoryComplete:
