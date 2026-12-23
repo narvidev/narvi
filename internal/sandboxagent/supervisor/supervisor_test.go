@@ -25,11 +25,42 @@ func spawnShell(t *testing.T, sup *Supervisor, script string) *Process {
 	return proc
 }
 
+// spawnTrapped spawns a shell that runs setup, which ends by setting its
+// TERM trap, then loops until a signal ends it. It returns only once the
+// shell has written a file after setup, so the trap is in place: a SIGTERM
+// that arrives earlier kills the shell at once, and Stop returns without
+// ever meeting the leader the test describes.
+func spawnTrapped(t *testing.T, sup *Supervisor, setup string) *Process {
+	t.Helper()
+
+	readyFile := filepath.Join(t.TempDir(), "ready")
+	proc := spawnShell(t, sup, fmt.Sprintf(`%s; echo $$ > '%s'; while true; do :; done`, setup, readyFile))
+	waitForChildPID(t, readyFile)
+	return proc
+}
+
 // processAlive reports whether pid currently identifies a live process,
 // using the POSIX convention of signal 0 (no actual signal sent, only
 // existence/permission checked).
 func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
+}
+
+// waitGone reports whether pid, a descendant Stop has signaled, is gone
+// within 5s. It polls because Stop waits for the leader alone: when Stop
+// returns, a killed descendant can still be a zombie that init, its parent
+// now, has yet to reap, and signal 0 succeeds on a zombie. A descendant
+// the signal never reached outlives the 5s, so the assertion stays as
+// strong.
+func waitGone(pid int) bool {
+	deadline := time.Now().Add(5 * time.Second)
+	for processAlive(pid) {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
 }
 
 func TestSpawn_NaturalExit(t *testing.T) {
@@ -135,7 +166,7 @@ func TestStop_Graceful(t *testing.T) {
 	t.Parallel()
 
 	sup := New()
-	proc := spawnShell(t, sup, `trap "exit 0" TERM; while true; do :; done`)
+	proc := spawnTrapped(t, sup, `trap "exit 0" TERM`)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -153,13 +184,17 @@ func TestStop_Graceful(t *testing.T) {
 	if elapsed >= grace/2 {
 		t.Errorf("Stop() took %v, want well under grace period %v (no SIGKILL escalation expected)", elapsed, grace)
 	}
+	// Exit code 0 is the trap's own: a shell the signal killed has none.
+	if result, exited := proc.Exited(); !exited || result.ExitCode != 0 {
+		t.Errorf("Exited() = (%+v, %v), want exit code 0 from the TERM trap", result, exited)
+	}
 }
 
 func TestStop_ForcefulEscalation(t *testing.T) {
 	t.Parallel()
 
 	sup := New()
-	proc := spawnShell(t, sup, `trap '' TERM; while true; do :; done`)
+	proc := spawnTrapped(t, sup, `trap '' TERM`)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -172,10 +207,13 @@ func TestStop_ForcefulEscalation(t *testing.T) {
 	}
 	elapsed := time.Since(start)
 
-	// Stop() returning at all (rather than the test timing out) already
-	// proves the SIGKILL escalation fired and unblocked it; the bound
-	// below is a generous sanity check, well above the actual OS signal
-	// delivery latency.
+	// The leader ignores SIGTERM, so Stop() returning at all, and not
+	// before the grace period ends, proves the SIGKILL escalation fired and
+	// unblocked it; the upper bound is a generous sanity check, well above
+	// the actual OS signal delivery latency.
+	if elapsed < shortGrace {
+		t.Errorf("Stop() took %v, under the grace period %v: the leader died from SIGTERM, not from the escalation", elapsed, shortGrace)
+	}
 	if elapsed >= 5*time.Second {
 		t.Errorf("Stop() took %v, want well under 5s", elapsed)
 	}
@@ -193,14 +231,14 @@ func TestStop_ProcessGroupKill(t *testing.T) {
 	childPidFile := filepath.Join(t.TempDir(), "childpid")
 
 	// The parent shell backgrounds a `sleep`, records its pid, then
-	// ignores SIGTERM itself and busy-loops -- so it survives the initial
+	// ignores SIGTERM itself (only then: a child inherits an ignored
+	// signal) and busy-loops -- so it survives the initial
 	// SIGTERM and requires SIGKILL escalation, while its backgrounded
 	// child does NOT ignore SIGTERM (default disposition) and dies
 	// straight from the group signal, proving the signal reaches the
 	// grandchild independently of whatever the direct child does with
 	// its own signal handling.
-	script := fmt.Sprintf(`sleep 30 & echo $! > '%s'; trap '' TERM; while true; do :; done`, childPidFile)
-	proc := spawnShell(t, sup, script)
+	proc := spawnTrapped(t, sup, fmt.Sprintf(`sleep 30 & echo $! > '%s'; trap '' TERM`, childPidFile))
 
 	childPID := waitForChildPID(t, childPidFile)
 	if !processAlive(childPID) {
@@ -210,11 +248,17 @@ func TestStop_ProcessGroupKill(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	if err := proc.Stop(ctx, 2*time.Second); err != nil {
+	const grace = 2 * time.Second // _test.go is exempt from notimeliteral
+
+	start := time.Now()
+	if err := proc.Stop(ctx, grace); err != nil {
 		t.Fatalf("Stop() error = %v", err)
 	}
+	if elapsed := time.Since(start); elapsed < grace {
+		t.Errorf("Stop() took %v, under the grace period %v: the leader died from SIGTERM, not from the escalation", elapsed, grace)
+	}
 
-	if processAlive(childPID) {
+	if !waitGone(childPID) {
 		t.Errorf("child pid %d still alive after Stop() -- process-group signal did not reach it, orphan left behind", childPID)
 	}
 }
@@ -261,7 +305,7 @@ func TestStop_ProcessGroupKill_AfterLeaderAlreadyExited(t *testing.T) {
 		t.Fatalf("Stop() error = %v", err)
 	}
 
-	if processAlive(childPID) {
+	if !waitGone(childPID) {
 		t.Errorf("child pid %d still alive after Stop() on an already-exited leader -- orphan left behind", childPID)
 	}
 }
@@ -320,25 +364,10 @@ while true; do sleep 0.05; done`,
 	}
 	t.Logf("Stop() took %v", time.Since(start))
 
-	// Poll rather than assert once: unlike TestStop_ProcessGroupKill (whose
-	// descendant has the DEFAULT SIGTERM disposition and so dies from the
-	// very first group signal, minutes before Stop()'s own full grace
-	// period elapses) or TestStop_ProcessGroupKill_AfterLeaderAlreadyExited
-	// (whose branch always blocks out the full grace period before ever
-	// sending SIGKILL), this test's fast path has Stop() return the instant
-	// the LEADER's own (already-closed) doneCh is observed -- it does not
-	// wait on the descendant at all. The final SIGKILL is issued only
-	// microseconds before Stop() returns, so a single immediate
-	// processAlive check races the kernel's own signal-delivery/zombie-reap
-	// latency: it can observe a zombie (kill(pid,0) still succeeds) rather
-	// than an actually-reaped pid. This does not weaken the assertion --
-	// without the fix the descendant is never signaled at all and stays
-	// alive indefinitely, so it is still alive long past this deadline.
-	deadline := time.Now().Add(5 * time.Second) // _test.go is exempt from notimeliteral
-	for processAlive(stubbornPID) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if processAlive(stubbornPID) {
+	// This is the path where Stop() returns soonest after the SIGKILL: it
+	// sends it as soon as the leader has exited. Without that sweep the
+	// descendant is never signaled again, and outlives waitGone.
+	if !waitGone(stubbornPID) {
 		t.Errorf("stubborn descendant pid %d still alive after Stop() -- leader's own exit short-circuited the SIGKILL sweep, orphan left behind", stubbornPID)
 	}
 }
@@ -411,19 +440,24 @@ func TestSupervisor_StopAll(t *testing.T) {
 
 	sup := New()
 
-	cooperativeA := spawnShell(t, sup, `trap "exit 0" TERM; while true; do :; done`)
-	cooperativeB := spawnShell(t, sup, `trap "exit 0" TERM; while true; do :; done`)
-	stubborn := spawnShell(t, sup, `trap '' TERM; while true; do :; done`)
+	cooperativeA := spawnTrapped(t, sup, `trap "exit 0" TERM`)
+	cooperativeB := spawnTrapped(t, sup, `trap "exit 0" TERM`)
+	stubborn := spawnTrapped(t, sup, `trap '' TERM`)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	const shortGrace = 300 * time.Millisecond // _test.go is exempt from notimeliteral
+
 	start := time.Now()
-	if err := sup.StopAll(ctx, 300*time.Millisecond); err != nil {
+	if err := sup.StopAll(ctx, shortGrace); err != nil {
 		t.Fatalf("StopAll() error = %v", err)
 	}
 	elapsed := time.Since(start)
 
+	if elapsed < shortGrace {
+		t.Errorf("StopAll() took %v, under the grace period %v: the stubborn process died from SIGTERM, not from the escalation", elapsed, shortGrace)
+	}
 	if elapsed >= 5*time.Second {
 		t.Errorf("StopAll() took %v, want bounded well under 5s", elapsed)
 	}
