@@ -160,7 +160,7 @@ func DecideWorkflowStep(
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.WorkflowStepDecideRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())
@@ -283,7 +283,9 @@ func DecideWorkflowStep(
 			return
 		}
 
+		var counts workflowengine.CommitCounts
 		deps := workflowengine.Deps{
+			OnCommit:            counts.Owe,
 			Workflows:           txWorkflows,
 			Turns:               turns.WithTx(tx),
 			SlackThreadSessions: slackThreadSessions.WithTx(tx),
@@ -411,6 +413,7 @@ func DecideWorkflowStep(
 		}) {
 			return
 		}
+		counts.Run(ctx)
 
 		// Fire-and-forget, OUTSIDE the transaction above, exactly mirroring
 		// every other turn-creating entry point in this package (ApprovePlan/

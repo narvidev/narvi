@@ -55,6 +55,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/integrations"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 	"github.com/narvidev/narvi/migrations"
 )
 
@@ -190,6 +191,7 @@ func newTestPool(t *testing.T) (*pgxpool.Pool, string) {
 // TestBuild_RouteTableMatchesGolden is this PR's own proof obligation --
 // see this file's own top doc comment.
 func TestBuild_RouteTableMatchesGolden(t *testing.T) {
+	metrictest.Reader() // before Build, whose router takes the provider then global
 	setRequiredEnv(t)
 
 	pool, connStr := newTestPool(t)
@@ -214,6 +216,27 @@ func TestBuild_RouteTableMatchesGolden(t *testing.T) {
 	}
 	if app.slackClient != nil {
 		t.Error("a development-stage Build kept a Slack client to warm at boot, want none")
+	}
+
+	// Every route is served through the request middleware (technical plan
+	// §51.4): the App's own router counts a request by its pattern, the
+	// group's when the group's own gate refuses it before a route is chosen.
+	const route = "GET /api/sessions/* 401"
+	served := requestsServed(t)[route]
+	app.Router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/sessions/11111111-1111-1111-1111-111111111111", nil))
+	if got := requestsServed(t)[route] - served; got != 1 {
+		t.Errorf("the production router counted %d requests as %q, want 1 (all: %v)", got, route, requestsServed(t))
+	}
+
+	// The request metric holds one series per pattern, method and status, and
+	// is given room for platform.MaxRoutePatterns of them.
+	patterns := map[string]bool{}
+	routePatterns("", app.Router, patterns)
+	if !patterns["/api/sessions/*"] || !patterns["/api/sessions/{sessionID}"] || !patterns["/health"] {
+		t.Fatalf("the walk lost a group's pattern, a route's or a plain one: %v", patterns)
+	}
+	if len(patterns) > platform.MaxRoutePatterns {
+		t.Errorf("the router has %d route patterns, more than platform.MaxRoutePatterns (%d): raise it, or the request metric folds the last series it meets into one with no route", len(patterns), platform.MaxRoutePatterns)
 	}
 
 	goldenBytes, err := os.ReadFile(filepath.Join("testdata", "routes.golden"))
@@ -249,6 +272,20 @@ func TestBuild_RouteTableMatchesGolden(t *testing.T) {
 	if len(missing) > 0 || len(extra) > 0 {
 		t.Errorf("App.Routes() does not match testdata/routes.golden.\nmissing (in golden, not in App.Routes()): %s\nextra (in App.Routes(), not in golden): %s",
 			formatRouteList(missing), formatRouteList(extra))
+	}
+}
+
+// routePatterns adds to into every pattern routePattern can give a request
+// under prefix: each route's, and each group's own, for a request its gate
+// answers.
+func routePatterns(prefix string, routes chi.Routes, into map[string]bool) {
+	for _, route := range routes.Routes() {
+		rctx := chi.NewRouteContext()
+		rctx.RoutePatterns = []string{prefix, route.Pattern}
+		into[rctx.RoutePattern()] = true
+		if route.SubRoutes != nil {
+			routePatterns(prefix+route.Pattern, route.SubRoutes, into)
+		}
 	}
 }
 

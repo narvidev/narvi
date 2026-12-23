@@ -96,7 +96,7 @@ func openCodeConfigToDTO(row sqlcgen.OpencodeConfig) restdtos.OpenCodeConfig {
 // JSON object, bounded size -- nothing deeper"). Writes its own 400 and
 // returns ok=false on any failure.
 func decodeOpenCodeConfigDocument(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxOpenCodeConfigDocumentBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxOpenCodeConfigDocumentBytes)
 	var req restdtos.PutOpenCodeConfigRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body")

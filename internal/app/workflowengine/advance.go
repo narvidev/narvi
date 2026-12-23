@@ -161,7 +161,11 @@ func advance(ctx context.Context, deps Deps, runRow sqlcgen.WorkflowRun, def wor
 	if escalate {
 		logger.Info("workflowengine: circuit breaker escalated a re-firing needs_fix edge",
 			"run_id", runRow.ID.String(), "from_step_id", string(currentStepID), "to_step_id", string(toStepID), "attempt_count", attempts)
-		return escalateRun(ctx, deps, runRow, sessionRow)
+		out, err := escalateRun(ctx, deps, runRow, sessionRow)
+		if err == nil {
+			deps.oweBreakerEscalation(ctx, def.Lane)
+		}
+		return out, err
 	}
 
 	admission, escalated, err := admitNextAttempt(ctx, deps, runRow, sessionRow)

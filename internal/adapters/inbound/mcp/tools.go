@@ -1001,6 +1001,7 @@ func createBrakeRefusal(ctx context.Context, spec toolSpec, brake CreateBrake) (
 	}
 	platform.Logger(ctx).Warn("mcp: session start refused by the create brake",
 		"tool", spec.Name, "grant_id", grant.GrantID, "client_id", grant.ClientID, "retry_after_seconds", seconds)
+	platform.CountMCPRefused(ctx, platform.MCPCreateBrake)
 	refused := &sdkmcp.CallToolResult{}
 	refused.SetError(fmt.Errorf("too many sessions started through this authorization; retry in %d s", seconds))
 	return refused, nil

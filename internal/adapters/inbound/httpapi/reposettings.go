@@ -473,7 +473,7 @@ func PutRepoSettings(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsStor
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateRepoSettingsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -535,7 +535,7 @@ func PutAutoApprovalSettings(pool *pgxpool.Pool, repoSettings *postgres.RepoSett
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateAutoApprovalSettingsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -595,7 +595,7 @@ func PutAutoMergeToggle(pool *pgxpool.Pool, repoSettings *postgres.RepoSettingsS
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateAutoMergeToggleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -650,7 +650,7 @@ func PutAutoRetriggerReviewToggle(pool *pgxpool.Pool, repoSettings *postgres.Rep
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateAutoRetriggerReviewToggleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -703,7 +703,7 @@ func PutDescriptionAutofixToggle(pool *pgxpool.Pool, repoSettings *postgres.Repo
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateDescriptionAutofixToggleRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -816,7 +816,7 @@ func PutReviewDepthConfig(pool *pgxpool.Pool, repoSettings *postgres.RepoSetting
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateReviewDepthConfigRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -887,7 +887,7 @@ func PutReviewCostBudget(pool *pgxpool.Pool, repoSettings *postgres.RepoSettings
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateReviewCostBudgetRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")

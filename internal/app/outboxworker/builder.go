@@ -131,7 +131,7 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 
 	outboxLag, err := meter.Int64Gauge(
 		"outbox_lag_seconds",
-		metric.WithDescription("Age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (§5.3: outbox lag) -- zero when nothing was due. While autonomy is frozen (§40.2), the rows the freeze holds are left out, and so are the rows a platform switch off at runtime holds."),
+		metric.WithDescription("Age, in seconds, of the oldest still-due outbox row claimed at the start of the most recent pump tick (§5.3: outbox lag) -- zero when nothing was due. While autonomy is frozen (§40.2), the rows the freeze holds are left out, and so are the rows a platform switch off at runtime holds. By channel: slack, linear, github, rwx, storage, unknown, each recorded at every tick."),
 		metric.WithUnit("s"),
 	)
 	if err != nil {
@@ -144,12 +144,12 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 	// pending row can be mid-backoff (not yet due) at once, silently
 	// reading that gauge as zero even with a large, genuinely stuck
 	// backlog. This SECOND, independent gauge counts EVERY 'pending' row
-	// each tick (CountPendingOutboxEntries), deliberately not restricted
+	// each tick (CountPendingOutboxEntriesByKind), deliberately not restricted
 	// to rows due now, so a real backlog is always visible regardless of
 	// backoff timing.
 	outboxDueBacklog, err := meter.Int64Gauge(
 		"outbox_due_backlog_count",
-		metric.WithDescription("Total count of 'pending' outbox rows, INCLUDING rows still mid-backoff (next_attempt_at in the future) -- unlike outbox_lag_seconds, which only reflects rows actually claimed this tick, this gauge stays visible during a sustained outage where every pending row is currently cooling down."),
+		metric.WithDescription("Total count of 'pending' outbox rows, INCLUDING rows still mid-backoff (next_attempt_at in the future) -- unlike outbox_lag_seconds, which only reflects rows actually claimed this tick, this gauge stays visible during a sustained outage where every pending row is currently cooling down. By channel, as outbox_lag_seconds."),
 		metric.WithUnit("{entry}"),
 	)
 	if err != nil {
@@ -158,7 +158,7 @@ func NewBuilder(store *postgres.OutboxStore, pool *pgxpool.Pool, notifiers map[p
 
 	deadLetterCount, err := meter.Int64Counter(
 		"outbox_dead_letter_total",
-		metric.WithDescription("Number of outbox entries this Builder has dead-lettered after exhausting domain/outbox.MaxAttempts delivery attempts."),
+		metric.WithDescription("Number of outbox entries this Builder has dead-lettered after exhausting domain/outbox.MaxAttempts delivery attempts, by channel, as outbox_lag_seconds."),
 		metric.WithUnit("{entry}"),
 	)
 	if err != nil {
@@ -301,12 +301,16 @@ func (b *Builder) PumpOnce(ctx context.Context) error {
 		return fmt.Errorf("outboxworker: claim batch: %w", err)
 	}
 
-	b.outboxLag.Record(ctx, lagSeconds(claimed, tick.held(), time.Now()))
+	for channel, lag := range lagByChannel(claimed, tick.held(), time.Now()) {
+		b.outboxLag.Record(ctx, lag, channelAttr(channel))
+	}
 
-	if backlog, err := b.store.CountPending(ctx); err != nil {
+	if pending, err := b.store.CountPendingByKind(ctx); err != nil {
 		platform.Logger(ctx).Error("outboxworker: count pending outbox backlog failed", "error", err)
 	} else {
-		b.outboxDueBacklog.Record(ctx, backlog)
+		for channel, backlog := range backlogByChannel(pending) {
+			b.outboxDueBacklog.Record(ctx, backlog, channelAttr(channel))
+		}
 	}
 
 	outcomeCtx, release := newOutcomeContext(ctx, b.timeouts.OutboxShutdownRecordTimeout)
@@ -833,7 +837,7 @@ func (b *Builder) recordFailure(ctx context.Context, logger *slog.Logger, row sq
 			logger.Error("outboxworker: mark dead letter failed", "error", err)
 			return
 		}
-		b.deadLetterCount.Add(ctx, 1)
+		b.deadLetterCount.Add(ctx, 1, channelAttr(channelOf(row.Kind)))
 		return
 	}
 

@@ -1740,7 +1740,10 @@ a finding it does not report: each row carries the outcome the verdict stated fo
 block, that it stated an outcome for and neither reported nor carried over, gets a row of a third
 presence, `answered` (§22.1.2). Every verdict with a row records both, shadow, reminder and
 counter-review additions included, each marked by its row or its source; a verdict whose turn
-recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
+recorded no head gets no row and records neither. A row also records the finding's defect class and
+repair scope (§26.1) and, on a finding reported by a verdict that judges it for one, whether the
+server asked for a rethink of it (`rethink_escalated`, migration `000221`), NULL on every other row.
+Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
 engine's run record: each `ReviewRunPass`'s `inputFindings`, `killed` and `added`, read by
@@ -1882,7 +1885,8 @@ inside it, the decision (`reviewpost.DecideFindingStatuses`, pure) uses a read o
 status and baselines are those it was judged for, and each write is guarded on them, so a rebuttal
 landing in between changes nothing it did not decide. The confirming head is recorded
 (`review_findings.fixed_head_sha`, migration `000216`, whose down sets every `fixed` finding back to
-`open`, since the previous binary never reopens it) while the status is `fixed`. A confirmation
+`open`, since the previous binary never reopens it) while the status is `fixed`; the same column
+holds the commit apply-suggestion made while it is `fix_applied` (§26.1). A confirmation
 lapses: a verdict that restates the finding reopens it (the upsert, as for an applied or merged fix);
 the newest verdict posted at a head where any verdict stated it, judged over the whole history,
 reopens it whatever its kind, and does the same to an applied or merged fix; the next review is given
@@ -3098,11 +3102,42 @@ list version it was named under, its scope and a pattern's locator follow its la
 its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
 to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
 finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
-eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
-reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
-same pull request whose fix landed, last raised before it was first raised, has the same class, the
-comment naming that finding and the head its fix reached; a last part shows both in the Code review
-view. The decisions are recorded in `docs/DECISIONS.md`.
+eligibility criterion or auto-merge decision changes with them.
+
+**A defect class that comes back after a fix asks for a rethink (amendment, Step 269).** When a
+whole verdict raises a medium or high finding naming a class for the first time, and another finding
+of the same pull request names the same class (as the current list names both,
+`review.CanonicalDefectClass`) and has a fix that reached the head (`fixed`, `fix_applied` or
+`fix_merged`) before the review, the server asks for a rethink of the reported finding, whatever
+scope the reviewer wrote (`reviewpost.EscalateRepairScopes`, pure). Before the review means recorded
+(`review_findings.fixed_at`, on the database's clock) before the verdict's attempt was created, or
+at the very head the verdict reviewed, as a fix it confirms is: a review already running when a
+suggestion is applied read code without it. One window remains, wider than §22.1.2's: an attempt's
+head is read, then its diff and its prompt composed, before its turn is recorded, so a fix recorded
+in between reads as one the review had, and a finding of its class can ask for a rethink it should
+not. A finding a person dismissed, resting on what the reviewer could not read, or added by the
+counter-review and not checked does not escalate, and a class the finding's kind implies
+(`docs_drift`, `coverage`) counts on neither side.
+
+Only a whole verdict of the pull request's newest attempt judges, §22.1.2's rule for a status: any
+other neither escalates a finding nor ends an escalation. The rule is decided in the verdict's
+transaction, right after §22.1.2's status decisions, so a fix this verdict confirms counts and one
+it ends does not. A verdict that judges and restates a finding keeps the escalation it has while the
+fix it names still holds and the class is still the same, ends it otherwise, and starts none: two
+findings raised together, one of them fixed since, are not a class that came back. It is recorded
+beside the reviewer's scope, never over it: the earlier finding and the head its fix reached on the
+finding (`review_findings.rethink_after_identity` and `rethink_after_head_sha`, migration `000221`),
+and whether this verdict asked for it on the verdict's history row (§21.5). The head is
+`review_findings.fixed_head_sha`: the confirming verdict's for a confirmed fix, and the commit
+apply-suggestion made for an applied one, which it now records; the comment says "head not recorded"
+for one applied before, or merged by the sentinel. The comment's note names the class, the earlier
+finding by its short id and its file (the end of a path over 160 characters, and its id alone on a
+live delivery when no live verdict reported it, §30.8), the head, how many more fixed findings of
+the class there were, and the scope the review had said. It is left out once a verdict that judges
+would end it: the finding dismissed, low, or no longer one the rule judges, or the earlier one open
+again, fixed again at another head, or of another class. Like the class and the scope, it changes
+nothing that decides. A last part of the Step shows the class, the scope and the escalation in the
+Code review view. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
@@ -7788,7 +7823,8 @@ names, and they page no one.
 **As shipped (Steps 111 and 112, #211 and #212; recorded by Step 320, §51.1).** The paragraph above
 is the state before them. `platform.SetupOTel` takes an endpoint, `NARVI_OTLP_ENDPOINT`
 (`platform.Config.OTLPEndpoint`, validated at load): unset, it builds the stdout exporters exactly
-as before; set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
+as before (since §51.4 the metrics' alone: requests start spans, and none is sampled without a
+collector); set, the control plane exports its traces and metrics over OTLP/HTTP (`otlptracehttp`,
 `otlpmetrichttp`, both in `go.mod`) to the operator's collector, its shutdown flush bounded by
 `OTelShutdownTimeout`. sandbox-agent's own call passes no endpoint and never reaches a collector.
 The four histograms the sandbox measured are no longer recorded there: the agent sends each
@@ -14922,6 +14958,39 @@ cannot say whether Slack, Linear or GitHub is failing.
   (`internal/app/workflowengine/advance.go`).
 - Which of these counters alert, and on what, is decided at the Step; each alert added ships with its
   runbook (§51.1).
+
+As shipped (pull request 4). **Requests:** `platform.HTTPTelemetry`
+(`internal/platform/httptelemetry.go`) wraps the root router, outside the middleware that turns a
+panic into a 500, so a panic is counted. `otelhttp` describes a request with its raw path, query,
+`Host`, `User-Agent` and client address, and one route holds a credential in its path
+(`/auth/identity-link/{nonce}`), so it is given an empty request, carrying the method and the protocol
+alone, and the handler the real one. A span then holds the method, the route's pattern, the status
+and `correlation_id`; `http.server.request.duration` the first three, a metric view keeping any other
+key off its series (what a view drops still leaves on a sampled request's exemplar, today the scheme
+and the protocol). The status is the code, not its class: it is as bounded, and the alert needs it.
+The metric may hold as many series as its three closed lists make (`platform.MaxRoutePatterns`), where
+the SDK's own limit would fold the last to appear, an outage's 500s, into one with no route. An
+incoming `traceparent` is not read. A handler limits a body with `platform.MaxBytesReader`:
+`net/http`'s own no longer knows the server's writer once a middleware has wrapped it, and an answer
+to a body over its limit then waits for the rest of it. With no collector configured no span is
+sampled, since the stdout exporter would write one JSON document per request. **Refusals:** each
+counter's reasons are constants beside it (`internal/platform/refusalmetrics.go`,
+`internal/adapters/inbound/wshub/metrics.go`). **Outbound:** `github_api_errors_total` is counted in
+the transport, under the shadow gate, for the adapter, the push endpoint and the App client; `op`
+comes from a closed table of method and path shape
+(`internal/adapters/outbound/githubapi/errormetrics.go`), and a path the table does not name fails a
+test. The outbox's `channel` is `slack`, `linear`, `github`, `rwx`, `storage` or `unknown`, every one
+recorded at each tick so a gauge returns to zero. **Workflows:** an escalation is counted once its
+transaction commits. **Alerts**, all `warning` with chosen thresholds: `APIServerErrorShareHigh`,
+5xx other than 503 above 5% over 10 minutes with at least 20 requests, `/health` left out. A session
+that cannot be read answers 500 for it (`auth.Authenticate`), never the 401 of a signed-out person, so
+a database outage is a share of server errors. The failures answered 503 are left out with the
+refusals: a silent code host has `GitHubAPIErrorsHigh`, switches that cannot be read
+`PlatformSwitchUnreadableAny`, a replica that cannot take up a sandbox's session `DBPoolSaturated` and
+`ActorLockConnLostAny`, a silent single sign-on provider no alert;
+`WebhookSignatureRejectedHigh`, 10 signature rejections of one provider in an hour;
+`GitHubAPIErrorsHigh`, 20 `rate_limited` or `server_error` in 15 minutes. The other counters are read
+on the `security` and `turns-and-delivery` dashboards.
 
 ### 51.5 Stalls, loops and a sandbox's history
 

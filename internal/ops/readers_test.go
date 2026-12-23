@@ -113,7 +113,7 @@ func TestParseUnreadExcuses(t *testing.T) {
 // condition evaluates.
 func TestCheckAlertConditions(t *testing.T) {
 	t.Parallel()
-	registered := map[string]RegisteredInstrument{"a_total": {}, "b_total": {}, "c_gauge": {}}
+	registered := map[string]RegisteredInstrument{"a_total": {}, "b_total": {}, "c_gauge": {}, "a.library.duration": {}}
 	for _, tc := range []struct {
 		name  string
 		alert Alert
@@ -123,6 +123,8 @@ func TestCheckAlertConditions(t *testing.T) {
 		{name: "a ratio agrees", alert: Alert{Name: "X", Metrics: []string{"a_total", "b_total"}, Condition: "ratio(a_total, b_total) > 0.1"}},
 		{name: "the condition reads an unlisted instrument", alert: Alert{Name: "X", Metrics: []string{"a_total"}, Condition: "increase(a_total[5m]) > 0 and c_gauge >= 1"}, want: []string{"condition c_gauge"}},
 		{name: "a listed instrument the condition never reads", alert: Alert{Name: "X", Metrics: []string{"a_total", "b_total"}, Condition: "increase(a_total[5m]) > 0"}, want: []string{"condition b_total"}},
+		{name: "a library's dotted name", alert: Alert{Name: "X", Metrics: []string{"a.library.duration"}, Condition: `count(a.library.duration{a.status="500"}) > 0.5`}},
+		{name: "a dotted name unlisted", alert: Alert{Name: "X", Metrics: []string{"a_total"}, Condition: "increase(a_total[5m]) > 0 and a.library.duration > 1"}, want: []string{"condition a.library.duration"}},
 		{name: "a longer name is not the listed one", alert: Alert{Name: "X", Metrics: []string{"a_total"}, Condition: "increase(a_totals[5m]) > 0"}, want: []string{"condition a_total"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

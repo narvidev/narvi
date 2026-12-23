@@ -132,7 +132,7 @@ func PostEpistemicOutcome(sandboxes *postgres.SandboxStore, turns *postgres.Turn
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.PostEpistemicOutcomeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())

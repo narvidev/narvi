@@ -161,7 +161,7 @@ func automationRuntimeAuditDetail(previous, written string) map[string]any {
 // required and matches the contract's pattern (its generated decoder
 // checks both). Writes a 400 and returns ok=false otherwise.
 func decodeAutomationRuntime(w http.ResponseWriter, r *http.Request) (agentruntime.Name, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var req restdtos.UpdateAutomationRuntimeRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body: runtime is required, a runtime name such as opencode or pi")

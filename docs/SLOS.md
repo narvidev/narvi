@@ -219,10 +219,12 @@ across the 9 cycles between attempts 1–10: 9 × (5s+15s) = 180s.
 Worst-case legitimate age: 1950s + 180s = **2130s** (35.5 min). **2400s**
 (40 min) sits comfortably above that with headroom.
 
-**Alert.** `OutboxLagHigh` — `p95(outbox_lag_seconds) > 2400s for 10m`,
+**Alert.** `OutboxLagHigh`: for each channel,
+`p95(outbox_lag_seconds{channel}) > 2400s for 10m`,
 severity warning, runbook
 [outbox-delivery.md](runbooks/outbox-delivery.md). Its sibling
-`OutboxDeadLetterAny` (`increase(outbox_dead_letter_total[5m]) > 0`) backs
+`OutboxDeadLetterAny` (for each channel,
+`increase(outbox_dead_letter_total{channel}[5m]) > 0`) backs
 the same objective's own hard failure mode — a notification that
 exhausted its entire retry budget and will never be delivered
 automatically — see the same runbook.

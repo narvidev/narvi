@@ -1789,6 +1789,9 @@ func (a *Actor) refuseIfSubstrateUnsupported(ctx context.Context, tx pgx.Tx, ses
 	if err := environment.CheckSubstrateCapabilities(dockerRequired, egressPolicy.RequiresEnforcement(), caps.DockerInSandbox, caps.EgressPolicy); err != nil {
 		a.logger.Error("sessionactor: refusing to spawn: configured provider cannot honor this Environment's substrate requirements (§27.5/§27.6 dispatch-time fail-closed re-check)",
 			"session_id", a.sessionID.String(), "error", err)
+		if capability, ok := environment.RefusedCapability(err); ok {
+			a.owedOnCommit(func(ctx context.Context) { platform.CountSandboxCapabilityRefused(ctx, capability) })
+		}
 		return dockerRequired, &spawnRefusal{
 			reason: fmt.Sprintf("the configured sandbox provider cannot honor this session's environment: %v", err),
 			warning: fmt.Sprintf("This session's open turns were ended: the configured sandbox provider cannot honor its environment (%v). "+
