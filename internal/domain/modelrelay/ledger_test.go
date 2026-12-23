@@ -32,6 +32,9 @@ func TestAttemptCheckCall(t *testing.T) {
 	}{
 		{name: "at every bound", attempt: open(nil), reservation: 30},
 		{name: "one micro-dollar past the ceiling", attempt: open(nil), reservation: 31, want: ReasonCeiling},
+		{name: "past it by what a running call holds", attempt: open(func(a *Attempt) { a.Running = 1 }), reservation: 31, want: ReasonCeilingHeld},
+		{name: "past it even once every running call ends", attempt: open(func(a *Attempt) { a.Running = 50 }), reservation: 81, want: ReasonCeiling},
+		{name: "as much as they hold", attempt: open(func(a *Attempt) { a.Running = 50 }), reservation: 80, want: ReasonCeilingHeld},
 		{name: "charged past the ceiling by a call that cost more than its bound", attempt: open(func(a *Attempt) { a.Charged = 130 }), reservation: 1, want: ReasonCeiling},
 		{name: "revoked", attempt: open(func(a *Attempt) { a.Revoked = true }), reservation: 30, want: ReasonTokenRevoked, token: ReasonTokenRevoked},
 		{name: "a token of an earlier issuance", attempt: open(func(a *Attempt) { a.TokenIssuance = 1 }), reservation: 30, want: ReasonTokenReplaced, token: ReasonTokenReplaced},
@@ -40,7 +43,9 @@ func TestAttemptCheckCall(t *testing.T) {
 		{name: "the same model of another provider", attempt: open(nil), model: "openai/claude-sonnet-5", reservation: 30, want: ReasonModelNotAllowed},
 		{name: "as many calls in flight as it may have", attempt: open(func(a *Attempt) { a.InFlight++ }), reservation: 30, want: ReasonCallsInFlight},
 		{name: "as many calls as it may make", attempt: open(func(a *Attempt) { a.Calls++ }), reservation: 30, want: ReasonCallLimit},
-		{name: "calls in flight are said before the ceiling", attempt: open(func(a *Attempt) { a.InFlight++ }), reservation: 31, want: ReasonCallsInFlight},
+		{name: "revoked, and replaced before", attempt: open(func(a *Attempt) { a.Revoked, a.TokenIssuance = true, 1 }), reservation: 30, want: ReasonTokenRevoked, token: ReasonTokenRevoked},
+		{name: "what waiting does not lift is said first", attempt: open(func(a *Attempt) { a.InFlight++ }), reservation: 31, want: ReasonCeiling},
+		{name: "the calls in flight before what they hold", attempt: open(func(a *Attempt) { a.InFlight, a.Running = a.InFlight+1, 1 }), reservation: 31, want: ReasonCallsInFlight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.model == "" {
@@ -60,7 +65,7 @@ func TestReasonEndsAttempt(t *testing.T) {
 	ends := map[Reason]bool{ReasonCeiling: true, ReasonCallLimit: true}
 	for _, r := range []Reason{
 		"", ReasonMalformed, ReasonModelNotAllowed, ReasonTokenUnknown, ReasonTokenRevoked, ReasonTokenReplaced,
-		ReasonTokenExpired, ReasonCallsInFlight, ReasonCallLimit, ReasonCeiling,
+		ReasonTokenExpired, ReasonCallsInFlight, ReasonCallLimit, ReasonCeiling, ReasonCeilingHeld,
 	} {
 		if got := r.EndsAttempt(); got != ends[r] {
 			t.Errorf("%q.EndsAttempt() = %v, want %v", r, got, ends[r])

@@ -28,6 +28,12 @@ func (s *ModelRelayStore) WithTx(tx pgx.Tx) *ModelRelayStore {
 	return &ModelRelayStore{q: s.q.WithTx(tx)}
 }
 
+// TurnStatus reads turnID's status, without a lock; pgx.ErrNoRows when there
+// is no such turn.
+func (s *ModelRelayStore) TurnStatus(ctx context.Context, turnID pgtype.UUID) (sqlcgen.TurnStatus, error) {
+	return s.q.GetModelRelayTurnStatus(ctx, turnID)
+}
+
 // IssueScope creates an attempt's scope or moves it to its next issuance;
 // pgx.ErrNoRows for a revoked one.
 func (s *ModelRelayStore) IssueScope(ctx context.Context, arg sqlcgen.IssueModelRelayScopeParams) (sqlcgen.IssueModelRelayScopeRow, error) {
@@ -55,9 +61,10 @@ func (s *ModelRelayStore) LockToken(ctx context.Context, tokenHash string) (sqlc
 	return s.q.LockModelRelayToken(ctx, tokenHash)
 }
 
-// CountCalls counts an attempt's calls, and those open since runningSince.
-func (s *ModelRelayStore) CountCalls(ctx context.Context, scopeID pgtype.UUID, runningSince pgtype.Timestamptz) (sqlcgen.CountModelRelayCallsRow, error) {
-	return s.q.CountModelRelayCalls(ctx, sqlcgen.CountModelRelayCallsParams{ScopeID: scopeID, RunningSince: runningSince})
+// CountCalls counts an attempt's calls, those of issuance open since
+// runningSince, and what every call open since then holds.
+func (s *ModelRelayStore) CountCalls(ctx context.Context, scopeID pgtype.UUID, issuance int32, runningSince pgtype.Timestamptz) (sqlcgen.CountModelRelayCallsRow, error) {
+	return s.q.CountModelRelayCalls(ctx, sqlcgen.CountModelRelayCallsParams{ScopeID: scopeID, Issuance: issuance, RunningSince: runningSince})
 }
 
 // RecordRefusal keeps the first bound that refused a call of the attempt's

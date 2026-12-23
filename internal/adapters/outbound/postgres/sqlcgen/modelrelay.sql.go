@@ -30,28 +30,32 @@ func (q *Queries) ChargeModelRelayScope(ctx context.Context, arg ChargeModelRela
 
 const countModelRelayCalls = `-- name: CountModelRelayCalls :one
 SELECT count(*) AS calls,
-       count(*) FILTER (WHERE state = 'open' AND started_at > $1) AS in_flight
+       count(*) FILTER (WHERE state = 'open' AND started_at > $1 AND issuance = $2) AS in_flight,
+       COALESCE(sum(reserved_micros) FILTER (WHERE state = 'open' AND started_at > $1), 0)::bigint AS running_micros
 FROM model_relay_calls
-WHERE scope_id = $2
+WHERE scope_id = $3
 `
 
 type CountModelRelayCallsParams struct {
 	RunningSince pgtype.Timestamptz `json:"running_since"`
+	Issuance     int32              `json:"issuance"`
 	ScopeID      pgtype.UUID        `json:"scope_id"`
 }
 
 type CountModelRelayCallsRow struct {
-	Calls    int64 `json:"calls"`
-	InFlight int64 `json:"in_flight"`
+	Calls         int64 `json:"calls"`
+	InFlight      int64 `json:"in_flight"`
+	RunningMicros int64 `json:"running_micros"`
 }
 
-// An attempt's calls, and those that can still be running: open, and
-// started after running_since. Run after the lock, in a statement of its
-// own, so it reads the calls the lock's last holder committed.
+// An attempt's calls; those of its current issuance that can still be
+// running, open and started after running_since; and what every such call
+// holds, under any issuance. Run after the lock, in a statement of its own,
+// so it reads the calls the lock's last holder committed.
 func (q *Queries) CountModelRelayCalls(ctx context.Context, arg CountModelRelayCallsParams) (CountModelRelayCallsRow, error) {
-	row := q.db.QueryRow(ctx, countModelRelayCalls, arg.RunningSince, arg.ScopeID)
+	row := q.db.QueryRow(ctx, countModelRelayCalls, arg.RunningSince, arg.Issuance, arg.ScopeID)
 	var i CountModelRelayCallsRow
-	err := row.Scan(&i.Calls, &i.InFlight)
+	err := row.Scan(&i.Calls, &i.InFlight, &i.RunningMicros)
 	return i, err
 }
 
@@ -151,6 +155,23 @@ func (q *Queries) GetModelRelayToken(ctx context.Context, tokenHash string) (Get
 	return i, err
 }
 
+const getModelRelayTurnStatus = `-- name: GetModelRelayTurnStatus :one
+
+SELECT status FROM turns WHERE id = $1
+`
+
+// Queries backing ModelRelayStore: the model relay's ledger (technical plan
+// §45.5, migrations/000228). Every write of a scope's charge, and every
+// insert or end of a call, runs under the scope's row lock.
+// The status of the turn tokens are asked for. Without a lock: a turn's own
+// writer is never waited on.
+func (q *Queries) GetModelRelayTurnStatus(ctx context.Context, turnID pgtype.UUID) (TurnStatus, error) {
+	row := q.db.QueryRow(ctx, getModelRelayTurnStatus, turnID)
+	var status TurnStatus
+	err := row.Scan(&status)
+	return status, err
+}
+
 const insertModelRelayCall = `-- name: InsertModelRelayCall :one
 INSERT INTO model_relay_calls (scope_id, issuance, pass, model, reserved_micros, started_at)
 VALUES ($1, $2, $3, $4, $5,
@@ -204,7 +225,6 @@ func (q *Queries) InsertModelRelayToken(ctx context.Context, arg InsertModelRela
 }
 
 const issueModelRelayScope = `-- name: IssueModelRelayScope :one
-
 INSERT INTO model_relay_scopes AS s (turn_id, models, ceiling_micros, expires_at)
 VALUES ($1, $2::text[], $3, $4)
 ON CONFLICT (turn_id) DO UPDATE
@@ -226,9 +246,6 @@ type IssueModelRelayScopeRow struct {
 	Issuance int32       `json:"issuance"`
 }
 
-// Queries backing ModelRelayStore: the model relay's ledger (technical plan
-// §45.5, migrations/000227). Every write of a scope's charge, and every
-// insert or end of a call, runs under the scope's row lock.
 // An attempt's scope, created or issued again: the next issuance, its
 // models, its ceiling and its deadline as given now, no refusal yet, and
 // what it was charged kept. No row for a revoked attempt.

@@ -31,6 +31,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/modelrelay"
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
+	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -38,6 +39,9 @@ var (
 	// ErrAttemptRevoked is returned when tokens are asked for an attempt
 	// that was revoked: its calls ended for good.
 	ErrAttemptRevoked = errors.New("modelrelay: the attempt is revoked")
+	// ErrTurnEnded is returned when tokens are asked for a turn that has
+	// ended: nothing of it is left to run.
+	ErrTurnEnded = errors.New("modelrelay: the attempt's turn has ended")
 	// ErrCallEnded is returned when a call is settled a second time. The
 	// first settlement stands.
 	ErrCallEnded = errors.New("modelrelay: the call has already ended")
@@ -46,13 +50,14 @@ var (
 // Denial is a call the ledger refuses, or a token that opens none.
 type Denial struct {
 	Reason modelrelay.Reason
-	// Charged, Ceiling and Reservation are set for ReasonCeiling: what the
-	// attempt is charged, its ceiling, and what the call would have added.
+	// Charged, Ceiling and Reservation are set for ReasonCeiling and
+	// ReasonCeilingHeld: what the attempt is charged, its ceiling, and what
+	// the call would have added.
 	Charged, Ceiling, Reservation modelrelay.MicroUSD
 }
 
 func (d *Denial) Error() string {
-	if d.Reason == modelrelay.ReasonCeiling {
+	if d.Ceiling > 0 {
 		return fmt.Sprintf("modelrelay: %s: %d charged and %d asked for, of %d micro-dollars", d.Reason, d.Charged, d.Reservation, d.Ceiling)
 	}
 	return "modelrelay: " + string(d.Reason)
@@ -70,13 +75,13 @@ type Service struct {
 	pool        *pgxpool.Pool
 	store       *postgres.ModelRelayStore
 	now         func() time.Time
-	tokenTTL    time.Duration
+	turnTimeout time.Duration
 	callTimeout time.Duration
 }
 
-// New builds the Service. An attempt's tokens last as long as its turn may.
+// New builds the Service.
 func New(pool *pgxpool.Pool, store *postgres.ModelRelayStore, timeouts platform.Timeouts, now func() time.Time) *Service {
-	return &Service{pool: pool, store: store, now: now, tokenTTL: timeouts.TurnDeadline, callTimeout: timeouts.ModelRelayCallTimeout}
+	return &Service{pool: pool, store: store, now: now, turnTimeout: timeouts.TurnDeadline, callTimeout: timeouts.ModelRelayCallTimeout}
 }
 
 // Attempt is what an attempt's tokens are issued for.
@@ -86,13 +91,18 @@ type Attempt struct {
 	Models []string
 	// Ceiling is the most its calls may cost, over every issuance.
 	Ceiling modelrelay.MicroUSD
+	// Deadline is when the turn must have ended, and its tokens with it: the
+	// one its first dispatch armed (turn.ReenqueueBound), which a re-send to
+	// another sandbox does not move.
+	Deadline time.Time
 }
 
 // IssueAttempt issues one token per engine pass for a, and returns them,
 // this once: only their hashes are kept. An attempt issued before is issued
 // again: its earlier tokens stop, its earlier calls no longer count for a
 // pass, and what they cost stays charged. ErrAttemptRevoked for a revoked
-// one.
+// one, ErrTurnEnded for one whose turn has ended. A turn that ends just
+// after is the caller's to revoke, as it does whenever a turn ends.
 func (s *Service) IssueAttempt(ctx context.Context, a Attempt) (map[reviewengine.Pass]string, error) {
 	if len(a.Models) == 0 || a.Ceiling <= 0 {
 		return nil, errors.New("modelrelay: an attempt needs a model and a ceiling")
@@ -102,10 +112,27 @@ func (s *Service) IssueAttempt(ctx context.Context, a Attempt) (map[reviewengine
 			return nil, errors.New("modelrelay: an attempt's model is not a provider/model name")
 		}
 	}
+	now := s.now()
+	if !a.Deadline.After(now) {
+		return nil, errors.New("modelrelay: an attempt's deadline has passed")
+	}
+	// No turn has longer than TurnDeadline left, whatever clock its deadline
+	// was read on.
+	deadline := a.Deadline
+	if most := now.Add(s.turnTimeout); deadline.After(most) {
+		deadline = most
+	}
 	tokens := make(map[reviewengine.Pass]string)
 	err := s.inTx(ctx, func(store *postgres.ModelRelayStore) error {
+		status, err := store.TurnStatus(ctx, a.TurnID)
+		if err != nil {
+			return fmt.Errorf("modelrelay: read the attempt's turn: %w", err)
+		}
+		if turn.IsTerminal(turn.State(status)) {
+			return ErrTurnEnded
+		}
 		scope, err := store.IssueScope(ctx, sqlcgen.IssueModelRelayScopeParams{
-			TurnID: a.TurnID, Models: a.Models, CeilingMicros: int64(a.Ceiling), ExpiresAt: timestamp(s.now().Add(s.tokenTTL)),
+			TurnID: a.TurnID, Models: a.Models, CeilingMicros: int64(a.Ceiling), ExpiresAt: timestamp(deadline),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrAttemptRevoked
@@ -194,18 +221,18 @@ func (s *Service) Reserve(ctx context.Context, token, provider string, admitted 
 			return tokenError(err)
 		}
 		now := s.now()
-		calls, err := store.CountCalls(ctx, row.ScopeID, timestamp(now.Add(-s.callTimeout)))
+		calls, err := store.CountCalls(ctx, row.ScopeID, row.Issuance, timestamp(now.Add(-s.callTimeout)))
 		if err != nil {
 			return fmt.Errorf("modelrelay: count the attempt's calls: %w", err)
 		}
 		at := modelrelay.Attempt{
 			Issuance: row.Issuance, TokenIssuance: row.TokenIssuance, ExpiresAt: row.ExpiresAt.Time, Revoked: row.RevokedAt.Valid,
 			Models: row.Models, Ceiling: modelrelay.MicroUSD(row.CeilingMicros), Charged: modelrelay.MicroUSD(row.ChargedMicros),
-			Calls: calls.Calls, InFlight: calls.InFlight,
+			Running: modelrelay.MicroUSD(calls.RunningMicros), Calls: calls.Calls, InFlight: calls.InFlight,
 		}
 		if r := at.CheckCall(now, name, admitted.Reservation); r != "" {
 			denial = &Denial{Reason: r}
-			if r == modelrelay.ReasonCeiling {
+			if r == modelrelay.ReasonCeiling || r == modelrelay.ReasonCeilingHeld {
 				denial.Charged, denial.Ceiling, denial.Reservation = at.Charged, at.Ceiling, admitted.Reservation
 			}
 			if !r.EndsAttempt() {
@@ -296,7 +323,8 @@ type AttemptRecord struct {
 	// still open counting its reservation.
 	Charged, Ceiling modelrelay.MicroUSD
 	// Refusal is the first bound that refused a call of the current
-	// issuance for good, "" when none did.
+	// issuance for good, "" when none did: why an attempt with no verdict
+	// has none, and nothing about one that has its verdict.
 	Refusal modelrelay.Reason
 }
 

@@ -1,6 +1,11 @@
 -- Queries backing ModelRelayStore: the model relay's ledger (technical plan
--- §45.5, migrations/000227). Every write of a scope's charge, and every
+-- §45.5, migrations/000228). Every write of a scope's charge, and every
 -- insert or end of a call, runs under the scope's row lock.
+
+-- name: GetModelRelayTurnStatus :one
+-- The status of the turn tokens are asked for. Without a lock: a turn's own
+-- writer is never waited on.
+SELECT status FROM turns WHERE id = sqlc.arg('turn_id');
 
 -- name: IssueModelRelayScope :one
 -- An attempt's scope, created or issued again: the next issuance, its
@@ -43,11 +48,13 @@ WHERE t.token_hash = sqlc.arg('token_hash')
 FOR UPDATE OF s;
 
 -- name: CountModelRelayCalls :one
--- An attempt's calls, and those that can still be running: open, and
--- started after running_since. Run after the lock, in a statement of its
--- own, so it reads the calls the lock's last holder committed.
+-- An attempt's calls; those of its current issuance that can still be
+-- running, open and started after running_since; and what every such call
+-- holds, under any issuance. Run after the lock, in a statement of its own,
+-- so it reads the calls the lock's last holder committed.
 SELECT count(*) AS calls,
-       count(*) FILTER (WHERE state = 'open' AND started_at > sqlc.arg('running_since')) AS in_flight
+       count(*) FILTER (WHERE state = 'open' AND started_at > sqlc.arg('running_since') AND issuance = sqlc.arg('issuance')) AS in_flight,
+       COALESCE(sum(reserved_micros) FILTER (WHERE state = 'open' AND started_at > sqlc.arg('running_since')), 0)::bigint AS running_micros
 FROM model_relay_calls
 WHERE scope_id = sqlc.arg('scope_id');
 

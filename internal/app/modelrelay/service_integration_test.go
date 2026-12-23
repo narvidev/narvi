@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,9 +127,14 @@ func newRig(t *testing.T) *rig {
 	return r
 }
 
+// attempt is the turn's, with an hour left to run.
+func (r *rig) attempt(ceiling domain.MicroUSD) modelrelay.Attempt {
+	return modelrelay.Attempt{TurnID: r.turn, Models: []string{sonnet}, Ceiling: ceiling, Deadline: r.now.Add(time.Hour)}
+}
+
 func (r *rig) issue(ceiling domain.MicroUSD) map[reviewengine.Pass]string {
 	r.t.Helper()
-	tokens, err := r.IssueAttempt(context.Background(), modelrelay.Attempt{TurnID: r.turn, Models: []string{sonnet}, Ceiling: ceiling})
+	tokens, err := r.IssueAttempt(context.Background(), r.attempt(ceiling))
 	if err != nil {
 		r.t.Fatalf("IssueAttempt: %v", err)
 	}
@@ -188,9 +194,9 @@ func denied(err error) domain.Reason {
 
 // holdAttempt locks the attempt's row, runs start, waits until waiting
 // statements of this database wait for a lock, applies change under the
-// lock, and lets them go. What each of them read before it waited is then
-// out of date.
-func (r *rig) holdAttempt(waiting int, change string, start func()) {
+// lock and runs then, and lets them go. What each of them read before it
+// waited is then out of date.
+func (r *rig) holdAttempt(waiting int, change string, start func(), then ...func()) {
 	r.t.Helper()
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
@@ -215,6 +221,9 @@ func (r *rig) holdAttempt(waiting int, change string, start func()) {
 		if _, err := tx.Exec(ctx, change, r.turn); err != nil {
 			r.t.Fatalf("change the attempt: %v", err)
 		}
+	}
+	for _, f := range then {
+		f()
 	}
 	if err := tx.Commit(ctx); err != nil {
 		r.t.Fatalf("release the attempt: %v", err)
@@ -255,17 +264,77 @@ func TestIssueAttempt_OneTokenPerPassKeptAsAHash(t *testing.T) {
 func TestIssueAttempt_Refuses(t *testing.T) {
 	r := newRig(t)
 	for _, tc := range []struct {
-		name    string
-		attempt modelrelay.Attempt
+		name string
+		edit func(*modelrelay.Attempt)
 	}{
-		{"no model", modelrelay.Attempt{TurnID: r.turn, Ceiling: 1}},
-		{"no ceiling", modelrelay.Attempt{TurnID: r.turn, Models: []string{sonnet}}},
-		{"a model with no provider", modelrelay.Attempt{TurnID: r.turn, Models: []string{sonnet, "claude-opus-5"}, Ceiling: 1}},
-		{"a turn that does not exist", modelrelay.Attempt{TurnID: pgtype.UUID{Bytes: [16]byte{1}, Valid: true}, Models: []string{sonnet}, Ceiling: 1}},
+		{"no model", func(a *modelrelay.Attempt) { a.Models = nil }},
+		{"no ceiling", func(a *modelrelay.Attempt) { a.Ceiling = 0 }},
+		{"a model with no provider", func(a *modelrelay.Attempt) { a.Models = []string{sonnet, "claude-opus-5"} }},
+		{"no deadline", func(a *modelrelay.Attempt) { a.Deadline = time.Time{} }},
+		{"a deadline reached", func(a *modelrelay.Attempt) { a.Deadline = r.now }},
+		{"a turn that does not exist", func(a *modelrelay.Attempt) { a.TurnID = pgtype.UUID{Bytes: [16]byte{1}, Valid: true} }},
 	} {
-		if tokens, err := r.IssueAttempt(context.Background(), tc.attempt); err == nil || tokens != nil {
+		a := r.attempt(1)
+		tc.edit(&a)
+		if tokens, err := r.IssueAttempt(context.Background(), a); err == nil || tokens != nil {
 			t.Errorf("%s: tokens %v, err %v; want none and an error", tc.name, tokens, err)
 		}
+	}
+}
+
+// TestIssueAttempt_NoneForATurnThatEnded: whatever it ended in, and issued
+// tokens before or not.
+func TestIssueAttempt_NoneForATurnThatEnded(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []string{"completed", "failed", "cancelled"} {
+		for _, before := range []bool{false, true} {
+			r := newRig(t)
+			if before {
+				r.issue(100)
+			}
+			if _, err := pool.Exec(ctx, `UPDATE turns SET status = $2::turn_status WHERE id = $1`, r.turn, status); err != nil {
+				t.Fatalf("end the turn: %v", err)
+			}
+			if tokens, err := r.IssueAttempt(ctx, r.attempt(100)); !errors.Is(err, modelrelay.ErrTurnEnded) || tokens != nil {
+				t.Errorf("%s, issued before %v: %v, %v; want no token and ErrTurnEnded", status, before, tokens, err)
+			}
+		}
+	}
+}
+
+// TestIssueAttempt_TheTurnsDeadline: tokens last until the turn must end, not
+// an hour from each issuance, and never longer than a whole turn.
+func TestIssueAttempt_TheTurnsDeadline(t *testing.T) {
+	r := newRig(t)
+	turnEnds := r.now.Add(time.Hour)
+	first := r.attempt(100)
+	first.Deadline = r.now.Add(time.Minute) // each issuance has the deadline it is given
+	if _, err := r.IssueAttempt(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(50 * time.Minute)
+	again := r.attempt(100)
+	again.Deadline = turnEnds
+	tokens, err := r.IssueAttempt(context.Background(), again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.now = turnEnds.Add(-time.Microsecond)
+	r.mustReserve(tokens[reviewengine.PassPrimary], 10)
+	r.now = turnEnds
+	if _, err := r.reserve(tokens[reviewengine.PassPrimary], 10); denied(err) != domain.ReasonTokenExpired {
+		t.Errorf("Reserve once the turn must have ended = %v, want %s", err, domain.ReasonTokenExpired)
+	}
+
+	r = newRig(t)
+	far := r.attempt(100)
+	far.Deadline = r.now.Add(24 * time.Hour)
+	if tokens, err = r.IssueAttempt(context.Background(), far); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(platform.DefaultTimeouts().TurnDeadline)
+	if _, err := r.reserve(tokens[reviewengine.PassPrimary], 10); denied(err) != domain.ReasonTokenExpired {
+		t.Errorf("Reserve a whole turn later = %v, want %s", err, domain.ReasonTokenExpired)
 	}
 }
 
@@ -274,13 +343,13 @@ func TestIssueAttempt_Refuses(t *testing.T) {
 // together.
 func TestReserve_ParallelCallsNeverPassTheCeiling(t *testing.T) {
 	for _, tc := range []struct {
-		name          string
-		ceiling       domain.MicroUSD
-		admitted      int
-		refusal, kept domain.Reason
+		name     string
+		ceiling  domain.MicroUSD
+		admitted int
+		refusal  domain.Reason
 	}{
-		{name: "the ceiling fits three to the micro-dollar", ceiling: 90, admitted: 3, refusal: domain.ReasonCeiling, kept: domain.ReasonCeiling},
-		{name: "one micro-dollar less fits two", ceiling: 89, admitted: 2, refusal: domain.ReasonCeiling, kept: domain.ReasonCeiling},
+		{name: "the ceiling fits three to the micro-dollar", ceiling: 90, admitted: 3, refusal: domain.ReasonCeilingHeld},
+		{name: "one micro-dollar less fits two", ceiling: 89, admitted: 2, refusal: domain.ReasonCeilingHeld},
 		{name: "with room for all, the calls in flight are bounded", ceiling: 1e9, admitted: domain.MaxCallsInFlight, refusal: domain.ReasonCallsInFlight},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -309,8 +378,8 @@ func TestReserve_ParallelCallsNeverPassTheCeiling(t *testing.T) {
 			if admitted != tc.admitted || rec.Charged != domain.MicroUSD(30*tc.admitted) || rec.Charged > rec.Ceiling {
 				t.Errorf("%d calls admitted, %d charged of %d; want %d calls", admitted, rec.Charged, rec.Ceiling, tc.admitted)
 			}
-			if rec.Refusal != tc.kept {
-				t.Errorf("the attempt's refusal is %q, want %q", rec.Refusal, tc.kept)
+			if rec.Refusal != "" {
+				t.Errorf("the attempt keeps the refusal %q, want none: waiting lifts it", rec.Refusal)
 			}
 		})
 	}
@@ -321,7 +390,7 @@ func TestReserve_ParallelCallsNeverPassTheCeiling(t *testing.T) {
 func TestReserve_CeilingDenialSaysTheAmounts(t *testing.T) {
 	r := newRig(t)
 	token := r.issue(100)[reviewengine.PassPrimary]
-	r.mustReserve(token, 80)
+	r.settle(r.mustReserve(token, 90), answered(80))
 	_, err := r.reserve(token, 21)
 	want := modelrelay.Denial{Reason: domain.ReasonCeiling, Charged: 80, Ceiling: 100, Reservation: 21}
 	var got *modelrelay.Denial
@@ -330,6 +399,46 @@ func TestReserve_CeilingDenialSaysTheAmounts(t *testing.T) {
 	}
 	r.wantCharged(80)
 	r.mustReserve(token, 20)
+}
+
+// TestReserve_WhatRunningCallsHold: a call the ceiling refuses for what the
+// running ones hold, and not for what was spent, is told to wait, keeps
+// nothing on the attempt, and passes once they end; one the ceiling has no
+// room for in any case is refused for good.
+func TestReserve_WhatRunningCallsHold(t *testing.T) {
+	r := newRig(t)
+	tokens := r.issue(100)
+	r.settle(r.mustReserve(tokens[reviewengine.PassPrimary], 50), answered(10))
+	running := r.mustReserve(tokens[reviewengine.PassPrimary], 60)
+	_, err := r.reserve(tokens[reviewengine.PassFactCheck], 90)
+	want := modelrelay.Denial{Reason: domain.ReasonCeilingHeld, Charged: 70, Ceiling: 100, Reservation: 90}
+	var got *modelrelay.Denial
+	if !errors.As(err, &got) || *got != want {
+		t.Fatalf("Reserve while a call holds the room = %v, want %+v", err, want)
+	}
+	if rec := r.read(); rec.Refusal != "" || rec.Charged != 70 {
+		t.Errorf("the attempt reads %+v, want nothing kept", rec)
+	}
+	if _, err := r.reserve(tokens[reviewengine.PassFactCheck], 91); denied(err) != domain.ReasonCeiling {
+		t.Errorf("a call past what was spent = %v, want %s", err, domain.ReasonCeiling)
+	}
+	r.settle(running, domain.Ending{Unbilled: true})
+	r.mustReserve(tokens[reviewengine.PassFactCheck], 90)
+}
+
+// TestReserve_ACallCutOffHoldsForGood: what a crashed call holds stops being
+// something to wait for once it can no longer run.
+func TestReserve_ACallCutOffHoldsForGood(t *testing.T) {
+	r := newRig(t)
+	token := r.issue(100)[reviewengine.PassPrimary]
+	r.mustReserve(token, 60)
+	if _, err := r.reserve(token, 50); denied(err) != domain.ReasonCeilingHeld {
+		t.Errorf("Reserve while it can run = %v, want %s", err, domain.ReasonCeilingHeld)
+	}
+	r.now = r.now.Add(platform.DefaultTimeouts().ModelRelayCallTimeout)
+	if _, err := r.reserve(token, 50); denied(err) != domain.ReasonCeiling {
+		t.Errorf("Reserve once it cannot = %v, want %s", err, domain.ReasonCeiling)
+	}
 }
 
 // TestReserve_OnlyTheAttemptsModels: a model the attempt does not name is
@@ -449,7 +558,7 @@ func TestRevokeAttempt_IsFinal(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT revoked_at FROM model_relay_scopes WHERE turn_id = $1`, r.turn).Scan(&revoked); err != nil || !revoked.Equal(first) {
 		t.Errorf("revoked at %v (err %v), want the first revocation's %v", revoked, err, first)
 	}
-	tokens, err := r.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{sonnet}, Ceiling: 100})
+	tokens, err := r.IssueAttempt(ctx, r.attempt(100))
 	if !errors.Is(err, modelrelay.ErrAttemptRevoked) || tokens != nil {
 		t.Fatalf("IssueAttempt after a revocation = %v, %v; want no token and ErrAttemptRevoked", tokens, err)
 	}
@@ -492,7 +601,7 @@ func TestIssueAttempt_AgainKeepsTheChargeAndNotTheCalls(t *testing.T) {
 	first := r.issue(100)
 	r.settle(r.mustReserve(first[reviewengine.PassPrimary], 40), answered(30))
 	late := r.mustReserve(first[reviewengine.PassFactCheck], 60)
-	if _, err := r.reserve(first[reviewengine.PassPrimary], 20); denied(err) != domain.ReasonCeiling {
+	if _, err := r.reserve(first[reviewengine.PassPrimary], 71); denied(err) != domain.ReasonCeiling {
 		t.Fatalf("Reserve past the ceiling = %v", err)
 	}
 	if got := r.read(); got.Refusal != domain.ReasonCeiling || got.Charged != 90 {
@@ -620,6 +729,126 @@ func TestReserve_ACallCutOffFreesItsPlaceNotItsReservation(t *testing.T) {
 	r.now = r.now.Add(time.Second)
 	r.mustReserve(token, 10)
 	r.wantCharged(50)
+}
+
+// TestIssueAttempt_AgainGivesThePlacesBack: the calls of a run that is gone
+// do not take the places of the one after it, and still count as charged.
+func TestIssueAttempt_AgainGivesThePlacesBack(t *testing.T) {
+	r := newRig(t)
+	token := r.issue(1_000)[reviewengine.PassPrimary]
+	for range domain.MaxCallsInFlight {
+		r.mustReserve(token, 10)
+	}
+	token = r.issue(1_000)[reviewengine.PassPrimary]
+	for range domain.MaxCallsInFlight {
+		r.mustReserve(token, 10)
+	}
+	if _, err := r.reserve(token, 10); denied(err) != domain.ReasonCallsInFlight {
+		t.Errorf("one call too many of the new run = %v, want %s", err, domain.ReasonCallsInFlight)
+	}
+	r.wantCharged(2 * domain.MaxCallsInFlight * 10)
+}
+
+// TestIssueAttempt_AgainTakesTheNewModels: the attempt may call what it was
+// issued for last, and nothing of what it was issued for before.
+func TestIssueAttempt_AgainTakesTheNewModels(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.issue(100)
+	other := domain.Model{ID: "claude-opus-5", Prices: model.Prices}
+	again := r.attempt(100)
+	again.Models = []string{"anthropic/" + other.ID}
+	tokens, err := r.IssueAttempt(ctx, again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := tokens[reviewengine.PassPrimary]
+	if grant, err := r.Authenticate(ctx, token); err != nil || !reflect.DeepEqual(grant.Models, again.Models) {
+		t.Errorf("Authenticate = %+v, %v; want the models %v", grant, err, again.Models)
+	}
+	if _, err := r.reserve(token, 1); denied(err) != domain.ReasonModelNotAllowed {
+		t.Errorf("a call of the first issuance's model = %v, want %s", err, domain.ReasonModelNotAllowed)
+	}
+	if _, err := r.Reserve(ctx, token, "anthropic", domain.Admitted{Model: other, Reservation: 1}); err != nil {
+		t.Errorf("a call of the new model = %v", err)
+	}
+}
+
+// TestReserve_ReadsTheClockUnderTheLock: a token whose deadline passes while
+// its call waits for the attempt opens nothing.
+func TestReserve_ReadsTheClockUnderTheLock(t *testing.T) {
+	r := newRig(t)
+	token := r.issue(100)[reviewengine.PassPrimary]
+	var late atomic.Bool
+	clock := func() time.Time {
+		if late.Load() {
+			return r.now.Add(time.Hour)
+		}
+		return r.now
+	}
+	waits := modelrelay.New(pool, narvipg.NewModelRelayStore(pool), platform.DefaultTimeouts(), clock)
+	var (
+		call errgroup.Group
+		err  error
+	)
+	r.holdAttempt(1, "", func() {
+		call.Go(func() error {
+			_, err = waits.Reserve(context.Background(), token, "anthropic", domain.Admitted{Model: model, Reservation: 10})
+			return nil
+		})
+	}, func() { late.Store(true) })
+	_ = call.Wait()
+	if denied(err) != domain.ReasonTokenExpired {
+		t.Errorf("Reserve = %v, want %s", err, domain.ReasonTokenExpired)
+	}
+}
+
+// TestLedger_AFailedCommitIsNotDone: a reservation, a settlement or an
+// issuance the database did not commit is an error, and nothing of it is
+// given out: a call would otherwise leave with no reservation.
+func TestLedger_AFailedCommitIsNotDone(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	token := r.issue(100)[reviewengine.PassPrimary]
+	call := r.mustReserve(token, 10)
+	// A constraint checked at the commit, which refuses this attempt alone.
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+		CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN IF NEW.turn_id = '%s' THEN RAISE EXCEPTION 'no commit'; END IF; RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER refuse_commit AFTER UPDATE ON model_relay_scopes
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()`, r.turn)); err != nil {
+		t.Fatalf("refuse the commits: %v", err)
+	}
+	defer func() {
+		if _, err := pool.Exec(ctx, `DROP TRIGGER refuse_commit ON model_relay_scopes; DROP FUNCTION refuse_commit`); err != nil {
+			t.Errorf("accept the commits again: %v", err)
+		}
+	}()
+	if got, err := r.reserve(token, 10); err == nil || denied(err) != "" || !reflect.DeepEqual(got, modelrelay.Call{}) {
+		t.Errorf("Reserve = %+v, %v; want no call and an error", got, err)
+	}
+	if cost, err := r.Settle(ctx, call, answered(1)); err == nil || cost != 0 {
+		t.Errorf("Settle = %d, %v; want an error", cost, err)
+	}
+	if tokens, err := r.IssueAttempt(ctx, r.attempt(100)); err == nil || tokens != nil {
+		t.Errorf("IssueAttempt = %v, %v; want no token and an error", tokens, err)
+	}
+	r.wantCharged(10)
+}
+
+// TestLedger_ADatabaseFailureIsNoDenial: a token that could not be read is
+// not one that is refused.
+func TestLedger_ADatabaseFailureIsNoDenial(t *testing.T) {
+	r := newRig(t)
+	token := r.issue(100)[reviewengine.PassPrimary]
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.Authenticate(ctx, token); err == nil || denied(err) != "" {
+		t.Errorf("Authenticate = %v, want an error that is no denial", err)
+	}
+	if _, err := r.Reserve(ctx, token, "anthropic", domain.Admitted{Model: model, Reservation: 1}); err == nil || denied(err) != "" {
+		t.Errorf("Reserve = %v, want an error that is no denial", err)
+	}
 }
 
 // TestReserve_CallLimit: the attempt's calls are bounded whatever they cost,
