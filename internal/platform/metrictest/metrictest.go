@@ -74,6 +74,31 @@ func carries(set attribute.Set, want Attrs) bool {
 	return true
 }
 
+// Points is how many data points of the int64 counter name carry want: 0
+// when nothing has recorded one yet, a recorded zero being a point.
+func Points(t testing.TB, name string, want Attrs) int {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := Reader().Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect metrics: %v", err)
+	}
+	points := 0
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if m.Name != name || !ok {
+				continue
+			}
+			for _, dp := range sum.DataPoints {
+				if carries(dp.Attributes, want) {
+					points++
+				}
+			}
+		}
+	}
+	return points
+}
+
 // Moved fails t unless do moves name by one under want, and by one in all.
 // A nil want is a counter do must not move.
 func Moved(t testing.TB, name string, want Attrs, do func()) {

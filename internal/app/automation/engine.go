@@ -169,15 +169,18 @@ func (e *Engine) Run(ctx context.Context) error {
 func (e *Engine) runFanOutPump(ctx context.Context) error {
 	ticker := time.NewTicker(e.timeouts.AutomationEnginePumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerAutomationFanOut)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := e.PumpOnce(ctx); err != nil {
+			err := e.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("automation: fan-out pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }
@@ -185,15 +188,18 @@ func (e *Engine) runFanOutPump(ctx context.Context) error {
 func (e *Engine) runReconcilePump(ctx context.Context) error {
 	ticker := time.NewTicker(e.timeouts.AutomationEnginePumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerAutomationReconcile)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := e.ReconcileOnce(ctx); err != nil {
+			err := e.ReconcileOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("automation: reconcile pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }
@@ -201,15 +207,18 @@ func (e *Engine) runReconcilePump(ctx context.Context) error {
 func (e *Engine) runSweepPump(ctx context.Context) error {
 	ticker := time.NewTicker(e.timeouts.AutomationSweepInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerAutomationSweep)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := e.SweepOnce(ctx); err != nil {
+			err := e.SweepOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("automation: sweep pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }
@@ -248,10 +257,14 @@ func (e *Engine) runSweepPump(ctx context.Context) error {
 func (e *Engine) runTriggerPump(ctx context.Context) error {
 	logger := platform.Logger(ctx)
 
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerAutomationTriggers)
+
 	lastEvalStartedAt := time.Now()
-	if err := e.EvaluateCronTriggersOnce(ctx); err != nil {
+	err := e.EvaluateCronTriggersOnce(ctx)
+	if err != nil {
 		logger.Error("automation: trigger pump tick failed", "error", err)
 	}
+	ticks.Count(ctx, err)
 
 	ticker := time.NewTicker(e.timeouts.AutomationEnginePumpInterval)
 	defer ticker.Stop()
@@ -268,9 +281,11 @@ func (e *Engine) runTriggerPump(ctx context.Context) error {
 			}
 			lastEvalStartedAt = now
 
-			if err := e.EvaluateCronTriggersOnce(ctx); err != nil {
+			err := e.EvaluateCronTriggersOnce(ctx)
+			if err != nil {
 				logger.Error("automation: trigger pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

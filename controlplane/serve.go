@@ -408,6 +408,13 @@ func serve(modules ...extension.Module) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 
+	// §51.5: after the migrations, since each collection reads two tables.
+	unregisterStallMetrics, err := registerStallMetrics(otel.Meter(meterName), postgres.NewStallStore(pool), cfg.Timeouts.StallReadTimeout, slog.Default())
+	if err != nil {
+		return fmt.Errorf("register the stall metrics: %w", err)
+	}
+	defer unregisterStallMetrics()
+
 	// §30.4(4)'s own boot-time half of "scope introspection, fail-closed,
 	// at boot and at mint": before this process ever starts serving
 	// traffic -- before ANY wiring, not merely before the listener --
@@ -825,6 +832,36 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			return nil, err
 		}
 	}
+	// auditLogStore is §13.2's ("identities + full RBAC", §13.3) own
+	// addition -- every Authorize-gated state change (CreateSession,
+	// CreateTurn, ApprovePlan/RejectPlan below) writes one audit_log row
+	// on the SAME transaction as the change itself; threaded into every
+	// GitHub/Slack/Linear ingress Deps struct too (below), so bot-
+	// attributed session/turn/plan-decision writes get the identical
+	// treatment (actor_user_id NULL), not a second, REST-only code path.
+	auditLogStore := postgres.NewAuditLogStore(pool)
+	// requestStore (technical plan §52.4): the exact provider request of
+	// each model step of a session whose every repository opted in, kept
+	// 14 days, encrypted under a key derived from NARVI_TRACE_KEY. Without
+	// the key, sealer stays nil: the store cannot be turned on and nothing
+	// is stored or read, but the sweep still deletes what is past its
+	// retention. requestStoreRows also records the provider credential
+	// each sandbox gen was served. Built before the session actors, which
+	// ask it at each dispatch whether the turn stores and write a storing
+	// turn's segments and layouts through it.
+	requestStoreRows := postgres.NewRequestStore(pool)
+	var requestStoreSealer *requeststore.Sealer
+	if traceKeyer != nil {
+		if requestStoreSealer, err = requeststore.NewSealer(traceKeyer, rand.Reader); err != nil {
+			return nil, fmt.Errorf("construct the request store's sealer: %w", err)
+		}
+	}
+	requestStore := requeststore.New(pool, requestStoreRows, auditLogStore, requestStoreSealer, cfg.Timeouts, time.Now)
+	requestStoreSweeper, err := requeststore.NewSweeper(pool, requestStoreRows, cfg.Timeouts, time.Now)
+	if err != nil {
+		return nil, fmt.Errorf("construct the request store's sweep: %w", err)
+	}
+
 	// guardCount (§33.6) records, once per case, the guards each host
 	// evaluates: the session guard's bounds, in the actors' guard (through
 	// RegistryOptions below) and the control plane's own (sessionGuard);
@@ -874,6 +911,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 			// dispatched to.
 			RuntimeOffer:           runtimeOffer,
 			TraceKeyer:             traceKeyer,
+			RequestStore:           requestStore,
 			OpenCodeRuntimeVersion: cfg.OpenCodeRuntimeVersion,
 			SandboxBaseImage:       cfg.SandboxBaseImage,
 			// GuardCount (§33.6): the actors' session guard counts its
@@ -992,34 +1030,6 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// every entry point below (REST, Slack, Linear) exactly like planStore
 	// itself already is.
 	planDocumentStore := postgres.NewPlanDocumentStore(pool)
-
-	// auditLogStore is §13.2's ("identities + full RBAC", §13.3) own
-	// addition -- every Authorize-gated state change (CreateSession,
-	// CreateTurn, ApprovePlan/RejectPlan below) writes one audit_log row
-	// on the SAME transaction as the change itself; threaded into every
-	// GitHub/Slack/Linear ingress Deps struct too (below), so bot-
-	// attributed session/turn/plan-decision writes get the identical
-	// treatment (actor_user_id NULL), not a second, REST-only code path.
-	auditLogStore := postgres.NewAuditLogStore(pool)
-	// requestStore (technical plan §52.4): the exact provider request of
-	// each model step of a session whose every repository opted in, kept
-	// 14 days, encrypted under a key derived from NARVI_TRACE_KEY. Without
-	// the key, sealer stays nil: the store cannot be turned on and nothing
-	// is stored or read, but the sweep still deletes what is past its
-	// retention. requestStoreRows also records the provider credential
-	// each sandbox gen was served.
-	requestStoreRows := postgres.NewRequestStore(pool)
-	var requestStoreSealer *requeststore.Sealer
-	if traceKeyer != nil {
-		if requestStoreSealer, err = requeststore.NewSealer(traceKeyer, rand.Reader); err != nil {
-			return nil, fmt.Errorf("construct the request store's sealer: %w", err)
-		}
-	}
-	requestStore := requeststore.New(pool, requestStoreRows, auditLogStore, requestStoreSealer, cfg.Timeouts, time.Now)
-	requestStoreSweeper, err := requeststore.NewSweeper(pool, requestStoreRows, cfg.Timeouts, time.Now)
-	if err != nil {
-		return nil, fmt.Errorf("construct the request store's sweep: %w", err)
-	}
 
 	// outboxStore/linearAgentSessionStore are constructed here (rather than
 	// down where the outbox delivery worker/Linear ingress blocks live

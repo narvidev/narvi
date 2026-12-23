@@ -100,7 +100,7 @@ func loadServerErrorAlert(t *testing.T) serverErrorAlert {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shape := regexp.MustCompile(`^ratio\(count\(http\.server\.request\.duration\{(.*?)\}\), count\(http\.server\.request\.duration\{(.*?)\}\)\) > ([0-9.]+) over 10m, minimum (\d+) requests in the window$`)
+	shape := regexp.MustCompile(`^ratio\(sum\(count\(http\.server\.request\.duration\{(.*?)\}\)\), sum\(count\(http\.server\.request\.duration\{(.*?)\}\)\)\) > ([0-9.]+) over 10m, minimum (\d+) requests in the window$`)
 	for _, alert := range alerts {
 		if alert.Name != "APIServerErrorShareHigh" {
 			continue

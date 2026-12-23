@@ -31,6 +31,17 @@ WHERE lower(rs.repo_full_name) = ANY(sqlc.arg('repos')::text[])
 ORDER BY rs.repo_full_name
 FOR SHARE;
 
+-- name: ReadRepoRequestStores :many
+-- §52.4: the opt-in of each repository named (lower-case owner/repo),
+-- read without a lock: a dispatch's first look, which writes nothing and
+-- takes no lock when a repository is off, so a turn of a session whose
+-- store is off costs one read. Only when every one reads on does the
+-- dispatch take LockRepoRequestStores and record the decision.
+SELECT lower(rs.repo_full_name)::text AS repo, rs.request_store_enabled
+FROM repo_settings AS rs
+WHERE lower(rs.repo_full_name) = ANY(sqlc.arg('repos')::text[])
+ORDER BY rs.repo_full_name;
+
 -- name: SetTurnRequestStore :execrows
 -- §52.4: whether the turn stores its steps' requests, decided at its first
 -- dispatch, and the session's repositories then (lower-case owner/repo,
@@ -40,9 +51,15 @@ UPDATE turns
 SET request_store = sqlc.arg('request_store'), request_store_repos = sqlc.arg('repos')::text[]
 WHERE id = sqlc.arg('turn_id') AND request_store_repos IS NULL;
 
+-- name: StopTurnRequestStore :exec
+-- §52.4: the turn stores no longer, its session's repositories having
+-- changed since it was decided. The repositories it was decided under stay
+-- recorded, so turning one of them off still deletes what it stored.
+UPDATE turns SET request_store = false WHERE id = sqlc.arg('turn_id') AND request_store;
+
 -- name: GetTurnRequestStore :one
 -- §52.4: the turn's decision and its repositories, without a lock, to
--- know which repositories to lock (they never change once decided).
+-- know which repositories to lock (they never change once recorded).
 SELECT t.session_id, t.request_store, t.request_store_repos, t.request_store_bytes, t.created_at, t.completed_at
 FROM turns AS t WHERE t.id = sqlc.arg('turn_id');
 

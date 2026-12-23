@@ -49,14 +49,17 @@ func NewSweeper(pool *pgxpool.Pool, store *postgres.RequestStore, timeouts platf
 func (s *Sweeper) Run(ctx context.Context) error {
 	ticker := time.NewTicker(s.timeouts.RequestStoreSweepInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerRequestStoreSweep)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if _, err := s.SweepOnce(ctx); err != nil {
+			_, err := s.SweepOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("requeststore: sweep failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

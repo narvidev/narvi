@@ -87,15 +87,18 @@ func NewSweeper(pool *pgxpool.Pool, artifacts *postgres.ArtifactStore, events *p
 func (s *Sweeper) Run(ctx context.Context) error {
 	ticker := time.NewTicker(s.timeouts.UploadAbandonmentSweepInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerUploadSweep)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := s.SweepOnce(ctx); err != nil {
+			err := s.SweepOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("uploadsweep: tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }
