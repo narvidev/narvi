@@ -5356,6 +5356,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             </tbody>
           </table>
           <p class="ph" style="margin:10px 0 0"><i>the other chips:</i> <span class="chip warn"><span class="dot"></span>probe pending</span> <span class="chip warn"><span class="dot"></span>runtime changed</span> <span class="chip crit"><span class="dot"></span>probe inconclusive</span> <span class="chip neutral"><span class="dot"></span>superseded</span> · <i>the administrator who set the prices sees, in place of Confirm prices:</i> Another administrator must confirm these prices.</p>
+          <p class="ph" style="margin:6px 0 0"><i>under the chip of a model whose cache price of 0 looks like a mistake <span class="mk" title="Decision 88">88</span>, that price in the same color:</i> <span style="color:var(--warn)">cache write is $0.00, which counts as free: if the provider charges for it, this model's recorded cost is too low.</span></p>
           <p class="ph" style="margin:6px 0 0"><i>any other role reads the table, and in place of the form and the row actions:</i> Admin only. Your role can see the models but not add or change them, enforced by the server, not merely hidden on this screen.</p>
         </div>
 
@@ -5372,7 +5373,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
             <span style="color:var(--muted);font-size:var(--text-label)">from 1,024 to 10,000,000</span></div>
           <div class="fieldrow"><label>Prices (USD per million tokens)</label>
-            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
+            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span>
+            <span style="color:var(--muted);font-size:var(--text-label)">a cache price of 0 means free: enter it only if the provider charges nothing for it</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
             <span style="color:var(--muted);font-size:var(--text-label)">the probe runs there, on the deployment's credentials only</span></div>
           <p style="margin:8px 0;color:var(--muted);font-size:var(--text-label)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
@@ -7101,6 +7103,13 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         its model beside its runtime, and while that model is inactive its launches are held, never struck, its Health and an
         inbox row naming the model and why, until the probe passes. A price wrong by a factor of a million still reads positive,
         and it would misprice every session that names the model.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">88</span><b>A cache price of 0 is the administrator's claim, never the form's</b></div>
+        <p>The form fills in no price: the two cache prices start empty and are required, and one line says what 0 means. A cache
+        price of 0 is accepted, always in band, and makes every token of that kind cost nothing, when most of a long session's
+        input is cached; so a row where it looks like a mistake marks that price and says so under its chip, to every role and
+        whatever its state. Beside a paid input, a cache read of 0 looks wrong for any provider, and a cache write of 0 for
+        Anthropic alone, the one provider whose every model in pi's catalogue prices it: no Google model does, nor most OpenAI
+        ones. It is a warning and stops nothing.</p></div>
     </div>
 
     <h2>Analytics</h2>
