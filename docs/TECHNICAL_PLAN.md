@@ -15025,6 +15025,18 @@ without a sound. `model_router_ratings_total{outcome, mode}` (`ok`, `late`, `fai
 `ModelRouterRatingFailureShareHigh` reads the share not `ok` where the mode is `enforcing`, with a
 minimum count. After Step 274's rating and enforcing pull requests.
 
+As shipped (Step 320's sixth pull request): a session counts once, `ok` (`rated`, and `uncalibrated`,
+where the rater answered and the version has no factors), `late`, `failed` (no rater configured among
+them) or `invalid` (`modelrouter.OutcomeOf`), under the trigger it was considered under
+(`session_routing.mode`), not the one in force since. The count is owed by the one write that decides a
+session, once its transaction has committed. The decision made with no rater to ask is made inside the
+consideration's savepoint, rolled back alone while the round around it commits, so its count travels
+with the consideration instead (`internal/app/sessionactor/routerratings.go`). With the trigger off
+nothing is written, so nothing is counted. Every series starts at a recorded zero. The alert fires past
+half of the ratings over an hour, at least 5: a rater that is down takes the share to one, and a slow
+drift is the readout's to show. A call that fails logs its code, the rater's model and the session,
+never the prompt nor the answer.
+
 ### 51.7 Invariants, and what this does not do
 
 - Every metric attribute is bounded: never a repository, a session, a user, a skill, a raw path, a
