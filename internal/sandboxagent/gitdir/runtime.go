@@ -47,12 +47,11 @@ type LocalGit struct {
 	Stderr   io.Writer
 }
 
-// behaviourFlags are the values the shared agent git-dir's config set
-// for every local command sandbox-agent ran (seed.go), passed here so a
-// boot step behaves as it did: a repository's own git hooks never run
-// inside one (git's exit status after post-checkout is the hook's), and neither
-// does an automatic gc or maintenance run. They are not hardening: the
-// runtime runs its own git with whatever configuration it likes.
+// behaviourFlags keep a step sandbox-agent runs to the step itself: a
+// repository's own git hooks never run inside one (git's exit status after
+// post-checkout is the hook's), and neither does an automatic gc or
+// maintenance run. They are not hardening: the runtime runs its own git
+// with whatever configuration it likes.
 var behaviourFlags = []string{
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "gc.auto=0",

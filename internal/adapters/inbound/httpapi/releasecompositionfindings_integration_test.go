@@ -211,6 +211,28 @@ func TestPostReleaseCompositionFindings_HappyPath_PersistsFindings(t *testing.T)
 	}
 }
 
+// TestPostReleaseCompositionFindings_WithANUL proves findings holding an
+// escaped NUL, which Postgres refuses, are recorded with the NUL marked.
+func TestPostReleaseCompositionFindings_WithANUL(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	session := bareSessionWithSandbox(ctx, t, rig, "composition-nul")
+	createReleaseManifestCheck(ctx, t, rig, session.ID)
+
+	status, _ := postReleaseCompositionFindings(t, rig, session.ID.String(), "composition-nul", "1",
+		validCompositionFindingsRequestJSON(`{"kind":"conflict","detail":"the key holds a \u0000 byte"}`))
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	updated, err := rig.releaseManifestChecks.GetBySessionID(ctx, session.ID)
+	if err != nil {
+		t.Fatalf("GetBySessionID: %v", err)
+	}
+	if !strings.Contains(string(updated.CompositionFindings), "the key holds a \uFFFD byte") {
+		t.Errorf("composition_findings = %s, want the NUL marked", updated.CompositionFindings)
+	}
+}
+
 // TestPostReleaseCompositionFindings_EmptyFindings_HonestZero proves an
 // empty findings array is still a REAL, positive result -- §15.3: "an
 // empty findings array is a legitimate, positive result (this release

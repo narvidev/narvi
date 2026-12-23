@@ -197,3 +197,33 @@ func TestPostReviewVerdict_PositionAnchoring_UnmatchableFindingRendersNoLine(t *
 		t.Errorf("posted comment body should still render the bare file path; got:\n%s", payload.Body)
 	}
 }
+
+// TestPostReviewVerdict_WithANUL proves a verdict whose finding holds an
+// escaped NUL, as a reviewer writes one of a file that has a NUL, is
+// recorded and its review sent, the NUL marked. Postgres refuses a NUL, so
+// it used to be answered 500 and the review was lost.
+func TestPostReviewVerdict_WithANUL(t *testing.T) {
+	ctx := context.Background()
+	rig := newTestRig(t, func(r *testRig) { r.outbound = platform.MustNewGitHubOutboundConfig("test-bot-token") })
+	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-nul", 62)
+	headSHA, messageID := "nul-head-sha", testDispatchMessageID
+	turn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	if err != nil {
+		t.Fatalf("seed the review turn: %v", err)
+	}
+	if _, err := rig.turns.UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{ID: turn.ID, Status: sqlcgen.TurnStatusProcessing, DispatchedMessageID: &messageID}); err != nil {
+		t.Fatalf("stamp dispatched_message_id: %v", err)
+	}
+
+	status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", testDispatchMessageID, verdictRequestWithFinding("main.go", "The key holds a \x00 byte."))
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	var body string
+	if err := rig.pool.QueryRow(ctx, `SELECT payload->>'body' FROM outbox WHERE session_id = $1 AND kind = $2`, session.ID, string(ports.NotificationKindGitHubVerdict)).Scan(&body); err != nil {
+		t.Fatalf("read the review to post: %v", err)
+	}
+	if !strings.Contains(body, "The key holds a \uFFFD byte.") {
+		t.Errorf("the review does not hold the finding with its NUL marked:\n%s", body)
+	}
+}

@@ -90,8 +90,7 @@ func (o *pullRefOrigin) advancePullRef(t *testing.T, sha string) {
 }
 
 // clonedBase clones o's base repository at its default branch, without a
-// ref, and seeds its agent git-dir -- a review sandbox's workspace before
-// any pull request checkout.
+// ref -- a review sandbox's workspace before any pull request checkout.
 func clonedBase(t *testing.T, o *pullRefOrigin) (gitdir.Layout, sessionconfig.SessionConfigReposElem, string) {
 	t.Helper()
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: t.TempDir()}

@@ -137,11 +137,6 @@ func CloneAll(
 			cloneErr = cloneOne(ctx, sup, layout, rt, credHelperArg, repo, cloneTimeout, stopGrace)
 		}
 
-		// §30.5: this repo's own agent-owned git-dir, which the pushes
-		// still use.
-		if cloneErr == nil {
-			cloneErr = gitdir.Seed(ctx, sup, layout.Repo(repo.Name), repo.Url, cloneTimeout, stopGrace)
-		}
 		if cloneErr == nil && repo.Ref != nil {
 			// A pull request's review session (technical plan §21.1,
 			// §30.4): check out the ref's tip, which also applies the path
