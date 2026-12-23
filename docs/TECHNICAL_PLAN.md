@@ -15480,7 +15480,7 @@ in whatever order, then `stored`, with nothing written of it again. `turn_budget
 the missing segments and the layout. *What is still lost.* The segments new to a turn's last step, or to
 the last before a compaction, when the connection or the store fails at that moment: no later request
 holds them, and that step alone reads `incomplete`. *What is stored.* The one provider API family the
-extension labels, `anthropic-messages`; a step on any other reads `not_segmented`. Contracts 1.74.0
+extension labels, `anthropic-messages`; a step on any other reads `not_segmented`. Contracts 1.75.0
 (MINOR); no migration.
 
 ### 52.5 The influence measure

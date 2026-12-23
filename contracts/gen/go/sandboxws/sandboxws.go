@@ -2207,7 +2207,7 @@ func (j *RequestPart) UnmarshalJSON(value []byte) error {
 // it arrives.
 type RequestSegment struct {
 	// 'request_segment:{messageId}', the id the control plane acks the event by
-	// (contracts 1.74.0). Absent, it is never acked.
+	// (contracts 1.75.0). Absent, it is never acked.
 	AckId *string `json:"ackId,omitempty,omitzero" yaml:"ackId,omitempty" mapstructure:"ackId,omitempty"`
 
 	// This chunk's place in the segment, from 0, below chunks.
@@ -2229,7 +2229,7 @@ type RequestSegment struct {
 	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
 
 	// Other chunks the event carries, each of any segment of the same turn's requests
-	// (contracts 1.74.0).
+	// (contracts 1.75.0).
 	More []RequestSegmentChunk `json:"more,omitempty,omitzero" yaml:"more,omitempty" mapstructure:"more,omitempty"`
 
 	// The messageId of the prompt command whose turn this segment belongs to, the key
@@ -2248,7 +2248,7 @@ type RequestSegment struct {
 	Type string `json:"type" yaml:"type" mapstructure:"type"`
 }
 
-// Technical plan §52.4, contracts 1.74.0: one more chunk a request_segment
+// Technical plan §52.4, contracts 1.75.0: one more chunk a request_segment
 // carries, its fields those of the event's own.
 type RequestSegmentChunk struct {
 	// This chunk's place in the segment, from 0, below chunks.

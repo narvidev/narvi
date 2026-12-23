@@ -782,11 +782,11 @@ export interface RequestSegment {
    */
   chunks: number;
   /**
-   * 'request_segment:{messageId}', the id the control plane acks the event by (contracts 1.74.0). Absent, it is never acked.
+   * 'request_segment:{messageId}', the id the control plane acks the event by (contracts 1.75.0). Absent, it is never acked.
    */
   ackId?: string;
   /**
-   * Other chunks the event carries, each of any segment of the same turn's requests (contracts 1.74.0).
+   * Other chunks the event carries, each of any segment of the same turn's requests (contracts 1.75.0).
    */
   more?: RequestSegmentChunk[];
   /**
@@ -795,7 +795,7 @@ export interface RequestSegment {
   data: string;
 }
 /**
- * Technical plan §52.4, contracts 1.74.0: one more chunk a request_segment carries, its fields those of the event's own.
+ * Technical plan §52.4, contracts 1.75.0: one more chunk a request_segment carries, its fields those of the event's own.
  */
 export interface RequestSegmentChunk {
   /**

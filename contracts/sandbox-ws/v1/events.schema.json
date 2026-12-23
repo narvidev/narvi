@@ -576,15 +576,15 @@
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hex sha256 of the whole segment, every chunk's bytes in order." },
         "chunk": { "type": "integer", "minimum": 0, "description": "This chunk's place in the segment, from 0, below chunks." },
         "chunks": { "type": "integer", "minimum": 1, "description": "How many chunks the segment is sent in, the same on each of them: at most 129, a turn's 64 MiB bound in chunks of 512 KiB plus one, which the control plane checks." },
-        "ackId": { "type": "string", "pattern": "^request_segment:.+$", "description": "'request_segment:{messageId}', the id the control plane acks the event by (contracts 1.74.0). Absent, it is never acked." },
-        "more": { "type": "array", "items": { "$ref": "#/$defs/RequestSegmentChunk" }, "description": "Other chunks the event carries, each of any segment of the same turn's requests (contracts 1.74.0)." },
+        "ackId": { "type": "string", "pattern": "^request_segment:.+$", "description": "'request_segment:{messageId}', the id the control plane acks the event by (contracts 1.75.0). Absent, it is never acked." },
+        "more": { "type": "array", "items": { "$ref": "#/$defs/RequestSegmentChunk" }, "description": "Other chunks the event carries, each of any segment of the same turn's requests (contracts 1.75.0)." },
         "data": { "type": "string", "minLength": 4, "description": "The chunk's bytes, in standard base64 with padding: at most 524288 bytes, 699052 characters, which the control plane checks before it decodes them." }
       }
     },
     "RequestSegmentChunk": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Technical plan §52.4, contracts 1.74.0: one more chunk a request_segment carries, its fields those of the event's own.",
+      "description": "Technical plan §52.4, contracts 1.75.0: one more chunk a request_segment carries, its fields those of the event's own.",
       "required": ["sha256", "chunk", "chunks", "data"],
       "properties": {
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hex sha256 of the whole segment." },
