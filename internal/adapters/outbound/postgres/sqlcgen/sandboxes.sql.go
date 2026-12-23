@@ -1363,7 +1363,7 @@ type RecordSandboxReadyModelsFileParams struct {
 // that stores the ready. A probe turn of a model added in Settings carries
 // the model's models-file entry, and is sent only to a gen that
 // advertised it. capabilities.modelsFileOpened is recorded the same way, in
-// models_file_opened_gen (migrations/000223). Guarded on gen: a ready of
+// models_file_opened_gen (migrations/000224). Guarded on gen: a ready of
 // any other gen records nothing.
 func (q *Queries) RecordSandboxReadyModelsFile(ctx context.Context, arg RecordSandboxReadyModelsFileParams) error {
 	_, err := q.db.Exec(ctx, recordSandboxReadyModelsFile,

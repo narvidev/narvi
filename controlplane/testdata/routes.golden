@@ -161,6 +161,7 @@ POST /oauth/consent
 POST /oauth/register
 POST /oauth/revoke
 POST /oauth/token
+POST /sessions/{sessionID}/agent-config
 POST /sessions/{sessionID}/automation-env-vars
 POST /sessions/{sessionID}/cloud-identity-config
 POST /sessions/{sessionID}/cloud-identity-token

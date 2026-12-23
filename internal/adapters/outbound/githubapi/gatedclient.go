@@ -28,7 +28,7 @@ import (
 func NewGatedClient(ledger shadowledger.Store, isLive func(ctx context.Context, repoFullName string) bool) *http.Client {
 	return &http.Client{
 		Transport: &shadowRoundTripper{
-			next:    http.DefaultTransport,
+			next:    CountErrors(http.DefaultTransport),
 			ledger:  ledger,
 			resolve: isLive,
 		},

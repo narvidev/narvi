@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -253,6 +254,32 @@ func TestTurnEnd_QueuedTurnsEndedAtTheCapAreNoFailure(t *testing.T) {
 	}
 }
 
+// refuseTurnEndCommits fails the commit of every transaction that ends the
+// turn, after every write of it has run, until the function it returns is
+// called: a deferred constraint trigger raises at the commit.
+func refuseTurnEndCommits(ctx context.Context, t *testing.T, pool *pgxpool.Pool, turnID pgtype.UUID) (allow func()) {
+	t.Helper()
+	fn := "refuse_end_" + uuid.NewString()[:8]
+	if _, err := pool.Exec(ctx, fmt.Sprintf(`
+CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.id = '%[2]s'::uuid AND NEW.status NOT IN ('pending', 'processing') THEN
+    RAISE EXCEPTION 'the end of this turn does not commit';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE CONSTRAINT TRIGGER %[1]s AFTER UPDATE ON turns DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION %[1]s();`, fn, turnID.String())); err != nil {
+		t.Fatalf("install the failing trigger: %v", err)
+	}
+	allow = sync.OnceFunc(func() {
+		if _, err := pool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER %[1]s ON turns; DROP FUNCTION %[1]s();`, fn)); err != nil {
+			t.Errorf("drop the failing trigger: %v", err)
+		}
+	})
+	t.Cleanup(allow)
+	return allow
+}
+
 // TestTurnEnd_NotCountedUntilItsTransactionCommits: an end whose
 // transaction fails to commit is counted nowhere, then or at the next
 // commit, and the end that commits is counted once, so a count never runs
@@ -263,35 +290,12 @@ func TestTurnEnd_NotCountedUntilItsTransactionCommits(t *testing.T) {
 	want := metricAttrs{"outcome": "failed", "reason": "failed", "runtime": "opencode"}
 	before, beforeWant := readMetricSum(ctx, t, "turn_end_total", nil), readMetricSum(ctx, t, "turn_end_total", want)
 
-	// A deferred constraint trigger fails the commit of any transaction
-	// that ends this turn, after every write of it has run.
-	fn := "fail_end_" + uuid.NewString()[:8]
-	if _, err := r.pool.Exec(ctx, fmt.Sprintf(`
-CREATE FUNCTION %[1]s() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF NEW.id = '%[2]s'::uuid AND NEW.status <> 'processing' THEN
-    RAISE EXCEPTION 'the end of this turn does not commit';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE CONSTRAINT TRIGGER %[1]s AFTER UPDATE ON turns DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION %[1]s();`, fn, r.turn.ID.String())); err != nil {
-		t.Fatalf("install the failing trigger: %v", err)
-	}
-	dropped := false
-	drop := func() {
-		if dropped {
-			return
-		}
-		dropped = true
-		if _, err := r.pool.Exec(ctx, fmt.Sprintf(`DROP TRIGGER %[1]s ON turns; DROP FUNCTION %[1]s();`, fn)); err != nil {
-			t.Errorf("drop the failing trigger: %v", err)
-		}
-	}
-	t.Cleanup(drop)
+	allow := refuseTurnEndCommits(ctx, t, r.pool, r.turn.ID)
 
 	// The raw event is stored by a transaction of its own; the end's
 	// transaction is the one that fails.
 	r.executionComplete(ctx, t, sandboxws.ExecutionCompleteOutcomeFailed)
+	barrier(ctx, t, r.actor)
 	if got, err := r.turns.Get(ctx, r.turn.ID); err != nil || got.Status != sqlcgen.TurnStatusProcessing {
 		t.Fatalf("turn after the failed commit: %v (err %v), want still processing", got.Status, err)
 	}
@@ -299,7 +303,7 @@ CREATE CONSTRAINT TRIGGER %[1]s AFTER UPDATE ON turns DEFERRABLE INITIALLY DEFER
 		t.Fatalf("turn_end_total moved by %v for an end that never committed, want 0", got)
 	}
 
-	drop()
+	allow()
 	if out := r.executionComplete(ctx, t, sandboxws.ExecutionCompleteOutcomeFailed); !out.Persisted {
 		t.Fatalf("execution_complete once the end can commit: %+v, want persisted", out)
 	}

@@ -125,7 +125,7 @@ func PostWorkflowStepOutcome(sandboxes *postgres.SandboxStore, workflows *postgr
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.PostWorkflowStepOutcomeRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())

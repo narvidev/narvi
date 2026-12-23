@@ -71,6 +71,7 @@ func (a *Actor) workflowDeps(tx pgx.Tx) workflowengine.Deps {
 		Origin:                sessionguard.OriginAutomatic,
 		Autonomy:              a.autonomy.WithTx(tx),
 		EpistemicCheckDefault: a.epistemicCheckDefault,
+		OnCommit:              a.owedOnCommit,
 	}
 }
 

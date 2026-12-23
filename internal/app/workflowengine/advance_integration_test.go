@@ -33,6 +33,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/domain/workflow"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // auditFixLoopDef bundles the ids seedAuditFixLoopDefinition creates.
@@ -160,10 +161,19 @@ func inTx(t *testing.T, ctx context.Context, pool *pgxpool.Pool, deps workflowen
 		t.Fatalf("autonomy gate: %v", err)
 	}
 	bound.Autonomy = gate.WithTx(tx)
+	// What the transaction owes is counted once it commits, as every
+	// caller of the engine does.
+	var counts workflowengine.CommitCounts
+	bound.OnCommit = counts.Owe
+	counted := metrictest.SumFrom(t, otelReader, "workflow_breaker_escalations_total", nil)
 	fn(bound)
+	if got := metrictest.SumFrom(t, otelReader, "workflow_breaker_escalations_total", nil); got != counted {
+		t.Errorf("workflow_breaker_escalations_total moved by %d before the commit, want 0", got-counted)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
+	counts.Run(ctx)
 }
 
 // countOutboxRowsOfKind returns how many outbox rows for sessionID carry
@@ -228,6 +238,8 @@ func TestCircuitBreaker_NeedsFixLoop_EscalatesAfterMaxAttempts_ExactlyOneNotice(
 	}
 
 	runID, auditStepRunID, auditTurnID := startRawRun(t, ctx, turns, workflows, session, def)
+	inLane := metrictest.Attrs{"lane": "request"}
+	countedBefore := metrictest.SumFrom(t, otelReader, "workflow_breaker_escalations_total", inLane)
 
 	escalated := false
 	for attempt := 0; attempt < loopguard.DefaultMaxAttempts+2; attempt++ {
@@ -290,6 +302,9 @@ func TestCircuitBreaker_NeedsFixLoop_EscalatesAfterMaxAttempts_ExactlyOneNotice(
 	}
 	if !runRow.NeedsReviewNotifiedAt.Valid {
 		t.Error("needs_review_notified_at is NULL, want set (the one-time escalation notice claim)")
+	}
+	if got := metrictest.SumFrom(t, otelReader, "workflow_breaker_escalations_total", inLane) - countedBefore; got != 1 {
+		t.Errorf("workflow_breaker_escalations_total%v moved by %d over the whole loop, want 1, at the escalation alone", inLane, got)
 	}
 
 	noticeCount := countOutboxRowsOfKind(t, ctx, pool, session.ID, "slack_workflow_decision")

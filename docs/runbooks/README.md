@@ -23,7 +23,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [slow-boot-and-spawn.md](slow-boot-and-spawn.md) | `BootDurationP95High`, `SpawnLatencyP95High` | #3 (slow boot) |
 | [watchdog-false-alarms.md](watchdog-false-alarms.md) | `WatchdogFalseAlarmRateHigh` | none (see entry) |
 | [turn-false-failures.md](turn-false-failures.md) | `TurnFalseFailureAny` | #4 (late `execution_complete`), adjacent not identical — see entry |
-| [sandbox-capability-refusals.md](sandbox-capability-refusals.md) | none (no metric exists yet — see entry) | #17 (restore-with-docker) |
+| [sandbox-capability-refusals.md](sandbox-capability-refusals.md) | none (counted, one session at a time, see entry) | #17 (restore-with-docker) |
 | [signing-key-rotation.md](signing-key-rotation.md) | none (routine admin procedure, not a failure) | n/a |
 | [mcp-client-cutoff.md](mcp-client-cutoff.md) | none (routine admin procedure, not a failure) | n/a |
 | [autonomy-freeze.md](autonomy-freeze.md) | none (an operator control, not a failure — see entry) | #20 (its freeze half) |
@@ -34,6 +34,9 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [automerge-auth-dead-letter.md](automerge-auth-dead-letter.md) | `AutoMergeAuthDeadLetterAny` | none (see entry) |
 | [automation-dispatch-dropped.md](automation-dispatch-dropped.md) | `AutomationDispatchDroppedAny` | none (see entry) |
 | [turn-ends-and-spend.md](turn-ends-and-spend.md) | `TurnFailureShareHigh`, `SpendRateHigh` | none (see entry) |
+| [api-errors.md](api-errors.md) | `APIServerErrorShareHigh` | none (see entry) |
+| [webhook-rejections.md](webhook-rejections.md) | `WebhookSignatureRejectedHigh` | none (see entry) |
+| [github-api-errors.md](github-api-errors.md) | `GitHubAPIErrorsHigh` | none (see entry) |
 
 ## Cross-references, not duplicated here
 

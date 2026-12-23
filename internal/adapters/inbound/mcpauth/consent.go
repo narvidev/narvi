@@ -147,10 +147,14 @@ func (s *Server) ConsentPage(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusBadRequest, "This authorization request is not valid", "The link you followed is incomplete or malformed.")
 		return
 	}
-	user, ok := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r)
-	if !ok {
+	user, err := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r)
+	if errors.Is(err, auth.ErrNoSession) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, signInURL(consentURL(requestID)), http.StatusFound)
+		return
+	}
+	if err != nil {
+		s.renderError(w, r, http.StatusInternalServerError, "Something went wrong", "The authorization request could not be processed.")
 		return
 	}
 	var userID pgtype.UUID
@@ -275,16 +279,20 @@ func (s *Server) ConsentDecision(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, http.StatusForbidden, "Request refused", "This decision did not come from this deployment's own consent page.")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxConsentFormBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxConsentFormBytes)
 	if err := r.ParseForm(); err != nil {
 		s.renderError(w, r, http.StatusBadRequest, "This decision could not be read", "The form was malformed.")
 		return
 	}
 	form := r.PostForm
 
-	user, ok := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r)
-	if !ok {
+	user, err := auth.Authenticate(ctx, s.deps.UserSessions, s.deps.Users, r)
+	if errors.Is(err, auth.ErrNoSession) {
 		s.renderError(w, r, http.StatusUnauthorized, "Your sign-in has expired", "Sign in again, then start again from the app.")
+		return
+	}
+	if err != nil {
+		s.renderError(w, r, http.StatusInternalServerError, "Something went wrong", "The decision could not be recorded.")
 		return
 	}
 	var userID pgtype.UUID

@@ -18,6 +18,10 @@ correct — this is specifically an *outbound-channel* symptom.
 {"metrics": ["outbox_lag_seconds", "outbox_due_backlog_count", "outbox_dead_letter_total"]}
 ```
 
+- Start with the `channel` all three carry: `slack`, `linear`, `github`,
+  `rwx` (preview builds), `storage` (deleted uploads), or `unknown`, a row a
+  newer release wrote. One channel is that remote end or its credential;
+  all of them is the worker or Postgres.
 - `outbox_lag_seconds` (gauge) rising and staying above its usual
   near-zero baseline. Zero only means nothing was *due and claimed* this
   tick — during a sustained outage every pending row can be mid-backoff at

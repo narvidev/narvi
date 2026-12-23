@@ -8,7 +8,7 @@
 -- # Locks
 --
 -- A nullable column with no default: a catalog change, no row rewritten.
--- It is not in 000222's file because dispatch reads sandboxes, then
+-- It is not in 000223's file because dispatch reads sandboxes, then
 -- added_models, in one transaction, and one file altering both in the
 -- other order could deadlock with it.
 --

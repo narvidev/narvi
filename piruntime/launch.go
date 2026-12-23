@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/narvidev/narvi/internal/domain/agentconfig"
 )
 
 // The files the sandbox agent writes for pi, under a directory owned by
@@ -44,9 +46,12 @@ const (
 //
 //	<dir>/        root, 0755
 //	  agent/      root, 0555: bin/rg and bin/fd, symlinks to ToolsDir's,
-//	              auth.json, a symlink to AuthPath, and, when the spawn
+//	              auth.json, a symlink to AuthPath; when the spawn
 //	              declares models added in Settings, models.json (root,
-//	              0444, ModelsFile's bytes)
+//	              0444, ModelsFile's bytes); and when the process is
+//	              given MCP servers, mcp.json (root, the runtime's group,
+//	              0440, MCP.File's bytes: it may hold a sandbox secret's
+//	              value, so no other user reads it)
 //	  auth/       the runtime's user, 0700, holding auth.json only: {},
 //	              or the ChatGPT link's access token (AuthFile)
 //	  home/       root, 0555, empty: pi's own HOME
@@ -148,6 +153,17 @@ type Layout struct {
 	ExtensionPath string
 }
 
+// MCPExtensionPath is Narvi's loader of pi's MCP support, mcp.ts beside
+// ExtensionPath: pi's own MCP extension, given an API that registers no
+// command (extension/mcp.ts). A process given MCP servers loads it.
+func (l Layout) MCPExtensionPath() string {
+	return filepath.Join(filepath.Dir(l.ExtensionPath), mcpExtensionFile)
+}
+
+// mcpExtensionFile is the MCP loader's file name in the extension's
+// directory.
+const mcpExtensionFile = "mcp.ts"
+
 // ImageLayout is the sandbox image's layout, the paths the pi stage of
 // deploy/sandbox-image/Dockerfile installs.
 func ImageLayout() Layout {
@@ -175,14 +191,23 @@ type Profile struct {
 	// NoTools starts pi with no tool at all, MCP included. Tools must then
 	// be empty.
 	NoTools bool
+	// MCPServers are the MCP servers the process may call, by name, each
+	// one the mcp.json of its agent directory configures (MCP.Servers).
+	// pi's built-in MCP extension is always off (--no-mcp); some servers
+	// load Narvi's MCP loader (Layout.MCPExtensionPath), which runs the
+	// same code with no /mcp command, and Tools gains MCPToolEntry for
+	// each, so the model reaches those servers' tools and no other. A
+	// plan-mode process is given none.
+	MCPServers []string
 	// Skills are the absolute paths of the SKILL.md files pi is given,
 	// each outside WorkDir. Nothing passes one yet (technical plan §46.2).
 	Skills []string
 }
 
-// mcpToolEntry is appended to every tool list. It names no tool; an entry
-// starting with mcp__ is what makes pi filter MCP tools by the list rather
-// than keep them all.
+// mcpToolEntry is appended to the tool list of a process given no MCP
+// server. It names no tool; an entry starting with mcp__ is what makes pi
+// filter MCP tools by the list rather than keep them all. A process given
+// servers has MCPToolEntry's entries, which start with mcp__ too.
 const mcpToolEntry = "mcp__"
 
 // skillFileName is the only file name --skill is given: a directory
@@ -244,6 +269,23 @@ func Args(p Profile) ([]string, error) {
 			add("the tool %q is not one mode %s allows (%v)", tool, p.Mode, allowed)
 		}
 	}
+	switch {
+	case len(p.MCPServers) > 0 && p.Mode == ModePlan:
+		add("MCP servers %v are given to a plan-mode process, which holds no tool that acts", p.MCPServers)
+	case len(p.MCPServers) > 0 && p.NoTools:
+		add("MCP servers %v are given to a process with no tools", p.MCPServers)
+	}
+	folded := map[string]string{}
+	for _, server := range p.MCPServers {
+		key := strings.ReplaceAll(server, "-", "_")
+		switch other, seen := folded[key]; {
+		case !agentconfig.ValidServerName(server):
+			add("the MCP server name %q is not one a document may hold", server)
+		case seen:
+			add("the MCP server %q is given as %q too (pi reads - and _ alike)", server, other)
+		}
+		folded[key] = server
+	}
 	for i, skill := range p.Skills {
 		switch {
 		case !cleanAbs(skill):
@@ -268,9 +310,19 @@ func Args(p Profile) ([]string, error) {
 		"--no-extensions",
 		"--extension", p.Layout.ExtensionPath,
 		"--narvi-mode", string(p.Mode),
+		// --no-extensions turns pi's built-in extensions off with every
+		// other (mcp, codemode and tool-search, pi's resource-loader.js),
+		// and --no-mcp keeps the built-in MCP extension off whatever else
+		// would name it: its /mcp command would take any prompt starting
+		// with "/mcp". A process given servers loads Narvi's MCP loader
+		// instead, after Narvi's extension so its tool_call checks run
+		// first; codemode and tool-search stay off.
 		"--no-mcp",
-		"--no-skills",
 	}
+	if len(p.MCPServers) > 0 {
+		args = append(args, "--extension", p.Layout.MCPExtensionPath())
+	}
+	args = append(args, "--no-skills")
 	for _, skill := range p.Skills {
 		args = append(args, "--skill", skill)
 	}
@@ -286,7 +338,14 @@ func Args(p Profile) ([]string, error) {
 	if p.NoTools {
 		return append(args, "--no-tools"), nil
 	}
-	return append(args, "--tools", strings.Join(append(slices.Clone(p.Tools), mcpToolEntry), ",")), nil
+	tools := slices.Clone(p.Tools)
+	if len(p.MCPServers) == 0 {
+		tools = append(tools, mcpToolEntry)
+	}
+	for _, server := range p.MCPServers {
+		tools = append(tools, MCPToolEntry(server))
+	}
+	return append(args, "--tools", strings.Join(tools, ",")), nil
 }
 
 // The providers whose API keys pi is given, by the names

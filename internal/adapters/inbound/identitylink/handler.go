@@ -56,8 +56,8 @@ func NewConsumeHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		authUser, ok := auth.Authenticate(ctx, deps.UserSessions, deps.Users, r)
-		if !ok {
+		authUser, err := auth.Authenticate(ctx, deps.UserSessions, deps.Users, r)
+		if errors.Is(err, auth.ErrNoSession) {
 			// r.URL.Path alone (never RequestURI/the query string) is
 			// exactly the "/auth/identity-link/{nonce}" shape
 			// isSafeRedirectNext (internal/adapters/inbound/auth/
@@ -69,6 +69,12 @@ func NewConsumeHandler(deps Deps) http.HandlerFunc {
 			http.Redirect(w, r, githubLoginPath+"?next="+url.QueryEscape(next), http.StatusFound)
 			return
 		}
+		if err != nil {
+			// The session could not be read: the visitor may well be signed
+			// in, so nobody is sent to sign in again, and nothing is linked.
+			writeOutcomePage(w, http.StatusInternalServerError, "Something went wrong", "Please try again.")
+			return
+		}
 
 		var userID pgtype.UUID
 		if err := userID.Scan(authUser.ID); err != nil {
@@ -77,7 +83,7 @@ func NewConsumeHandler(deps Deps) http.HandlerFunc {
 			return
 		}
 
-		_, err := identitylink.Consume(ctx, deps.AppIdentityLink, nonce, userID)
+		_, err = identitylink.Consume(ctx, deps.AppIdentityLink, nonce, userID)
 		switch {
 		case err == nil:
 			writeOutcomePage(w, http.StatusOK, "Account connected",

@@ -490,7 +490,7 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	if _, err := store.MarkRebutted(ctx, repoFullName, prNumber, "dismissed", "Not a defect.", pgtype.UUID{}); err != nil {
 		t.Fatalf("rebut: %v", err)
 	}
-	if _, err := store.MarkFixApplied(ctx, repoFullName, prNumber, "resolved"); err != nil {
+	if _, err := store.MarkFixApplied(ctx, repoFullName, prNumber, "resolved", ""); err != nil {
 		t.Fatalf("apply the fix: %v", err)
 	}
 	_, token := rig.createAuthenticatedUser(ctx, t)

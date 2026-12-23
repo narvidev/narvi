@@ -16,11 +16,12 @@ const insertReviewVerdictFinding = `-- name: InsertReviewVerdictFinding :exec
 INSERT INTO review_verdict_findings (
     verdict_id, identity_hash, presence, severity, status, standing,
     source, addition_check, first_publication, outcome,
-    defect_class, defect_class_version, repair_scope
+    defect_class, defect_class_version, repair_scope, rethink_escalated
 )
 VALUES ($1, $2, $3, $4, $6, $7,
     $8, $9, $5, $10,
-    $11, $12, $13)
+    $11, $12, $13,
+    $14)
 `
 
 type InsertReviewVerdictFindingParams struct {
@@ -37,6 +38,7 @@ type InsertReviewVerdictFindingParams struct {
 	DefectClass        *string     `json:"defect_class"`
 	DefectClassVersion *int32      `json:"defect_class_version"`
 	RepairScope        *string     `json:"repair_scope"`
+	RethinkEscalated   *bool       `json:"rethink_escalated"`
 }
 
 // Queries backing the per-verdict finding history (§21.5, migrations/
@@ -49,7 +51,9 @@ type InsertReviewVerdictFindingParams struct {
 // row; it goes with its verdict (ON DELETE CASCADE). outcome (migrations/
 // 000213, technical plan §22.1.2) is what the verdict stated about the
 // finding, matched against the set its turn was given; NULL when it stated
-// none.
+// none. rethink_escalated (migrations/000221, §26.1) is whether this verdict
+// raised a reported finding's repair scope to rethink; NULL on a row the
+// rule did not judge.
 func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertReviewVerdictFindingParams) error {
 	_, err := q.db.Exec(ctx, insertReviewVerdictFinding,
 		arg.VerdictID,
@@ -65,6 +69,7 @@ func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertRevi
 		arg.DefectClass,
 		arg.DefectClassVersion,
 		arg.RepairScope,
+		arg.RethinkEscalated,
 	)
 	return err
 }

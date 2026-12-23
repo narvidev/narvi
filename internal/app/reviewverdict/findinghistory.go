@@ -54,6 +54,9 @@ func InsertVerdictFindings(ctx context.Context, store *postgres.ReviewVerdictSto
 			DefectClass:        nonEmptyStringPtr(string(r.DefectClass)),
 			DefectClassVersion: positiveInt32Ptr(r.DefectClassVersion),
 			RepairScope:        nonEmptyStringPtr(string(r.RepairScope)),
+			// §26.1: whether this verdict asked for a rethink, NULL on a
+			// row the rule did not judge.
+			RethinkEscalated: r.RethinkEscalated,
 		}); err != nil {
 			return fmt.Errorf("reviewverdict: insert finding history: %w", err)
 		}

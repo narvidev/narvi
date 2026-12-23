@@ -76,7 +76,7 @@ func TestDismissedFinding_NoDismissedFindingAnswersAsBefore(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("seed the finding: %v", err)
 			}
-			if _, err := findings.MarkFixApplied(ctx, r.repoFullName, int32(number), "applied"); err != nil {
+			if _, err := findings.MarkFixApplied(ctx, r.repoFullName, int32(number), "applied", ""); err != nil {
 				t.Fatalf("apply the finding's fix: %v", err)
 			}
 		}

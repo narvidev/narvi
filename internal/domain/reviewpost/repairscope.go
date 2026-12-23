@@ -62,7 +62,13 @@ func defectClassVersionFor(listed int) int {
 // class and a scope: medium or high, from a turn whose prompt carried the
 // class list.
 func requiresRepairFields(listed int, s review.RiskLevel) bool {
-	return listed >= 1 && (s == review.RiskLevelMedium || s == review.RiskLevelHigh)
+	return listed >= 1 && mediumOrHigh(s)
+}
+
+// mediumOrHigh reports whether s is a severity whose finding names a class
+// and a scope, and whose returning class asks for a rethink.
+func mediumOrHigh(s review.RiskLevel) bool {
+	return s == review.RiskLevelMedium || s == review.RiskLevelHigh
 }
 
 // validateRepairFields checks every finding's class and scope, in order,

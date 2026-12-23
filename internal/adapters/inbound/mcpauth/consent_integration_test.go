@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/mcpclient"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -349,6 +352,41 @@ func TestConsent_MissingOrWrongNonceRefused(t *testing.T) {
 	form := url.Values{"request": {requestID}, "nonce": {second}, "decision": {"approve"}, "scope": {"mcp:read"}}
 	if rec := r.postConsent(form, sameOriginHeaders(), cookie); rec.Code != http.StatusFound {
 		t.Fatalf("current nonce: status %d, want 302", rec.Code)
+	}
+}
+
+// TestConsent_ASessionThatCannotBeReadIsAFailure: with the signed-in
+// person's session unreadable, the consent page and the decision answer 500
+// and decide nothing, never "sign in"; the authorization request itself goes
+// to the consent page, which reads the session again, and never to sign-in.
+func TestConsent_ASessionThatCannotBeReadIsAFailure(t *testing.T) {
+	r := newASRig(t)
+	_, cookie := r.newUser(t, sqlcgen.UserRoleMember)
+	requestID := r.startConsent(t, r.authorizeParams(newVerifier(t)), cookie)
+	_, nonce := r.renderConsent(t, requestID, cookie)
+
+	unreachable, err := pgxpool.NewWithConfig(context.Background(), r.pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable.Close()
+	outage := *r
+	outage.userSessions = postgres.NewUserSessionStore(unreachable)
+	outage.build(t, rigOptions{mechanisms: mcpclient.Mechanisms{MetadataDocuments: true, DynamicRegistration: true}})
+
+	outage.startConsent(t, outage.authorizeParams(newVerifier(t)), cookie)
+	if rec, _ := outage.renderConsent(t, requestID, cookie); rec.Code != http.StatusInternalServerError {
+		t.Errorf("consent page: status %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+	form := url.Values{"request": {requestID}, "nonce": {nonce}, "decision": {"approve"}, "scope": {"mcp:read"}}
+	if rec := outage.postConsent(form, sameOriginHeaders(), cookie); rec.Code != http.StatusInternalServerError {
+		t.Errorf("consent decision: status %d, want %d", rec.Code, http.StatusInternalServerError)
+	}
+
+	// Nothing was decided: the same form is accepted once the session can
+	// be read.
+	if rec := r.postConsent(form, sameOriginHeaders(), cookie); rec.Code != http.StatusFound {
+		t.Errorf("the same decision once the session can be read: status %d, want %d", rec.Code, http.StatusFound)
 	}
 }
 

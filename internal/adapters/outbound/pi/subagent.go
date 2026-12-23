@@ -350,6 +350,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 	if !ok {
 		return nil, fmt.Errorf("pi: no tools for a %s sub-agent in mode %s", sa.typ, sa.primary.mode)
 	}
+	servers, mcpFile := a.mcpFor(sa.primary.mode, &sa.typ)
 	l := &live{
 		mode: sa.primary.mode, session: sa.id, creds: sa.primary.creds, sub: sa,
 		models: sa.primary.models, entries: sa.primary.entries,
@@ -364,6 +365,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 			Mode:             sa.primary.mode,
 			InstructionsPath: a.cfg.InstructionsPath,
 			Tools:            tools,
+			MCPServers:       servers,
 		},
 		Environment: piruntime.Environment{CommandEnvPath: a.cfg.CommandEnvPath, APIKeys: sa.primary.credentials.APIKeys},
 		Pin:         a.cfg.Pin,
@@ -372,6 +374,7 @@ func (a *Adapter) spawnSubAgent(sa *subAgent) (*live, error) {
 		Ownership:   a.cfg.Ownership,
 		Models:      sa.primary.entries,
 		ChatGPT:     sa.primary.credentials.ChatGPT,
+		MCPFile:     mcpFile,
 		Credential:  a.cfg.Credential,
 		Timeouts:    a.cfg.Timeouts,
 		OnEvent:     func(raw json.RawMessage) { l.events <- queued{raw: raw} },
@@ -503,6 +506,7 @@ func (a *Adapter) handleSub(l *live, raw json.RawMessage) {
 		a.log.Warn("pi: an extension handler of a sub-agent failed", "record", capText(string(raw), maxWarningText))
 		return
 	case "extension_ui_request":
+		a.uiRecord(l, raw)
 		return
 	}
 	sa := l.sub

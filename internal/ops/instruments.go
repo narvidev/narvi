@@ -52,6 +52,19 @@ var instrumentMethods = map[string]bool{
 	"Float64ObservableGauge":         true,
 }
 
+// libraryInstruments are the instruments a library registers when the code
+// calls it, by the library's package name and its constructors: otelhttp's
+// middleware records every request's duration (technical plan §51.4). The
+// name is in no source this scanner reads, so the call stands for it, and
+// a reader of the instrument fails the drift check once the call is gone.
+// internal/platform's own test pins the name to what the library records.
+var libraryInstruments = map[string]map[string]string{
+	"otelhttp": {
+		"NewMiddleware": "http.server.request.duration",
+		"NewHandler":    "http.server.request.duration",
+	},
+}
+
 // ScanRegisteredInstruments walks every .go file under each of roots
 // (skipping _test.go files, exactly like tools/lint/narvichecks/
 // notimeliteral's own skipFile — a test-only instrument, if one ever
@@ -91,7 +104,16 @@ func ScanRegisteredInstruments(roots ...string) (map[string]RegisteredInstrument
 					return true
 				}
 				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || !instrumentMethods[sel.Sel.Name] {
+				if !ok {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); ok {
+					if name := libraryInstruments[pkg.Name][sel.Sel.Name]; name != "" {
+						found[name] = RegisteredInstrument{Name: name, File: path, Line: fset.Position(call.Pos()).Line}
+						return true
+					}
+				}
+				if !instrumentMethods[sel.Sel.Name] {
 					return true
 				}
 				if len(call.Args) == 0 {

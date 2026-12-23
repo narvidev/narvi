@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.71.0]
+## [1.73.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -43,6 +43,46 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   predates it refuses to boot on such a default, as it does on any its own
   generated catalogue does not list: update the sandbox image before setting
   one.
+
+## [1.71.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §27.2, docs/DECISIONS.md "Where an MCP server's
+  credential comes from"): `AgentConfigMCPServer.secretEnv` (a command
+  server's) and `AgentConfigMCPServer.secretHeaders` (a url server's), by
+  name, each value an `AgentConfigSecretReference`: the name of the
+  sandbox secret the value is read from at delivery, and an optional
+  literal `prefix` before it (`Bearer ` for an `Authorization` header whose
+  secret holds the token alone). The document holds the secret's name and
+  never its value. A name is in `env` or in `secretEnv`, a header in
+  `headers` or in `secretHeaders` whatever its case, never both: a `400`
+  naming where. The server refuses a secret's name that a sandbox secret
+  could not have, as it refuses any other mistake in the document; whether
+  the secret exists is read at delivery, where one the session does not
+  have leaves its server out of that session, which is warned of it.
+- Added: `AgentConfigSecretReference`, `{ secret, prefix? }`.
+- Described: `AgentConfigMCPServer.command` and each of its `args` does
+  not start with `~`, which a runtime would read as a home directory (pi
+  reads it as its own, not the server's), and a server with
+  `secretHeaders` has an `https` url, or an `http` one to loopback
+  (`localhost`, 127.0.0.0/8, `::1`), so a secret never crosses the network
+  in clear. The server refuses either with a `400` naming where; the
+  sandbox agent leaves a stored document holding one out, with a warning.
+  A description changed: PATCH (row 35).
+- Two optional properties added to a definition a request and a response
+  both reach, and one `$defs` entry added: MINOR (rows 2 and 32). Every
+  other document stored before reads unchanged.
+
+### controlplane/testdata/routes.golden
+
+- Added: `POST /sessions/{sessionID}/agent-config`, the sandbox agent's
+  delivery route of the agent configuration documents (the global one and
+  the session's environment's, authenticated as every delivery route is,
+  neither for a pull request's review session). One route added: MINOR
+  (row 41).
+
+No MCP tool's schema changed.
 
 ## [1.70.1]
 

@@ -1279,7 +1279,7 @@ func (e *InvalidCloudIdentityIssuerURLError) Error() string {
 // own "absent = feature off" precedent exactly, one field deep instead of a
 // whole typed sub-config: an EMPTY value is not a boot-time error, it is the
 // off switch -- Config.OTLPEndpoint stays "", platform.SetupOTel keeps
-// building the stdouttrace/stdoutmetric exporters it always has, and every
+// building the stdoutmetric exporter it always has, and every
 // existing deployment that never sets this var is byte-identical to before
 // §33 shipped. A NON-empty value gets real shape validation
 // (InvalidOTLPEndpointError below, canonicalOTLPEndpointURL), mirroring
@@ -2381,7 +2381,7 @@ type Config struct {
 	// than widening it).
 	//
 	// Empty means the feature is OFF -- SetupOTel keeps building the
-	// stdouttrace/stdoutmetric exporters it always has, byte-identical to
+	// stdoutmetric exporter it always has, the same output as
 	// every deployment before §33 (objectStoreEndpointEnvVarName's own
 	// "absent = feature off" precedent, one field instead of a whole typed
 	// sub-config). A non-empty value is always the canonical

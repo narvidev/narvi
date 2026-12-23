@@ -3975,6 +3975,22 @@ type Timeouts struct {
 	OpenCodeConfigFetchRetryBaseDelay time.Duration
 	OpenCodeConfigFetchRetryMaxDelay  time.Duration
 
+	// AgentConfigFetchTimeout (§27.2) bounds one attempt at the control
+	// plane's /sessions/{id}/agent-config delivery route
+	// (credentials.CPClient.FetchAgentConfig), tried up to
+	// AgentConfigFetchMaxAttempts times at a pi session's boot, after the
+	// sandbox secrets and in place of the OpenCode configuration, which a
+	// pi session never fetches; AgentConfigFetchRetryBaseDelay and
+	// AgentConfigFetchRetryMaxDelay space the attempts. Not specified;
+	// chosen as OpenCodeConfigFetch*'s values, for a call of the same size
+	// (two documents of at most 256 KiB), so a boot's worst case is
+	// unchanged whichever runtime it runs
+	// (TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget).
+	AgentConfigFetchTimeout        time.Duration
+	AgentConfigFetchMaxAttempts    int
+	AgentConfigFetchRetryBaseDelay time.Duration
+	AgentConfigFetchRetryMaxDelay  time.Duration
+
 	// AutomationEnvVarFetchTimeout (§8 item 4, "automation env vars
 	// reach the process, not just the prompt") bounds a SINGLE ATTEMPT at
 	// CP's /sessions/{id}/automation-env-vars delivery endpoint
@@ -5320,6 +5336,10 @@ func DefaultTimeouts() Timeouts {
 		OpenCodeConfigFetchMaxAttempts:    3,                      // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchMaxAttempts
 		OpenCodeConfigFetchRetryBaseDelay: 500 * time.Millisecond, // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryBaseDelay
 		OpenCodeConfigFetchRetryMaxDelay:  2 * time.Second,        // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryMaxDelay
+		AgentConfigFetchTimeout:           10 * time.Second,       // §27.2; not specified, chosen as OpenCodeConfigFetchTimeout
+		AgentConfigFetchMaxAttempts:       3,                      // §27.2; chosen as OpenCodeConfigFetchMaxAttempts
+		AgentConfigFetchRetryBaseDelay:    500 * time.Millisecond, // §27.2; chosen as OpenCodeConfigFetchRetryBaseDelay
+		AgentConfigFetchRetryMaxDelay:     2 * time.Second,        // §27.2; chosen as OpenCodeConfigFetchRetryMaxDelay
 
 		AutomationEnvVarFetchTimeout:        10 * time.Second,       // §8 item 4; not specified, chosen, matches SandboxSecretFetchTimeout's own reasoning
 		AutomationEnvVarFetchMaxAttempts:    3,                      // mirrors SandboxSecretFetchMaxAttempts
