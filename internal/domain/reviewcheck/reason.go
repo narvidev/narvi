@@ -103,6 +103,13 @@ const (
 	// same name as the session guard's refusal reason,
 	// sessionguard.ReasonNoProgress.
 	NotAssessedNoProgress = NotAssessedReason(sessionguard.ReasonNoProgress)
+
+	// NotAssessedRelayCeiling means the review ended without a verdict
+	// because its model calls reached a bound of the model relay on one
+	// attempt (technical plan §45.5): what they may cost, or how many there
+	// may be. Nothing ends an attempt for it until a review's calls go
+	// through the relay.
+	NotAssessedRelayCeiling NotAssessedReason = "relay_ceiling"
 )
 
 // notAssessedExplanations is the sentence each named reason adds to a
@@ -142,6 +149,9 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"so the verdict was not asked for again. An administrator can raise the cap, then request the review again.",
 	NotAssessedNoProgress: "The review ran but ended without posting its verdict, and this session has run its budget of work " +
 		"with no observable progress, so the verdict was not asked for again. Requesting the review again resumes it.",
+	NotAssessedRelayCeiling: "The review stopped before its verdict because its model calls reached the most one review attempt " +
+		"may make or spend. Requesting the review again starts a new attempt, with its own limit; a smaller pull request, " +
+		"or a cheaper model, leaves more room.",
 }
 
 // ComputeOutputWithReason is ComputeOutput, with a not-assessed check's
