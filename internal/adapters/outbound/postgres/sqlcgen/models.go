@@ -2755,6 +2755,10 @@ type Turn struct {
 	RequestStore              bool                  `json:"request_store"`
 	RequestStoreRepos         []string              `json:"request_store_repos"`
 	RequestStoreBytes         int64                 `json:"request_store_bytes"`
+	CounterReviewPin          *string               `json:"counter_review_pin"`
+	CounterReviewerModel      *string               `json:"counter_reviewer_model"`
+	CounterReviewGen          *int32                `json:"counter_review_gen"`
+	ReviewPromptFacts         []byte                `json:"review_prompt_facts"`
 }
 
 type TurnRequestSegment struct {

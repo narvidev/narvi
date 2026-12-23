@@ -487,6 +487,21 @@ SET continuity_recap = sqlc.arg('recap')::text,
     continuity_recap_gen = sqlc.arg('gen')::integer
 WHERE id = sqlc.arg('id');
 
+-- name: RecordTurnReviewDispatch :exec
+-- Technical plan §26.4 (migrations/000226_turns_review_dispatch_record.up.sql):
+-- records on a review session's turn what the dispatch being planned sends
+-- it with, in that dispatch's own transaction (tryPlanDispatch,
+-- tryPlanReenqueue): what the gen it goes to was told of its
+-- counter-reviewer, and what its prompt asked of a verdict's findings. Every
+-- column is written, NULL included, so a re-send to another gen leaves
+-- nothing of the gen before.
+UPDATE turns
+SET counter_review_pin = sqlc.narg('counter_review_pin'),
+    counter_reviewer_model = sqlc.narg('counter_reviewer_model'),
+    counter_review_gen = sqlc.narg('counter_review_gen'),
+    review_prompt_facts = sqlc.narg('review_prompt_facts')
+WHERE id = sqlc.arg('id');
+
 -- name: HasTurnDispatchedBeforeGen :one
 -- Technical plan §35.5: whether any turn of the session was dispatched to a
 -- sandbox gen below gen -- the claim that creates gen spawns a fresh

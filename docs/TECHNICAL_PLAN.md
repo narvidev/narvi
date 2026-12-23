@@ -3384,7 +3384,10 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   model pinned (`sandboxes.counter_review_pin`, migration `000195`); a resume carries the record of
   the gen it resumes. The verdict a gen posts copies the record when it is that gen's own
   (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted;
-  another gen's record, or none, is "not recorded". A deep review whose reviewer reported the
+  another gen's record, or none, is "not recorded". The dispatch that sends a review session's turn
+  to a gen copies that gen's record onto the turn too (`turns.counter_review_pin`,
+  `counter_reviewer_model`, `counter_review_gen`, `000226`), so an attempt names the
+  counter-reviewer it ran with, whether or not it posts a verdict. A deep review whose reviewer reported the
   counter-review done on a `same_family` gen says so in its posted comment, between "Risks to the
   stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
   `R` runs no model of another family with the credentials it resolves._" Nothing is said when the
@@ -3757,7 +3760,8 @@ As shipped:
   (`turns.prompt`): both paths' source lines open with one exported marker,
   `review.FindingSourceFieldMarker`, which the renderer builds them from and
   `review.PromptInstructsFindingSource` looks for, so a later prompt edit cannot desynchronise
-  the two; and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
+  the two (each dispatch also records this fact and the two versions §26.1 reads off the prompt,
+  `turns.review_prompt_facts`, read for a turn that stores no prompt); and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
   payload on its own. From any other turn an absent source is refused with `400`, like a garbled
   one: an addition its reviewer forgot to label is never published as an ordinary finding. A
   `counter_review` source, or a
