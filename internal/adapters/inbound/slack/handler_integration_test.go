@@ -385,6 +385,31 @@ func TestHandler_NewMention_CreatesSessionAndTurn(t *testing.T) {
 	}
 }
 
+// TestHandler_NewMention_WithANUL proves a message holding a NUL, which
+// Postgres refuses, still creates its turn, the NUL marked.
+func TestHandler_NewMention_WithANUL(t *testing.T) {
+	ctx := context.Background()
+	rig := newSlackTestRig(t, newTestPool(t))
+
+	envelope := strings.Replace(appMentionEnvelope("Ev0NUL001", "C0CHANNEL", "1700000011.000100", "", "<@U0BOT> fix it"), "fix it", `fix\u0000 it`, 1)
+	rec := httptest.NewRecorder()
+	rig.handler(rec, signedSlackRequest(t, envelope))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	mapping, err := rig.threads.Get(ctx, "C0CHANNEL", "1700000011.000100")
+	if err != nil {
+		t.Fatalf("expected a thread mapping row, Get: %v", err)
+	}
+	turns, err := rig.turns.ListForSession(ctx, mapping.SessionID)
+	if err != nil {
+		t.Fatalf("ListForSession: %v", err)
+	}
+	if len(turns) != 1 || turns[0].Prompt == nil || !strings.Contains(*turns[0].Prompt, "fix\uFFFD it") {
+		t.Errorf("turns = %+v, want one whose prompt holds the marked NUL", turns)
+	}
+}
+
 // TestHandler_OrdinaryReply_ForwardsEpistemicCheckDefault is the
 // test-wiring bundle's own addition (adversarial review): proves Deps.
 // EpistemicCheckDefault (handler.go) actually reaches addTurn
