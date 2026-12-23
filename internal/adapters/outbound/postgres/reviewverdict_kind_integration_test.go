@@ -38,7 +38,7 @@ func TestVerdictReads_OnlyAWholeVerdictStandsForThePullRequest(t *testing.T) {
 		row, err := verdicts.Insert(ctx, sqlcgen.InsertReviewVerdictParams{
 			RepoFullName: repo, PrNumber: pr, HeadSha: head, RiskLevel: "low", Premise: "ok", BlastRadius: []byte("[]"), FilesChanged: 1,
 			TestsCoverage: "adequate", DocsDrift: "none", ProposedShippable: "auto", Shippable: shippable, AttemptID: attempt.ID, ReviewPath: &path, Kind: kind,
-			DigestArchDecisions: []byte(`["` + head + `"]`), ArchDecisionTags: []byte(`["auth"]`), ArchDecisionRoots: []byte(`[]`), AncestorChain: []byte(`[]`),
+			DigestArchDecisions: []byte(`[{"decision": "` + head + `"}]`), ArchDecisionTags: []byte(`["auth"]`), ArchDecisionRoots: []byte(`[]`), AncestorChain: []byte(`[]`),
 		})
 		if err != nil {
 			t.Fatal(err)
