@@ -190,7 +190,29 @@ import (
 // passes a same-family counter-review off as an opposed one. Every other
 // verdict -- the counter-review skipped, the light path, an opposed pin,
 // nothing recorded -- renders byte for byte as before.
+//
+// # The comment fits GitHub's limit
+//
+// GitHub refuses a comment longer than MaxCommentBytes, and the review was
+// then never posted: nothing bounds the summary, a finding's description or
+// the number of findings, and escaping can lengthen the digest's bounded
+// fields fourfold. A review that fits renders whole, byte for byte as
+// before; one that does not is rendered again with a commentCut
+// (commentcut.go), which leaves out what matters least and says what is
+// missing.
 func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string, counterReview CounterReviewFamily) string {
+	render := func(cut *commentCut) string {
+		return renderVerdictComment(cut, v, shippable, findings, digest, summary, botHandle, syncedLabel, counterReview)
+	}
+	if whole := render(nil); len(whole) <= MaxCommentBytes {
+		return whole
+	}
+	return render(&commentCut{})
+}
+
+// renderVerdictComment is RenderVerdictComment's rendering: whole with a nil
+// cut, else cut to MaxCommentBytes, with cut recording what was left out.
+func renderVerdictComment(cut *commentCut, v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string, counterReview CounterReviewFamily) string {
 	var b strings.Builder
 
 	// --- 1. Header (§26.1 item 1, §26.2 item 1) -- risk badge, why-line,
@@ -200,17 +222,21 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	b.WriteString("### Code review verdict\n\n")
 	b.WriteString(riskLine(v))
 	fmt.Fprintf(&b, "- **Premise**: %s\n", v.Premise)
-	fmt.Fprintf(&b, "- **Description adequacy**: %s -- %s\n", digest.DescriptionAdequacy, escapeFindingDescription(foldLineBreaks(strings.TrimSpace(digest.AdequacyExplanation))))
+	fmt.Fprintf(&b, "- **Description adequacy**: %s -- %s\n", digest.DescriptionAdequacy, escapeFindingDescription(cut.afterLabel(foldLineBreaks(strings.TrimSpace(digest.AdequacyExplanation)))))
 	fmt.Fprintf(&b, "- **Shippable**: %s (server-computed)\n", shippable.Class())
 	b.WriteString(renderShippableBlockers(shippable.Blockers()))
 	b.WriteString("\n")
+	// What a cut comment leaves out is said here, right under the header,
+	// once the rest is rendered and it is known.
+	header := b.String()
+	b.Reset()
 
-	b.WriteString(escapeFindingDescription(escapeListItemOpeners(strings.TrimSpace(summary))))
+	b.WriteString(escapeFindingDescription(escapeListItemOpeners(cut.block(strings.TrimSpace(summary)))))
 	b.WriteString("\n\n")
 
 	// --- 2. "What this PR does" (§26.1 item 2).
 	b.WriteString("### What this PR does\n\n")
-	b.WriteString(escapeFindingDescription(strings.TrimSpace(digest.Summary)))
+	b.WriteString(escapeFindingDescription(cut.block(strings.TrimSpace(digest.Summary))))
 	b.WriteString("\n\n")
 
 	// --- §26.2: "Suggested PR description", when the agent
@@ -219,13 +245,13 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	// regardless of authorship (graduated remediation, §26.2, decides
 	// only whether a REAL WRITE also happens, never whether this
 	// rendered suggestion is visible).
-	b.WriteString(renderProposedBody(digest.ProposedBody))
+	b.WriteString(cut.proposedBody(renderProposedBody(digest.ProposedBody)))
 
 	// --- 3. "Architecture choices" (§26.1 item 3).
 	b.WriteString("### Architecture choices\n\n")
 	if len(digest.ArchDecisions) > 0 {
-		for _, ad := range digest.ArchDecisions {
-			b.WriteString(renderArchDecision(ad))
+		for _, line := range cut.archDecisions(digest.ArchDecisions) {
+			b.WriteString(line)
 		}
 	} else {
 		b.WriteString("_No architecture decisions reported for this review._\n")
@@ -234,8 +260,8 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 
 	// --- 4. "Risks to the stack" (§26.1 item 4).
 	b.WriteString("### Risks to the stack\n\n")
-	stackRisks := escapeFindingDescription(strings.TrimSpace(digest.StackRisks))
-	unverifiedLimits := escapeFindingDescription(strings.TrimSpace(digest.UnverifiedLimits))
+	stackRisks := escapeFindingDescription(cut.afterLabel(strings.TrimSpace(digest.StackRisks)))
+	unverifiedLimits := escapeFindingDescription(cut.afterLabel(strings.TrimSpace(digest.UnverifiedLimits)))
 	if len(v.BlastRadius) > 0 {
 		tags := make([]string, len(v.BlastRadius))
 		for i, t := range v.BlastRadius {
@@ -262,7 +288,7 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	// deep path's counter-review synthesis actually produced one; see
 	// renderContestedPoints' own doc comment for why an empty value
 	// renders no section at all.
-	b.WriteString(renderContestedPoints(digest.ContestedPoints))
+	b.WriteString(renderContestedPoints(cut.block(strings.TrimSpace(digest.ContestedPoints))))
 
 	// --- 5. Collapsed appendix (§26.1 item 5) -- findings, coverage,
 	// docs-drift, files changed: retained intact, demoted to supporting
@@ -290,21 +316,24 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 			listed = append(listed, f)
 		}
 	}
+	var lists []findingList
 	if len(listed) > 0 {
-		b.WriteString("\n**Findings:**\n\n")
+		list := findingList{heading: "\n**Findings:**\n\n"}
 		for _, f := range listed {
 			note := ""
 			if f.Source == FindingSourceCounterReview {
 				note = checkedAdditionNote
 			}
-			b.WriteString(renderFindingLine(f, note+repairNote(f)+findings.notCountedNote(f)))
+			list.add(f, note+repairNote(f)+findings.notCountedNote(f))
 		}
+		lists = append(lists, list)
 	}
 	if len(unverified) > 0 {
-		fmt.Fprintf(&b, "\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))
+		list := findingList{heading: fmt.Sprintf("\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))}
 		for _, f := range unverified {
-			b.WriteString(renderFindingLine(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+repairNote(f)+findings.notCountedNote(f)))
+			list.add(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+repairNote(f)+findings.notCountedNote(f))
 		}
+		lists = append(lists, list)
 	}
 	// §26.1: the open findings earlier verdicts reported, which the
 	// open-findings blocker counts and this verdict did not re-report --
@@ -317,46 +346,49 @@ func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment
 	cnr := findings.Withheld.CouldNotRead
 	withheldCouldNotRead := cnr.High + cnr.Medium + cnr.Low
 	if len(findings.CarriedOver) > 0 || withheld > 0 || withheldCouldNotRead > 0 {
-		fmt.Fprintf(&b, "\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld+withheldCouldNotRead)
+		list := findingList{heading: fmt.Sprintf("\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld+withheldCouldNotRead)}
 		for _, f := range findings.CarriedOver {
-			b.WriteString(renderFindingLine(f.Finding, carriedOverNote(f)))
+			list.add(f.Finding, carriedOverNote(f))
 		}
 		if withheld > 0 {
-			fmt.Fprintf(&b, withheldLine+"\n", withheld, severityCounts(findings.Withheld))
+			list.after += fmt.Sprintf(withheldLine+"\n", withheld, severityCounts(findings.Withheld))
 		}
 		if withheldCouldNotRead > 0 {
-			fmt.Fprintf(&b, withheldCouldNotReadLine+"\n", withheldCouldNotRead, severityCounts(review.OpenFindings{High: cnr.High, Medium: cnr.Medium, Low: cnr.Low}))
+			list.after += fmt.Sprintf(withheldCouldNotReadLine+"\n", withheldCouldNotRead, severityCounts(review.OpenFindings{High: cnr.High, Medium: cnr.Medium, Low: cnr.Low}))
 		}
+		lists = append(lists, list)
 	}
 	// §26.1: the rebutted findings, dismissed by a person (StandingDismissed),
 	// are in no count; one line gives their number, never their text, so it
 	// reads the same on a live delivery.
 	if dismissed := len(findings.Tally.Dismissed); dismissed > 0 {
-		fmt.Fprintf(&b, "\n"+dismissedLine+"\n", dismissed)
+		lists = append(lists, findingList{heading: fmt.Sprintf("\n"+dismissedLine+"\n", dismissed)})
 	}
 	// §22.1.2: the findings this review confirmed fixed, which no longer
 	// count; on a live delivery, those only shadow reviews reported as a
 	// count, never their text (FindingsView.ForLiveDelivery).
 	if confirmed := len(findings.ConfirmedFixed) + findings.ConfirmedFixedWithheld; confirmed > 0 {
-		fmt.Fprintf(&b, "\n"+confirmedFixedHeading+"\n\n", confirmed)
+		list := findingList{heading: fmt.Sprintf("\n"+confirmedFixedHeading+"\n\n", confirmed), noLongerCounted: true}
 		for _, f := range findings.ConfirmedFixed {
-			b.WriteString(renderFindingLine(f.Finding, ""))
+			list.add(f.Finding, "")
 		}
 		if findings.ConfirmedFixedWithheld > 0 {
-			fmt.Fprintf(&b, confirmedFixedWithheldLine+"\n", findings.ConfirmedFixedWithheld)
+			list.after = fmt.Sprintf(confirmedFixedWithheldLine+"\n", findings.ConfirmedFixedWithheld)
 		}
+		lists = append(lists, list)
 	}
 	// §22.1.2: the outcomes this review stated that named no finding its
 	// turn was given, which changed nothing.
 	if findings.IgnoredOutcomes > 0 {
-		fmt.Fprintf(&b, "\n"+ignoredOutcomesLine+"\n", findings.IgnoredOutcomes)
+		lists = append(lists, findingList{heading: fmt.Sprintf("\n"+ignoredOutcomesLine+"\n", findings.IgnoredOutcomes)})
 	}
-	b.WriteString("\n</details>\n\n")
 
-	fmt.Fprintf(&b, "_Posted via Narvi's server-side verdict tool_ · labels synced: `%s`\n\n", syncedLabel)
-	b.WriteString(RerunGuidance(botHandle))
-
-	return b.String()
+	body := b.String()
+	end := "\n</details>\n\n" +
+		fmt.Sprintf("_Posted via Narvi's server-side verdict tool_ · labels synced: `%s`\n\n", syncedLabel) +
+		RerunGuidance(botHandle)
+	rendered := cut.findingLists(lists, len(header)+len(body)+len(end))
+	return header + cut.notice() + body + rendered + end
 }
 
 // renderFindingLine renders one finding as its appendix bullet, then

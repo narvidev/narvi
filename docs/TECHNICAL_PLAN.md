@@ -2902,6 +2902,18 @@ The rendered verdict is restructured to front-load the decision:
    unverified counter-review additions, and the findings still open from earlier reviews,
    `RenderVerdictComment`, `internal/domain/reviewpost/rendercomment.go`.)
 
+**The comment fits GitHub's limit.** GitHub refuses a comment over 65,536 characters, and a longer
+review was then never posted: nothing bounds the why-line, a finding's description or the number of
+findings. A comment of at most `reviewpost.MaxCommentBytes` (65,536 bytes, which is never more
+characters) renders whole. A longer one is cut (`internal/domain/reviewpost/commentcut.go`): the
+suggested pull request description goes first; each of the review's texts keeps its first 3,000 bytes
+and the architecture decisions 9,000 together; the findings share the rest, their descriptions
+shortened first, then whole findings left out from the least severe, those confirmed fixed before any
+that still counts. A line right under the header says what is not shown, with the findings left out
+counted by severity, each cut text says where it is cut and by how much, and each list says how many
+findings it lacks. The header, the class, its blockers and every count are never cut. The verdict's
+row and the stored findings are not cut either, so Narvi's review page shows the whole.
+
 **Typed fields, never markers.** All of this rides the verdict-posting tool's structured payload
 (Step 47): `Digest{Summary, ArchDecisions []ArchDecision{Decision, RejectedAlternative,
 ConventionConformance}, StackRisks, UnverifiedLimits}`. Nothing is ever parsed back out of posted
