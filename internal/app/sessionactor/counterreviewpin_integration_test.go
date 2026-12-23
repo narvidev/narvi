@@ -130,7 +130,7 @@ func TestCounterReviewPin_RecordedWithTheGen(t *testing.T) {
 		globalProviderCredential(ctx, t, pool, sqlcgen.ProviderCredentialProviderOpenai)
 		createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), f.reviewSessionID, "review this PR")
 		seedStoppedSandboxWithSnapshot(ctx, t, pool, f.reviewSessionID, "snap-counter-review")
-		setSnapshotProvenance(ctx, t, pool, f.reviewSessionID, true, "1.31.0", sessionSkipsRepoHooksForTest(ctx, t, pool, f.reviewSessionID))
+		setSnapshotProvenance(ctx, t, pool, f.reviewSessionID, true, "1.31.0", true)
 		if _, err := pool.Exec(ctx, `UPDATE sandboxes SET counter_review_pin = 'same_family', counter_reviewer_model = NULL, counter_review_pin_gen = gen WHERE session_id = $1`, f.reviewSessionID); err != nil {
 			t.Fatal(err)
 		}
@@ -205,20 +205,4 @@ type failingCandidateLister struct{}
 
 func (failingCandidateLister) ListForResolution(context.Context, []string, *string, *string) ([]sqlcgen.ProviderCredential, error) {
 	return nil, errors.New("provider_credentials read failed")
-}
-
-// sessionSkipsRepoHooksForTest is what the session's spawn decides of the
-// repository's hooks, so the snapshot the restore case seeds is one the
-// session restores.
-func sessionSkipsRepoHooksForTest(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) bool {
-	t.Helper()
-	session, err := narvipg.NewSessionStore(pool).Get(ctx, sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, err := narvipg.NewGitHubPRSessionStore(pool).GetBySessionID(ctx, sessionID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sessionSkipsRepoHooks(&claim, session.Repos)
 }
