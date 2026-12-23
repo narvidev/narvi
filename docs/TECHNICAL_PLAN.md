@@ -4261,7 +4261,9 @@ change, Step 272's PR 9):
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
-  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  write refuses a name no sandbox secret could have, never one not created yet; a document stored
+  before its name was reserved (a provider's key variable, §27.1) is still read
+  (`agentconfig.ParseStored`), and that secret is one no session has; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server

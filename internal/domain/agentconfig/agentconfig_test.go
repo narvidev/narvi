@@ -3,10 +3,12 @@ package agentconfig_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 func TestParse_Accepts(t *testing.T) {
@@ -116,6 +118,8 @@ func TestParse_Refuses(t *testing.T) {
 		}
 		return `{"mcpServers":{` + strings.Join(entries, ",") + `}}`
 	}
+	// The one refusal a stored document escapes (ParseStored).
+	const reservedName = "a secret named in Narvi's namespace"
 	tests := []struct {
 		name      string
 		raw       string
@@ -197,7 +201,7 @@ func TestParse_Refuses(t *testing.T) {
 		{"a secret reference naming no secret", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"prefix":"x"}}}}}`, "mcpServers.s.secretEnv.A", "names its secret"},
 		{"a secret reference with another key", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"B","value":"c"}}}}}`, "mcpServers.s.secretEnv.A", `unknown key "value"`},
 		{"a secret named in lowercase", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"gh_pat"}}}}}`, "mcpServers.s.secretEnv.A.secret", "not a sandbox secret's name"},
-		{"a secret named in Narvi's namespace", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"NARVI_TOKEN"}}}}}`, "mcpServers.s.secretEnv.A.secret", "not a sandbox secret's name"},
+		{reservedName, `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":"NARVI_TOKEN"}}}}}`, "mcpServers.s.secretEnv.A.secret", "not a sandbox secret's name"},
 		{"a secret not a string", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A":{"secret":1}}}}}`, "mcpServers.s.secretEnv.A.secret", "is a string"},
 		{"a prefix with a line break", `{"mcpServers":{"s":{"url":"https://h.test","secretHeaders":{"A":{"secret":"B","prefix":"x\r\nInjected: y"}}}}}`, "mcpServers.s.secretHeaders.A.prefix", "line break"},
 		{"a secret env name with a dash", `{"mcpServers":{"s":{"command":"srv","secretEnv":{"A-B":{"secret":"C"}}}}}`, "mcpServers.s.secretEnv.A-B", "an env name"},
@@ -223,7 +227,40 @@ func TestParse_Refuses(t *testing.T) {
 			if refusal.Where != tc.wantWhere || !strings.Contains(refusal.Why, tc.wantWhy) {
 				t.Errorf("Parse refusal = {Where: %q, Why: %q}, want Where %q and Why containing %q", refusal.Where, refusal.Why, tc.wantWhere, tc.wantWhy)
 			}
+			_, stored := agentconfig.ParseStored([]byte(tc.raw))
+			if tc.name == reservedName {
+				if stored != nil {
+					t.Errorf("ParseStored error = %v, want a name reserved since the write accepted", stored)
+				}
+			} else if stored == nil || stored.Error() != err.Error() {
+				t.Errorf("ParseStored error = %v, want Parse's: %v", stored, err)
+			}
 		})
+	}
+}
+
+// TestParseStored_KeyVariableReservedSince: a document stored while a
+// provider's key variable was an ordinary secret name reads whole after the
+// provider joins the credential table, for every variable of the table,
+// though a write naming one is refused.
+func TestParseStored_KeyVariableReservedSince(t *testing.T) {
+	names := providercredential.AllEnvVarNames()
+	if !slices.Contains(names, "MISTRAL_API_KEY") {
+		t.Fatalf("the credential table's variables = %v, want MISTRAL_API_KEY among them", names)
+	}
+	for _, name := range names {
+		raw := []byte(`{"mcpServers":{"other":{"command":"srv"},"s":{"url":"https://h.test","secretHeaders":{"Authorization":{"secret":"` + name + `","prefix":"Bearer "}}}},"instructions":["kept"]}`)
+		if _, err := agentconfig.Parse(raw); err == nil {
+			t.Errorf("Parse accepts a reference to %s, a name no sandbox secret can take", name)
+		}
+		doc, err := agentconfig.ParseStored(raw)
+		if err != nil {
+			t.Errorf("ParseStored(a reference to %s): %v", name, err)
+			continue
+		}
+		if ref := doc.MCPServers["s"].SecretHeaders["Authorization"]; ref != (agentconfig.SecretRef{Secret: name, Prefix: "Bearer "}) || len(doc.MCPServers) != 2 || len(doc.Instructions) != 1 {
+			t.Errorf("ParseStored(a reference to %s) = %+v, want the whole document", name, doc)
+		}
 	}
 }
 

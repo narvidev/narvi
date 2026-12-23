@@ -284,6 +284,17 @@ const gitConfigReservedPrefix = "GIT_CONFIG_"
 // OTHER (scope, scopeTargetID) pair (a Postgres UNIQUE-index concern, not
 // this function's).
 func ValidateName(name string) error {
+	if err := ValidateShape(name); err != nil {
+		return err
+	}
+	return ValidateNotReserved(name)
+}
+
+// ValidateShape is ValidateName without its reservations: name is one a
+// sandbox secret could have had before another mechanism took it. It is for
+// reading a name stored earlier, never for accepting one or injecting its
+// value.
+func ValidateShape(name string) error {
 	if name == "" {
 		return ErrNameEmpty
 	}
@@ -293,7 +304,7 @@ func ValidateName(name string) error {
 	if !posixEnvVarNamePattern.MatchString(name) {
 		return fmt.Errorf("%w: %q", ErrNameShape, name)
 	}
-	return ValidateNotReserved(name)
+	return nil
 }
 
 // ValidateNotReserved reports whether name collides with a namespace or
