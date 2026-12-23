@@ -193,15 +193,25 @@ import (
 // verdict -- the counter-review skipped, the light path, an opposed pin,
 // nothing recorded -- renders byte for byte as before.
 //
+// # No text leaves a code block open
+//
+// Left open, a code block swallows every section after its text, the
+// server's included. Text balanced on its own can leave one open where it is
+// rendered: after a label, or once its list marker is escaped, a first line
+// of backticks opens nothing and the closing one opens a block. So every
+// text rendered on several lines -- the why-line, the digest's sections and
+// each field of a decision -- is read where it stands, and the block it
+// leaves open is closed on a line of its own (closeCodeBlock). Text that
+// leaves none open renders byte for byte as before.
+//
 // # The comment fits GitHub's limit
 //
 // GitHub refuses a comment longer than MaxCommentBytes, and the review was
 // then never posted: nothing bounds the summary, a finding's description or
 // the number of findings, and escaping can lengthen the digest's bounded
-// fields fourfold. A review that fits renders whole, byte for byte as
-// before; one that does not is rendered again with a commentCut
-// (commentcut.go), which leaves out what matters least and says what is
-// missing.
+// fields fourfold. A review that fits renders whole; one that does not is
+// rendered again with a commentCut (commentcut.go), which leaves out what
+// matters least and says what is missing.
 func RenderVerdictComment(v review.Verdict, shippable review.ShippableAssessment, findings FindingsView, digest Digest, summary, botHandle, syncedLabel string, counterReview CounterReviewFamily) string {
 	render := func(cut *commentCut) string {
 		return renderVerdictComment(cut, v, shippable, findings, digest, summary, botHandle, syncedLabel, counterReview)
@@ -864,7 +874,7 @@ func renderProposedBody(proposedBody string) string {
 	}
 	var b strings.Builder
 	b.WriteString("<details>\n<summary>Suggested PR description</summary>\n\n")
-	b.WriteString(escapeFindingDescription(trimmed))
+	b.WriteString(escapeFindingDescription(closeCodeBlock(trimmed, nil, 0)))
 	b.WriteString("\n\n</details>\n\n")
 	return b.String()
 }
@@ -924,7 +934,8 @@ func hasContestedPoints(contestedPoints string) bool {
 // visibly incomplete to a human reader, never silently smoothed over.
 //
 // text returns the text to render for a field, given the block's lines so
-// far: the field itself, or its start in a cut comment.
+// far: the field itself, or its start in a cut comment, its code block
+// closed.
 func renderArchDecision(ad ArchDecision, text func(before, field string) string) string {
 	var b strings.Builder
 	for _, field := range []struct{ label, value string }{
