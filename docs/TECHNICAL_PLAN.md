@@ -14611,7 +14611,7 @@ Words used in this section:
   without changing this one.
 - Nothing else gates enforcing: no live run, no measured purpose, no measured skill set. A live run
   of the bench stamped with the active version (§50.2), once a run environment exists to make one, is
-  information to show beside the trigger, never a gate; until then the Settings card says the version
+  information to show beside the trigger, never a gate; until then the Settings page says the version
   was not measured by a live run and names its stamp value, so a run made elsewhere can be matched to
   it.
 
@@ -14802,21 +14802,24 @@ Words used in this section:
   requires, a model is picked only when a credential that is not a person's own is served for its
   provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
   no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
-  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  content and the suggested calibration: the Settings page needs no route of its own. Nothing a
   session runs reads the label or the readout (contracts 1.70.0).
 
 ### 50.7 What a person sees
 
-- Settings, Models, gains a model router card: the three-state trigger, with a reason and a
-  confirmation for enforcing; the active version, its stamp value, its author and note, and "not
-  measured by a live run"; the versions, each with an Activate action; a form for a new version,
-  prefilled from the active one, offering for each level the active priced models and the efforts
-  each serves; and the readout, with a version to compare and the suggested factors.
+- Settings, Models, gains a second page, Model router, beside the added models: the three-state
+  trigger, with a reason, and a confirmation for enforcing; the active version, its stamp value, its
+  author and note, and "not measured by a live run"; the versions, each with an Activate action; a
+  form for a new version, prefilled from the active one, offering for each level the active priced
+  models and the efforts each serves; and the readout, with a version to compare and the suggested
+  factors.
 - The Session view's header carries a chip, for everyone: in enforcing "Routed · M · `<model>`
   `<effort>`", in shadow "Router (shadow) · M · would run `<model>` `<effort>`", and none for a
-  session the router did not consider. Its popover gives the reason, the version and the calibrated
-  distribution and, to an administrator, the label select. The chip is drawn in the mockups first,
-  under the next free decision number.
+  session the router did not consider or did not route. In enforcing, when the last turn did not run
+  the pick (its `router.applied` is false), "not turn N" takes the model's place, so the chip never
+  names a model that did not run. Its popover gives the reason, the version and the calibrated
+  distribution and, to an administrator, the label select.
+- The mockups draw both: the page under decisions 84 to 86, the chip under decision 87.
 
 ### 50.8 What the shipped code does not give, and what this does not do
 
@@ -14844,6 +14847,10 @@ Words used in this section:
   measure of difficulty.
 - **Decided by the owner on 2026-12-18: everyone sees the decision's chip**, in shadow and in
   enforcing. **Rejected: the chip in shadow for administrators only.**
+- **Decided by the owner on 2026-12-23, on the mockups: the router is a page of its own under Models,
+  and the chip says "not turn N" when the last turn did not run the pick** (§50.7). **Rejected: a card
+  under the added models**, which the readout's length would bury; **the chip's two plain texts
+  alone**, which would name the pick over a turn that ran another model.
 - Accepted with the design on 2026-12-18, each recorded in docs/DECISIONS.md by the pull request
   that builds it: three states, `shadow` the default; one trigger per deployment; immutable versions
   named by their content's hash, none shipped; every candidate checked when saved and again when
@@ -14856,7 +14863,7 @@ Words used in this section:
 
 Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
 amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
-shadow record; enforcing; the readout and the labels; the Settings card and the chip.
+shadow record; enforcing; the readout and the labels; the Settings page and the chip.
 
 ## 51. Telemetry completeness: what an operator can see (new capability)
 
