@@ -323,6 +323,11 @@ type opsMetrics struct {
 	// turnUnpricedSteps is turn_unpriced_steps_total: one per unpriced
 	// step, once its first record has committed, tagged runtime.
 	turnUnpricedSteps metric.Int64Counter
+
+	// routerRatings is model_router_ratings_total: one per session the
+	// model router rated, once its decision has committed (technical plan
+	// §51.6, routerratings.go), tagged outcome and mode.
+	routerRatings metric.Int64Counter
 }
 
 // newOpsMetrics constructs all five instruments against meter -- the SAME
@@ -610,7 +615,13 @@ func newOpsMetrics(meter metric.Meter) (opsMetrics, error) {
 		return opsMetrics{}, fmt.Errorf("sessionactor: construct turn_unpriced_steps_total counter: %w", err)
 	}
 
+	routerRatings, err := newRouterRatings(meter)
+	if err != nil {
+		return opsMetrics{}, err
+	}
+
 	return opsMetrics{
+		routerRatings:         routerRatings,
 		artifactEnd:           artifactEnd,
 		turnEnd:               turnEnd,
 		turnSpend:             turnSpend,

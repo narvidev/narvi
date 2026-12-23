@@ -200,7 +200,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{CapabilityRestricted: tc.restricted}}
-			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5")
+			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piInstall{}, "anthropic/claude-haiku-4-5")
 			if got.CapabilityRestricted != tc.restricted {
 				t.Errorf("pi.Config.CapabilityRestricted = %v, want %v", got.CapabilityRestricted, tc.restricted)
 			}
@@ -215,7 +215,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 func TestDeclaresModelsFile(t *testing.T) {
 	timeouts := platform.DefaultTimeouts()
 	piAdapter := pi.New(piRuntimeConfig(supervisor.New(), boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{}},
-		timeouts, nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5"))
+		timeouts, nil, piInstall{}, "anthropic/claude-haiku-4-5"))
 	t.Cleanup(piAdapter.Close)
 	ocAdapter := opencode.New("http://127.0.0.1:1", timeouts.SSEInactivityTimeout, timeouts.OpenCodeSSEReconnectInterval,
 		timeouts.OpenCodeRequestTimeout, timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff, "1.0.0", "sbx", false)

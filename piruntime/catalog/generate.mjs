@@ -135,10 +135,14 @@ function entry(provider, model) {
   if (!Number.isInteger(model.contextWindow) || model.contextWindow <= 0) {
     fail(`${provider}/${model.id}: context window ${model.contextWindow}`);
   }
+  if (!Number.isInteger(model.maxTokens) || model.maxTokens <= 0) {
+    fail(`${provider}/${model.id}: at most ${model.maxTokens} output tokens`);
+  }
   return {
     id: model.id,
     name: model.name,
     contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
     reasoning: model.reasoning === true,
     toolCall: true,
     variants: getSupportedThinkingLevels(model),

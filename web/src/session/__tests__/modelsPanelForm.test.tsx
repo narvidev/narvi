@@ -51,6 +51,8 @@ describe('draftErrors -- what the server refuses, in its words', () => {
     { name: 'an output price of 0.000000', draft: withPrice('output', '0.000000'), message: 'prices.output: must be above 0' },
     { name: 'a negative input price', draft: withPrice('input', '-1'), message: 'prices.input: must be a number of US dollars per million tokens' },
     { name: 'a missing output price', draft: withPrice('output', ''), message: 'prices.output: is required' },
+    { name: 'a missing cache read price', draft: withPrice('cacheRead', ''), message: 'prices.cacheRead: is required' },
+    { name: 'a missing cache write price', draft: withPrice('cacheWrite', ' '), message: 'prices.cacheWrite: is required' },
     { name: 'a negative cache price', draft: withPrice('cacheRead', '-0.1'), message: 'prices.cacheRead: must be a number of US dollars per million tokens' },
     { name: 'seven decimals', draft: withPrice('input', '0.0000001'), message: 'prices.input: has more than six decimals' },
     { name: 'a price past NUMERIC(12,6)', draft: withPrice('output', '1000000'), message: 'prices.output: must be at most 999999.999999' },
@@ -122,6 +124,13 @@ function render(node: React.ReactNode): string {
 }
 
 describe('ModelForm -- what it shows', () => {
+  it('fills in no price, and says what a cache price of 0 means', () => {
+    const html = render(<ModelForm adminCount={2} onDone={() => undefined} />)
+    for (const kind of ['input', 'output', 'cache read', 'cache write']) expect(html).toMatch(new RegExp(`<input aria-label="${kind} price"[^>]* value=""`))
+    expect(html).toContain('a cache price of 0 means free: enter it only if the provider charges nothing for it')
+    expect(draftErrors(EMPTY_DRAFT).map((e) => e.field)).toEqual(['modelId', 'prices.input', 'prices.output', 'prices.cacheRead', 'prices.cacheWrite', 'probeRepoUrl'])
+  })
+
   it('names every problem of a draft before it is sent', () => {
     const html = render(<ModelForm adminCount={2} onDone={() => undefined} initialDraft={{ ...EMPTY_DRAFT, prices: { input: '0', output: '-2', cacheRead: '0', cacheWrite: '0' } }} />)
     expect(html).toContain('What the server would refuse')

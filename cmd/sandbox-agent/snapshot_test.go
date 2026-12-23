@@ -429,7 +429,7 @@ func newVersionedTestAdapter(t *testing.T, runtimeVersion string) *opencode.Adap
 func newPinnedPiTestAdapter(t *testing.T, runtimeVersion string) *pi.Adapter {
 	t.Helper()
 	cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{SandboxId: "sbx-provenance"}}
-	adapter := pi.New(piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piruntime.Pinned{PiVersion: runtimeVersion}, "anthropic/claude-haiku-4-5"))
+	adapter := pi.New(piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piInstall{Pin: piruntime.Pinned{PiVersion: runtimeVersion}}, "anthropic/claude-haiku-4-5"))
 	t.Cleanup(adapter.Close)
 	return adapter
 }

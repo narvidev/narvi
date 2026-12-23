@@ -157,7 +157,8 @@ type PiProvider struct {
 	Models      []PiModel `json:"models"`
 }
 
-// PiModel is one pi chat model. Variants are pi's thinking levels for the
+// PiModel is one pi chat model. MaxTokens is the most output tokens one
+// answer of it may hold, thinking included. Variants are pi's thinking levels for the
 // model, in pi's order, lowest first ("off" alone for a model without
 // reasoning); DefaultLevel is the one among them a turn runs at when it
 // names none. Cost is nil for an unpriced model, one whose input or output
@@ -166,6 +167,7 @@ type PiModel struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	ContextWindow int      `json:"contextWindow"`
+	MaxTokens     int      `json:"maxTokens"`
 	ToolCall      bool     `json:"toolCall"`
 	Reasoning     bool     `json:"reasoning"`
 	Variants      []string `json:"variants"`

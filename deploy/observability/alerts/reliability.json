@@ -188,6 +188,15 @@
       "severity": "warning",
       "thresholdDerivation": "W is platform.Timeouts.WorkerStallAfter: a multiple of the worker's own interval, chosen per worker to be at least three intervals and at least 10m, so several collections fall in it, and where a tick is a batch of slow outside calls, longer than that batch at its slowest, since a tick counts when it ends: 20 deliveries of OutboxDeliveryTimeout for outbox, 5 checks of ReleaseManifestCheckTimeout for release_review, 20 builds of ProviderHTTPClientTimeout for image_build and for image_refresh, 20 candidates' reads and merge for auto_merge, 50 hydrations of ActorHydrateTimeout for timer_pump. The other windows are chosen. The second term asks for a series alive now: a replica that a deploy replaced keeps its last points in the window, stops ticking, and is not a stalled loop. The third keeps a replica younger than W from firing before its loop had the time to tick: each loop records a zero as it starts, so the series exists from then on. Per replica, by service.instance.id, which each process draws at its start: another replica's ticks would hide the one that stopped.",
       "runbook": "docs/runbooks/worker-stalled.md"
+    },
+    {
+      "name": "ModelRouterRatingFailureShareHigh",
+      "description": "Most of the sessions the model router rates while it enforces get no usable rating: the rater is down, too slow or answering nonsense. Each runs at its version's no-rating level instead of the level its request asks for, and no turn fails for it, so nothing else says so.",
+      "metrics": ["model_router_ratings_total"],
+      "condition": "ratio(sum(model_router_ratings_total{mode=\"enforcing\", outcome!=\"ok\"}), sum(model_router_ratings_total{mode=\"enforcing\"})) > 0.50 over 1h, minimum 5 ratings in the window",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A rater that is down takes the share to 1; a rating now and then late, on a sandbox that was ready before the answer came, is ordinary, so two of five do not fire. A slow drift is the readout's to show (GET /api/model-router/readout), not an alert's. A session is rated once, so ratings are as rare as new sessions: the window is an hour and the floor 5, below which a share says nothing, and a deployment that starts fewer routed sessions than that is told so by the runbook. Only mode enforcing: in shadow no turn depends on the rating.",
+      "runbook": "docs/runbooks/model-router-ratings.md"
     }
   ]
 }

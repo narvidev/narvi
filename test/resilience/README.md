@@ -255,6 +255,12 @@ assert.
 - `TestResilienceScenario7_WSDropAckRedelivery_CriticalEventsRedeliveredExactlyOnce`
   — `test/resilience/scenario7_ack_redelivery_test.go` (table-driven over
   all 6 critical types, one subtest each)
+- `TestResilience_CriticalEventOutlivesAFailedCommit` —
+  `test/resilience/scenario7_failed_commit_test.go` (the other way round:
+  the control plane loses every connection to Postgres as it commits the
+  event, or once Postgres has committed and before its answer; the event is
+  not acked, the bridge reconnects by itself and sends it again, and it is
+  stored once with its effect, over all 6 critical types)
 - `TestSendCritical_ResendUntilAckedThenNeverAgain` —
   `internal/sandboxagent/wsbridge/bridge_test.go` (sender-side
   resend-until-acked against a scripted fake WS server, for one critical

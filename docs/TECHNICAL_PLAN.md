@@ -13075,7 +13075,10 @@ kind among the provider's priced models in the running binary's generated catalo
 of 0 always in band. A price outside it is never probed until an administrator other than the one
 who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
 later price edit; on a deployment with one administrator, such a model cannot be activated while
-that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+that administrator is the one who set its prices, and the Settings screen tells them so. A cache
+price of 0 makes those tokens cost nothing, so the form fills none in and asks for both, and, beside
+a paid input, a row warns of a cache read of 0, and of a cache write of 0 for Anthropic, whose every
+generated model prices it (mockups decision 88). **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
 probes of its current revision recorded at this binary's pin and the band, in this precedence:
 `retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
 `unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
@@ -13257,6 +13260,41 @@ Step 212, which comes before Step 272's flip.
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
+
+### 45.5 The model relay's rules (Step 283)
+
+The model relay is the control plane's route between an engine run and a model's provider: the run
+holds a token, never the provider's key. This section is what a relayed call may ask and what it
+costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
+pull requests. The defaults, and the page each fact about a provider comes from, are in
+docs/DECISIONS.md.
+
+The relay speaks the provider's own protocol, so pi keeps its own client and only the address
+changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
+first.
+
+- **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
+  those the pinned pi sends. Anything else is refused, by its path and never its value, before
+  anything is spent. Two readers must never see two requests in one body, so a key given twice, a
+  key in another case and a byte that is not UTF-8 are refused too. What a tool takes and was given
+  (`input_schema`, `input`) is data: it is forwarded unread, a key given twice included. The body
+  leaves as it came, value for value, but for `max_tokens`, held to the relay's cap and the model's
+  own limit, and `fallbacks`, removed. The relay names no geography, so the workspace of the
+  deployment's key needs a default one: without it the provider refuses the call
+  (`inference_geo_required`, https://platform.claude.com/docs/en/api/messages/create).
+- **Reservation.** Before the call, the most it can cost: its bytes as tokens, its images apart, at
+  the dearest price a request of its size can reach, with its whole output limit. A cache price of 0
+  is read as the provider's own, here and in the call's cost. The ledger adds it
+  to what the attempt has spent, and the ceiling is held against the sum, so parallel calls cannot
+  pass it together.
+- **Settlement.** After it, what it has cost: its usage at the model's prices, once the provider has
+  finished its message and only then. What is not certain costs the reservation: a stream cut short,
+  an answer from another model, an error the provider does not say it leaves unbilled. The answer's
+  last event is held back until the cost is recorded, so a host that has seen a call finish finds it
+  in the ledger.
+
+A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
+and the attempt's next call is the one refused.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -15163,6 +15201,18 @@ without a sound. `model_router_ratings_total{outcome, mode}` (`ok`, `late`, `fai
 `shadow`, `enforcing`) is added at each rating's answer or deadline, and
 `ModelRouterRatingFailureShareHigh` reads the share not `ok` where the mode is `enforcing`, with a
 minimum count. After Step 274's rating and enforcing pull requests.
+
+As shipped (Step 320's sixth pull request): a session counts once, `ok` (`rated`, and `uncalibrated`,
+where the rater answered and the version has no factors), `late`, `failed` (no rater configured among
+them) or `invalid` (`modelrouter.OutcomeOf`), under the trigger it was considered under
+(`session_routing.mode`), not the one in force since. The count is owed by the one write that decides a
+session, once its transaction has committed. The decision made with no rater to ask is made inside the
+consideration's savepoint, rolled back alone while the round around it commits, so its count travels
+with the consideration instead (`internal/app/sessionactor/routerratings.go`). With the trigger off
+nothing is written, so nothing is counted. Every series starts at a recorded zero. The alert fires past
+half of the ratings over an hour, at least 5: a rater that is down takes the share to one, and a slow
+drift is the readout's to show. A call that fails logs its code, the rater's model and the session,
+never the prompt nor the answer.
 
 ### 51.7 Invariants, and what this does not do
 
