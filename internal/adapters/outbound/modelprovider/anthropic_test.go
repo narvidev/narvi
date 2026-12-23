@@ -1,7 +1,9 @@
 package modelprovider
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -21,6 +23,8 @@ import (
 	"time"
 	"weak"
 
+	"golang.org/x/net/http2"
+	"golang.org/x/net/http2/hpack"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -229,87 +233,226 @@ func serveTLS(t *testing.T, h2 bool, address string, timeouts platform.Timeouts,
 	return srv, a
 }
 
-// TestAnthropic_LetsTheBodyGo: once the provider has the request, nothing
-// here holds its body, however long the answer lasts: the relay's bound on
-// the bodies a replica holds rests on it.
+// TestAnthropic_LetsTheBodyGo: once the provider has begun its answer,
+// nothing here holds the call's body, however long the answer lasts, whether
+// the provider has read it or not: the relay's bound on the bodies a replica
+// holds rests on it.
 func TestAnthropic_LetsTheBodyGo(t *testing.T) {
+	const size = 16 << 20
 	for name, h2 := range map[string]bool{"HTTP/2": true, "HTTP/1.1": false} {
-		t.Run(name, func(t *testing.T) {
-			finish := make(chan struct{})
-			var got atomic.Int64
-			_, a := serveTLS(t, h2, "", platform.DefaultTimeouts(), func(w http.ResponseWriter, r *http.Request) {
-				if (r.ProtoMajor == 2) != h2 {
-					t.Errorf("called over %s", r.Proto)
+		for when, early := range map[string]bool{"read whole": false, "not read": true} {
+			t.Run(name+", "+when, func(t *testing.T) {
+				finish := make(chan struct{})
+				var got atomic.Int64
+				_, a := serveTLS(t, h2, "", platform.DefaultTimeouts(), func(w http.ResponseWriter, r *http.Request) {
+					if (r.ProtoMajor == 2) != h2 {
+						t.Errorf("called over %s", r.Proto)
+					}
+					if early {
+						// Over HTTP/1.1, the server would else read it first.
+						_ = http.NewResponseController(w).EnableFullDuplex()
+					} else {
+						n, _ := io.Copy(io.Discard, r.Body)
+						got.Store(n)
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = io.WriteString(w, "event: ping\n\n")
+					_ = http.NewResponseController(w).Flush()
+					<-finish
+				})
+				body := make([]byte, size)
+				held := weak.Make(&body[0])
+				resp, err := a.Send(context.Background(), ports.ModelRequest{Key: key, Body: body})
+				if err != nil {
+					t.Fatal(err)
 				}
-				n, _ := io.Copy(io.Discard, r.Body)
-				got.Store(n)
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = io.WriteString(w, "event: ping\n\n")
-				_ = http.NewResponseController(w).Flush()
-				<-finish
+				body = nil
+				defer func() {
+					close(finish)
+					_ = resp.Body.Close()
+				}()
+				for range 20 {
+					runtime.GC()
+					if held.Value() == nil {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !early && got.Load() != size {
+					t.Fatalf("the provider read %d bytes, want %d", got.Load(), size)
+				}
+				if held.Value() != nil {
+					t.Error("the body is still held while the provider answers")
+				}
 			})
-			const size = 4 << 20
-			body := make([]byte, size)
+		}
+	}
+}
+
+// TestPayload: the body is read whole as often as it is asked for, until the
+// provider has answered, and a reader closed halfway never passes for one
+// that has reached the end.
+func TestPayload(t *testing.T) {
+	p := &payload{bytes: []byte("the call")}
+	for range 2 {
+		whole, err := p.reader()
+		if err != nil {
+			t.Fatalf("the body is gone before the provider answered: %v", err)
+		}
+		if got, _ := io.ReadAll(whole); string(got) != "the call" {
+			t.Fatalf("read %q", got)
+		}
+		_ = whole.Close()
+		if n, err := whole.Read(make([]byte, 3)); n != 0 || err != io.EOF {
+			t.Errorf("read to its end and closed, it reads %d bytes, %v, want its end", n, err)
+		}
+	}
+	half := func() *payloadReader {
+		r, err := p.reader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = r.Read(make([]byte, 3))
+		return r.(*payloadReader)
+	}
+	closed, dropped := half(), half()
+	_ = closed.Close()
+	p.drop()
+	for how, r := range map[string]*payloadReader{"closed": closed, "dropped": dropped} {
+		_ = r.Close() // as the transport does, whoever closed it before
+		if n, err := r.Read(make([]byte, 3)); n != 0 || err == nil || err == io.EOF || r.rest != nil {
+			t.Errorf("%s halfway, it reads %d bytes, %v, and holds %q, want an error", how, n, err, r.rest)
+		}
+	}
+	if _, err := p.reader(); err == nil {
+		t.Error("the body is read again once the provider has answered")
+	}
+}
+
+// TestAnthropic_RepeatsACallNotTaken: a call the provider has read whole, then
+// says it did not process, as it does when it closes a connection, is sent
+// again whole, is one call, and is held no longer than another.
+func TestAnthropic_RepeatsACallNotTaken(t *testing.T) {
+	for name, refuse := range map[string]func(*http2.Framer, uint32) error{
+		"the connection closes": func(f *http2.Framer, _ uint32) error { return f.WriteGoAway(0, http2.ErrCodeNo, nil) },
+		"the call is refused": func(f *http2.Framer, stream uint32) error {
+			return f.WriteRSTStream(stream, http2.ErrCodeRefusedStream)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, received := serveFrames(t, refuse)
+			want := bytes.Repeat([]byte("the call"), 1<<17) // 1 MiB, many frames
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			body := bytes.Clone(want)
 			held := weak.Make(&body[0])
-			resp, err := a.Send(context.Background(), ports.ModelRequest{Key: key, Body: body})
+			resp, err := a.Send(ctx, ports.ModelRequest{Key: key, Body: body})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("Send = %v, want the call sent again", err)
 			}
 			body = nil
-			defer func() {
-				close(finish)
-				_ = resp.Body.Close()
-			}()
+			_ = resp.Body.Close()
+			if resp.Status != http.StatusOK {
+				t.Errorf("status %d", resp.Status)
+			}
+			for i := range 2 {
+				select {
+				case got := <-received:
+					if !bytes.Equal(got, want) {
+						t.Errorf("sending %d came as %d bytes, want the %d of the call", i+1, len(got), len(want))
+					}
+				default:
+					t.Errorf("the provider was sent the call %d times, want 2", i)
+				}
+			}
+			if len(received) != 0 {
+				t.Error("the call was sent more than twice")
+			}
 			for range 20 {
 				runtime.GC()
 				if held.Value() == nil {
-					break
+					return
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			if got.Load() != size {
-				t.Fatalf("the provider read %d bytes, want %d", got.Load(), size)
-			}
-			if held.Value() != nil {
-				t.Error("the body is still held while the provider answers")
-			}
+			t.Error("the body is still held once the call has ended")
 		})
 	}
 }
 
-// TestAnthropic_RepeatsACallNotTaken: a call the provider says it did not
-// process, as it does when it closes a connection, is sent again whole on
-// another one, and is one call.
-func TestAnthropic_RepeatsACallNotTaken(t *testing.T) {
-	p := &payload{bytes: []byte("the call")}
-	first, err := p.reader()
+// serveFrames serves HTTP/2 frame by frame, since net/http's own server takes
+// every call it has read. It reads each call whole and hands its body over,
+// then turns the first away with refuse and answers the others 200.
+func serveFrames(t *testing.T, refuse func(f *http2.Framer, stream uint32) error) (*Anthropic, <-chan []byte) {
+	t.Helper()
+	srv, a := serveTLS(t, true, "", platform.DefaultTimeouts(), nil)
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: srv.TLS.Certificates, NextProtos: []string{"h2"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := io.ReadAll(first); string(got) != "the call" {
-		t.Fatalf("read %q", got)
+	a.origin = "https://" + ln.Addr().String()
+	received := make(chan []byte, 8)
+	var refused atomic.Bool
+	serve := func(conn net.Conn) error {
+		if _, err := io.ReadFull(conn, make([]byte, len(http2.ClientPreface))); err != nil {
+			return err
+		}
+		f := http2.NewFramer(conn, conn)
+		// Room for every body at once, so none waits for this side to say so.
+		if err := errors.Join(f.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1 << 30}), f.WriteWindowUpdate(0, 1<<30)); err != nil {
+			return err
+		}
+		bodies := map[uint32][]byte{}
+		for {
+			frame, err := f.ReadFrame()
+			if err != nil {
+				return err
+			}
+			stream := frame.Header().StreamID
+			switch frame := frame.(type) {
+			case *http2.SettingsFrame:
+				if !frame.IsAck() {
+					err = f.WriteSettingsAck()
+				}
+			case *http2.DataFrame:
+				bodies[stream] = append(bodies[stream], frame.Data()...)
+				if !frame.StreamEnded() {
+					continue
+				}
+				received <- bodies[stream]
+				if refused.CompareAndSwap(false, true) {
+					err = refuse(f, stream)
+					break
+				}
+				var fields bytes.Buffer
+				_ = hpack.NewEncoder(&fields).WriteField(hpack.HeaderField{Name: ":status", Value: "200"})
+				err = f.WriteHeaders(http2.HeadersFrameParam{StreamID: stream, BlockFragment: fields.Bytes(), EndHeaders: true, EndStream: true})
+			}
+			if err != nil {
+				return err
+			}
+		}
 	}
-	_ = first.Close()
-	again, err := p.reader()
-	if err != nil {
-		t.Fatalf("the body is gone before the provider answered: %v", err)
-	}
-	if got, _ := io.ReadAll(again); string(got) != "the call" {
-		t.Errorf("read again as %q", got)
-	}
-	half, err := p.reader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = half.Read(make([]byte, 3))
-	_ = half.Close()
-	if n, err := half.Read(make([]byte, 3)); n != 0 || err != io.EOF || half.(*payloadReader).rest != nil {
-		t.Errorf("a reader closed halfway reads %d bytes, %v, and holds %q", n, err, half.(*payloadReader).rest)
-	}
-	p.drop()
-	if _, err := p.reader(); err == nil {
-		t.Error("the body is read again once the provider has answered")
-	}
+	var group errgroup.Group
+	group.Go(func() error {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return nil
+			}
+			context.AfterFunc(t.Context(), func() { _ = conn.Close() })
+			group.Go(func() error {
+				defer func() { _ = conn.Close() }()
+				_ = serve(conn) // ends with its connection
+				return nil
+			})
+		}
+	})
+	t.Cleanup(func() {
+		_ = ln.Close()
+		_ = group.Wait()
+	})
+	return a, received
 }
 
 // mutable is a relay of TCP connections that can stop passing anything on

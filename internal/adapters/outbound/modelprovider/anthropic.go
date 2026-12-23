@@ -105,56 +105,67 @@ func (a *Anthropic) Send(ctx context.Context, r ports.ModelRequest) (ports.Model
 
 // payload is a call's body, held no longer than it is needed. net/http keeps
 // a request, and so its body, until the answer has been read to its end:
-// minutes, for a stream. So the bytes are let go apart from it: by each
-// reader once it has read them all, for over HTTP/2 the transport closes it
-// only when the answer ends, or when it is closed before that; and by the
-// payload itself once the provider has begun its answer, when nothing sends
-// them again.
+// minutes, for a stream. So the bytes are let go apart from it, the reader's
+// too, once the provider has begun its answer: nothing sends them again, and
+// a provider that answers before it has read them all has no use for the
+// rest.
 // Until then the transport may ask for them anew (GetBody), to repeat on
 // another connection a call the provider said it did not take.
 type payload struct {
 	mu    sync.Mutex
 	bytes []byte
+	last  *payloadReader
 }
+
+var errBodyGone = errors.New("modelprovider: the call's body is gone")
 
 func (p *payload) drop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.bytes = nil
+	if p.last != nil {
+		_ = p.last.Close()
+	}
 }
 
 func (p *payload) reader() (io.ReadCloser, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.bytes == nil {
-		return nil, errors.New("modelprovider: the call's body is gone")
+		return nil, errBodyGone
 	}
-	return &payloadReader{rest: p.bytes}, nil
+	p.last = &payloadReader{rest: p.bytes}
+	return p.last, nil
 }
 
 // payloadReader reads the bytes once. The transport can close it while
-// another of its goroutines reads.
+// another of its goroutines reads. Closed before its end, it fails rather
+// than ends: over HTTP/2, the transport would send an end as the body's own,
+// and the provider would take half a call for a whole one.
 type payloadReader struct {
 	mu   sync.Mutex
 	rest []byte
+	cut  bool
 }
 
 func (r *payloadReader) Read(b []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.cut {
+		return 0, errBodyGone
+	}
 	if len(r.rest) == 0 {
 		return 0, io.EOF
 	}
 	n := copy(b, r.rest)
-	if r.rest = r.rest[n:]; len(r.rest) == 0 {
-		r.rest = nil // an empty slice would still hold the whole body
-	}
+	r.rest = r.rest[n:]
 	return n, nil
 }
 
 func (r *payloadReader) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.cut = r.cut || len(r.rest) > 0
 	r.rest = nil
 	return nil
 }

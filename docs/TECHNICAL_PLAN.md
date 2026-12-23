@@ -13261,8 +13261,9 @@ the provider; its events, each given whole as it comes; the record of the cost; 
 - **The host learns that a call finished only once its cost is recorded.** When the record fails, it
   gets an error in place of the last event. The record is made even when the host has gone, and when
   the call ends in a panic.
-- **A call is cut** when the host leaves or stops reading, when the provider is silent for
-  `ModelRelayIdleTimeout`, before its answer begins or during it, after `ModelRelayCallTimeout`, and
+- **A call is cut** when the host leaves or stops reading, when the provider, once it has been sent
+  the whole request, is silent for `ModelRelayIdleTimeout`, before its answer begins or during it,
+  after `ModelRelayCallTimeout`, which alone bounds how long the request takes to send, and
   `ModelRelayDrainGrace` after this process begins to shut down. The provider's answer is cancelled,
   the reservation charged, and the host told by an `error` event, which pi may take as a reason to
   try again. Once an answer has begun, the host is written a comment every
