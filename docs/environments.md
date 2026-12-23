@@ -11,6 +11,8 @@ Every repo may define, at its root:
 
 Both are optional, closed-vocabulary hook names (`internal/domain/sandboxboot.Hook`) — there is no third hook, and no way to register an arbitrary script name.
 
+A pull request's review session runs neither of them, nor `sync.sh`, nor the services a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4): a review reads the code and runs none of it. Its dependencies are the sandbox image's, and the pull request's tests run in its CI. A `start.sh` a pull request breaks therefore never stops its review.
+
 ## Who a hook runs as
 
 Every hook (`setup.sh`, `start.sh` and the optional `sync.sh` below) runs as the sandbox's agent runtime user, never as root, in every boot mode, an image build included: the same user as the agent itself and as the commands a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4, §30.5). In practice:
