@@ -66,3 +66,19 @@ describe('the arrowheads the canvas draws', () => {
     })
   }
 })
+
+describe('the fit button', () => {
+  // React Flow's own fit button frames the cards alone, and a handler added
+  // to it runs before its own fit lands: the canvas hides it and draws one
+  // that frames every card, line and label (FramedControls, framing). What
+  // the button does is shown in the demo; this pins that it is the only one.
+  it('is the canvas\'s own, and the only one', () => {
+    const html = renderToStaticMarkup(<WorkflowCanvas steps={[step('s1', 1), step('s2', 2)]} selectedStepId={null} readOnly={false} onSelectStep={() => {}} onPositionChange={() => {}} />)
+    const fits = [...html.matchAll(/<button[^>]*aria-label="Fit View"[^>]*>/g)].map((m) => m[0])
+    expect(fits).toHaveLength(1)
+    // React Flow's own carries this class; the canvas's does not
+    expect(fits[0]).not.toContain('react-flow__controls-fitview')
+    expect(fits[0]).toContain('react-flow__controls-button')
+    expect(fits[0]).toContain('title="Fit View"')
+  })
+})
