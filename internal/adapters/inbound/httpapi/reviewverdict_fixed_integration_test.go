@@ -371,7 +371,7 @@ func TestPostReviewVerdict_RevertAfterConfirmationReopens(t *testing.T) {
 func TestPostReviewVerdict_AppliedFixLapsesAtAStatedHead(t *testing.T) {
 	ctx := context.Background()
 	s := newFixScene(ctx, t, "acme/applied-lapse", 2420)
-	if _, err := narvipg.NewReviewFindingStore(s.rig.pool).MarkFixApplied(ctx, s.repo, s.pr, s.hash); err != nil {
+	if _, err := narvipg.NewReviewFindingStore(s.rig.pool).MarkFixApplied(ctx, s.repo, s.pr, s.hash, ""); err != nil {
 		t.Fatalf("apply F's fix: %v", err)
 	}
 	s.post(ctx, t, "sha-2", "v2", true, nil, validVerdictRequestJSON())
@@ -475,7 +475,7 @@ func TestPostReviewVerdict_NoConfirmedFixAnswersAsBefore(t *testing.T) {
 					t.Fatalf("rebut F1 on %s: %v", repo, err)
 				}
 			case 2:
-				if _, err := findings.MarkFixApplied(ctx, repo, pr, h2); err != nil {
+				if _, err := findings.MarkFixApplied(ctx, repo, pr, h2, ""); err != nil {
 					t.Fatalf("apply F2's fix on %s: %v", repo, err)
 				}
 			}
@@ -565,7 +565,7 @@ func TestPostReviewVerdict_OlderAttemptPostedLateEndsNothing(t *testing.T) {
 			if tc.confirm {
 				s.post(ctx, t, "sha-2", "v2", true, []string{s.hash}, s.statesFixed())
 			} else {
-				if _, err := narvipg.NewReviewFindingStore(s.rig.pool).MarkFixApplied(ctx, s.repo, s.pr, s.hash); err != nil {
+				if _, err := narvipg.NewReviewFindingStore(s.rig.pool).MarkFixApplied(ctx, s.repo, s.pr, s.hash, ""); err != nil {
 					t.Fatalf("apply F's fix: %v", err)
 				}
 				s.post(ctx, t, "sha-2", "v2", true, nil, validVerdictRequestJSON())
