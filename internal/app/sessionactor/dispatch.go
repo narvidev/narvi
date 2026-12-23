@@ -1247,6 +1247,10 @@ func (a *Actor) tryPlanReenqueue(
 		a.logger.Warn("sessionactor: reenqueue decision would proceed but no SandboxCommander is configured; skipping")
 		return nil, nil
 	}
+	target, err := a.withSentText(ctx, tx, target)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := a.armTimer(ctx, tx, TimerTurnDeadline, deadline); err != nil {
 		return nil, err
@@ -2840,6 +2844,10 @@ func (a *Actor) tryPlanDispatch(
 	target, ok := findTurnByID(turns, turnID)
 	if !ok {
 		return nil, fmt.Errorf("sessionactor: dispatch turn: turn %s not found among loaded turns", turnID.String())
+	}
+	target, err := a.withSentText(ctx, tx, target)
+	if err != nil {
+		return nil, err
 	}
 
 	toDispatched, err := turn.Transition(turn.StatePending, turn.TriggerDispatch)

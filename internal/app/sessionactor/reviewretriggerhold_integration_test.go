@@ -22,7 +22,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
-	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
 	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/domain/rollout"
@@ -185,7 +185,7 @@ type holdRig struct {
 // the registry's review diff fetcher; nil means a fakeReviewDiffFetcher
 // whose live head is holdLiveHead, which rig.fetcher then holds. mode is
 // the registry's rollout mode, open when absent.
-func newHoldRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, fetcher reviewcontext.Fetcher, mode ...platform.RolloutMode) *holdRig {
+func newHoldRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, fetcher reviewattempt.Host, mode ...platform.RolloutMode) *holdRig {
 	t.Helper()
 	var rolloutMode platform.RolloutMode
 	if len(mode) > 0 {

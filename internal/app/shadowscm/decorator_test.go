@@ -3,9 +3,11 @@ package shadowscm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 )
@@ -161,6 +163,30 @@ func TestDecorator_ReadsAreForwarded(t *testing.T) {
 	}
 	if len(store.rows) != 0 {
 		t.Errorf("a read was recorded as a suppressed write (%d rows)", len(store.rows))
+	}
+}
+
+// textFiles is a live source control that reads one text file.
+type textFiles struct{ *liveSpy }
+
+func (textFiles) GetTextFile(_ context.Context, owner, repo, path, ref, token string, maxBytes int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{Content: fmt.Sprint(owner, repo, path, ref, token, maxBytes)}, true, nil
+}
+
+// TestDecorator_ForwardsTextFiles: a review in shadow reads the repository's
+// conventions as a live one does.
+func TestDecorator_ForwardsTextFiles(t *testing.T) {
+	d, err := New(textFiles{&liveSpy{t: t}}, &fakeStore{}, func(context.Context, string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file, found, err := d.GetTextFile(context.Background(), "o", "r", "p", "c", "t", 7); err != nil || !found || file.Content != fmt.Sprint("o", "r", "p", "c", "t", 7) {
+		t.Errorf("GetTextFile = %+v, %v, %v", file, found, err)
+	}
+	if d, _ = New(&liveSpy{t: t}, &fakeStore{}, func(context.Context, string) bool { return false }); d != nil {
+		if _, _, err := d.GetTextFile(context.Background(), "o", "r", "p", "c", "t", 7); err == nil {
+			t.Error("a source control that reads no text file answers as one that found none")
+		}
 	}
 }
 

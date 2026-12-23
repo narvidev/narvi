@@ -426,3 +426,8 @@ func TestResilience_Scenario24_PrivateForkWithoutTheApp_ReviewedAtItsRecordedHea
 		t.Errorf("the worktree is at %s, want the pull request's head S1 %s, never the base's main %s", head, origin.s1, origin.baseMain)
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (forkPullRequest) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

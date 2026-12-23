@@ -19,7 +19,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/requeststore"
-	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
@@ -146,7 +146,7 @@ type Actor struct {
 	// reviewretrigger.go's own handleReviewRetriggerDebounceTimer is this
 	// Actor's own one use of either. May be nil/empty (tests that never
 	// exercise the automatic-re-review path).
-	reviewDiffFetcher reviewcontext.Fetcher
+	reviewDiffFetcher reviewattempt.Host
 	githubBotHandle   string
 
 	// reviewLiveReader is technical plan §24.9's context check's read of a

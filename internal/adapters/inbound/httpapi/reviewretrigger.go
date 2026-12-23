@@ -117,7 +117,7 @@ const manualRetriggerPromptText = reviewcontext.ManualRetriggerPromptText
 // internal/adapters/inbound/github's own identical Config.ArchDecisions/
 // KnowledgeRanker fields (handler.go) in shape: every lane hands them to the
 // one composer (internal/app/reviewattempt).
-func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, prSessions *postgres.GitHubPRSessionStore, diffFetcher reviewcontext.Fetcher, reviewFindings reviewcontext.FindingsFetcher, falsePositivePatterns reviewcontext.FalsePositivePatternsFetcher, archDecisions reviewcontext.ArchDecisionsFetcher, knowledgeRanker ports.KnowledgeRanker, outbound *platform.GitHubOutboundConfig, switches appplatformswitch.GitHubOutboundSwitch, timeouts platform.Timeouts, reviewTriageDeps appreviewtriage.Deps, reviewModelDeep string) http.HandlerFunc {
+func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, prSessions *postgres.GitHubPRSessionStore, diffFetcher reviewattempt.Host, reviewFindings reviewcontext.FindingsFetcher, falsePositivePatterns reviewcontext.FalsePositivePatternsFetcher, archDecisions reviewcontext.ArchDecisionsFetcher, knowledgeRanker ports.KnowledgeRanker, outbound *platform.GitHubOutboundConfig, switches appplatformswitch.GitHubOutboundSwitch, timeouts platform.Timeouts, reviewTriageDeps appreviewtriage.Deps, reviewModelDeep string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, ok := parseSessionID(w, r)
 		if !ok {
@@ -171,7 +171,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 
 		// GitHub outbound, read once for this request (§40.2's amendment):
 		// off at runtime reads as outbound nil.
-		prCtx, read := review.PreFetchedContext{InputRead: review.InputReadNotFetched}, false
+		pr := reviewattempt.PullRequest{Context: review.PreFetchedContext{InputRead: review.InputReadNotFetched}}
 		outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewRetrigger)
 		switch {
 		case diffFetcher != nil && outboundNow == nil:
@@ -188,20 +188,14 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 			// nothing reaches GitHub.
 			logger.Warn("httpapi: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), re-review runs without pre-fetched review context",
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-			read = true
+			pr.Read = true
 		case outboundNow != nil:
-			prCtx, read = reviewattempt.Read(ctx, logger, diffFetcher, timeouts, prSession.RepoFullName, prSession.PrNumber, outboundNow.BotToken(), nil)
+			pr = reviewattempt.Read(ctx, logger, diffFetcher, timeouts, prSession.RepoFullName, prSession.PrNumber, outboundNow.BotToken(), nil)
 		}
 		attempt := reviewattempt.Composer{
 			Findings: reviewFindings, Patterns: falsePositivePatterns, Decisions: archDecisions, Ranker: knowledgeRanker,
 			Triage: reviewTriageDeps, DeepModel: reviewModelDeep, Timeouts: timeouts,
-		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: prSession.RepoFullName, PRNumber: prSession.PrNumber, Text: manualRetriggerPromptText, Context: prCtx, Read: read})
-		// The head the diff was read at, recorded on this turn alone
-		// (turns.review_head_sha), never on the session's shared row.
-		var reviewHeadSHA *string
-		if prCtx.HeadSHA != "" {
-			reviewHeadSHA = &prCtx.HeadSHA
-		}
+		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: prSession.RepoFullName, PRNumber: prSession.PrNumber, Trigger: turn.RequestTriggerButton, Text: manualRetriggerPromptText, PullRequest: pr})
 
 		// AlwaysQueue, NOT CreateTurn's own RejectIfOpen -- see this file's
 		// own top doc comment for why a manual re-review click is treated
@@ -242,7 +236,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 		// composed from that sentence again
 		// (internal/app/sessionactor's owedreviewrequest.go).
 		requestTrigger, requestText := turn.RequestTriggerButton, manualRetriggerPromptText
-		created, _, cerr := CreateTurnCore(ctx, pool, sessions, turns, plans, nil, auditLog, registry, guard, sessionID, attempt.Prompt, attempt.ModelID, false, false, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, Effort: attempt.Effort, ReviewDepth: &attempt.Depth, ReviewDepthDecision: attempt.DepthDecision, ReviewKnowledgeMode: &attempt.KnowledgeMode, ReviewKnowledgeDecision: attempt.KnowledgeDecision, ReviewVerdictContext: attempt.VerdictContext, ReviewGivenFindings: attempt.GivenFindings, IsReviewAttempt: true, RequestTrigger: &requestTrigger, RequestText: &requestText})
+		created, _, cerr := CreateTurnCore(ctx, pool, sessions, turns, plans, nil, auditLog, registry, guard, sessionID, attempt.Prompt, attempt.ModelID, false, false, actorUserID, AlwaysQueue, CreateTurnOptions{IsReviewAttempt: true, RequestTrigger: &requestTrigger, RequestText: &requestText}.carrying(&attempt))
 		if cerr != nil {
 			logger.Error("httpapi: retrigger review (create turn) failed", "status", cerr.Status, "message", cerr.Message)
 			writeCreateTurnError(w, cerr)

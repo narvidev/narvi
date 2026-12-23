@@ -110,7 +110,7 @@ func TestCompose(t *testing.T) {
 					Advisory:       falsepositive.RenderAdvisoryBlock([]falsepositive.Pattern{{Reason: "A bounded loop is not unbounded."}}),
 				}
 			}
-			got := composer.Compose(context.Background(), discard, reviewattempt.Request{RepoFullName: "acme/widgets", PRNumber: 12, Text: "please review", Context: tc.pr, Read: tc.read})
+			got := composer.Compose(context.Background(), discard, reviewattempt.Request{RepoFullName: "acme/widgets", PRNumber: 12, Text: "please review", PullRequest: reviewattempt.PullRequest{Context: tc.pr, Read: tc.read}})
 
 			if got.Depth != string(tc.wantDepth) || (got.ModelID == nil) != (tc.wantModel == "") || (got.ModelID != nil && *got.ModelID != tc.wantModel) || (got.Effort != nil) != (tc.wantDepth == reviewtriage.DepthDeep) {
 				t.Errorf("depth %s, model %v, effort %v; want %s, %q and an effort on the deep path alone", got.Depth, got.ModelID, got.Effort, tc.wantDepth, tc.wantModel)
@@ -236,6 +236,7 @@ func TestCompose_RecordsItsBlocksSize(t *testing.T) {
 // reader is a code host that answers one pull request, or err.
 type reader struct {
 	err         error
+	filesErr    error
 	owner, repo string
 	number      int32
 	token       string
@@ -252,6 +253,40 @@ func (*reader) GetCompareDiff(context.Context, string, string, string, string, s
 
 func (*reader) ResolveBranchSHA(context.Context, ports.ResolveBranchSHASpec) (string, string, error) {
 	return "base", "main", nil
+}
+
+func (r *reader) GetTextFile(_ context.Context, _, _, path, ref, token string, _ int) (githubapi.TextFile, bool, error) {
+	if r.filesErr != nil {
+		return githubapi.TextFile{}, false, r.filesErr
+	}
+	return githubapi.TextFile{BlobSHA: ref + " as " + token, Content: "Rules.\n", Whole: true}, path == "AGENTS.md", nil
+}
+
+// TestRead_Conventions pins that a pull request read for a review comes with
+// its repository's conventions, or with why they could not be read, and that
+// neither is asked for once its head is unknown.
+func TestRead_Conventions(t *testing.T) {
+	read := func(host *reader) reviewattempt.PullRequest {
+		return reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), "acme/widgets", 12, "bot-token", nil)
+	}
+	if pr := read(&reader{}); pr.ConventionsErr != nil || pr.Conventions.SHA != "base" || len(pr.Conventions.Files) != 1 || pr.Conventions.Files[0].BlobSHA != "base as bot-token" {
+		t.Errorf("read %+v (%v), want AGENTS.md at the default branch, as the bot", pr.Conventions, pr.ConventionsErr)
+	}
+	failed := errors.New("502")
+	if pr := read(&reader{filesErr: failed}); !errors.Is(pr.ConventionsErr, failed) || pr.Context.HeadSHA != "head" || !pr.Read {
+		t.Errorf("a failed read of the conventions gives %+v", pr)
+	}
+	if pr := read(&reader{err: failed, filesErr: failed}); pr.ConventionsErr != nil || !pr.Read {
+		t.Errorf("with no head, the conventions are read too: %+v", pr)
+	}
+}
+
+// composedWith is the attempt text asks for, on the lists of stores.
+func composedWith(t *testing.T, text string) reviewattempt.Attempt {
+	t.Helper()
+	lists := &stores{}
+	return reviewattempt.Composer{Findings: lists, Patterns: lists, Decisions: lists, Timeouts: platform.DefaultTimeouts()}.
+		Compose(context.Background(), discard, reviewattempt.Request{RepoFullName: "acme/widgets", PRNumber: 12, Text: text, PullRequest: reviewattempt.PullRequest{Read: true}})
 }
 
 // TestRead pins when a pull request counts as read: whenever the code host
@@ -271,12 +306,13 @@ func TestRead(t *testing.T) {
 		{"not owner/name", &reader{}, "widgets", false, review.InputReadNotFetched, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var fetcher reviewcontext.Fetcher
+			var host reviewattempt.Host
 			if tc.host != nil {
-				fetcher = tc.host
+				host = tc.host
 			}
 			stack := &review.StackContext{Position: 1, Size: 2}
-			got, read := reviewattempt.Read(context.Background(), discard, fetcher, platform.DefaultTimeouts(), tc.repo, 12, "bot-token", stack)
+			pr := reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), tc.repo, 12, "bot-token", stack)
+			got, read := pr.Context, pr.Read
 			if read != tc.wantRead || got.InputRead != tc.wantInput || got.HeadSHA != tc.wantHead {
 				t.Fatalf("read %v, input %s, head %q; want %v, %s, %q", read, got.InputRead, got.HeadSHA, tc.wantRead, tc.wantInput, tc.wantHead)
 			}

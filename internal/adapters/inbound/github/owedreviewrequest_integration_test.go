@@ -383,3 +383,8 @@ func TestOwedReviewRequest_NotOptedIn_AMovedHumanRequestReRunsForTheNewHead(t *t
 		t.Fatalf("once re-run: activity %q settled %v, want queued", got.Activity, got.Settled)
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (*movingPullRequest) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

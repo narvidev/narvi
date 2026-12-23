@@ -20,6 +20,11 @@ type Cuts struct {
 	Texts     map[string]int `json:"texts,omitempty"`
 }
 
+// none is whether nothing was cut.
+func (c Cuts) none() bool {
+	return c.Findings == 0 && c.Patterns == 0 && c.Decisions == 0 && len(c.Texts) == 0
+}
+
 // Bound is a within the bounds of a review engine's bundle (reviewengine's
 // limits), its texts storable, its prompt and its given findings those of
 // what is left; and what was cut. An attempt within them comes back as it

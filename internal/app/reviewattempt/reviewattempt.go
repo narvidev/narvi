@@ -58,11 +58,38 @@ type Request struct {
 	// Text is what the prompt opens with after the context blocks: the
 	// mention as written, or the lane's fixed sentence.
 	Text string
-	// Context is the pull request as Read returned it, and Read whether it
-	// was read at all: with none, the prompt is the blocks and Text alone,
-	// with no context and no verdict instruction.
+	// PullRequest is what Read returned.
+	PullRequest
+}
+
+// HeadSHA is the head a's diff was read at (turns.review_head_sha), nil when
+// none was read.
+func (a *Attempt) HeadSHA() *string {
+	if a.Context.HeadSHA == "" {
+		return nil
+	}
+	return &a.Context.HeadSHA
+}
+
+// PullRequest is a pull request as Read read it for a review, with its
+// repository's conventions.
+type PullRequest struct {
 	Context review.PreFetchedContext
-	Read    bool
+	// Read is whether it was read at all: with none, the prompt is the
+	// blocks and the request's text alone, with no context and no verdict
+	// instruction.
+	Read bool
+	// Conventions are the repository's, and ConventionsErr why they could
+	// not be read: no prompt shows them, so the review goes on without its
+	// bundle (RefusedConventions). Neither is read without a head.
+	Conventions    Conventions
+	ConventionsErr error
+}
+
+// Host is the code host as a review attempt reads it (githubapi.Adapter).
+type Host interface {
+	reviewcontext.Fetcher
+	ConventionsReader
 }
 
 // Attempt is a composed review attempt: what its prompt shows, that prompt,
@@ -76,6 +103,9 @@ type Attempt struct {
 	Findings  []reviewpost.ReconciledFinding
 	Patterns  []falsepositive.Pattern
 	Decisions []knowledge.Candidate
+	// Cuts is what was left out of them, and of the request and the
+	// context, to stay within a bundle's bounds (Bound).
+	Cuts Cuts
 	// Prompt is what render makes of them.
 	Prompt string
 	// Context is the request's, with the three fields the depth sets
@@ -84,6 +114,9 @@ type Attempt struct {
 	// Depth is turns.review_depth and DepthDecision its record.
 	Depth         string
 	DepthDecision []byte
+	// AuthoringModel is the model that wrote the pull request, "" when none
+	// is known: what a deep review's counter-reviewer opposes (§26.4).
+	AuthoringModel string
 	// ModelID and Effort are the depth's, nil for the session's default.
 	ModelID, Effort *string
 	// KnowledgeMode and KnowledgeDecision record what prior decisions the
@@ -98,22 +131,27 @@ type Attempt struct {
 }
 
 // Read reads repoFullName's pull request prNumber for a review
-// (reviewcontext.Fetch), and reports whether it could be asked for: false,
-// with the context that says no read was made (review.InputReadNotFetched),
-// when there is no fetcher or the repository's name is not owner/name. A
-// read that was made and failed is true, and its context says so.
-func Read(ctx context.Context, logger *slog.Logger, fetcher reviewcontext.Fetcher, timeouts platform.Timeouts, repoFullName string, prNumber int32, token string, stack *review.StackContext) (review.PreFetchedContext, bool) {
-	notRead := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
-	if fetcher == nil {
-		return notRead, false
+// (reviewcontext.Fetch), then its repository's conventions. Its Read is
+// false, with the context that says no read was made
+// (review.InputReadNotFetched), when there is no host or the repository's
+// name is not owner/name. A read that was made and failed is true, and its
+// context says so.
+func Read(ctx context.Context, logger *slog.Logger, host Host, timeouts platform.Timeouts, repoFullName string, prNumber int32, token string, stack *review.StackContext) PullRequest {
+	notRead := PullRequest{Context: review.PreFetchedContext{InputRead: review.InputReadNotFetched}}
+	if host == nil {
+		return notRead
 	}
 	owner, repo, ok := reposource.SplitFullName(repoFullName)
 	if !ok {
 		logger.Warn("reviewattempt: could not split repo_full_name into owner/repo, the pull request is not read",
 			"repo_full_name", repoFullName, "pr_number", prNumber)
-		return notRead, false
+		return notRead
 	}
-	return reviewcontext.Fetch(ctx, logger, fetcher, timeouts, owner, repo, prNumber, token, stack), true
+	pr := PullRequest{Context: reviewcontext.Fetch(ctx, logger, host, timeouts, owner, repo, prNumber, token, stack), Read: true}
+	if pr.Context.HeadSHA != "" {
+		pr.Conventions, pr.ConventionsErr = ReadConventions(ctx, host, timeouts, repoFullName, token, pr.Context)
+	}
+	return pr
 }
 
 // Compose composes the attempt req asks for. It never fails: each read
@@ -135,6 +173,7 @@ func (c Composer) Compose(ctx context.Context, logger *slog.Logger, req Request)
 
 	decision, config, prior := appreviewtriage.ComputeDecision(ctx, c.Triage, req.RepoFullName, req.PRNumber, pr)
 	provenance := appreviewtriage.ResolveProvenance(ctx, c.Triage, req.RepoFullName, req.PRNumber)
+	out.AuthoringModel = provenance.AuthoringModel
 	depth := decision.Depth
 	if decision.Reason != reviewtriage.ReasonAlwaysLightConfig {
 		depth = reviewtriage.Floor(depth, prior)
@@ -165,14 +204,17 @@ func (c Composer) Compose(ctx context.Context, logger *slog.Logger, req Request)
 		out.KnowledgeDecision = encode(log, "the prior decisions shown", injected)
 	}
 	out.Findings = reviewpost.MarkRetired(reviewcontext.FetchAlreadyAnswered(ctx, logger, c.Findings, req.RepoFullName, req.PRNumber), pr.ChangedPaths, pr.DiffTruncated)
-	out.GivenFindings = identities(out.Findings)
 	out.Context = reviewcontext.ApplyReviewDepth(pr, config, depth)
 
 	blocks := out.blocks()
 	// Recorded for an empty prompt too, so the distribution is not that of
 	// the turns that had something to show (§31.2).
 	reviewcontext.RecordKnowledgeBlockTokens(ctx, blocks.Advisory, blocks.PriorDecisions)
-	out.Prompt = out.render()
+	// One text for one attempt, with a bundle or without.
+	out, out.Cuts = out.Bound()
+	if !out.Cuts.none() {
+		log.Warn("reviewattempt: the attempt was cut to a review engine bundle's bounds", "cuts", out.Cuts)
+	}
 	return out
 }
 

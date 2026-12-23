@@ -9,8 +9,22 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/domain/review"
 )
+
+// withSentText is target with the text it is sent (reviewattempt.Text): a
+// review attempt's is rendered from the bundle stored with it. Each path that
+// sends a turn calls it before anything reads target.Prompt, the record of
+// what that prompt asks included (recordReviewDispatch).
+func (a *Actor) withSentText(ctx context.Context, tx pgx.Tx, target sqlcgen.Turn) (sqlcgen.Turn, error) {
+	text, err := reviewattempt.Text(ctx, tx, target)
+	if err != nil {
+		return sqlcgen.Turn{}, fmt.Errorf("sessionactor: read the turn's text: %w", err)
+	}
+	target.Prompt = text
+	return target, nil
+}
 
 // recordReviewDispatch records on target what the dispatch being planned
 // sends it with (technical plan §26.4), in that dispatch's transaction: what

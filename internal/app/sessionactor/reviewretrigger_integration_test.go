@@ -3,6 +3,7 @@
 package sessionactor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,9 @@ type fakeReviewDiffFetcher struct {
 	// size, zero in every test that does not need it.
 	nextAdditions    int
 	nextChangedFiles int
+	// branchSHA is the commit every branch is at, "" for one that does not
+	// resolve.
+	branchSHA string
 }
 
 func (f *fakeReviewDiffFetcher) GetPullRequest(_ context.Context, _, _ string, _ int32, _ string) (githubapi.PullRequest, error) {
@@ -59,13 +63,14 @@ func (f *fakeReviewDiffFetcher) GetPullRequest(_ context.Context, _, _ string, _
 	return githubapi.PullRequest{HeadSHA: f.nextHeadSHA, BaseRef: f.nextBaseRef, Additions: f.nextAdditions, ChangedFiles: f.nextChangedFiles}, nil
 }
 
-// ResolveBranchSHA (finding F1 (§21.1's amendment)) reports no live resolution --
+// ResolveBranchSHA (finding F1 (§21.1's amendment)) reports branchSHA, by default no live resolution --
 // reviewcontext.Fetch falls back to pinning the diff fetch on the PR's
 // own base ref, exactly this fake's own pre-existing behavior (no test
 // in this file asserts on GetCompareDiff's own base/head args at all, so
-// this degrades identically either way).
+// this degrades identically either way). No branch named is the default one,
+// as the port says.
 func (f *fakeReviewDiffFetcher) ResolveBranchSHA(_ context.Context, spec ports.ResolveBranchSHASpec) (string, string, error) {
-	return "", spec.Branch, nil
+	return f.branchSHA, cmp.Or(spec.Branch, "main"), nil
 }
 
 func (f *fakeReviewDiffFetcher) GetCompareDiff(_ context.Context, _, _, _, _, _ string) (string, bool, error) {
@@ -1257,4 +1262,9 @@ func TestReviewRetriggerDebounceTimer_SizePatternsReachTheDecision(t *testing.T)
 	if got.ReviewDepth == nil || *got.ReviewDepth != "light" || record.SourceLines == nil || *record.SourceLines != 40 || record.ChangedLines != 640 {
 		t.Errorf("review_depth = %v, record = %s, want light with changedLines 640 and sourceLines 40", got.ReviewDepth, got.ReviewDepthDecision)
 	}
+}
+
+// GetTextFile answers that the repository has no conventions file.
+func (*fakeReviewDiffFetcher) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
 }

@@ -85,6 +85,14 @@
       "unit": "{checkout}/hour"
     },
     {
+      "id": "review-bundle-rate",
+      "title": "Review attempt bundles (rate)",
+      "description": "Rate of review_bundle_total by outcome and reason (technical plan §26.4): each review attempt created, stored with the review engine's bundle or refused one, and each stored bundle that could not be read back when its turn was sent. Every one of them is reviewed all the same, on the text its turn stores. refused with model_unknown is expected while the deployment names no model for pi (NARVI_PI_DEFAULT_MODEL); conventions_unreadable is the code host failing a read; a growing invalid, or any unusable, is a defect to report, its WARN or ERROR line naming the field or the turn.",
+      "type": "counter_rate",
+      "metrics": ["review_bundle_total"],
+      "unit": "{attempt}/hour"
+    },
+    {
       "id": "knowledge-block-tokens-p95",
       "title": "Review knowledge block size (p95)",
       "description": "95th percentile of knowledge_block_tokens_estimated by component (false_positive_patterns, arch_decisions, total): the estimated size, len/4, of the knowledge block prepended to a review turn's prompt (§31.2). A teaching-hygiene signal: false_positive_patterns growing without bound is a corpus nobody prunes. Not a relevance indicator, and not a real tokenizer count.",

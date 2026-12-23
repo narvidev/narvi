@@ -67,7 +67,7 @@ func (f *fakeReviewRequestAuthorizer) requests() []ports.ReviewRequest {
 
 // newOwedRig is newContextRig with authorizer wired as the registry's
 // ReviewRequestAuthorizer.
-func newOwedRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, reader *fakeReviewLiveReader, authorizer ports.ReviewRequestAuthorizer) *holdRig {
+func newOwedRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID, reader *fakeReviewLiveReader, authorizer ports.ReviewRequestAuthorizer, options ...func(*RegistryOptions)) *holdRig {
 	t.Helper()
 	rig := &holdRig{
 		commander: &fakeSendCommander{},
@@ -82,6 +82,9 @@ func newOwedRig(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID
 	}
 	if reader != nil {
 		opts.ReviewLiveReader = reader
+	}
+	for _, option := range options {
+		option(&opts)
 	}
 	r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, rig.commander, rig.provider, "http://localhost:8080", nil, nil, "", nil, false, opts)
 	if err != nil {

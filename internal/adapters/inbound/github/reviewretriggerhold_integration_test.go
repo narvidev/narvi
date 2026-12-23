@@ -435,3 +435,8 @@ func TestSessionStatus_AHeldReReviewNeverReadsSettled(t *testing.T) {
 		t.Fatal("the session never read queued once the held review's turn existed")
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (*holdHeadFetcher) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

@@ -251,8 +251,8 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 
 	var attempt reviewattempt.Attempt
 	if decision.action == reviewRetriggerActionEnqueue {
-		reviewCtx := a.fetchAutoRetriggerReviewContext(ctx, decision.repoFullName, decision.prNumber)
-		if reviewCtx.HeadSHA == "" {
+		pr := a.fetchAutoRetriggerReviewContext(ctx, decision.repoFullName, decision.prNumber)
+		if pr.Context.HeadSHA == "" {
 			// §24's own fail-closed direction: an error path in this
 			// feature must never guess-and-dispatch. Without a live,
 			// provably-fresh head sha to anchor turns.review_head_sha to,
@@ -266,7 +266,7 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 				"repo_full_name", decision.repoFullName, "pr_number", decision.prNumber)
 			decision.action = reviewRetriggerActionFetchFailed
 		} else {
-			attempt = a.composeReviewAttempt(ctx, decision.repoFullName, decision.prNumber, reviewCtx, autoRetriggerPromptText)
+			attempt = a.composeReviewAttempt(ctx, decision.repoFullName, decision.prNumber, pr, turn.RequestTriggerAuto, autoRetriggerPromptText)
 		}
 	}
 
@@ -284,17 +284,17 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 }
 
 // composeReviewAttempt composes the attempt of a review turn this package
-// inserts (reviewattempt.Composer), on reviewCtx, the live read it is
-// anchored to, from baseText: the automatic re-review's fixed sentence, or
-// a person's own request when its re-run is composed for the head the pull
-// request has now (owedreviewrequest.go). Called with no transaction open,
+// inserts (reviewattempt.Composer), on pr, the live read it is anchored to,
+// from trigger, what asked for it, and baseText: the automatic re-review's
+// fixed sentence, or a person's own request when its re-run is composed for
+// the head the pull request has now (owedreviewrequest.go). Called with no transaction open,
 // after the live read (this file's top comment).
-func (a *Actor) composeReviewAttempt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string) reviewattempt.Attempt {
+func (a *Actor) composeReviewAttempt(ctx context.Context, repoFullName string, prNumber int32, pr reviewattempt.PullRequest, trigger, baseText string) reviewattempt.Attempt {
 	return reviewattempt.Composer{
 		Findings: a.stores.reviewFinding, Patterns: a.stores.falsePositivePattern, Decisions: a.stores.reviewVerdict, Ranker: a.knowledgeRanker,
 		Triage:    appreviewtriage.Deps{RepoSettings: a.stores.repoSettings, ReviewVerdicts: a.stores.reviewVerdict, Artifacts: a.stores.artifact, Sessions: a.stores.session, SizeExclusions: a.reviewSizeExclusions},
 		DeepModel: a.reviewModelDeep, Timeouts: a.timeouts,
-	}.Compose(ctx, a.logger, reviewattempt.Request{RepoFullName: repoFullName, PRNumber: prNumber, Text: baseText, Context: reviewCtx, Read: true})
+	}.Compose(ctx, a.logger, reviewattempt.Request{RepoFullName: repoFullName, PRNumber: prNumber, Trigger: trigger, Text: baseText, PullRequest: pr})
 }
 
 // readReviewRetriggerState is handleReviewRetriggerDebounceTimer's own
@@ -571,20 +571,20 @@ func (a *Actor) freezeReviewRetrigger(ctx context.Context, tx pgx.Tx, repoFullNa
 // amendment, read here per fetch), without making the call.
 // Each carries review.InputReadNotFetched, so the context says truthfully
 // that no read was made (the lane then declines, having no head).
-func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullName string, prNumber int32) review.PreFetchedContext {
+func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullName string, prNumber int32) reviewattempt.PullRequest {
+	notRead := reviewattempt.PullRequest{Context: review.PreFetchedContext{InputRead: review.InputReadNotFetched}}
 	if a.reviewDiffFetcher == nil {
 		a.logger.Warn("sessionactor: review_retrigger_debounce: no review diff fetcher configured, cannot resolve a live head sha",
 			"repo_full_name", repoFullName, "pr_number", prNumber)
-		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
+		return notRead
 	}
 	outbound := platformswitch.GitHubOutbound(ctx, a.githubOutboundSwitch, a.githubOutbound, domainplatformswitch.SiteAutoReReview)
 	if outbound == nil {
 		a.logger.Warn("sessionactor: review_retrigger_debounce: GitHub outbound is off (NARVI_OUTBOUND_ENABLED, or at runtime), cannot read the pull request as the bot",
 			"repo_full_name", repoFullName, "pr_number", prNumber)
-		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
+		return notRead
 	}
-	reviewCtx, _ := reviewattempt.Read(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, repoFullName, prNumber, outbound.BotToken(), nil)
-	return reviewCtx
+	return reviewattempt.Read(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, repoFullName, prNumber, outbound.BotToken(), nil)
 }
 
 // finishReviewRetrigger is handleReviewRetriggerDebounceTimer's own act
@@ -887,6 +887,16 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 	}, admission)
 	if err != nil {
 		return fmt.Errorf("sessionactor: insert automatic re-review turn: %w", err)
+	}
+	sessionRow, err := a.stores.session.WithTx(tx).Get(ctx, a.sessionID)
+	if err != nil {
+		return fmt.Errorf("sessionactor: automatic re-review: get session: %w", err)
+	}
+	// Nothing wraps this lane's prompt (this function's doc comment), so its
+	// envelope is the slot alone.
+	slot := reviewattempt.NewSlot()
+	if err := attempt.Store(ctx, tx, a.runtimeOffer, sessionRow, created, slot.Envelope(string(slot))); err != nil {
+		return fmt.Errorf("sessionactor: automatic re-review: %w", err)
 	}
 
 	if err := auditlog.Record(ctx, a.stores.auditLog.WithTx(tx), pgtype.UUID{}, "turn.create", "turn", created.ID.String(), map[string]any{

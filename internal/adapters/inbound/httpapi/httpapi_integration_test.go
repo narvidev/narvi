@@ -54,7 +54,7 @@ import (
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
 	appplatformswitch "github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
-	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/sessionactivity"
@@ -182,7 +182,7 @@ type testRig struct {
 	// outbound via newTestRig's own mutate func, below.
 	prSessions *narvipg.GitHubPRSessionStore
 
-	diffFetcher reviewcontext.Fetcher
+	diffFetcher reviewattempt.Host
 	// knowledgeRanker and reviewModelDeep are what the re-review route is
 	// wired with, unset by default, as a deployment that configures neither.
 	knowledgeRanker ports.KnowledgeRanker

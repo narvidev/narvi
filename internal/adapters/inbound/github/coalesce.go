@@ -17,6 +17,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/actorauthz"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
@@ -406,58 +407,17 @@ type SessionCoalescer struct {
 // gives it to an existing session whose spec names the base with no branch
 // when headInBase is true (repairHeadBranch).
 //
-// reviewHeadSHA is the commit
-// SHA handler.go's own read of the pull request just anchored req.Prompt's
-// own pre-fetched diff to (empty when that fetch failed/never ran) --
-// threaded through to whichever of the two branches below actually
-// creates the new turn (ChildSessionOptions.ReviewHeadSHA on the WINNER
-// path's CreateSessionOnTx call, or a direct parameter on the REUSE
-// path's CreateTurnForBot call), so it lands on THAT turn's own row
-// (turns.review_head_sha) at creation time -- see that column's own
-// migration doc comment for the full "why".
-//
-// reviewDepth/triageModelID/triageEffort/triageRecordJSON (
-// §26.3) are the ALREADY-RESOLVED light/deep routing outcome -- computed
-// by THIS function's own caller, handler.go, via appreviewtriage.
-// ComputeDecision (plus domainreviewtriage.Floor/ModelAndEffort/
-// NewDecisionRecord), BEFORE handler.go calls review.RenderTurnPrompt on
-// req.Prompt and BEFORE this function is ever invoked (adversarial-review
-// fix D2: "deep-path digest requirement contradicts the prompt the agent
-// actually receives"). This function used to compute this itself, inline,
-// AFTER handler.go had already rendered the prompt -- which meant the
-// text an agent actually read could never honestly reflect the depth this
-// function was about to persist. CreateOrJoin no longer computes triage
-// at all: it just persists what its caller already decided, applied
-// identically to BOTH the WINNER and REUSE branches below, mirroring
-// reviewHeadSHA's own identical "resolved upstream, just threaded through
-// and persisted here" shape. See handler.go's own call site for the full
-// "why here, once, before rendering" reasoning, and for why applying the
-// SAME (unfloored-for-WINNER, floored-for-REUSE) value to both branches
-// uniformly is safe: review_verdicts can only ever carry a row for a PR
-// that already has a github_pr_sessions claim row (every verdict-posting
-// turn is created via one of this package's own two branches, or the
-// manual/auto-retrigger lanes, all of which require an EXISTING claim
-// row), so the WINNER branch (no existing claim row) can never actually
-// have a prior verdict/depth to floor against in practice -- Floor(fresh,
-// "") is a no-op by construction (domainreviewtriage.Floor's own doc
-// comment) regardless.
-// knowledgeMode/knowledgeDecisionJSON (§31.2/§31.6) mirror
-// reviewDepth/triageRecordJSON's own identical "resolved upstream, just
-// threaded through and persisted here" shape, one pair further --
-// handler.go's composed attempt (internal/app/reviewattempt) resolves both BEFORE
-// review.RenderTurnPrompt renders req.Prompt, for the identical D2-fix
-// reason reviewDepth/triageRecordJSON already do: the prompt this
-// function's own WINNER/REUSE branches persist is the EXACT text the
-// reviewing agent will read, block and all, so the record of what that
-// block actually contained must be captured from the SAME resolution,
-// never recomputed here.
-func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger bool, classifyText string, reviewHeadSHA string, reviewDepth *string, triageModelID *string, triageEffort *string, triageRecordJSON []byte, knowledgeMode *string, knowledgeDecisionJSON []byte, reviewVerdictContextJSON []byte, reviewGivenFindings []string) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
-	var reviewHeadSHAPtr *string
-	if reviewHeadSHA != "" {
-		reviewHeadSHAPtr = &reviewHeadSHA
-	}
+// attempt is what handler.go composed the mention or label into, with no
+// transaction open and before this function is called (internal/app/
+// reviewattempt): req.Prompt is its prompt, and the turn either branch
+// below creates records the head it was read at, its depth, model and
+// effort, and what its prompt shows. This function decides none of it. Its
+// depth is floored for a new session too, which changes nothing there: a
+// pull request with no claim row has no verdict to floor at. A bundle is
+// stored with the turn when that turn is a review attempt, which a
+// follow-up mention is not (reviewattempt.Attempt.Store).
+func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger bool, classifyText string, attempt reviewattempt.Attempt) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
 	logger := platform.Logger(ctx)
-	reviewDepthPtr := reviewDepth
 	// requestTrigger/requestText (technical plan §24.9): for the configured
 	// label, its lane and its own text, classifyText (the label's fixed
 	// sentence), recorded on the turn either branch below creates with
@@ -700,7 +660,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// must never be `prompt` (which, unlike here, already carries
 		// review.RenderTurnPrompt's own folded-in diff/stack/verdict-tool
 		// text once cfg.DiffFetcher is wired).
-		// triageModelID/triageEffort (§26.3): a GitHub-sourced
+		// attempt.ModelID/Effort (§26.3): a GitHub-sourced
 		// req never sets ModelId itself (this package's own request-
 		// building code, handler.go, never populates it), so the
 		// triage-computed override is the only model/effort signal this
@@ -717,7 +677,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// should ever move the narvi/review check -- see turns.
 		// is_review_attempt's own migration doc comment for the full
 		// "why" an ordinary follow-up must NOT set this.
-		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, triageModelID, req.PlanMode, false, actor, reviewHeadSHAPtr, &classifyText, triageEffort, reviewDepthPtr, triageRecordJSON, knowledgeMode, knowledgeDecisionJSON, reviewVerdictContextJSON, reviewGivenFindings, isLabelRetrigger, requestTrigger, requestText)
+		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, attempt.ModelID, req.PlanMode, false, actor, &classifyText, &attempt, isLabelRetrigger, requestTrigger, requestText)
 		if err != nil {
 			// mention_count untouched here too (audit fix): this is the
 			// OTHER denial route the increment used to run ahead of --
@@ -810,7 +770,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// intentdomain.TargetReview below confirms it deterministically), so
 	// this is never a build turn either, for the identical reason the
 	// REUSE branch's own CreateTurnForBot call (below) hardcodes false.
-	// triageModelID/triageEffort (§26.3): a GitHub-sourced req
+	// attempt.ModelID/Effort (§26.3): a GitHub-sourced req
 	// never sets ModelId/Effort itself (this package's own request-
 	// building code, handler.go, never populates either) -- overwriting
 	// them here, on this function's own local copy of req, is therefore
@@ -819,14 +779,14 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// computed override with no further plumbing. See the REUSE branch's
 	// own identical comment above for the "light leaves both nil, deep
 	// forces high effort" summary.
-	req.ModelId = restdtos.CreateSessionRequestModelId(triageModelID)
-	req.Effort = restdtos.CreateSessionRequestEffort(triageEffort)
+	req.ModelId = restdtos.CreateSessionRequestModelId(attempt.ModelID)
+	req.Effort = restdtos.CreateSessionRequestEffort(attempt.Effort)
 	// entitlement (§31.4): the RepoEntitlementDecision already resolved,
 	// with no transaction open, before tx.Begin above -- see the
 	// "§31.4 (Defect-1 audit fix)" comment there for the full "why"; a
 	// refusal returned before this branch was ever reached, so it is
 	// always an admitting decision here.
-	created, hasPrompt, cerr := httpapi.CreateSessionOnTx(ctx, tx, c.Sessions, c.Turns, c.Environments, c.AuditLog, req, actor, false, c.RolloutMode, c.RepoSettings, entitlement, httpapi.ChildSessionOptions{ReviewHeadSHA: reviewHeadSHAPtr, ReviewDepth: reviewDepthPtr, ReviewDepthDecision: triageRecordJSON, ReviewKnowledgeMode: knowledgeMode, ReviewKnowledgeDecision: knowledgeDecisionJSON, ReviewVerdictContext: reviewVerdictContextJSON, ReviewGivenFindings: reviewGivenFindings, RequestTrigger: requestTrigger, RequestText: requestText})
+	created, hasPrompt, cerr := httpapi.CreateSessionOnTx(ctx, tx, c.Sessions, c.Turns, c.Environments, c.AuditLog, req, actor, false, c.RolloutMode, c.RepoSettings, entitlement, httpapi.ChildSessionOptions{ReviewAttempt: &attempt, ReviewHeadSHA: attempt.HeadSHA(), ReviewDepth: &attempt.Depth, ReviewDepthDecision: attempt.DepthDecision, ReviewKnowledgeMode: &attempt.KnowledgeMode, ReviewKnowledgeDecision: attempt.KnowledgeDecision, ReviewVerdictContext: attempt.VerdictContext, ReviewGivenFindings: attempt.GivenFindings, RequestTrigger: requestTrigger, RequestText: requestText})
 	if cerr != nil {
 		if cerr.RolloutRefusal {
 			// §32's own permanent-denial idiom -- see ErrRolloutNotEnrolled's
@@ -897,7 +857,7 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// as a deferred gap, not silently assumed closed. Enqueued in the
 	// SAME transaction as the claim row's own SetSessionID write below
 	// (§5.1: "written in the same tx as the state change"). Skipped when
-	// reviewHeadSHA is unknown (the
+	// the attempt read no head (the
 	// context-fetch that would have resolved it failed) -- mirrors
 	// httpapi.PostReviewVerdict's own identical "no head sha, no
 	// row" degradation: a queued check with no commit to anchor it to
@@ -905,13 +865,13 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// omission (no check published is the SAME state a repo with the
 	// publisher not yet built would be in, not a regression this Step
 	// introduces).
-	if reviewHeadSHA != "" && c.Outbox != nil {
+	if head := attempt.HeadSHA(); head != nil && c.Outbox != nil {
 		owner, repo, ok := reposource.SplitFullName(repoFullName)
 		if !ok {
 			logger.Warn("github: winner path: repo_full_name not in owner/repo shape, skipping queued review-check emission", "repo_full_name", repoFullName)
 		} else {
 			queuedPayload, marshalErr := json.Marshal(ports.ReviewCheckPayload{
-				Owner: owner, Repo: repo, PRNumber: int(prNumber), HeadSHA: reviewHeadSHA,
+				Owner: owner, Repo: repo, PRNumber: int(prNumber), HeadSHA: *head,
 				Phase: string(reviewcheck.PhaseQueued),
 			})
 			if marshalErr != nil {
