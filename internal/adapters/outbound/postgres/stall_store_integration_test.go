@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -57,9 +55,9 @@ func TestStallStore_Ages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := postgres.NewTimerStore(pool).Upsert(ctx, sqlcgen.UpsertSessionTimerParams{
-			SessionID: session.ID, Name: name, FiresAt: pgtype.Timestamptz{Time: time.Now().Add(-due), Valid: true},
-		}); err != nil {
+		// Due on the database's clock, which the ages are read on: this
+		// machine's may be ahead of it or behind.
+		if _, err := pool.Exec(ctx, `INSERT INTO session_timers (session_id, name, fires_at) VALUES ($1, $2, now() - make_interval(secs => $3))`, session.ID, name, due.Seconds()); err != nil {
 			t.Fatal(err)
 		}
 	}
