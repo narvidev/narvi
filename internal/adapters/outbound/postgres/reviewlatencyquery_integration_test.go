@@ -79,9 +79,10 @@ func TestReviewLatencyQuery(t *testing.T) {
 	add(attempt{path: "light", status: "processing", asked: 0, dispatched: 1})
 	add(attempt{path: "light", status: "completed", asked: 0, dispatched: 1, posted: []float64{5}, shadow: true})
 	// Deep: one request, moved twice in the same session, answered 45
-	// minutes after it was first made; an earlier moved request of the same
-	// session is another's.
+	// minutes after it was first made; the earlier moved requests of the
+	// same session are another's.
 	moved := session()
+	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: -600, dispatched: -599})
 	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: -500, dispatched: -499})
 	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: 0, dispatched: 1})
 	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", moves: 1, asked: 5, dispatched: 6})
