@@ -175,7 +175,7 @@ type storeBundle struct {
 
 	// falsePositivePattern is a rereview fix (finding 1) own
 	// addition: handleReviewRetriggerDebounceTimer's own phase 2
-	// (composeAutoRetriggerPrompt, reviewretrigger.go) calls
+	// (composeReviewAttempt, reviewretrigger.go) calls
 	// reviewcontext.FetchFalsePositivePatterns with this store, exactly
 	// like httpapi.RetriggerReview's own manual-button lane and
 	// internal/adapters/inbound/github/handler.go's own mention/label

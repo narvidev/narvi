@@ -2267,8 +2267,8 @@ it lands, and the queued ones run in full on diffs that no longer exist. Two rul
   (`handleOwedReviewRequestTimer`): one transaction drops the requests a standing stop predates and
   reads the oldest owed one, dropping it there when its moves exceed `ReviewContextMoveMaxConsecutive`;
   outside any transaction it reads the pull request again (`fetchAutoRetriggerReviewContext`),
-  decides the depth and composes the prompt from the request's own text (`composeReviewTurn`, the
-  composition the automatic lane shares) and asks whether the requester may still have it run
+  decides the depth and composes the prompt from the request's own text (`reviewattempt.Composer`,
+  every review lane's composition) and asks whether the requester may still have it run
   (`ports.ReviewRequestAuthorizer`, which the control plane wires to `httpapi`'s
   `ReviewRequestAuthorizer`: re-trigger reviews, the check both lanes applied, through the GitHub
   lanes' linked-actor check); then one transaction deletes the row and inserts the re-run through
@@ -7011,13 +7011,11 @@ Every mechanism below ships with its first production consumer and its measureme
 Step (the rule Steps 70 and 71 exist to enforce, after this project twice shipped tested code
 with zero production callers).
 
-**1. The "prior architecture decisions" block — BOTH MODES. The flagship.** All three review-turn
-producers already prepend context blocks before `review.RenderTurnPrompt` in the impure-fetch /
-pure-render idiom (`internal/adapters/inbound/github/handler.go`;
-`internal/adapters/inbound/httpapi/reviewretrigger.go`;
-`internal/app/sessionactor/reviewretrigger.go`'s `composeAutoRetriggerPrompt`). A
-`reviewcontext.FetchPriorArchDecisions`, exact sibling of `FetchFalsePositivePatterns`, slots
-into all three seams with near-zero integration risk. Mode B swaps the *ranker*, never the gate:
+**1. The "prior architecture decisions" block — BOTH MODES. The flagship.** Every review turn's
+context blocks are prepended before `review.RenderTurnPrompt` in the impure-fetch / pure-render
+idiom, in one place since Step 277 (`reviewattempt.Composer`, which the GitHub, web, automatic and
+owed-request lanes call). A `reviewcontext.FetchPriorArchDecisions`, exact sibling of
+`FetchFalsePositivePatterns`, slots in there with near-zero integration risk. Mode B swaps the *ranker*, never the gate:
 both modes draw their candidates from the same server-derived selector below — mode A orders
 them by recency, mode B re-ranks the same candidates by hybrid retrieval (gate-then-rank,
 §31.5); everything else — candidate eligibility, render, sanitization, fixed delimiter,

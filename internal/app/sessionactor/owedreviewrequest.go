@@ -36,8 +36,8 @@
 //     wires to the HTTP layer's own checks, which this package cannot
 //     import) and, when they may, reads the pull request again
 //     (fetchAutoRetriggerReviewContext) and composes the prompt for the
-//     head it has now from the request's own text (composeReviewTurn, the
-//     composition the automatic lane shares).
+//     head it has now from the request's own text (composeReviewAttempt,
+//     the composition every review lane shares).
 //  3. One transaction deletes the request and inserts its re-run turn on the
 //     person's path (insertOwedReviewRequestTurn): the workflow step the
 //     person's own request resolves to shapes it -- its prompt template,
@@ -82,12 +82,11 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/auditlog"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
-	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
-	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
@@ -165,7 +164,7 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 			"owed_id", owed.row.ID.String(), "error", err)
 		return a.backOffOwedReviewRequest(ctx, owed.row)
 	}
-	var composed composedReviewTurn
+	var attempt reviewattempt.Attempt
 	if allowed {
 		reviewCtx := a.fetchAutoRetriggerReviewContext(ctx, owed.repoFullName, owed.prNumber)
 		if reviewCtx.HeadSHA == "" {
@@ -177,7 +176,7 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 		if owed.row.RequestText != nil && *owed.row.RequestText != "" {
 			baseText = *owed.row.RequestText
 		}
-		composed = a.composeReviewTurn(ctx, owed.repoFullName, owed.prNumber, reviewCtx, baseText)
+		attempt = a.composeReviewAttempt(ctx, owed.repoFullName, owed.prNumber, reviewCtx, baseText)
 	}
 
 	var inserted bool
@@ -230,13 +229,13 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 			}
 			return a.rearmOrDeleteOwedReviewRequestTimer(ctx, tx)
 		}
-		created, err := a.insertOwedReviewRequestTurn(ctx, tx, sessionRow, served, composed, owed.repoFullName, owed.prNumber, admission)
+		created, err := a.insertOwedReviewRequestTurn(ctx, tx, sessionRow, served, attempt, owed.repoFullName, owed.prNumber, admission)
 		if err != nil {
 			return err
 		}
 		a.logger.Info("sessionactor: owed_review_request: a person's review request re-run for the head the pull request has now",
 			"owed_id", served.ID.String(), "turn_id", created.ID.String(), "request_trigger", served.Trigger,
-			"head_sha", composed.reviewCtx.HeadSHA, "moves", served.ContextMoves)
+			"head_sha", attempt.Context.HeadSHA, "moves", served.ContextMoves)
 		inserted = true
 		return a.rearmOrDeleteOwedReviewRequestTimer(ctx, tx)
 	})
@@ -409,24 +408,7 @@ func (a *Actor) rearmOrDeleteOwedReviewRequestTimer(ctx context.Context, tx pgx.
 // text and count of moves in a row, so a move it meets in turn is counted
 // from there -- and the head, context, depth and prompt composed for the
 // head the pull request has now.
-func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, owed sqlcgen.OwedReviewRequest, composed composedReviewTurn, repoFullName string, prNumber int32, admission sessionguard.Admission) (sqlcgen.Turn, error) {
-	reviewCtx := composed.reviewCtx
-	verdictContextJSON, err := json.Marshal(reviewverdict.Context{
-		BaseRef:       reviewCtx.BaseRef,
-		BaseSHA:       reviewCtx.BaseSHA,
-		AncestorChain: reviewCtx.AncestorChain,
-		PolicyVersion: reviewCtx.PolicyVersion,
-	})
-	if err != nil {
-		a.logger.Warn("sessionactor: owed_review_request: marshal review verdict context failed, the re-run will carry review_head_sha but no review_verdict_context",
-			"error", err, "repo_full_name", repoFullName, "pr_number", prNumber)
-		verdictContextJSON = nil
-	}
-	var reviewDepth *string
-	if composed.reviewDepth != "" {
-		reviewDepth = &composed.reviewDepth
-	}
-	knowledgeMode := knowledge.ModeA
+func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, owed sqlcgen.OwedReviewRequest, attempt reviewattempt.Attempt, repoFullName string, prNumber int32, admission sessionguard.Admission) (sqlcgen.Turn, error) {
 	var correlationID *string
 	if id, ok := platform.CorrelationIDFromContext(ctx); ok && id != "" {
 		correlationID = &id
@@ -438,9 +420,8 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 	// same step resolves; with none running, a new run starts and tracks
 	// the re-run, as it would a person's fresh request.
 	workflows := a.stores.workflow.WithTx(tx)
-	resolution := workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, composed.prompt, composed.modelID, composed.effort)
+	resolution := workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, attempt.Prompt, attempt.ModelID, attempt.Effort)
 	trigger := owed.Trigger
-	headSHA := reviewCtx.HeadSHA
 	prompt := resolution.Prompt
 	moves := owed.ContextMoves
 	created, err := a.stores.turn.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
@@ -450,13 +431,13 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 		ModelID:                 resolution.ModelID,
 		Effort:                  resolution.Effort,
 		PlanMode:                false,
-		ReviewHeadSha:           &headSHA,
-		ReviewDepth:             reviewDepth,
-		ReviewDepthDecision:     composed.reviewDepthDecisionJSON,
-		ReviewKnowledgeMode:     &knowledgeMode,
-		ReviewKnowledgeDecision: composed.knowledgeDecisionJSON,
-		ReviewVerdictContext:    verdictContextJSON,
-		ReviewGivenFindings:     composed.givenFindings,
+		ReviewHeadSha:           &attempt.Context.HeadSHA,
+		ReviewDepth:             &attempt.Depth,
+		ReviewDepthDecision:     attempt.DepthDecision,
+		ReviewKnowledgeMode:     &attempt.KnowledgeMode,
+		ReviewKnowledgeDecision: attempt.KnowledgeDecision,
+		ReviewVerdictContext:    attempt.VerdictContext,
+		ReviewGivenFindings:     attempt.GivenFindings,
 		IsReviewAttempt:         owed.IsReviewAttempt,
 		CorrelationID:           correlationID,
 		RequestTrigger:          &trigger,
@@ -477,7 +458,7 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 		"trigger":         "owed_review_request",
 		"request_trigger": owed.Trigger,
 		"moved_turn_id":   owed.MovedTurnID.String(),
-		"head_sha":        headSHA,
+		"head_sha":        attempt.Context.HeadSHA,
 		"repo":            repoFullName,
 		"pr_number":       prNumber,
 	}); err != nil {

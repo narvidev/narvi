@@ -20,9 +20,9 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
-	"github.com/narvidev/narvi/internal/domain/review"
 	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -474,7 +474,7 @@ func TestReviewRetriggerDebounceTimer_Enqueue_LeavesAPersonsStopStanding(t *test
 // TestReviewRetriggerDebounceTimer_FlooredDeep_PromptReflectsDeepPath is
 // §26.4's own regression test for a genuine, pre-existing defect this
 // Step's own restructuring of handleReviewRetriggerDebounceTimer fixed:
-// this handler used to call composeAutoRetriggerPrompt (the ONE place
+// this handler used to call composeReviewAttempt (the ONE place
 // this lane calls review.RenderTurnPrompt) BEFORE computing the floored
 // review depth, so reviewCtx.DeepPath -- never assigned at all, before
 // this fix -- stayed permanently false no matter what turns.review_depth
@@ -607,7 +607,7 @@ func TestReviewRetriggerDebounceTimer_Enqueue_PromptIncludesFalsePositiveAdvisor
 		t.Errorf("prompt = %q, want it to STILL contain the automatic re-trigger's own prose fallback %q (prepended TO, never REPLACING it)", *prompt, autoRetriggerPromptText)
 	}
 
-	// composeAutoRetriggerPrompt prepends the advisory block to the base
+	// composeReviewAttempt prepends the advisory block to the base
 	// prompt FIRST, then prepends the already-answered-facts block to
 	// THAT -- exactly mirroring httpapi.RetriggerReview's and github/
 	// handler.go's own identical two-step prepend order -- so the final
@@ -897,7 +897,7 @@ func TestReviewRetriggerDebounceTimer_RaceWithNewerPush_NeverClobbersFresherValu
 		prNumber:       f.prNumber,
 		pendingHeadSHA: "sha-old",
 	}
-	enqueued, err := a.finishReviewRetrigger(ctx, staleDecision, review.PreFetchedContext{}, "")
+	enqueued, err := a.finishReviewRetrigger(ctx, staleDecision, reviewattempt.Attempt{})
 	if err != nil {
 		t.Fatalf("finishReviewRetrigger: %v", err)
 	}
@@ -1026,7 +1026,7 @@ func TestReviewRetriggerDebounceTimer_AlwaysLightConfig_SkipsFloor_StaysLight(t 
 // is this Step's own regression test for the automatic re-review lane's
 // own half of §31.2/§31.6/§31.7's "mode buffer": insertAutoRetriggerTurn
 // (reviewretrigger.go) stamps turns.review_knowledge_mode/
-// review_knowledge_decision on EVERY turn it creates -- composeAutoRetriggerPrompt's
+// review_knowledge_decision on EVERY turn it creates -- composeReviewAttempt's
 // own knowledgeMode/knowledgeDecisionJSON return values, computed one
 // call earlier. Before this test, nothing anywhere in this repository
 // asserted either column is ever actually written by a real timer firing

@@ -162,7 +162,7 @@ type Actor struct {
 	spawnSource sqlcgen.SessionSpawnSource
 
 	// knowledgeRanker (§31.6/§34.7) is Registry.knowledgeRanker's own
-	// doc comment -- composeAutoRetriggerPrompt (reviewretrigger.go) is
+	// doc comment -- composeReviewAttempt (reviewretrigger.go) is
 	// this Actor's own one use of it. May be nil (tests that never
 	// exercise the automatic-re-review path): reviewcontext.
 	// FetchPriorArchDecisions degrades a nil ranker to
