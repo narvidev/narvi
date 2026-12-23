@@ -977,7 +977,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Post("/{addedModelID}/retire", httpapi.RetireAddedModel(deps))
 		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(deps))
 	})
-	// /api/model-router[/mode|/parameters[/{versionID}/activate]|/readout|
+	// /api/model-router[/choices|/mode|/parameters[/{versionID}/activate]|/readout|
 	// /sessions/{sessionID}/label] (§50.1, §50.2, §50.6) -- mounted behind
 	// auth.Middleware, exactly like
 	// controlplane/serve.go's own wiring (see modelrouter.go's own doc
@@ -986,6 +986,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
 		deps := rig.modelRouterDeps()
 		r.Get("/", httpapi.GetModelRouter(deps))
+		r.Get("/choices", httpapi.GetModelRouterChoices(deps))
 		r.Put("/mode", httpapi.PutModelRouterMode(deps))
 		r.Post("/parameters", httpapi.CreateModelRouterVersion(deps))
 		r.Post("/parameters/{versionID}/activate", httpapi.ActivateModelRouterVersion(deps))

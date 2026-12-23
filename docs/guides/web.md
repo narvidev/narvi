@@ -756,6 +756,16 @@ routes alone.
 ```
 
 ```json narvi-command
+{"name": "Read what a version of the model router's parameters may name", "route": "GET /api/model-router/choices"}
+```
+
+It lists every model a level or its fallback may name now, with the efforts
+each serves: the models pi's generated catalogue lists with a price and pi
+can run, and the models added in Settings and active, by the check saving a
+version makes. It also gives the providers the rater may run on, and the
+instruction a first version starts from.
+
+```json narvi-command
 {"name": "Set the model router's trigger", "route": "PUT /api/model-router/mode"}
 ```
 

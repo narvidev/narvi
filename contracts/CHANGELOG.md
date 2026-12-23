@@ -10,6 +10,23 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.74.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.2, §50.4): `ModelRouterChoices` and
+  `ModelRouterChoice`, what a new version of the model router's parameters
+  may name: every model a level or a fallback may name, with the efforts it
+  serves, the providers the rater may run on, and the default instruction.
+- Changed: `ModelRouter`'s description no longer says the trigger cannot be
+  set to `enforcing`, which it can since 1.67.0. No shape changes: PATCH (row 35).
+- Two `$defs` entries added, reached by no request: MINOR (row 32).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/choices`. One route added: MINOR
+  (row 41).
+
 ## [1.73.0]
 
 ### rest/v1/dtos.schema.json

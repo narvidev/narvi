@@ -9649,7 +9649,7 @@
     "ModelRouter": {
       "type": "object",
       "additionalProperties": false,
-      "description": "GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential. Until enforcing exists the trigger cannot be set to enforcing (409).",
+      "description": "GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential.",
       "required": ["mode", "modeChange", "activeVersionId", "versions"],
       "properties": {
         "mode": {
@@ -9670,6 +9670,57 @@
           "type": "array",
           "items": { "$ref": "#/$defs/ModelRouterVersion" },
           "description": "Every version ever saved, the newest first. A version is never edited or deleted: a change is a new version."
+        }
+      }
+    },
+    "ModelRouterChoices": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /api/model-router/choices's response body (technical plan §50.2, §50.4): what a new version of the model router's parameters may name at the answering replica's pin. Readable by every role that reads the analytics (authz.ActionViewAnalytics), as GET /api/model-router is. It names no credential: whether a session can pick a model also depends on the credentials it resolves, read when it picks.",
+      "required": ["models", "raterProviders", "defaultInstruction"],
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ModelRouterChoice" },
+          "description": "Every model a level or its fallback may name, by name: the models pi's generated catalogue lists with a price and pi can run, and the models added in Settings and active. POST /api/model-router/parameters judges a version's models by the same check, again, when it is saved: a model may stop being active in between."
+        },
+        "raterProviders": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The providers the control plane's model port runs, e.g. \"anthropic\": the rater's model must name one of them."
+        },
+        "defaultInstruction": {
+          "type": "string",
+          "description": "The rater's instruction a first version starts from: the five levels, and what is rated. Offered, never applied: a version holds the instruction it was saved with."
+        }
+      }
+    },
+    "ModelRouterChoice": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One model a version of the model router's parameters may name (technical plan §50.2).",
+      "required": ["model", "name", "addedInSettings", "efforts", "defaultEffort"],
+      "properties": {
+        "model": {
+          "type": "string",
+          "description": "The name a version gives it, \"provider/model\"."
+        },
+        "name": {
+          "type": "string",
+          "description": "Its display name: the catalogue's, or the one the administrator who added it gave it, its id when none."
+        },
+        "addedInSettings": {
+          "type": "boolean",
+          "description": "Whether an administrator added it in Settings (GET /api/models/added), rather than pi's generated catalogue listing it."
+        },
+        "efforts": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The efforts it serves, in pi's order (off, minimal, low, medium, high, xhigh, max): what a level's effort and the ends of its range may be. Empty for a model that serves none: it may be a fallback, never a level's model."
+        },
+        "defaultEffort": {
+          "type": ["string", "null"],
+          "description": "The effort a turn on it runs at when it names none, one of efforts; null when it serves none."
         }
       }
     },
