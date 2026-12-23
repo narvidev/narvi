@@ -204,7 +204,7 @@ func (s *Service) TurnStores(ctx context.Context, turnID pgtype.UUID, repos []st
 	return allOn(turn.RequestStoreRepos, enabled), nil
 }
 
-// ChunkOutcome is what WriteChunk did with a chunk.
+// ChunkOutcome is what WriteChunks did with a chunk.
 type ChunkOutcome string
 
 const (
@@ -218,6 +218,14 @@ const (
 	ChunkTurnBudget ChunkOutcome = "turn_budget"
 )
 
+// Chunk is one chunk of a segment of a turn's requests: the segment's hex
+// sha256, the chunk's place among Chunks, and its bytes.
+type Chunk struct {
+	SHA256        string
+	Chunk, Chunks int32
+	Data          []byte
+}
+
 // ErrInvalidChunk is returned for a chunk whose fields are out of shape.
 var ErrInvalidChunk = errors.New("requeststore: invalid chunk")
 
@@ -227,22 +235,28 @@ var sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // chunks of the largest size, rounded up.
 const maxChunksPerSegment = platform.MaxTurnRequestStoreBytes/platform.MaxRequestSegmentChunkBytes + 1
 
-// WriteChunk stores chunk of chunks of the segment whose bytes hash to
-// sha256Hex, for turnID, once: encrypted, under the segment's HMAC, and
+func (c Chunk) valid() bool {
+	return sha256Pattern.MatchString(c.SHA256) && c.Chunks >= 1 && c.Chunks <= maxChunksPerSegment && c.Chunk >= 0 && c.Chunk < c.Chunks &&
+		len(c.Data) > 0 && len(c.Data) <= platform.MaxRequestSegmentChunkBytes
+}
+
+// WriteChunks stores chunks for turnID, each once, in one transaction, and
+// returns what it did with each: encrypted, under its segment's HMAC, and
 // charged against the turn's bound with RequestStoreChunkChargeBytes more.
-// Nothing is stored for a turn that does not store, once one of its
-// repositories is off, or past the turn's bound.
-func (s *Service) WriteChunk(ctx context.Context, turnID pgtype.UUID, sha256Hex string, chunk, chunks int32, data []byte) (ChunkOutcome, error) {
-	switch {
-	case !sha256Pattern.MatchString(sha256Hex),
-		chunks < 1, chunks > maxChunksPerSegment, chunk < 0, chunk >= chunks,
-		len(data) == 0, len(data) > platform.MaxRequestSegmentChunkBytes:
-		return "", ErrInvalidChunk
+// Nothing is stored for a turn that does not store, or once one of its
+// repositories is off; a chunk past the turn's bound is left out, those
+// that still fit are not. One chunk out of shape refuses them all.
+func (s *Service) WriteChunks(ctx context.Context, turnID pgtype.UUID, chunks []Chunk) ([]ChunkOutcome, error) {
+	outcomes := make([]ChunkOutcome, len(chunks))
+	for i, c := range chunks {
+		if !c.valid() {
+			return nil, ErrInvalidChunk
+		}
+		outcomes[i] = ChunkNotStoring
 	}
-	if s.sealer == nil {
-		return ChunkNotStoring, nil
+	if s.sealer == nil || len(chunks) == 0 {
+		return outcomes, nil
 	}
-	outcome := ChunkNotStoring
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		store := s.store.WithTx(tx)
 		storing, err := s.storing(ctx, store, turnID)
@@ -253,41 +267,68 @@ func (s *Service) WriteChunk(ctx context.Context, turnID pgtype.UUID, sha256Hex 
 		if err != nil {
 			return fmt.Errorf("requeststore: lock the turn: %w", err)
 		}
-		charge := int64(len(data)) + platform.RequestStoreChunkChargeBytes
-		if stored+charge > platform.MaxTurnRequestStoreBytes {
-			outcome = ChunkTurnBudget
+		type place struct {
+			digest string
+			chunk  int32
+		}
+		places, digests := make([]place, len(chunks)), make([]string, len(chunks))
+		for i, c := range chunks {
+			digests[i] = s.sealer.Digest(c.SHA256)
+			places[i] = place{digests[i], c.Chunk}
+		}
+		rows, err := store.ListChunkSizes(ctx, turnID, digests)
+		if err != nil {
+			return fmt.Errorf("requeststore: list the turn's chunks: %w", err)
+		}
+		held := make(map[place]bool, len(rows))
+		for _, r := range rows {
+			held[place{r.Digest, r.Chunk}] = true
+		}
+		insert := sqlcgen.InsertTurnRequestChunksParams{TurnID: turnID, KeyID: s.sealer.KeyID()}
+		var charged int64
+		for i, c := range chunks {
+			charge := int64(len(c.Data)) + platform.RequestStoreChunkChargeBytes
+			switch {
+			case held[places[i]]:
+				outcomes[i] = ChunkDuplicate
+				continue
+			case stored+charged+charge > platform.MaxTurnRequestStoreBytes:
+				outcomes[i] = ChunkTurnBudget
+				continue
+			}
+			nonce, ciphertext, err := s.sealer.SealChunk(turnID.Bytes, digests[i], c.Chunk, c.Chunks, c.Data)
+			if err != nil {
+				return err
+			}
+			insert.Digests, insert.Places, insert.Counts = append(insert.Digests, digests[i]), append(insert.Places, c.Chunk), append(insert.Counts, c.Chunks)
+			insert.Nonces, insert.Ciphertexts, insert.Sizes = append(insert.Nonces, nonce), append(insert.Ciphertexts, ciphertext), append(insert.Sizes, int32(len(c.Data)))
+			held[places[i]], outcomes[i] = true, ChunkStored
+			charged += charge
+		}
+		if charged == 0 {
 			return nil
 		}
-		digest := s.sealer.Digest(sha256Hex)
-		nonce, ciphertext, err := s.sealer.SealChunk(turnID.Bytes, digest, chunk, chunks, data)
-		if err != nil {
-			return err
+		if err := store.InsertChunks(ctx, insert); err != nil {
+			return fmt.Errorf("requeststore: insert chunks: %w", err)
 		}
-		n, err := store.InsertChunk(ctx, sqlcgen.InsertTurnRequestChunkParams{
-			TurnID: turnID, Digest: digest, Chunk: chunk, Chunks: chunks, KeyID: s.sealer.KeyID(),
-			Nonce: nonce, Ciphertext: ciphertext, Bytes: int32(len(data)),
-		})
-		if err != nil {
-			return fmt.Errorf("requeststore: insert a chunk: %w", err)
-		}
-		if n == 0 {
-			outcome = ChunkDuplicate
-			return nil
-		}
-		if err := store.AddTurnBytes(ctx, turnID, charge); err != nil {
+		if err := store.AddTurnBytes(ctx, turnID, charged); err != nil {
 			return fmt.Errorf("requeststore: charge the turn: %w", err)
 		}
-		outcome = ChunkStored
 		return nil
 	})
-	return outcome, err
+	if err != nil {
+		return nil, err
+	}
+	return outcomes, nil
 }
 
 // StepState is a step's stored request's state, as recorded and as read.
 type StepState string
 
 const (
-	// StepStored is a step whose request is stored whole.
+	// StepStored is a step whose request is stored whole. As recorded, it
+	// is a step whose layout is held: whether every segment is too is read
+	// from the segments, at the read.
 	StepStored StepState = "stored"
 	// StepDuplicate is a step already recorded; nothing was written.
 	StepDuplicate StepState = "duplicate"
@@ -297,10 +338,12 @@ const (
 	// StepStoreOff is a storing turn's step once one of its repositories
 	// had the store turned off.
 	StepStoreOff StepState = "store_off"
-	// StepTurnBudget is a step whose missing parts, or whose own layout,
-	// would pass the turn's bound.
+	// StepTurnBudget is a step whose missing parts and own layout would
+	// pass the turn's bound.
 	StepTurnBudget StepState = "turn_budget"
-	// StepIncomplete is a step a segment of which never arrived whole.
+	// StepIncomplete is a step a segment of which is not held whole: what a
+	// write answers and a read says, never what is recorded, since a
+	// segment that arrives later completes the step.
 	StepIncomplete StepState = "incomplete"
 	// StepNotSegmented is a step whose request was not cut into spans.
 	StepNotSegmented StepState = "not_segmented"
@@ -312,8 +355,10 @@ const (
 // WriteStep records stepID's request, of turnID in sessionID, laid out as
 // layout, once: stored when every chunk of every part is held, else the
 // reason it is not (store_off once a repository is off, turn_budget when
-// the missing parts could not fit the turn's bound, or its sealed layout
-// does not, incomplete otherwise). A stored step's sealed layout is charged
+// its missing parts and its sealed layout do not fit the turn's bound,
+// incomplete otherwise). An incomplete step's layout is held as a
+// stored one's is, so the step reads stored once its missing segments have
+// arrived, in whatever order. A sealed layout is charged
 // against the turn's bound, with RequestStoreChunkChargeBytes more, as a
 // chunk is: steps repeating one held request stay within it. A step of a
 // turn that does not store records nothing.
@@ -361,23 +406,23 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 			return err
 		}
 		row := sqlcgen.InsertTurnStepRequestParams{SessionID: sessionID, StepID: stepID, TurnID: turnID}
-		var stored, charge int64
+		var whole, charge int64
 		switch {
 		case !storing:
 			state = StepStoreOff
 		case layout == nil:
 			state = StepNotSegmented
 		default:
-			if state, stored, err = s.checkHeld(ctx, store, turnID, *layout); err != nil {
+			if state, whole, err = s.checkHeld(ctx, store, turnID, *layout); err != nil {
 				return err
 			}
 		}
-		if state == StepStored {
+		if state == StepStored || state == StepIncomplete {
 			nonce, sealed, err := s.sealer.SealLayout(sessionID.Bytes, turnID.Bytes, stepID, *layout)
 			if err != nil {
 				return err
 			}
-			if charge = int64(len(sealed)) + platform.RequestStoreChunkChargeBytes; stored+charge > platform.MaxTurnRequestStoreBytes {
+			if charge = int64(len(sealed)) + platform.RequestStoreChunkChargeBytes; whole+charge > platform.MaxTurnRequestStoreBytes {
 				state, charge = StepTurnBudget, 0
 			} else {
 				keyID, size := s.sealer.KeyID(), layout.Bytes
@@ -385,6 +430,9 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 			}
 		}
 		row.State = string(state)
+		if row.Sealed != nil {
+			row.State = string(StepStored) // the layout is held; the read finds what is missing
+		}
 		n, err := store.InsertStep(ctx, row)
 		if err != nil {
 			return fmt.Errorf("requeststore: insert a step: %w", err)
@@ -404,12 +452,11 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 }
 
 // checkHeld reports whether every chunk of every part of layout is held
-// for turnID, under the turn's row lock: stored when all are, turn_budget
-// when the missing parts would pass the turn's bound, incomplete
-// otherwise. It returns the bytes charged to the turn, read under that
-// lock.
-func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, turnID pgtype.UUID, layout decisiontrace.RequestLayout) (state StepState, stored int64, err error) {
-	stored, err = store.LockTurnBytes(ctx, turnID)
+// for turnID, under the turn's row lock: stored when all are, incomplete
+// otherwise. whole is what the turn is charged, read under that lock, once
+// the missing parts have arrived too.
+func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, turnID pgtype.UUID, layout decisiontrace.RequestLayout) (state StepState, whole int64, err error) {
+	stored, err := store.LockTurnBytes(ctx, turnID)
 	if err != nil {
 		return "", 0, fmt.Errorf("requeststore: lock the turn: %w", err)
 	}
@@ -435,17 +482,18 @@ func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, t
 	var missing int64
 	for d, size := range sizes {
 		if cs := held[d]; !cs.whole(size) {
-			missing += size + platform.RequestStoreChunkChargeBytes
+			// Only what is not held, which was charged as it came, in as
+			// few chunks as carry it: turn_budget is final, so it is said
+			// only of a request that cannot fit.
+			left := max(size-cs.totalBytes, 0)
+			chunks := max((left+platform.MaxRequestSegmentChunkBytes-1)/platform.MaxRequestSegmentChunkBytes, 1)
+			missing += left + chunks*platform.RequestStoreChunkChargeBytes
 		}
 	}
-	switch {
-	case missing == 0:
-		return StepStored, stored, nil
-	case stored+missing > platform.MaxTurnRequestStoreBytes:
-		return StepTurnBudget, stored, nil
-	default:
-		return StepIncomplete, stored, nil
+	if missing > 0 {
+		return StepIncomplete, stored + missing, nil
 	}
+	return StepStored, stored, nil
 }
 
 // chunkSet is what a turn holds of one segment: its chunks by index, the

@@ -23,6 +23,9 @@ type process interface {
 	Reaper() piproc.ReaperReport
 	AnswerDialog(id string, fields map[string]any) error
 	Kill() error
+	OpenSpool() error
+	ReadSpool(n, size int64) ([]byte, error)
+	CloseSpool() error
 }
 
 // spawner starts one pi process from cfg, whose OnEvent and OnDialog are
