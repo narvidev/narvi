@@ -3389,7 +3389,7 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   later gen; and, for a turn that carries none, the posting gen's own, another gen's being "not
   recorded". The dispatch that sends a review session's turn
   to a gen copies that gen's record onto the turn too (`turns.counter_review_pin`,
-  `counter_reviewer_model`, `counter_review_gen`, `000226`): what its gen was told, whether or not it posts a verdict,
+  `counter_reviewer_model`, `counter_review_gen`, `000222`): what its gen was told, whether or not it posts a verdict,
   which names the counter-reviewer that ran for a deep review alone (§26.9). A deep review whose
   reviewer reported the counter-review done on a `same_family` gen says so in its posted comment,
   between "Risks to the stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime

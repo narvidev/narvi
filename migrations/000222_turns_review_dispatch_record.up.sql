@@ -47,7 +47,7 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 226"). With the control plane scaled to zero, either keep the
+-- version 222"). With the control plane scaled to zero, either keep the
 -- columns (`migrate force` to the version before this one; this file, run
 -- again, keeps them and their values) or run the down, which drops them
 -- with what they recorded.

@@ -488,7 +488,7 @@ SET continuity_recap = sqlc.arg('recap')::text,
 WHERE id = sqlc.arg('id');
 
 -- name: RecordTurnReviewDispatch :exec
--- Technical plan §26.4 (migrations/000226_turns_review_dispatch_record.up.sql):
+-- Technical plan §26.4 (migrations/000222_turns_review_dispatch_record.up.sql):
 -- records on a review session's turn what the dispatch being planned sends
 -- it with, in that dispatch's own transaction (tryPlanDispatch,
 -- tryPlanReenqueue): what the gen it goes to was told of its
