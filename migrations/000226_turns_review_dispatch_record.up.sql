@@ -7,12 +7,13 @@
 --     the gen the turn was sent to was told of its counter-reviewer, copied
 --     from the sandbox's own record (migrations/000195): the outcome
 --     ('opposed', 'same_family'), the model pinned, and that gen. A pin of
---     NULL with a gen is a gen told of none (a pull request no known model
---     wrote); a gen of NULL is nothing recorded for it. The record counts
---     only while counter_review_gen is the turn's dispatched_sandbox_gen: a
---     previous binary that re-sends the turn during a rollout moves the
---     latter alone. Until the review engine runs the passes this is the
---     counter-reviewer that ran.
+--     NULL with a gen is a gen told of none: no known model wrote the pull
+--     request, or the session's credentials could not be read. A gen of
+--     NULL is nothing recorded for it. The record counts only while
+--     counter_review_gen is the turn's dispatched_sandbox_gen: a previous
+--     binary that re-sends the turn during a rollout moves the latter
+--     alone. It is written for every turn, and says which counter-reviewer
+--     ran for a deep review alone, the only one that runs any.
 --   - review_prompt_facts: what the prompt sent asked of a verdict's
 --     findings, a JSON object: whether each finding must name its source,
 --     and the versions of the severity rubric and of the defect-class list

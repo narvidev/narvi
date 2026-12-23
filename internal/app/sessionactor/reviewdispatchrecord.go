@@ -3,6 +3,7 @@ package sessionactor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -15,16 +16,23 @@ import (
 // sends it with (technical plan §26.4), in that dispatch's transaction: what
 // sandboxRow's gen was told of its counter-reviewer, and what target's
 // prompt asked of a verdict's findings (review.PromptFacts). It writes
-// nothing for a session that is not a pull request's review session.
+// nothing for a session no pull request claims, an automatic fix's among
+// them, whose source is GitHub too. Only the GitHub ingress claims a
+// session, so any other is passed over without a read.
 //
 // The counter-reviewer is the sandbox's own record, copied only when it is
 // that of the gen the turn goes to: a record another gen left, or none,
-// clears what an earlier dispatch copied. So the turn names the
-// counter-reviewer of the gen that runs it, the one the verdict that gen
-// posts records too (reviewverdict.CounterReviewRecordForGen).
+// clears what an earlier dispatch copied. It is what that gen was told, for
+// any turn sent to it; a counter-review only runs on the deep path (§26.9),
+// so it says which one ran for a deep review alone.
 func (a *Actor) recordReviewDispatch(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, target sqlcgen.Turn) error {
-	if sessionRow.SpawnSource != sqlcgen.SessionSpawnSourceGithub {
+	if sessionRow.SpawnSource != sqlcgen.SessionSpawnSourceGithub || a.stores.githubPRSession == nil {
 		return nil
+	}
+	if _, err := a.stores.githubPRSession.WithTx(tx).GetBySessionID(ctx, a.sessionID); errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("sessionactor: read the session's pull request claim: %w", err)
 	}
 	record := sqlcgen.RecordTurnReviewDispatchParams{ID: target.ID}
 	if recorded := sandboxRow.CounterReviewPinGen; recorded != nil && *recorded == sandboxRow.Gen {
