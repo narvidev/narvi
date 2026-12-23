@@ -141,10 +141,12 @@ type live struct {
 	// dead is set once its stream ended or it breached; it is never
 	// reused.
 	dead atomic.Bool
-	// notices are pi's notices held for its next turn, and mcpStatus the
-	// MCP loader's status last logged (notice.go). Guarded by Adapter.mu.
+	// notices are pi's notices held for its next turn, mcpStatus the MCP
+	// loader's status last logged, and toolsLeft the servers whose tools
+	// left out were told (notice.go). Guarded by Adapter.mu.
 	notices   []string
 	mcpStatus string
+	toolsLeft []string
 }
 
 // Adapter is the pi ports.AgentRuntime implementation. One turn runs at
@@ -157,8 +159,8 @@ type Adapter struct {
 	// turnMu serialises StartTurn.
 	turnMu sync.Mutex
 
-	// mu guards cur, turn, closed and warned, and each live's notices and
-	// mcpStatus.
+	// mu guards cur, turn, closed and warned, and each live's notices,
+	// mcpStatus and toolsLeft.
 	mu     sync.Mutex
 	cur    *live
 	turn   *turnState

@@ -20,11 +20,13 @@
 // first request. No one signs in in a sandbox: there is nothing to store,
 // and a server that asks for a sign-in is reported as asking for one.
 //
-// Before every run it reports, as its status, how many tools each server
-// declared once pi's own handler waited for them: the sandbox agent logs
-// each configured server's state from it, a server's name and a count,
-// never a value. A server with none failed, is still connecting or offers
-// none; pi's notice, which the sandbox agent reads, says which.
+// Before every run it reports, as its status, how many tools of each server
+// are declared to the model once pi's own handler waited for them, and how
+// many pi leaves out (a parameter name model providers refuse): the sandbox
+// agent logs each configured server's state from it and tells the turn of a
+// server with tools left out, a server's name and counts, never a value. A
+// server with neither failed, is still connecting or offers none; pi's
+// notice, which the sandbox agent reads, says which.
 //
 // It is the one file of the extension that imports pi's package: pi
 // resolves that import to itself, the pinned package, never to another
@@ -48,7 +50,7 @@ interface Context {
 interface API {
 	registerCommand(name: string, options: unknown): void;
 	on(event: "before_agent_start", handler: (event: unknown, ctx: Context) => void): void;
-	getAllTools(): { namespace?: Namespace }[];
+	getAllTools(): { exposure: string; namespace?: Namespace }[];
 }
 
 // NO_SIGN_INS is pi's MCP credential store (McpOAuthCredentialStore) with
@@ -76,13 +78,19 @@ export default function narviMCP(pi: API): unknown {
 	// Registered after pi's own, so it runs once pi waited for the servers.
 	pi.on("before_agent_start", (_event, ctx) => {
 		const tools: Record<string, number> = {};
+		const left: Record<string, number> = {};
 		for (const tool of pi.getAllTools()) {
 			const server = serverOf(tool.namespace);
-			if (server !== undefined) {
-				tools[server] = (tools[server] ?? 0) + 1;
+			// pi hides a tool its server no longer offers.
+			if (server === undefined || tool.exposure === "hidden") {
+				continue;
 			}
+			// Every server is configured direct (piruntime/mcp.go): pi gives a
+			// tool another exposure only when it leaves it out.
+			const count = tool.exposure === "direct" ? tools : left;
+			count[server] = (count[server] ?? 0) + 1;
 		}
-		ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ tools }));
+		ctx.ui.setStatus(STATUS_KEY, JSON.stringify({ tools, left }));
 	});
 	return loaded;
 }

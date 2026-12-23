@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -727,8 +728,107 @@ func TestRealPi_ToolsLeftOutAreToldOnce(t *testing.T) {
 	if n := strings.Count(log, `msg="pi: an MCP server needs attention" server=docs`); n != 1 {
 		t.Errorf("the sandbox log names docs' state %d times, want once:\n%s", n, log)
 	}
+	if want := `msg="pi: MCP server connected" server=docs tools=1 notOffered=1`; !strings.Contains(log, want) {
+		t.Errorf("the sandbox log has no %q:\n%s", want, log)
+	}
 	if strings.Contains(log, noticeUnrecognized) || strings.Contains(log, `msg="pi: "`) {
 		t.Errorf("the sandbox log holds pi's second notice:\n%s", log)
+	}
+}
+
+// TestRealPi_ToolLeftOutLaterIsTold: a tool pi leaves out that a server adds
+// after the process started is told once, with its server's name, alone or
+// beside a server whose own was told at the start, and is not counted among
+// the server's declared tools. pi's notice names no server then, and is not
+// sent at all when it was before. A tool a server takes back is neither
+// declared nor left out, and nothing is told of it.
+func TestRealPi_ToolLeftOutLaterIsTold(t *testing.T) {
+	add := func(s *mcp.Server, name, parameter string) {
+		s.AddTool(&mcp.Tool{Name: name, Description: "A tool.", InputSchema: json.RawMessage(`{"type":"object","properties":{"` + parameter + `":{"type":"string"}}}`)},
+			func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+				return &mcp.CallToolResult{}, nil
+			})
+	}
+	told := func(server string) string { return "pi: " + mcpReport{server, mcpToolsLeft, ""}.String() + "." }
+	for _, tc := range []struct {
+		name    string
+		atStart bool
+	}{
+		{"alone", false},
+		{"beside a server told at the start", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			servers := map[string]*mcp.Server{}
+			doc := agentconfig.Document{MCPServers: map[string]agentconfig.MCPServer{}}
+			for _, name := range []string{"docs", "web"} {
+				s := mcp.NewServer(&mcp.Implementation{Name: name, Version: "1"}, nil)
+				add(s, "fine", "text")
+				srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil))
+				t.Cleanup(func() {
+					srv.CloseClientConnections()
+					srv.Close()
+				})
+				servers[name] = s
+				doc.MCPServers[name] = agentconfig.MCPServer{URL: srv.URL}
+			}
+			add(servers["docs"], "gone", "text")
+			var atStart []string
+			docsLeft := 0
+			if tc.atStart {
+				add(servers["docs"], "left", "$text")
+				atStart, docsLeft = []string{told("docs")}, 1
+			}
+			logs := &lockedWriter{}
+			r := newRig(t, func(int, pitest.Request) []map[string]any { return pitest.TextReply("ok") })
+			r.cfg.Logger = slog.New(slog.NewTextHandler(logs, nil))
+			r.withMCP(doc, nil)
+			var conv *string
+			turn := func() []string {
+				t.Helper()
+				res := r.turn(context.Background(), prompt("go on", conv))
+				if res.err != nil {
+					t.Fatal(res.err)
+				}
+				res.complete(t)
+				conv = &res.conversationID
+				return res.warnings()
+			}
+			if got := turn(); !slices.Equal(got, atStart) {
+				t.Fatalf("the first turn's warnings = %q, want %q", got, atStart)
+			}
+			// pi learns of a server's change from its notification, at no
+			// moment a turn waits for: turns are run until one shows it.
+			turnsUntil := func(shown func(warnings []string) bool) (warnings []string) {
+				t.Helper()
+				for deadline := time.Now().Add(20 * time.Second); !shown(warnings) && time.Now().Before(deadline); {
+					warnings = append(warnings, turn()...)
+				}
+				return warnings
+			}
+			servers["docs"].RemoveTools("gone")
+			without := fmt.Sprintf(`msg="pi: MCP server connected" server=docs tools=1 notOffered=%d`, docsLeft)
+			if got := turnsUntil(func([]string) bool { return strings.Contains(logs.String(), without) }); len(got) != 0 {
+				t.Errorf("the warnings once docs took a tool back = %q, want none", got)
+			}
+			if log := logs.String(); !strings.Contains(log, without) {
+				t.Fatalf("the sandbox log has no %q:\n%s", without, log)
+			}
+			add(servers["web"], "late", "$text")
+			got := turnsUntil(func(warnings []string) bool { return len(warnings) > 0 })
+			if want := []string{told("web")}; !slices.Equal(got, want) {
+				t.Fatalf("the warnings once web added a tool = %q, want %q", got, want)
+			}
+			if got := turn(); len(got) != 0 {
+				t.Errorf("the next turn's warnings = %q, want none", got)
+			}
+			log := logs.String()
+			if want := `msg="pi: MCP server connected" server=web tools=1 notOffered=1`; !strings.Contains(log, want) {
+				t.Errorf("the sandbox log has no %q:\n%s", want, log)
+			}
+			if strings.Contains(log, noticeUnrecognized) {
+				t.Errorf("the sandbox log holds pi's notice that names no server:\n%s", log)
+			}
+		})
 	}
 }
 

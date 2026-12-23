@@ -15,8 +15,10 @@ import (
 // line of the error), need a sign-in or have tools it does not offer, and,
 // when the first run waited for them in vain, that some are still
 // connecting. When a server has tools it does not offer, it also says,
-// before the next run, that no tool reaches them. The loader reports
-// each server's declared tools before every run, under mcpStatusKey.
+// before the next run and once in the process, that no tool reaches them.
+// The loader reports before every run, under mcpStatusKey, how many of each
+// server's tools are declared and how many are not offered, so a tool a
+// server adds after that is told too.
 //
 // A notice's text is never repeated, neither to the session nor in the
 // sandbox log: an error's first line is often what the server answered.
@@ -134,9 +136,9 @@ const (
 // ones: a report per server it names, at most one each, or, when it names
 // none, one of the fixed texts above. It is nothing at all for the notice
 // that tools are out of reach without codemode or tool_search, which no
-// Narvi process offers: it names no server, and says again what the notice
-// naming the server says (mcpToolsLeft). Nothing it returns holds any of
-// message but a configured server's name.
+// Narvi process offers: it names no server, and the loader's status, sent
+// before the same run, names each one it is about (mcpServerStates).
+// Nothing it returns holds any of message but a configured server's name.
 func readNotice(message string, servers []string) (reports []mcpReport, general string) {
 	switch {
 	case strings.HasPrefix(message, "MCP servers are still connecting"):
@@ -201,14 +203,33 @@ func (a *Adapter) uiRecord(l *live, raw json.RawMessage) bool {
 	return false
 }
 
-// notice is one notice of l's, as readNotice reads it: logged, and told
-// the turn running on l, or held for the next one l runs when none is,
+// notice is one notice of l's, told as readNotice reads it. One it reads
+// nothing in is dropped.
+func (a *Adapter) notice(l *live, message string) {
+	reports, general := readNotice(message, a.cfg.MCP.Servers)
+	a.tell(l, reports, general)
+}
+
+// tell is what is said of l's servers, reports or else warning: logged, and
+// told the turn running on l, or held for the next one l runs when none is,
 // since pi reports a server's failure once its servers settled, which may
 // be before the turn that started the process is on it, or after that turn
-// ended. A sub-agent's process takes its primary's servers, so its notices
-// are logged only. A notice readNotice reads nothing in is dropped.
-func (a *Adapter) notice(l *live, message string) {
-	reports, warning := readNotice(message, a.cfg.MCP.Servers)
+// ended. A sub-agent's process takes its primary's servers, so what its
+// notices say is logged only. That a server has tools left out is told once
+// in l, whichever of pi's notice and the loader's status says it first.
+func (a *Adapter) tell(l *live, reports []mcpReport, warning string) {
+	a.mu.Lock()
+	reports = slices.DeleteFunc(reports, func(r mcpReport) bool {
+		if r.state != mcpToolsLeft {
+			return false
+		}
+		told := slices.Contains(l.toolsLeft, r.server)
+		if !told {
+			l.toolsLeft = append(l.toolsLeft, r.server)
+		}
+		return told
+	})
+	a.mu.Unlock()
 	if len(reports) == 0 && warning == "" {
 		return
 	}
@@ -250,7 +271,9 @@ func (l *live) hold(warning string) {
 
 // mcpServerStates logs each configured server's state as the loader's
 // status reports it, when it changed: connected with its tools declared,
-// or none declared, which the notice explains. Names and counts only.
+// or no tool at all, which the notice explains. A server with tools not
+// offered is told (tell), since pi's notice names only those it had when
+// the process started. Names and counts only.
 func (a *Adapter) mcpServerStates(l *live, status string) {
 	a.mu.Lock()
 	same := l.mcpStatus == status
@@ -261,18 +284,25 @@ func (a *Adapter) mcpServerStates(l *live, status string) {
 	}
 	var st struct {
 		Tools map[string]int `json:"tools"`
+		Left  map[string]int `json:"left"`
 	}
 	if json.Unmarshal([]byte(status), &st) != nil {
 		a.log.Warn("pi: the MCP loader's status is not one it writes")
 		return
 	}
+	var reports []mcpReport
 	for _, server := range a.cfg.MCP.Servers {
-		if n := st.Tools[server]; n > 0 {
-			a.log.Info("pi: MCP server connected", "server", server, "tools", n)
-		} else {
+		n, left := st.Tools[server], st.Left[server]
+		if n == 0 && left == 0 {
 			a.log.Warn("pi: MCP server declares no tool to the model: it failed to start, is still connecting or offers none (a notice says which)", "server", server)
+			continue
+		}
+		a.log.Info("pi: MCP server connected", "server", server, "tools", n, "notOffered", left)
+		if left > 0 {
+			reports = append(reports, mcpReport{server: server, state: mcpToolsLeft})
 		}
 	}
+	a.tell(l, reports, "")
 }
 
 // warnOpen tells the turn text as a warning, false when it already ended.
