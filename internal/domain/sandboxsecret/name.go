@@ -80,7 +80,7 @@ const PiReservedPrefix = "PI_"
 // (NARVI_BOOT_MODE, ANTHROPIC_API_KEY, GOOGLE_GENERATIVE_AI_API_KEY, ...).
 // Uppercase-only is a deliberate reading of "POSIX env-var shape" (§27.1),
 // not an arbitrary tightening: every existing reserved name in this
-// codebase (the 8 NARVI_* vars, all 5 providercredential.EnvVarNames
+// codebase (the 8 NARVI_* vars, every providercredential.EnvVarNames
 // entries) is uppercase, and a lowercase env var, while technically
 // readable by a shell, is not the portable, conventional shape §27.1's
 // own wording invokes.
@@ -284,6 +284,17 @@ const gitConfigReservedPrefix = "GIT_CONFIG_"
 // OTHER (scope, scopeTargetID) pair (a Postgres UNIQUE-index concern, not
 // this function's).
 func ValidateName(name string) error {
+	if err := ValidateShape(name); err != nil {
+		return err
+	}
+	return ValidateNotReserved(name)
+}
+
+// ValidateShape is ValidateName without its reservations: name is one a
+// sandbox secret could have had before another mechanism took it. It is for
+// reading a name stored earlier, never for accepting one or injecting its
+// value.
+func ValidateShape(name string) error {
 	if name == "" {
 		return ErrNameEmpty
 	}
@@ -293,7 +304,7 @@ func ValidateName(name string) error {
 	if !posixEnvVarNamePattern.MatchString(name) {
 		return fmt.Errorf("%w: %q", ErrNameShape, name)
 	}
-	return ValidateNotReserved(name)
+	return nil
 }
 
 // ValidateNotReserved reports whether name collides with a namespace or

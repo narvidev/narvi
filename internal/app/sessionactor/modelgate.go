@@ -9,8 +9,9 @@
 // sandbox's delivery would give it (credentialscope.Scope.Winners), read
 // for openai when the model is pi's openai-codex
 // (agentruntime.CredentialProvider) -- may be of a kind the runtime does
-// not accept (pi takes the three providers by API key, and openai-codex,
-// a linked ChatGPT account's models, by the ChatGPT link alone), or, on a
+// not accept (pi takes every provider of Narvi's credential table by API
+// key, and openai-codex, a linked ChatGPT account's models, by the ChatGPT
+// link alone), or, on a
 // closed catalogue, the effort the turn names
 // may be one the model does not serve (agentruntime.ResolveEffort over
 // the levels the resolver reads; an OpenCode name with an equivalent

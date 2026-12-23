@@ -13,6 +13,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -126,8 +127,8 @@ func TestCheck(t *testing.T) {
 			wantReason: agentruntime.RefusalEffortNotServed, wantModel: m.served},
 		{name: "a model pi's catalogue does not list", ref: Reference{Model: ptr("anthropic/claude-sonnet-4-5-unlisted")},
 			wantReason: agentruntime.RefusalNotInCatalogue, wantModel: "anthropic/claude-sonnet-4-5-unlisted"},
-		{name: "a model of a provider outside Narvi's table", ref: Reference{Model: ptr("mistral/mistral-large")},
-			wantReason: agentruntime.RefusalNotInCatalogue, wantModel: "mistral/mistral-large"},
+		{name: "a model of a provider outside Narvi's table", ref: Reference{Model: ptr("otherlab/large-1")},
+			wantReason: agentruntime.RefusalNotInCatalogue, wantModel: "otherlab/large-1"},
 		{name: "a model added in Settings and not active", ref: Reference{Model: ptr(added)},
 			rows: map[string]addedmodel.Stored{added: addedModel(pin)}, wantReason: agentruntime.RefusalModelInactive, wantModel: added},
 		{name: "a model added in Settings, active, at a kept effort", ref: Reference{Model: ptr(added), Effort: ptr("low")},
@@ -287,6 +288,8 @@ func TestReport_JSON(t *testing.T) {
 	report := Report{Runtime: agentruntime.Pi, RuntimeVersion: "1.10.0", DefaultModel: "anthropic/d", Checked: 2, NotChecked: 1, Refused: []Refused{{
 		Table: "turns", ID: "t1", About: "a pending turn of session s1", Owner: Owner{Role: OwnerSessionCreator, UserID: "u1", Email: "ada@example.com", Name: "Ada"},
 		Model: "anthropic/d", Effort: ptr("max"), Reason: agentruntime.RefusalEffortNotServed, Why: "it does not serve the effort `max`",
+	}}, NamesChecked: 4, DroppedNames: []DroppedName{{
+		Table: SandboxSecretsTable, ID: "s1", About: "a global sandbox secret", Owner: Owner{Role: OwnerAdministrators}, Name: "HF_TOKEN", Provider: "huggingface", Why: "it is a key variable",
 	}}}
 	var buf bytes.Buffer
 	if err := report.WriteJSON(&buf); err != nil {
@@ -303,6 +306,11 @@ func TestReport_JSON(t *testing.T) {
 			"owner": map[string]any{"role": OwnerSessionCreator, "userId": "u1", "email": "ada@example.com", "name": "Ada"},
 			"model": "anthropic/d", "storedModel": nil, "effort": "max", "reason": "effort_not_served", "why": "it does not serve the effort `max`",
 		}},
+		"namesChecked": float64(4),
+		"droppedNames": []any{map[string]any{
+			"table": "sandbox_secrets", "id": "s1", "about": "a global sandbox secret", "owner": map[string]any{"role": OwnerAdministrators},
+			"name": "HF_TOKEN", "provider": "huggingface", "why": "it is a key variable",
+		}},
 	}
 	if gotJSON, wantJSON := mustJSON(t, got), mustJSON(t, want); gotJSON != wantJSON {
 		t.Errorf("JSON\n%s\nwant\n%s", gotJSON, wantJSON)
@@ -318,8 +326,8 @@ func TestReport_JSON(t *testing.T) {
 	if err := nothing.WriteJSON(&buf); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), `"refused": []`) {
-		t.Errorf("a report refusing nothing reads %s, want refused an empty array", buf.String())
+	if !strings.Contains(buf.String(), `"refused": []`) || !strings.Contains(buf.String(), `"droppedNames": []`) {
+		t.Errorf("a report refusing nothing reads %s, want refused and droppedNames empty arrays", buf.String())
 	}
 }
 
@@ -343,6 +351,8 @@ func TestReport_Text(t *testing.T) {
 			Model: "anthropic/gone", StoredModel: ptr("anthropic/gone"), Reason: agentruntime.RefusalNotInCatalogue, Why: "its catalogue does not list it"},
 		{Table: ConfigurationTable, ID: ReviewModelDeepVariable, About: "a deep review's model and effort", Owner: Owner{Role: OwnerOperator},
 			Model: "anthropic/d", Effort: ptr("high"), Reason: agentruntime.RefusalEffortNotServed, Why: "it does not serve the effort `high` (it serves off)"},
+	}, NamesChecked: 5, DroppedNames: []DroppedName{
+		{Table: SandboxSecretsTable, ID: "s1", About: "a sandbox secret of repo acme/widgets", Owner: Owner{Role: OwnerMaintainers}, Name: "HF_TOKEN", Provider: "huggingface", Why: "it is a key variable"},
 	}}
 	var buf bytes.Buffer
 	if err := report.WriteText(&buf); err != nil {
@@ -351,8 +361,56 @@ func TestReport_Text(t *testing.T) {
 	want := "pi 1.10.0, default model none (NARVI_PI_DEFAULT_MODEL is unset): 3 of 3 references checked cannot run on pi; 2 name no model and were not checked, pi naming no default model.\n" +
 		"turns t1 (a pending turn of session s1), owner session creator Ada <ada@example.com>: model anthropic/x at effort \"max\": it does not serve the effort `max` (it serves off, low) [effort_not_served]\n" +
 		"automations a1 (automation \"nightly\"), owner automation owner (none recorded): model anthropic/gone: its catalogue does not list it [not_in_catalogue]\n" +
-		"configuration NARVI_REVIEW_MODEL_DEEP (a deep review's model and effort), owner operator: model anthropic/d (pi's default) at effort \"high\": it does not serve the effort `high` (it serves off) [effort_not_served]\n"
+		"configuration NARVI_REVIEW_MODEL_DEEP (a deep review's model and effort), owner operator: model anthropic/d (pi's default) at effort \"high\": it does not serve the effort `high` (it serves off) [effort_not_served]\n" +
+		"1 of 5 stored environment variable names checked reach no session.\n" +
+		"sandbox_secrets s1 (a sandbox secret of repo acme/widgets), owner maintainers: HF_TOKEN: it is a key variable\n"
 	if buf.String() != want {
 		t.Errorf("text\n%s\nwant\n%s", buf.String(), want)
+	}
+}
+
+// TestCheckNames: a stored variable is dropped as the sandbox agent drops
+// it: under every provider's key variable, naming the provider whose
+// credential replaces it, from every table alike, each saying what to do
+// there; under another reserved name, naming no provider; and a lower-case
+// name from any but an automation. Every other name is kept, and each is
+// counted.
+func TestCheckNames(t *testing.T) {
+	t.Parallel()
+	owner := Owner{Role: OwnerAutomationOwner, UserID: "u1"}
+	var names []StoredName
+	type key struct{ table, name string }
+	want := map[key]string{}
+	tables := []string{SandboxSecretsTable, AutomationsTable, AgentConfigsTable, CloudIdentityBindingsTable, ClusterBindingsTable}
+	for _, table := range tables {
+		for _, p := range providercredential.AllProviders {
+			for _, name := range providercredential.EnvVarNames(p) {
+				names = append(names, StoredName{Table: table, ID: "r1", About: "a variable", Owner: owner, Name: name})
+				want[key{table, name}] = string(p)
+			}
+		}
+		for _, name := range []string{"PATH", "DATABASE_URL", "ZAI_API_KEY", "lower_case"} {
+			names = append(names, StoredName{Table: table, ID: "r1", About: "a variable", Owner: owner, Name: name})
+		}
+		want[key{table, "PATH"}] = ""
+		if table != AutomationsTable {
+			want[key{table, "lower_case"}] = ""
+		}
+	}
+
+	var report Report
+	report.CheckNames(names)
+	got := map[key]string{}
+	for _, d := range report.DroppedNames {
+		got[key{d.Table, d.Name}] = d.Provider
+		if d.ID != "r1" || d.About != "a variable" || d.Owner != owner || d.Why == "" || (d.Provider != "" && (!strings.Contains(d.Why, "`"+d.Provider+"`") || renamed[d.Table] == "" || !strings.HasSuffix(d.Why, renamed[d.Table]))) {
+			t.Errorf("dropped %+v does not carry what holds it and why", d)
+		}
+	}
+	if !maps.Equal(got, want) || len(report.DroppedNames) != len(want) {
+		t.Errorf("dropped\n%v\nwant\n%v", got, want)
+	}
+	if report.NamesChecked != len(names) {
+		t.Errorf("%d names checked, want %d", report.NamesChecked, len(names))
 	}
 }

@@ -7,7 +7,7 @@
       "title": "Session actors live",
       "description": "session_actors_live: the session actors this replica hosts right now, each holding one advisory lock on the replica's one lock connection and no query-pool connection. A replica whose count drops to 0 while its peers' rise lost its lock connection or is draining for a deploy; a count that only climbs is actors that never reach ActorIdleTTL.",
       "type": "gauge",
-      "replicas": "sum",
+      "replicas": "each",
       "metrics": ["session_actors_live"],
       "unit": "{actor}"
     },

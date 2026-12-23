@@ -225,6 +225,21 @@ describe('the decision inbox', () => {
     const row = (await endpoints.listDecisionInbox()).items.find((i) => i.prNumber === 1187)
     expect([row?.findings, row?.couldNotReadFindings]).toEqual([2, 1])
   })
+
+  // §26.1 (mockups decision 83): one finding whose cause shows in several
+  // places, and one whose class came back after a finding this review
+  // confirmed fixed, as the server would escalate it.
+  it('shows a pattern with its search, and a rethink after a fix the same review confirmed', async () => {
+    open('admin')
+    const readout = await endpoints.getReviewReadout(SESSION_IDS.review)
+    const pattern = readout.findings.filter((f) => f.repairScope === 'pattern')
+    expect(pattern.map((f) => [f.status, Boolean(f.repairLocator)])).toEqual([['open', true]])
+    const rethink = readout.findings.filter((f) => f.repairScope === 'rethink')
+    expect(rethink.map((f) => [f.status, f.reportedRepairScope])).toEqual([['open', 'local']])
+    const earlier = readout.findings.find((f) => f.identityHash === rethink[0]?.rethinkAfter?.identityHash)
+    expect([earlier?.status, earlier?.defectClass, earlier?.fixedHeadSha]).toEqual(['fixed', rethink[0]?.defectClass, rethink[0]?.rethinkAfter?.headSha])
+    expect(earlier?.fixedHeadSha).toBe(readout.latestVerdict?.headSha)
+  })
 })
 
 describe('sign-in', () => {

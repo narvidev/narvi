@@ -802,13 +802,10 @@ func TestRealPi_SecretsReachCommandsOnly(t *testing.T) {
 
 // TestRealPi_AdmittedProviderKeyReachesPi: a key for a provider opened on
 // 2026-12-18 (docs/DECISIONS.md) reaches pi under pi-ai's own variable,
-// and every model request carries it, with no credential table entry and
-// no Narvi code past piproc; the commands pi runs never see it, though
-// its variable is one a sandbox secret may still take until the credential
-// table reserves it, while a sandbox secret under another
-// admitted provider's variable (HF_TOKEN) reaches them, as before pi took
-// a key under it. minimax's chat models speak the Anthropic messages API,
-// which the fake serves.
+// and every model request carries it; the commands pi runs see neither it
+// nor an entry under another provider's key variable, here HF_TOKEN, a name
+// no sandbox secret can take. minimax's chat models speak the Anthropic
+// messages API, which the fake serves.
 func TestRealPi_AdmittedProviderKeyReachesPi(t *testing.T) {
 	const provider, key, secret = "minimax", "mm-secret-key", "narvi-hf-secret"
 	variable, ok := piruntime.KeyEnvName(provider)
@@ -864,15 +861,12 @@ func TestRealPi_AdmittedProviderKeyReachesPi(t *testing.T) {
 		}
 	}
 	result := reqs[1].MessagesText()
-	if !strings.Contains(result, "HF_TOKEN="+secret+"\n") {
-		t.Errorf("the command did not see the sandbox secret HF_TOKEN; its output:\n%s", result)
+	if !strings.Contains(result, "HOME="+f.home+"\n") {
+		t.Fatalf("the command printed no environment:\n%s", result)
 	}
-	if strings.Contains(result, key) {
-		t.Errorf("the command saw %s's key; its output:\n%s", provider, result)
-	}
-	for _, name := range piruntime.KeyEnvNames() {
-		if name != "HF_TOKEN" && strings.Contains(result, name+"=") {
-			t.Errorf("the command saw %s", name)
+	for _, leak := range append(piruntime.KeyEnvNames(), key, secret) {
+		if strings.Contains(result, leak) {
+			t.Errorf("the command saw %s; its output:\n%s", leak, result)
 		}
 	}
 }

@@ -35,12 +35,15 @@ import (
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
 	"github.com/narvidev/narvi/internal/adapters/outbound/opencode"
+	"github.com/narvidev/narvi/internal/adapters/outbound/pi"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
 	"github.com/narvidev/narvi/internal/sandboxagent/opencodeproc"
+	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 	"github.com/narvidev/narvi/internal/sandboxagent/wsbridge"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 const snapshotTestWait = 5 * time.Second
@@ -420,10 +423,21 @@ func newVersionedTestAdapter(t *testing.T, runtimeVersion string) *opencode.Adap
 	return adapter
 }
 
+// newPinnedPiTestAdapter is the pi adapter run() builds (piRuntimeConfig)
+// over a pin naming runtimeVersion. No turn runs here, so no pi is started
+// and none need be installed.
+func newPinnedPiTestAdapter(t *testing.T, runtimeVersion string) *pi.Adapter {
+	t.Helper()
+	cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{SandboxId: "sbx-provenance"}}
+	adapter := pi.New(piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piInstall{Pin: piruntime.Pinned{PiVersion: runtimeVersion}}, "anthropic/claude-haiku-4-5"))
+	t.Cleanup(adapter.Close)
+	return adapter
+}
+
 // startSessionCommands builds a session's handler and bridge the way run()
 // does, through newSessionCommands, against fcp, and runs the bridge until
 // the test ends.
-func startSessionCommands(t *testing.T, fcp *fakeSnapshotCP, cfg boot.Config, logger *slog.Logger, adapter *opencode.Adapter) (context.Context, *commandHandler) {
+func startSessionCommands(t *testing.T, fcp *fakeSnapshotCP, cfg boot.Config, logger *slog.Logger, adapter runtimeAdapter) (context.Context, *commandHandler) {
 	t.Helper()
 	cfg.SessionConfig = &sessionconfig.SessionConfig{
 		BootMode:          sessionconfig.SessionConfigBootModeFresh,
@@ -448,20 +462,25 @@ func startSessionCommands(t *testing.T, fcp *fakeSnapshotCP, cfg boot.Config, lo
 // binary holds, never a version it was told. agentProtocol is the
 // contracts version this binary was compiled with -- not the agent's own
 // version (cfg.AgentVersion, given here a value that must not appear) --
-// and runtimeVersion is the agent runtime's version as its spawn
-// discovered it, carried from the spawn's result by the adapter run()
-// builds (newAgentRuntime) into the session's commands
-// (newSessionCommands), absent when it was not discoverable; runtimeName
-// is that adapter's own name for its runtime, "opencode" (technical plan
-// §45.3).
+// and runtimeVersion is the agent runtime's version, carried by the
+// adapter run() builds into the session's commands (newSessionCommands):
+// on OpenCode as its spawn discovered it (newAgentRuntime), absent when it
+// was not discoverable, on pi the pin's, which its preflight confirmed
+// (piRuntimeConfig). runtimeName is that adapter's own name for its
+// runtime, "opencode" or "pi" (technical plan §45.3).
 func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
+	openCode := func(version string) func(*testing.T) runtimeAdapter {
+		return func(t *testing.T) runtimeAdapter { return newVersionedTestAdapter(t, version) }
+	}
 	tests := []struct {
-		name           string
-		runtimeVersion string
-		wantRuntime    *string
+		name        string
+		adapter     func(*testing.T) runtimeAdapter
+		wantName    string
+		wantRuntime *string
 	}{
-		{name: "a discovered runtime version", runtimeVersion: "1.14.19", wantRuntime: strPtr("1.14.19")},
-		{name: "no runtime version discovered", runtimeVersion: "", wantRuntime: nil},
+		{name: "a discovered runtime version", adapter: openCode("1.14.19"), wantName: "opencode", wantRuntime: strPtr("1.14.19")},
+		{name: "no runtime version discovered", adapter: openCode(""), wantName: "opencode", wantRuntime: nil},
+		{name: "pi's pinned version", adapter: func(t *testing.T) runtimeAdapter { return newPinnedPiTestAdapter(t, "1.10.7") }, wantName: "pi", wantRuntime: strPtr("1.10.7")},
 	}
 	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -475,7 +494,7 @@ func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 
 			fcp := newFakeSnapshotCP(t, fmt.Sprintf("snapshot-provenance-session-%d", i))
 			fcp.mintSnapshotID = "snap-provenance"
-			ctx, handler := startSessionCommands(t, fcp, loaded, slog.New(slog.DiscardHandler), newVersionedTestAdapter(t, tc.runtimeVersion))
+			ctx, handler := startSessionCommands(t, fcp, loaded, slog.New(slog.DiscardHandler), tc.adapter(t))
 
 			handler.HandleSnapshot(ctx, sandboxws.Snapshot{Type: "snapshot", MessageId: "msg-p", SessionId: fcp.sessionID, Gen: 2})
 
@@ -500,9 +519,9 @@ func TestHandleSnapshot_ProvenanceIsWhatTheBinaryHolds(t *testing.T) {
 				t.Errorf("provenance.runtimeVersion = %v, want the discovered %q", got.Provenance.RuntimeVersion, *tc.wantRuntime)
 			}
 			// The runtime's name is the adapter's, whether or not its
-			// version was discoverable: this agent drives OpenCode.
-			if got.Provenance.RuntimeName == nil || *got.Provenance.RuntimeName != "opencode" {
-				t.Errorf("provenance.runtimeName = %v, want the adapter's \"opencode\"", got.Provenance.RuntimeName)
+			// version was discoverable.
+			if got.Provenance.RuntimeName == nil || *got.Provenance.RuntimeName != tc.wantName {
+				t.Errorf("provenance.runtimeName = %v, want the adapter's %q", got.Provenance.RuntimeName, tc.wantName)
 			}
 		})
 	}
@@ -580,8 +599,17 @@ func TestNewSessionCommands_StatesTheProvidersDeadline(t *testing.T) {
 // gens the turns of a review session that boots without the repository's
 // hooks. Built through newSessionCommands, the bridge the real binary uses.
 func TestNewSessionCommands_TheReadyAdvertisesSkipRepoHooks(t *testing.T) {
-	fcp := newFakeSnapshotCP(t, "session-skip-repo-hooks")
-	startSessionCommands(t, fcp, boot.Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), newVersionedTestAdapter(t, ""))
+	for name, adapter := range map[string]runtimeAdapter{"opencode": newVersionedTestAdapter(t, ""), "pi": newPinnedPiTestAdapter(t, "1.10.7")} {
+		t.Run(name, func(t *testing.T) { checkReadyAdvertisesSkipRepoHooks(t, name, adapter) })
+	}
+}
+
+// checkReadyAdvertisesSkipRepoHooks is the test above on adapter's runtime,
+// which the ready names.
+func checkReadyAdvertisesSkipRepoHooks(t *testing.T, runtime string, adapter runtimeAdapter) {
+	t.Helper()
+	fcp := newFakeSnapshotCP(t, "session-skip-repo-hooks-"+runtime)
+	startSessionCommands(t, fcp, boot.Config{}, slog.New(slog.NewJSONHandler(io.Discard, nil)), adapter)
 
 	var ready json.RawMessage
 	select {
@@ -590,6 +618,7 @@ func TestNewSessionCommands_TheReadyAdvertisesSkipRepoHooks(t *testing.T) {
 		t.Fatal("no ready arrived")
 	}
 	var frame struct {
+		RuntimeName  string `json:"runtimeName"`
 		Capabilities *struct {
 			SkipRepoHooks *bool `json:"skipRepoHooks"`
 		} `json:"capabilities"`
@@ -599,5 +628,8 @@ func TestNewSessionCommands_TheReadyAdvertisesSkipRepoHooks(t *testing.T) {
 	}
 	if frame.Capabilities == nil || frame.Capabilities.SkipRepoHooks == nil || !*frame.Capabilities.SkipRepoHooks {
 		t.Fatalf("ready = %s, want capabilities.skipRepoHooks true", ready)
+	}
+	if frame.RuntimeName != runtime {
+		t.Errorf("ready runtimeName = %q, want %q", frame.RuntimeName, runtime)
 	}
 }

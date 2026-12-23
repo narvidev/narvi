@@ -10,11 +10,12 @@
 // tool_result and step_finish of a real turn deduped onto that step_start's
 // row: none was stored or broadcast, so the timeline showed no tool call,
 // the cost panel no cost, and the history held no tool activity. The tests
-// that should have seen it minted a fresh id per event. This one runs the
-// real OpenCode adapter (internal/adapters/outbound/opencode) against a
-// scripted runtime server, so the events are the ones its translate path
-// emits, through a real wsbridge.Bridge, the real wshub handlers and the
-// real session actor on Postgres.
+// that should have seen it minted a fresh id per event. These run a real
+// runtime adapter, OpenCode's (internal/adapters/outbound/opencode) against
+// a scripted runtime server and pi's (internal/adapters/outbound/pi) on the
+// pinned pi with a scripted provider, so the events are the ones its
+// translate path emits, through a real wsbridge.Bridge, the real wshub
+// handlers and the real session actor on Postgres.
 package resilience_test
 
 import (
@@ -25,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -41,6 +43,8 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
+	"github.com/narvidev/narvi/piruntime"
 )
 
 // scriptedRuntime is an agent runtime's HTTP server as the OpenCode adapter
@@ -118,44 +122,124 @@ func oneMessageScript() []string {
 	}
 }
 
-// wantMessageRows is every row msg_1 leaves once stored, keyed: its
-// step_start under the bare id, and each tool_call, tool_result and
-// step_finish under the key its callId or stepId derives.
-var wantMessageRows = []string{
-	"step_start msg_1",
-	"tool_call msg_1#tool_call:call_read",
-	"tool_result msg_1#tool_result:call_read",
-	"tool_call msg_1#tool_call:call_task",
-	"tool_result msg_1#tool_result:call_task",
-	"step_finish msg_1#step_finish:prt_finish",
+// toolEventsRuntime is a runtime whose turn runs one assistant message that
+// writes a text and makes two calls, call_read, which reads main.go, and
+// call_task, which spawns a sub-agent, and what that message leaves.
+type toolEventsRuntime struct {
+	adapter ports.AgentRuntime
+	// message is the assistant message's wire id, given its prompt's.
+	message func(promptID string) string
+	// rows are the message's stored rows in id order, "type storage-key",
+	// and once its events as a page tells them apart (wireIdentity), given
+	// the message's id: its step_start under the bare id, and each
+	// tool_call, tool_result and step_finish under the key its callId or
+	// stepId derives.
+	rows, once func(message string) []string
+	// tokens and stepFinishes are how many of each the whole turn leaves,
+	// its other messages and its sub-agent's included.
+	tokens, stepFinishes int
+	// mintsSubTaskIDs is whether the sub-task's id is minted by each run,
+	// so the fixture cannot hold it.
+	mintsSubTaskIDs bool
+	// fixture is the file the turn's rows are pinned in.
+	fixture string
 }
 
-// messageRows returns the session's rows of msg_1, by the payload's
-// messageId, each as "type storage-key", in id order.
-func messageRows(ctx context.Context, t *testing.T, h *Harness, sessionID pgtype.UUID) []string {
+// openCodeToolEvents is a toolEventsRuntime on OpenCode's adapter.
+func openCodeToolEvents(t *testing.T) toolEventsRuntime {
 	t.Helper()
-	rows, err := h.Pool.Query(ctx, `SELECT type, message_id FROM events WHERE session_id = $1 AND payload->>'messageId' = 'msg_1' ORDER BY id`, sessionID)
+	runtime := httptest.NewServer(newScriptedRuntime(oneMessageScript()))
+	t.Cleanup(runtime.Close)
+	adapter := opencode.New(runtime.URL, 30*time.Second, 50*time.Millisecond, 5*time.Second, 5*time.Second, 10*time.Millisecond, "test-runtime", "sbx-tool-events")
+	t.Cleanup(adapter.Close) // before runtime.Close: it ends the event stream's request
+	return toolEventsRuntime{
+		adapter: adapter,
+		message: func(string) string { return "msg_1" },
+		rows: func(m string) []string {
+			return []string{
+				"step_start " + m,
+				"tool_call " + m + "#tool_call:call_read",
+				"tool_result " + m + "#tool_result:call_read",
+				"tool_call " + m + "#tool_call:call_task",
+				"tool_result " + m + "#tool_result:call_task",
+				"step_finish " + m + "#step_finish:prt_finish",
+			}
+		},
+		once: func(string) []string {
+			return []string{"step_start prt_step", "tool_call call_read", "tool_result call_read", "tool_call call_task", "tool_result call_task", "step_finish prt_finish"}
+		},
+		tokens: 2, stepFinishes: 1,
+		fixture: toolEventsFixture,
+	}
+}
+
+// piToolEvents is a toolEventsRuntime on the pinned pi. The message's two
+// calls run together, so both are made before either's result; the
+// sub-agent and the primary's answer to the results are messages of their
+// own, each with its text and its step.
+func piToolEvents(t *testing.T) toolEventsRuntime {
+	t.Helper()
+	adapter := newPiRuntime(t, map[string]string{"main.go": "package main"}, func(n int, req pitest.Request) []map[string]any {
+		switch {
+		case !slices.Contains(req.ToolNames(), piruntime.SubAgentTool): // the sub-agent's
+			return pitest.TextReply("Looks right.")
+		case n == 0:
+			return pitest.MessageEventsUsing(pitest.Usage{Input: 1200, Output: 80, CacheRead: 300}, "tool_use",
+				pitest.TextBlock(0, "Reading the file, then asking for a second opinion."),
+				pitest.ToolBlock(1, "call_read", "read", map[string]any{"path": "main.go"}),
+				pitest.ToolBlock(2, "call_task", piruntime.SubAgentTool, map[string]any{"type": "general", "description": "Second opinion", "prompt": "Review the change."}))
+		default:
+			return pitest.TextReply("Both agree.")
+		}
+	})
+	return toolEventsRuntime{
+		adapter: adapter,
+		message: func(promptID string) string { return promptID + ".p.1" },
+		rows: func(m string) []string {
+			return []string{
+				"step_start " + m,
+				"tool_call " + m + "#tool_call:call_read",
+				"tool_call " + m + "#tool_call:call_task",
+				"tool_result " + m + "#tool_result:call_read",
+				"tool_result " + m + "#tool_result:call_task",
+				"step_finish " + m + "#step_finish:" + m + ".s",
+			}
+		},
+		once: func(m string) []string {
+			return []string{"step_start " + m + ".s", "tool_call call_read", "tool_result call_read", "tool_call call_task", "tool_result call_task", "step_finish " + m + ".s"}
+		},
+		tokens: 3, stepFinishes: 3,
+		mintsSubTaskIDs: true,
+		fixture:         toolEventsOnPiFixture,
+	}
+}
+
+// messageRows returns the session's rows of one assistant message, by the
+// payload's messageId, each as "type storage-key", in id order.
+func messageRows(ctx context.Context, t *testing.T, h *Harness, sessionID pgtype.UUID, message string) []string {
+	t.Helper()
+	rows, err := h.Pool.Query(ctx, `SELECT type, message_id FROM events WHERE session_id = $1 AND payload->>'messageId' = $2 ORDER BY id`, sessionID, message)
 	if err != nil {
-		t.Fatalf("query msg_1's rows: %v", err)
+		t.Fatalf("query %s's rows: %v", message, err)
 	}
 	var out []string
 	for rows.Next() {
 		var eventType, key string
 		if err := rows.Scan(&eventType, &key); err != nil {
 			rows.Close()
-			t.Fatalf("scan msg_1's row: %v", err)
+			t.Fatalf("scan %s's row: %v", message, err)
 		}
 		out = append(out, eventType+" "+key)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate msg_1's rows: %v", err)
+		t.Fatalf("iterate %s's rows: %v", message, err)
 	}
 	return out
 }
 
 // wireIdentity names a sandbox event by its type and the correlator that
-// tells one of its kind from another in msg_1: "tool_call call_read".
+// tells one of its kind from another in its message: "tool_call call_read".
 func wireIdentity(payload []byte) string {
 	var e struct {
 		Type   string `json:"type"`
@@ -267,8 +351,8 @@ func (p *subscribedPage) broadcastsUntil(t *testing.T, sentinel string) []string
 }
 
 // fetchHistory sends fetch_history from the start of the log and returns
-// the page the reply holds, each event as "type messageId correlator".
-func (p *subscribedPage) fetchHistory(ctx context.Context, t *testing.T, sessionID string) []string {
+// message's events in the page the reply holds, each as wireIdentity.
+func (p *subscribedPage) fetchHistory(ctx context.Context, t *testing.T, sessionID, message string) []string {
 	t.Helper()
 	request := fmt.Sprintf(`{"type":"fetch_history","sessionId":%q,"cursor":null,"limit":100}`, sessionID)
 	if err := p.conn.Write(ctx, websocket.MessageText, []byte(request)); err != nil {
@@ -301,7 +385,7 @@ func (p *subscribedPage) fetchHistory(ctx context.Context, t *testing.T, session
 				var m struct {
 					MessageID string `json:"messageId"`
 				}
-				if json.Unmarshal(e.Payload, &m) != nil || m.MessageID != "msg_1" {
+				if json.Unmarshal(e.Payload, &m) != nil || m.MessageID != message {
 					continue
 				}
 				out = append(out, wireIdentity(e.Payload))
@@ -313,13 +397,17 @@ func (p *subscribedPage) fetchHistory(ctx context.Context, t *testing.T, session
 	}
 }
 
-// toolEventsFixture is the turn the test below leaves in the log, as the
-// web client receives it; the web tests read the same file
+// toolEventsFixture is the turn the test below leaves in the log on
+// OpenCode, and toolEventsOnPiFixture on pi, as the web client receives it;
+// the web tests read the same files
 // (web/src/session/__tests__/timelineModel.test.ts, costRollup.test.ts,
 // timelineRendering.test.tsx), so what the page draws is pinned against
 // the rows the real handler and actor store. Set NARVI_UPDATE_FIXTURES=1
 // to rewrite it from a run.
-const toolEventsFixture = "../../web/src/session/__tests__/fixtures/toolEventsOfOneMessage.json"
+const (
+	toolEventsFixture     = "../../web/src/session/__tests__/fixtures/toolEventsOfOneMessage.json"
+	toolEventsOnPiFixture = "../../web/src/session/__tests__/fixtures/toolEventsOfOneMessageOnPi.json"
+)
 
 // turnRowsAsFixture returns the session's turn-scoped rows as the web
 // client receives them, with what varies between runs pinned: ids
@@ -328,8 +416,9 @@ const toolEventsFixture = "../../web/src/session/__tests__/fixtures/toolEventsOf
 // replaced by their type and position, and the prompt the end names
 // (promptMessageId, contracts 1.42.0), which the control plane mints at
 // each dispatch, checked against the turn's dispatched_message_id and
-// replaced by "prompt-1".
-func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []fixtureEvent {
+// replaced by "prompt-1", in the message ids pi derives from it too; and,
+// with subTaskIDs, the sub-task's id replaced by "sub-task-1".
+func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T, subTaskIDs bool) []fixtureEvent {
 	t.Helper()
 	rows, err := r.h.Pool.Query(ctx, `SELECT type, payload FROM events WHERE session_id = $1
 		AND type IN ('step_start', 'token', 'tool_call', 'tool_result', 'sub_task_start', 'sub_task_finish', 'step_finish', 'execution_complete')
@@ -355,11 +444,24 @@ func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []f
 		t.Fatalf("iterate event rows: %v", err)
 	}
 	dispatched := r.turn(ctx, t).DispatchedMessageID
+	if dispatched == nil {
+		t.Fatal("the turn records no dispatched_message_id")
+	}
+	pinned := []string{*dispatched, "prompt-1"}
+	for _, row := range scanned {
+		var sub struct {
+			SubTaskID string `json:"subTaskId"`
+		}
+		if subTaskIDs && row.eventType == "sub_task_start" && json.Unmarshal(row.payload, &sub) == nil && sub.SubTaskID != "" {
+			pinned = append(pinned, sub.SubTaskID, "sub-task-1")
+		}
+	}
+	pin := strings.NewReplacer(pinned...)
 	minted := map[string]int{}
 	out := make([]fixtureEvent, 0, len(scanned))
 	for _, row := range scanned {
 		var payload map[string]any
-		if err := json.Unmarshal(row.payload, &payload); err != nil {
+		if err := json.Unmarshal([]byte(pin.Replace(string(row.payload))), &payload); err != nil {
 			t.Fatalf("decode %s payload: %v", row.eventType, err)
 		}
 		payload["sessionId"] = scenario23FixtureSessionID
@@ -372,12 +474,8 @@ func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []f
 				payload["ackId"] = row.eventType + ":" + id
 			}
 		}
-		if row.eventType == "execution_complete" {
-			prompt, named := payload["promptMessageId"].(string)
-			if !named || dispatched == nil || prompt != *dispatched {
-				t.Fatalf("the turn's end names prompt %v, want the turn's dispatched_message_id", payload["promptMessageId"])
-			}
-			payload["promptMessageId"] = "prompt-1"
+		if row.eventType == "execution_complete" && payload["promptMessageId"] != "prompt-1" {
+			t.Fatalf("the turn's end names prompt %v, want the turn's dispatched_message_id", payload["promptMessageId"])
 		}
 		out = append(out, fixtureEvent{ID: len(out) + 1, Type: row.eventType, Payload: payload, CreatedAt: "2026-10-03T10:00:00Z"})
 	}
@@ -395,13 +493,19 @@ func (r *eventFrameRig) turnRowsAsFixture(ctx context.Context, t *testing.T) []f
 // socket returns the message's step_start, tool_calls, tool_results and
 // step_finish.
 func TestResilience_ToolEventsOfOneMessage_EachStoredOnce(t *testing.T) {
+	checkToolEventsStoredOnce(t, openCodeToolEvents(t))
+}
+
+// TestResilience_ToolEventsOfOneMessageOnPi_EachStoredOnce is the same on
+// the pinned pi.
+func TestResilience_ToolEventsOfOneMessageOnPi_EachStoredOnce(t *testing.T) {
+	checkToolEventsStoredOnce(t, piToolEvents(t))
+}
+
+func checkToolEventsStoredOnce(t *testing.T, rt toolEventsRuntime) {
+	t.Helper()
 	ctx := context.Background()
 	rig := newEventFrameRig(ctx, t, eventRigOptions{first: headerControlPlane, fallback: headerControlPlane, clientSocket: true})
-
-	runtime := httptest.NewServer(newScriptedRuntime(oneMessageScript()))
-	t.Cleanup(runtime.Close)
-	adapter := opencode.New(runtime.URL, 30*time.Second, 50*time.Millisecond, 5*time.Second, 5*time.Second, 10*time.Millisecond, "test-runtime", "sbx-tool-events")
-	t.Cleanup(adapter.Close) // before runtime.Close: it ends the event stream's request
 
 	var pages errgroup.Group
 	pageCtx, stopPage := context.WithCancel(ctx)
@@ -422,17 +526,23 @@ func TestResilience_ToolEventsOfOneMessage_EachStoredOnce(t *testing.T) {
 				}
 				a.best(event.Payload)
 			}
-			if _, err := adapter.StartTurn(a.ctx, cmd, sink, nil); err != nil {
+			if _, err := rt.adapter.StartTurn(a.ctx, cmd, sink, nil); err != nil {
 				a.t.Errorf("StartTurn: %v", err)
 			}
 		}
 	})
 
 	waitUntil(t, scenario23Wait, func() bool { return rig.turn(ctx, t).Status == sqlcgen.TurnStatusCompleted })
-	if got := messageRows(ctx, t, rig.h, rig.sessionID); strings.Join(got, "|") != strings.Join(wantMessageRows, "|") {
-		t.Fatalf("msg_1's stored rows = %q, want %q", got, wantMessageRows)
+	dispatched := rig.turn(ctx, t).DispatchedMessageID
+	if dispatched == nil {
+		t.Fatal("the turn records no dispatched_message_id")
 	}
-	for eventType, want := range map[string]int{"sub_task_start": 1, "sub_task_finish": 1, "token": 2} {
+	message := rt.message(*dispatched)
+	wantRows, wantOnce := rt.rows(message), rt.once(message)
+	if got := messageRows(ctx, t, rig.h, rig.sessionID, message); strings.Join(got, "|") != strings.Join(wantRows, "|") {
+		t.Fatalf("%s's stored rows = %q, want %q", message, got, wantRows)
+	}
+	for eventType, want := range map[string]int{"sub_task_start": 1, "sub_task_finish": 1, "token": rt.tokens, "step_finish": rt.stepFinishes} {
 		if got := rig.countType(ctx, t, eventType); got != want {
 			t.Errorf("%d %s rows, want %d", got, eventType, want)
 		}
@@ -445,12 +555,12 @@ func TestResilience_ToolEventsOfOneMessage_EachStoredOnce(t *testing.T) {
 	if parentCallID != "call_task" {
 		t.Errorf("sub_task_start parentCallId = %q, want call_task, the task call that spawned it", parentCallID)
 	}
-	gotJSON, err := json.MarshalIndent(rig.turnRowsAsFixture(ctx, t), "", "  ")
+	gotJSON, err := json.MarshalIndent(rig.turnRowsAsFixture(ctx, t, rt.mintsSubTaskIDs), "", "  ")
 	if err != nil {
 		t.Fatalf("marshal the turn's rows: %v", err)
 	}
 	gotJSON = append(gotJSON, '\n')
-	path := filepath.FromSlash(toolEventsFixture)
+	path := filepath.FromSlash(rt.fixture)
 	if os.Getenv("NARVI_UPDATE_FIXTURES") == "1" {
 		if err := os.WriteFile(path, gotJSON, 0o644); err != nil {
 			t.Fatalf("write fixture: %v", err)
@@ -465,20 +575,19 @@ func TestResilience_ToolEventsOfOneMessage_EachStoredOnce(t *testing.T) {
 	}
 
 	// A reconnect: the agent replays the best-effort events it still
-	// buffers, every one of msg_1's among them, after the turn is over.
+	// buffers, every one of the message's among them, after the turn is over.
 	agent.sentinel("sentinel-live")
 	live := page.broadcastsUntil(t, "sentinel-live")
 	rig.proxy.sever()
 	waitUntil(t, scenario23Wait, func() bool { return rig.readyCount() == 2 })
-	waitUntil(t, scenario23Wait, func() bool { return len(rig.relayedFrames("step_finish")) == 2 })
+	waitUntil(t, scenario23Wait, func() bool { return len(rig.relayedFrames("step_finish")) == 2*rt.stepFinishes })
 	agent.sentinel("sentinel-after-replay")
 	afterReplay := page.broadcastsUntil(t, "sentinel-after-replay")
-	if got := messageRows(ctx, t, rig.h, rig.sessionID); strings.Join(got, "|") != strings.Join(wantMessageRows, "|") {
-		t.Fatalf("after the replay msg_1's rows = %q, want %q: the replay adds none", got, wantMessageRows)
+	if got := messageRows(ctx, t, rig.h, rig.sessionID, message); strings.Join(got, "|") != strings.Join(wantRows, "|") {
+		t.Fatalf("after the replay %s's rows = %q, want %q: the replay adds none", message, got, wantRows)
 	}
 
 	// Broadcast once each, live, and not again on the replay.
-	wantOnce := []string{"step_start prt_step", "tool_call call_read", "tool_result call_read", "tool_call call_task", "tool_result call_task", "step_finish prt_finish"}
 	for _, identity := range wantOnce {
 		if n := countOf(live, identity); n != 1 {
 			t.Errorf("%q broadcast %d times while the turn ran, want once (got %v)", identity, n, live)
@@ -489,12 +598,12 @@ func TestResilience_ToolEventsOfOneMessage_EachStoredOnce(t *testing.T) {
 	}
 
 	// The history every reader pages holds the message's tool activity.
-	history := page.fetchHistory(ctx, t, rig.sessionID.String())
+	history := page.fetchHistory(ctx, t, rig.sessionID.String(), message)
 	sort.Strings(history)
 	want := append([]string(nil), wantOnce...)
 	sort.Strings(want)
 	if strings.Join(history, "|") != strings.Join(want, "|") {
-		t.Fatalf("fetch_history's msg_1 events = %q, want %q", history, want)
+		t.Fatalf("fetch_history's events of %s = %q, want %q", message, history, want)
 	}
 }
 

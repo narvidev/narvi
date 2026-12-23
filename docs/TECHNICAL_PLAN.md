@@ -1057,6 +1057,9 @@ A pure decision function (same style as the domain decision functions, §3.2/§9
 
 When triggered, run one review pass over the full diff `baseRef..headRef` — not per constituent PR — with a prompt **distinct from the standard risk-map verdict**: explicitly framed around composition ("do these already-individually-correct changes conflict, duplicate, or invalidate each other's assumptions"), never re-litigating logic already approved per PR. Reuses the same LLM/review pipeline (§4.3, §8.2) with a separate, versioned prompt template (same mechanism as §8.3/§12.2 item 5).
 
+The pass runs on either agent runtime, on the release pull request's own review session: it needs no
+review capability of its runtime (§45.3's amendment of 2026-12-23).
+
 ### 15.4 Premise/shippable enrichment: a later extension, not now
 Neither the manifest check (§15.2) nor the aggregate diff review (§15.3) computes or consumes the per-PR `Shippable`/`PremiseState` structured verdict (§8.2/Step 45, §21) — both stay exactly the mechanical/compositional passes specified above, with no release-level premise or shippable score. Enriching either pass with that structured type later — e.g., rolling the constituent PRs' `Shippable` states into an aggregate read on the release cut itself — is a possible later extension if experience with the manifest/aggregate-diff passes shows it's needed. It is explicitly not part of this design and not scheduled.
 
@@ -3152,8 +3155,18 @@ live delivery when no live verdict reported it, §30.8), the head, how many more
 the class there were, and the scope the review had said. It is left out once a verdict that judges
 would end it: the finding dismissed, low, or no longer one the rule judges, or the earlier one open
 again, fixed again at another head, or of another class. Like the class and the scope, it changes
-nothing that decides. A last part of the Step shows the class, the scope and the escalation in the
-Code review view. The decisions are recorded in `docs/DECISIONS.md`.
+nothing that decides.
+
+The Code review view shows the class, the scope and the escalation (mockups decision 83, contracts
+1.73.0). The review readout serves each finding's `defectClass`, its `repairScope` as the server
+answers it (`rethink` when it asks for one, the reviewer's own, also served as
+`reportedRepairScope`, otherwise), a pattern's `repairLocator` as the reviewer wrote it, and
+`rethinkAfter`, the earlier finding and the head its fix reached, under the same condition the
+comment's note is shown (`reviewpost.RethinkCauses`). The card names the class beside the location;
+a `pattern` adds the search that finds every place, and a `rethink` a chip and the comment's
+sentence, the earlier finding's file read from the same readout. A `local` scope adds nothing, and a
+finding resolved or dismissed keeps its class alone. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
@@ -4078,7 +4091,8 @@ user-configurable value into `BuildImage` — rule (a), boot-time injection only
 ### 27.1 Repo/environment/global secrets
 
 **A second table, deliberately — not an extension of `provider_credentials`.** Step 53's table is
-narrow by design: its identity column is a closed Postgres ENUM of three provider names, each
+narrow by design: its identity column is a closed Postgres ENUM of three provider names (eighteen
+since Step 272's pull request 7f, the ENUM still closed), each
 mapped to fixed env-var name(s) by domain code (`providercredential.EnvVarNames`), consumed by
 exactly one process (the `opencode serve` env, `spawn.go`). A general secret inverts both
 properties: its identity IS a user-chosen env-var name, and its consumers are the whole supervised
@@ -4112,7 +4126,12 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   pi exports `PI_*` variables to the commands it runs and reads `PI_*` switches itself); the exact names `providercredential.EnvVarNames` covers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the three Google names) rejected too, so every env-var
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
-  unrepresentable.
+  unrepresentable. **(Amended 2026-12-22, Step 272's pull request 7f: the table holds the providers
+  opened to pi, so their key variables, `HF_TOKEN` and `GROQ_API_KEY` among them, are rejected too.
+  A secret stored under one before is dropped at injection, by the rule below; `AGENTS.md`'s boot
+  notes name it, never its value, with the provider the name is reserved for, as they name an
+  automation's variable or a generic cloud identity binding's dropped the same way; and
+  `control-plane runtime-references` names it with who may edit it.)**
 - **The same validation runs again at the injection boundary**, not only at save time:
   sandbox-agent re-runs it over the map the delivery endpoint returns and drops what fails,
   per-entry, warn-and-continue. Save-time validation alone would make the reservation a rule
@@ -4284,7 +4303,10 @@ change, Step 272's PR 9):
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
-  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  write refuses a name no sandbox secret could have, never one not created yet; a document stored
+  before its name was reserved (a provider's key variable, §27.1) is still read
+  (`agentconfig.ParseStored`), and that secret is one no session has, which the warning below says,
+  naming the provider; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
@@ -13044,8 +13066,8 @@ no migration.
 catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
 (Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
 administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
-alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
-never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+alone, a provider among the three Narvi delivers keys for (amended below by Step 272's pull request
+7f), the provider's model id (no prefix, and never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
 subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
 10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
 more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
@@ -13058,7 +13080,10 @@ kind among the provider's priced models in the running binary's generated catalo
 of 0 always in band. A price outside it is never probed until an administrator other than the one
 who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
 later price edit; on a deployment with one administrator, such a model cannot be activated while
-that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+that administrator is the one who set its prices, and the Settings screen tells them so. A cache
+price of 0 makes those tokens cost nothing, so the form fills none in and asks for both, and, beside
+a paid input, a row warns of a cache read of 0, and of a cache write of 0 for Anthropic, whose every
+generated model prices it (mockups decision 88). **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
 probes of its current revision recorded at this binary's pin and the band, in this precedence:
 `retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
 `unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
@@ -13104,7 +13129,8 @@ automation's Health and its decision-inbox row name the model and why. **Not che
 provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
 1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
 field for it, so the probe records none; comparing it with the computed cost is filed for the day
-such a provider is added.
+such a provider is added (`openrouter`, since Step 272's pull request 7f, takes no added model, so no
+probe runs on it; docs/DECISIONS.md).
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
@@ -13199,9 +13225,81 @@ declaration is unchanged: an admitted provider's model is refused `provider_not_
 `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
 pi declares them (pull request 7f).
 
+**Amendment (2026-12-22, Step 272's pull request 7f, docs/DECISIONS.md): Narvi's credential table
+holds the opened providers, and pi runs their models.** The fifteen join
+`provider_credential_provider` and `providercredential.AllProviders`, from which pi's declaration
+and the reserved names derive: a key is stored for one in Settings at the three scopes, as for
+`anthropic`, and its generated models pass `CheckModel` and may be `NARVI_PI_DEFAULT_MODEL`. Their
+key variables are reserved (§27.1), so every variable of `piruntime`'s key table is unset in the
+commands pi runs after the session's entries, and a sandbox secret or an automation variable stored
+under one before reaches no session: the sandbox agent drops it, says so in `AGENTS.md`, and
+`control-plane runtime-references` names each, never its value, with the provider whose credential
+replaces it, and each MCP server, generic cloud identity binding and static cluster binding that
+names such a variable. A key holding a line break or a NUL is refused at the write (400), for every
+provider; one stored before leaves its own provider out of pi's environment, logged by the
+provider's name, where it stopped every pi turn. A model may be added in Settings under any of the
+eighteen that pi serves through one API (not `fireworks` or `openrouter`), its id at most 128
+characters of segments split by `/`, in either case, and not one of the generated catalogue's in
+other capitals (409). **An agent built before this reads none of these entries, and drops the whole
+prompt that carries one**, so the control plane sends an entry of an opened provider, or whose id
+holds a slash or a capital, only to a gen whose `ready` advertised `capabilities.modelsFileOpened`;
+any other gen's turn on such a model is refused before it starts, or failed forward when re-sent,
+naming that the session's next sandbox can run it. `SESSION_CONFIG.agentRuntime.defaultModel` admits
+a slash in the id too, and is written before any agent has spoken: a sandbox image whose agent
+predates it does not boot on such a default, as it does not on any its own catalogue does not list,
+so the image is updated before the variable is set.
+
+**Amendment (2026-12-23, Step 272's pull request 7h, docs/DECISIONS.md): the release composition pass
+runs on pi.** A review session's turn needs `verdict_tool`, `review_sub_agents` and `sub_tasks`, so
+pi, which declares neither of the first two, refuses it at dispatch. The release
+composition pass (§15.3) is a turn of that session and needs none of the three: it posts its findings
+to its own tool with a command. `agentruntime.Needs` asks no review capability for it
+(`TurnFacts.CompositionPass`), and the dispatch gate recognizes it with `turn.IsCompositionPass`: a
+turn of a pull request's review session with a head recorded, no review attempt, no recorded trigger
+and no reminder, whose stored prompt names the composition findings tool and not the verdict tool. The
+verdict tool's block follows the text of every review request, and a release's diff is stripped of
+every placeholder, so neither a person's text nor a pull request's content makes one read as the
+other. A follow-up mention on a review session (`turn.IsNarrowedRequest`) stays refused on pi until
+Step 212, which comes before Step 272's flip.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
+
+### 45.5 The model relay's rules (Step 283)
+
+The model relay is the control plane's route between an engine run and a model's provider: the run
+holds a token, never the provider's key. This section is what a relayed call may ask and what it
+costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
+pull requests. The defaults, and the page each fact about a provider comes from, are in
+docs/DECISIONS.md.
+
+The relay speaks the provider's own protocol, so pi keeps its own client and only the address
+changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
+first.
+
+- **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
+  those the pinned pi sends. Anything else is refused, by its path and never its value, before
+  anything is spent. Two readers must never see two requests in one body, so a key given twice, a
+  key in another case and a byte that is not UTF-8 are refused too. What a tool takes and was given
+  (`input_schema`, `input`) is data: it is forwarded unread, a key given twice included. The body
+  leaves as it came, value for value, but for `max_tokens`, held to the relay's cap and the model's
+  own limit, and `fallbacks`, removed. The relay names no geography, so the workspace of the
+  deployment's key needs a default one: without it the provider refuses the call
+  (`inference_geo_required`, https://platform.claude.com/docs/en/api/messages/create).
+- **Reservation.** Before the call, the most it can cost: its bytes as tokens, its images apart, at
+  the dearest price a request of its size can reach, with its whole output limit. A cache price of 0
+  is read as the provider's own, here and in the call's cost. The ledger adds it
+  to what the attempt has spent, and the ceiling is held against the sum, so parallel calls cannot
+  pass it together.
+- **Settlement.** After it, what it has cost: its usage at the model's prices, once the provider has
+  finished its message and only then. What is not certain costs the reservation: a stream cut short,
+  an answer from another model, an error the provider does not say it leaves unbilled. The answer's
+  last event is held back until the cost is recorded, so a host that has seen a call finish finds it
+  in the ledger.
+
+A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
+and the attempt's next call is the one refused.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -15108,6 +15206,18 @@ without a sound. `model_router_ratings_total{outcome, mode}` (`ok`, `late`, `fai
 `shadow`, `enforcing`) is added at each rating's answer or deadline, and
 `ModelRouterRatingFailureShareHigh` reads the share not `ok` where the mode is `enforcing`, with a
 minimum count. After Step 274's rating and enforcing pull requests.
+
+As shipped (Step 320's sixth pull request): a session counts once, `ok` (`rated`, and `uncalibrated`,
+where the rater answered and the version has no factors), `late`, `failed` (no rater configured among
+them) or `invalid` (`modelrouter.OutcomeOf`), under the trigger it was considered under
+(`session_routing.mode`), not the one in force since. The count is owed by the one write that decides a
+session, once its transaction has committed. The decision made with no rater to ask is made inside the
+consideration's savepoint, rolled back alone while the round around it commits, so its count travels
+with the consideration instead (`internal/app/sessionactor/routerratings.go`). With the trigger off
+nothing is written, so nothing is counted. Every series starts at a recorded zero. The alert fires past
+half of the ratings over an hour, at least 5: a rater that is down takes the share to one, and a slow
+drift is the readout's to show. A call that fails logs its code, the rater's model and the session,
+never the prompt nor the answer.
 
 ### 51.7 Invariants, and what this does not do
 

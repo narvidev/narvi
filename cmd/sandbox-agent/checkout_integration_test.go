@@ -309,11 +309,20 @@ func assertCheckedOut(t *testing.T, result sandboxws.CheckoutResult, sha, refSHA
 // later recorded head does the same. The agent advertises the checkout
 // command, and never contacts the fork.
 func TestHandleCheckout_PrivateForkWithoutTheApp_ReadFromTheBasePullRef(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandleCheckoutPrivateForkWithoutTheAppReadFromTheBasePullRef(t, openCodeAgent(t))
+}
+
+func TestHandleCheckout_PrivateForkWithoutTheApp_ReadFromTheBasePullRef_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandleCheckoutPrivateForkWithoutTheAppReadFromTheBasePullRef(t, piAgent(t))
+}
+
+func checkHandleCheckoutPrivateForkWithoutTheAppReadFromTheBasePullRef(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	f := newPrivateForkPullRequest(t)
 	cp := newCheckoutControlPlane(t, "checkout-private-fork-session")
 	workspaceDir := t.TempDir()
-	out, exited := startSandboxAgent(t, binPath, f.sessionConfig(cp), workspaceDir)
+	out, exited := startSandboxAgent(t, agent, f.sessionConfig(cp), workspaceDir)
 
 	select {
 	case ready := <-cp.ready:
@@ -359,11 +368,20 @@ func TestHandleCheckout_PrivateForkWithoutTheApp_ReadFromTheBasePullRef(t *testi
 // an ignored file setup installed; the checkout of the new head leaves
 // exactly that head, clean, the ignored file kept.
 func TestHandleCheckout_WarmReReview_PreviousTurnsEditsDiscarded(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandleCheckoutWarmReReviewPreviousTurnsEditsDiscarded(t, openCodeAgent(t))
+}
+
+func TestHandleCheckout_WarmReReview_PreviousTurnsEditsDiscarded_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandleCheckoutWarmReReviewPreviousTurnsEditsDiscarded(t, piAgent(t))
+}
+
+func checkHandleCheckoutWarmReReviewPreviousTurnsEditsDiscarded(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	f := newPrivateForkPullRequest(t)
 	cp := newCheckoutControlPlane(t, "checkout-warm-rereview-session")
 	workspaceDir := t.TempDir()
-	out, exited := startSandboxAgent(t, binPath, f.sessionConfig(cp), workspaceDir)
+	out, exited := startSandboxAgent(t, agent, f.sessionConfig(cp), workspaceDir)
 	waitForBootComplete(t, out, exited)
 
 	dir := filepath.Join(workspaceDir, "widgets")

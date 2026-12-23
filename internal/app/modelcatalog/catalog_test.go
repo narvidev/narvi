@@ -240,8 +240,8 @@ func TestPiCatalog_EveryModelIsWellFormed(t *testing.T) {
 
 func checkPiModel(t *testing.T, m PiModel) {
 	t.Helper()
-	if m.ID == "" || m.Name == "" || m.ContextWindow <= 0 {
-		t.Errorf("id %q, name %q, context window %d", m.ID, m.Name, m.ContextWindow)
+	if m.ID == "" || m.Name == "" || m.ContextWindow <= 0 || m.MaxTokens <= 0 {
+		t.Errorf("id %q, name %q, context window %d, max tokens %d", m.ID, m.Name, m.ContextWindow, m.MaxTokens)
 	}
 	if !m.ToolCall {
 		t.Error("toolCall = false, want true")
@@ -279,8 +279,8 @@ func checkPiModel(t *testing.T, m PiModel) {
 
 // TestPiCatalog_Entries pins entries of pi-ai's bundled data the shape
 // depends on: a tiered price, a model without reasoning, a model whose
-// levels lack medium, and the two models pi prices at 0, which are
-// unpriced rather than free.
+// levels lack medium, the two models pi prices at 0, which are unpriced
+// rather than free, and output limits that differ within a provider.
 func TestPiCatalog_Entries(t *testing.T) {
 	t.Parallel()
 
@@ -292,12 +292,13 @@ func TestPiCatalog_Entries(t *testing.T) {
 		variants     []string
 		defaultLevel string
 		cost         *PiCost
+		maxTokens    int
 	}{
-		{"openai", "gpt-5.4", []string{"off", "low", "medium", "high", "xhigh"}, "medium", gpt54Cost},
-		{"openai", "gpt-4o-mini", []string{"off"}, "off", &PiCost{Input: 0.15, Output: 0.6, CacheRead: 0.075, CacheWrite: 0}},
-		{"openai", "gpt-5-pro", []string{"high"}, "high", &PiCost{Input: 15, Output: 120, CacheRead: 0, CacheWrite: 0}},
-		{"google", "gemma-4-26b-a4b-it", []string{"minimal", "high"}, "high", nil},
-		{"google", "gemma-4-31b-it", []string{"minimal", "high"}, "high", nil},
+		{"openai", "gpt-5.4", []string{"off", "low", "medium", "high", "xhigh"}, "medium", gpt54Cost, 128000},
+		{"openai", "gpt-4o-mini", []string{"off"}, "off", &PiCost{Input: 0.15, Output: 0.6, CacheRead: 0.075, CacheWrite: 0}, 16384},
+		{"openai", "gpt-5-pro", []string{"high"}, "high", &PiCost{Input: 15, Output: 120, CacheRead: 0, CacheWrite: 0}, 128000},
+		{"google", "gemma-4-26b-a4b-it", []string{"minimal", "high"}, "high", nil, 32768},
+		{"google", "gemma-4-31b-it", []string{"minimal", "high"}, "high", nil, 32768},
 	}
 	for _, tt := range tests {
 		t.Run(tt.provider+"/"+tt.id, func(t *testing.T) {
@@ -311,6 +312,9 @@ func TestPiCatalog_Entries(t *testing.T) {
 			}
 			if !reflect.DeepEqual(m.Cost, tt.cost) {
 				t.Errorf("cost = %s, want %s", costString(m.Cost), costString(tt.cost))
+			}
+			if m.MaxTokens != tt.maxTokens {
+				t.Errorf("maxTokens = %d, want %d", m.MaxTokens, tt.maxTokens)
 			}
 		})
 	}
@@ -477,8 +481,8 @@ var admittedProviders = map[string]string{
 }
 
 // TestPiCatalogue_AdmittedProviders: the generated catalogue holds exactly
-// the three Narvi delivers an API key for, openai-codex (a linked ChatGPT
-// account's models) and the admitted providers, never one the decision
+// anthropic, google and openai, openai-codex (a linked ChatGPT account's
+// models) and the providers opened since, never one the decision
 // leaves out (amazon-bedrock, moonshotai-cn beside moonshotai, the
 // subscription plans, zai among them, ant-ling and meta). Each records
 // pi-ai's key variables, but openai-codex, whose credential is the ChatGPT

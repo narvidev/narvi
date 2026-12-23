@@ -286,8 +286,14 @@ func GetReviewReadout(
 			}
 		}
 		findings = findingposition.ResolveAll(ctx, relocationResolver, findings, diff, timeouts)
+		// §26.1: the findings the server asks a rethink of, read as the
+		// verdict's comment reads them, so the view never shows an
+		// escalation the comment leaves out.
+		rethink := reviewpost.RethinkCauses(stored, nil)
 		for i, f := range findings {
-			resp.Findings = append(resp.Findings, findingToReadoutWire(f, stored[i].Standing(), findingRows[i]))
+			wire := findingToReadoutWire(f, stored[i].Standing(), findingRows[i])
+			repairToReadoutWire(&wire, stored[i].Finding, rethink)
+			resp.Findings = append(resp.Findings, wire)
 		}
 
 		// §20's builder epistemic-check heads-up, surfaced as a subtle
@@ -382,6 +388,35 @@ func splitRepoFullName(repoFullName string) (owner, repo string, ok bool) {
 	return parts[0], parts[1], true
 }
 
+// repairToReadoutWire sets on out what a finding says of its own repair
+// (§26.1): its defect class, the scope that holds, the one the reviewer
+// wrote, a pattern's locator, and, when the server asks for a rethink of it
+// (rethink, reviewpost.RethinkCauses), the earlier finding and the head its
+// fix reached. A field with nothing to say stays absent.
+func repairToReadoutWire(out *restdtos.ReviewReadoutFinding, f reviewpost.Finding, rethink map[string]reviewpost.RethinkCause) {
+	if f.DefectClass != "" {
+		class := restdtos.ReviewReadoutFindingDefectClass(f.DefectClass)
+		out.DefectClass = &class
+	}
+	if f.RepairScope != "" {
+		scope, reported := restdtos.ReviewReadoutFindingRepairScope(f.RepairScope), restdtos.ReviewReadoutFindingReportedRepairScope(f.RepairScope)
+		out.RepairScope, out.ReportedRepairScope = &scope, &reported
+	}
+	if f.RepairLocator != "" {
+		locator := reviewpost.StoredTextAsWritten(f.RepairLocator)
+		out.RepairLocator = &locator
+	}
+	if cause, ok := rethink[f.IdentityHash]; ok {
+		scope := restdtos.ReviewReadoutFindingRepairScopeRethink
+		out.RepairScope = &scope
+		out.RethinkAfter = &restdtos.FindingRethinkAfter{IdentityHash: cause.IdentityHash}
+		if cause.HeadSHA != "" {
+			head := cause.HeadSHA
+			out.RethinkAfter.HeadSha = &head
+		}
+	}
+}
+
 // findingToReadoutWire converts one position-resolved reviewpost.Finding
 // (f), its standing (reviewpost.StoredFinding.Standing, §26.1) and its own
 // source sqlcgen.ReviewFinding row (row -- for the lifecycle fields
@@ -413,7 +448,7 @@ func findingToReadoutWire(f reviewpost.Finding, standing reviewpost.Standing, ro
 	if f.CouldNotRead != nil {
 		out.CouldNotRead = &restdtos.ReviewReadoutFindingCouldNotRead{
 			Kind:      restdtos.FindingCouldNotReadKind(f.CouldNotRead.Kind),
-			Reference: f.CouldNotRead.Reference,
+			Reference: reviewpost.StoredTextAsWritten(f.CouldNotRead.Reference),
 		}
 	}
 	if f.Line != nil {

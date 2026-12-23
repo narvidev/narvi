@@ -41,9 +41,15 @@ const (
 	MaxModelContextWindow = 10_000_000
 )
 
-// modelIDPattern is the shape of a declared model's id: no slash, so
-// "provider/id" stays one split, and nothing a shell or a path reads.
-var modelIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,127}$`)
+// maxModelIDChars bounds a declared model's id.
+const maxModelIDChars = 128
+
+// modelIDPattern is the shape of a declared model's id, with
+// maxModelIDChars: segments split by "/", as an aggregator names a maker's
+// model, each starting with a letter or a digit, so none is empty, "." or
+// "..", and nothing a shell reads. A turn names the model
+// "<provider>/<id>", whose provider ends at the first "/".
+var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)*$`)
 
 // ModelEntry is one model added in Settings (technical plan §45.3), as the sandbox
 // agent declares it to pi: the closed set of facts its models-file entry
@@ -51,7 +57,8 @@ var modelIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,127}$`)
 // a key, a header, a base URL or a command: pi keeps the provider's own
 // endpoint and authentication for a model added to a built-in provider.
 type ModelEntry struct {
-	// Provider is anthropic, google or openai.
+	// Provider is a provider pi takes an API key for (KeyEnvName), whose
+	// chat models pi serves through one API.
 	Provider string
 	// ID is the model's id at the provider, one the generated catalogue
 	// does not list for Provider.
@@ -116,8 +123,8 @@ type (
 // bytes for the same set in any order: providers and models sorted by id.
 // Each entry names its provider's chat API, as the generated catalogue
 // records it, since pi otherwise takes the provider's first chat model's.
-// It refuses no entry at all, a provider outside the three, an id the
-// generated catalogue lists for its provider (a models-file entry with a
+// It refuses no entry at all, a provider pi takes no API key for or whose
+// chat models use more than one API, an id the generated catalogue lists for its provider (a models-file entry with a
 // built-in id replaces that model, at the entry's prices), an id outside
 // its pattern or declared twice, levels that are empty, unknown or out of
 // pi's order, a default level not among them, a context window outside
@@ -163,11 +170,14 @@ func ModelsFile(entries []ModelEntry) ([]byte, error) {
 // fileModel checks e and returns its models-file entry.
 func fileModel(e ModelEntry) (modelsFileModel, error) {
 	key := e.Provider + "/" + e.ID
-	api, ok := modelcatalog.PiProviderAPI(e.Provider)
+	_, keyed := KeyEnvName(e.Provider)
+	api, one := modelcatalog.PiProviderAPI(e.Provider)
 	switch {
-	case !slices.Contains([]string{ProviderAnthropic, ProviderGoogle, ProviderOpenAI}, e.Provider) || !ok || api == "":
-		return modelsFileModel{}, fmt.Errorf("%w: provider %q is not anthropic, google or openai", ErrModelsFile, e.Provider)
-	case !modelIDPattern.MatchString(e.ID):
+	case !keyed:
+		return modelsFileModel{}, fmt.Errorf("%w: pi takes no API key for provider %q", ErrModelsFile, e.Provider)
+	case !one:
+		return modelsFileModel{}, fmt.Errorf("%w: pi serves provider %q through more than one API, so which one %s speaks is not known", ErrModelsFile, e.Provider, key)
+	case len(e.ID) > maxModelIDChars || !modelIDPattern.MatchString(e.ID):
 		return modelsFileModel{}, fmt.Errorf("%w: model id %q does not match %s", ErrModelsFile, e.ID, modelIDPattern)
 	}
 	if _, listed := modelcatalog.PiDefaultLevel(e.Provider, e.ID); listed {

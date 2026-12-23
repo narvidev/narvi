@@ -125,9 +125,8 @@ func copyModel(m Model) Model {
 
 // PiCatalogue is pi's generated catalogue (snapshot.json): the chat models
 // the pinned pi-ai package bundles for the providers pi runs a model of
-// (piruntime/catalog/generate.mjs: the three Narvi delivers a key for,
-// openai-codex, and the providers opened on 2026-12-18), §45.3; its shape
-// is recorded in docs/DECISIONS.md.
+// (piruntime/catalog/generate.mjs: those of Narvi's credential table and
+// openai-codex), §45.3; its shape is recorded in docs/DECISIONS.md.
 type PiCatalogue struct {
 	Source    PiSource     `json:"source"`
 	Providers []PiProvider `json:"providers"`
@@ -158,7 +157,8 @@ type PiProvider struct {
 	Models      []PiModel `json:"models"`
 }
 
-// PiModel is one pi chat model. Variants are pi's thinking levels for the
+// PiModel is one pi chat model. MaxTokens is the most output tokens one
+// answer of it may hold, thinking included. Variants are pi's thinking levels for the
 // model, in pi's order, lowest first ("off" alone for a model without
 // reasoning); DefaultLevel is the one among them a turn runs at when it
 // names none. Cost is nil for an unpriced model, one whose input or output
@@ -167,6 +167,7 @@ type PiModel struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	ContextWindow int      `json:"contextWindow"`
+	MaxTokens     int      `json:"maxTokens"`
 	ToolCall      bool     `json:"toolCall"`
 	Reasoning     bool     `json:"reasoning"`
 	Variants      []string `json:"variants"`
@@ -227,7 +228,8 @@ func PiCatalog() PiCatalogue {
 }
 
 // PiFloor is pi's generated catalogue as internal/domain/addedmodel reads
-// it: every model, with its base prices in micro-dollars, nil for an
+// it: every model, with the one API its provider is served through, if any
+// (PiProviderAPI), and its base prices in micro-dollars, nil for an
 // unpriced one. It is the floor a model added in Settings never shadows
 // (addedmodel.Validate, Status) and the source of the band its prices are
 // held to (addedmodel.Band). Read once per process: it changes only with
@@ -235,8 +237,9 @@ func PiCatalog() PiCatalogue {
 func PiFloor() addedmodel.Catalogue {
 	var out addedmodel.Catalogue
 	for _, p := range piParsed.Providers {
+		api, _ := PiProviderAPI(p.ID)
 		for _, m := range p.Models {
-			entry := addedmodel.CatalogueModel{Provider: p.ID, ID: m.ID}
+			entry := addedmodel.CatalogueModel{Provider: p.ID, API: api, ID: m.ID}
 			if m.Cost != nil {
 				entry.Prices = &addedmodel.Prices{
 					Input:      usdMicros(m.Cost.Input),

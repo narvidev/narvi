@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
+	"github.com/narvidev/narvi/internal/domain/sandboxsecret"
 )
 
 // MCPFileName is the file pi reads its MCP servers from in its agent
@@ -77,6 +79,19 @@ type Unresolved struct {
 // Warning is u as the session's warning says it.
 func (u Unresolved) Warning() string {
 	return fmt.Sprintf("MCP server %q is not started in this sandbox: its %s names the sandbox secret %s, which %s.", u.Server, u.Value, u.Secret, u.Why)
+}
+
+// whyMissing is why the session has no sandbox secret named name: it is
+// stored nowhere the session reads, or, in a document stored before the name
+// was reserved, no session is given one, though Settings may still list it.
+func whyMissing(name string) string {
+	if p, ok := providercredential.ProviderOfEnvVar(name); ok {
+		return fmt.Sprintf("no session is given: the name is reserved for the key of provider %s, so store the value under another name and name that one", p)
+	}
+	if sandboxsecret.ValidateName(name) != nil {
+		return "no session is given: the name is reserved, so store the value under another name and name that one"
+	}
+	return "this session does not have"
 }
 
 // ErrMCP wraps every refusal of BuildMCP.
@@ -185,7 +200,7 @@ func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string
 			value, ok := ref.Resolve(secrets)
 			switch {
 			case !ok:
-				return mcpServer{}, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "this session does not have"}
+				return mcpServer{}, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: whyMissing(ref.Secret)}
 			case strings.ContainsRune(value, 0):
 				return mcpServer{}, &Unresolved{Server: name, Value: "env " + key, Secret: ref.Secret, Why: "holds a NUL character, not allowed in an environment variable"}
 			}
@@ -204,7 +219,7 @@ func buildServer(name string, s agentconfig.MCPServer, secrets map[string]string
 		value, ok := ref.Resolve(secrets)
 		switch {
 		case !ok:
-			return mcpServer{}, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "this session does not have"}
+			return mcpServer{}, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: whyMissing(ref.Secret)}
 		case strings.ContainsAny(value, "\x00\r\n"):
 			return mcpServer{}, &Unresolved{Server: name, Value: "header " + key, Secret: ref.Secret, Why: "holds a NUL character or a line break, not allowed in a header"}
 		}

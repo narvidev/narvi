@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/narvidev/narvi/internal/domain/agentconfig"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // The files the sandbox agent writes for pi, under a directory owned by
@@ -366,14 +367,12 @@ const (
 // reads ANTHROPIC_AUTH_TOKEN and ANTHROPIC_OAUTH_TOKEN before
 // ANTHROPIC_API_KEY; Env never sets them.
 //
-// Beside the three, it holds the providers OpenCode ran on a key from a
-// sandbox secret that decision 4 of 2026-12-18 opens (docs/DECISIONS.md):
-// one deployment key in one variable, at an endpoint fixed in pi's data,
-// each in pi's generated catalogue. pi declares them, and Narvi's
-// credential table holds them, only from the change that adds them there;
-// until then no key for one reaches pi, and a turn on one is refused
-// before it starts (agentruntime.CheckModel). No two providers share a
-// variable, so pi's environment holds each delivered key once.
+// Its providers are those of Narvi's credential table
+// (providercredential.AllProviders), each with one deployment key in one
+// variable and an endpoint fixed in pi's data (docs/DECISIONS.md, the
+// opened providers). A test holds the two tables together, so every
+// variable here is a name no sandbox secret can take. No two providers
+// share a variable, so pi's environment holds each delivered key once.
 var keyEnvNames = map[string]string{
 	ProviderAnthropic:   "ANTHROPIC_API_KEY",
 	ProviderOpenAI:      "OPENAI_API_KEY",
@@ -478,7 +477,7 @@ func Env(e Environment) ([]string, error) {
 			add("no key variable for provider %q", k.Provider)
 		case seen[k.Provider]:
 			add("provider %q is given two keys", k.Provider)
-		case k.Key == "" || strings.ContainsAny(k.Key, "\x00\n\r"):
+		case k.Key == "" || providercredential.ValidateKey(k.Key) != nil:
 			add("provider %q's key is empty or holds a NUL or a line break", k.Provider)
 		default:
 			keys = append(keys, name+"="+k.Key)
