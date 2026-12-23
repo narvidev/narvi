@@ -4760,7 +4760,7 @@
             "anthropic",
             "openai"
           ],
-          "description": "Matches Postgres provider_credential_provider exactly."
+          "description": "Matches Postgres provider_credential_provider exactly. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise."
         },
         "maskedValue": {
           "type": "string",
@@ -6068,7 +6068,7 @@
         "modelId": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$",
-          "description": "The provider's id of the model, with no provider prefix: a turn names it \"<provider>/<modelId>\"."
+          "description": "The provider's id of the model, with no provider prefix: a turn names it \"<provider>/<modelId>\". An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, so a consumer MUST tolerate a value this pattern refuses."
         },
         "name": {
           "type": ["string", "null"],

@@ -455,6 +455,7 @@ func NewHandler(deps Deps) http.HandlerFunc {
 
 		var envelope eventEnvelope
 		if err := json.Unmarshal(body, &envelope); err != nil {
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "malformed request body")
 			return
 		}
@@ -466,6 +467,7 @@ func NewHandler(deps Deps) http.HandlerFunc {
 		}
 
 		if envelope.EventID == "" {
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "missing event_id")
 			return
 		}
@@ -497,6 +499,7 @@ func NewHandler(deps Deps) http.HandlerFunc {
 			if releaseErr := deps.Deliveries.Release(ctx, "slack", envelope.EventID); releaseErr != nil {
 				logger.Error("slack: release webhook delivery claim failed", "error", releaseErr, "event_id", envelope.EventID)
 			}
+			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "malformed event")
 			return
 		}
@@ -1353,14 +1356,16 @@ func (deps Deps) authorizeExistingSessionReply(ctx context.Context, logger *slog
 // Slack's own signature is computed over the exact raw bytes, so this
 // must happen before any JSON decoding attempt (see doc.go's own step 1).
 func readBoundedBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var maxBytesErr *http.MaxBytesError
 		if errors.As(err, &maxBytesErr) {
+			platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookTooLarge)
 			writeError(w, http.StatusRequestEntityTooLarge, "request body too large")
 			return nil, false
 		}
+		platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookMalformed)
 		writeError(w, http.StatusBadRequest, "failed to read request body")
 		return nil, false
 	}
@@ -1377,12 +1382,14 @@ func verifySlackRequest(w http.ResponseWriter, r *http.Request, body []byte, sig
 	sigHeader := r.Header.Get("X-Slack-Signature")
 
 	if tsHeader == "" || sigHeader == "" {
+		platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookBadSignature)
 		writeError(w, http.StatusUnauthorized, "missing signature headers")
 		return false
 	}
 
 	ts, err := strconv.ParseInt(tsHeader, 10, 64)
 	if err != nil {
+		platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookBadSignature)
 		writeError(w, http.StatusUnauthorized, "malformed timestamp header")
 		return false
 	}
@@ -1392,12 +1399,14 @@ func verifySlackRequest(w http.ResponseWriter, r *http.Request, body []byte, sig
 
 	if err := platform.VerifyWebhookSignature([]byte(signingSecret), signedPayload, presentedHex); err != nil {
 		logger.Warn("slack: signature verification failed", "error", err)
+		platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookBadSignature)
 		writeError(w, http.StatusUnauthorized, "invalid signature")
 		return false
 	}
 
 	if err := platform.VerifyWebhookTimestamp(ts, time.Now(), window); err != nil {
 		logger.Warn("slack: timestamp freshness check failed", "error", err)
+		platform.CountWebhookRejected(r.Context(), platform.WebhookSlack, platform.WebhookStale)
 		writeError(w, http.StatusUnauthorized, "expired timestamp")
 		return false
 	}

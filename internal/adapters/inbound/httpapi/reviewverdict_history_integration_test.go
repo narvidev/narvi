@@ -127,7 +127,7 @@ func TestPostReviewVerdict_FindingHistoryIsWhatEachVerdictRecorded(t *testing.T)
 	}
 	post("sha-v2", "v2", "["+f2Medium+","+f3+"]")
 	post("sha-v3", "v3", "")
-	if _, err := findings.MarkFixApplied(ctx, repo, pr, h2); err != nil {
+	if _, err := findings.MarkFixApplied(ctx, repo, pr, h2, ""); err != nil {
 		t.Fatalf("apply F2's fix: %v", err)
 	}
 

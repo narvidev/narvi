@@ -621,7 +621,7 @@ func CreateWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowSt
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.CreateWorkflowDefinitionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())
@@ -782,7 +782,7 @@ func PutWorkflowDefinition(pool *pgxpool.Pool, workflows *postgres.WorkflowStore
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.UpdateWorkflowDefinitionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())

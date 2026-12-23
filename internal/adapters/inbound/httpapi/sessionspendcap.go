@@ -84,7 +84,7 @@ const (
 // places. Writes a 400 and returns ok=false for a malformed body, a missing
 // capUsd, a capUsd that is no number, or a cap the parse refuses.
 func decodeSessionSpendCap(w http.ResponseWriter, r *http.Request) (capUSD *float64, ok bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var body map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body == nil {
 		writeError(w, http.StatusBadRequest, "malformed request body")

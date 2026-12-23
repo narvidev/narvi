@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -32,14 +33,24 @@ import (
 // disabled" gets no signal in the RESPONSE either way. Server-side logs
 // (via platform.Logger) DO distinguish them, for operators' own
 // debugging -- never logging the cookie's own value, only outcome labels.
+//
+// A session that could not be read is no rejection: it responds 500, as
+// RequireMCPBearer does, and next is not called either way. A 401 would
+// tell a signed-in person they are signed out, and would leave a database
+// outage out of the share of server errors an alert reads
+// (APIServerErrorShareHigh, technical plan §51.4).
 func Middleware(userSessions *postgres.UserSessionStore, users *postgres.UserStore) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := r.Context()
 
-			authUser, ok := Authenticate(ctx, userSessions, users, r)
-			if !ok {
+			authUser, err := Authenticate(ctx, userSessions, users, r)
+			if errors.Is(err, ErrNoSession) {
 				writeUnauthorized(w)
+				return
+			}
+			if err != nil {
+				writeInternalError(w)
 				return
 			}
 
@@ -47,6 +58,10 @@ func Middleware(userSessions *postgres.UserSessionStore, users *postgres.UserSto
 		})
 	}
 }
+
+// ErrNoSession is Authenticate's answer for a request that carries no
+// usable session: any of its four checks said no.
+var ErrNoSession = errors.New("auth: no session")
 
 // Authenticate resolves r's own narvi_auth_session cookie into a real,
 // non-disabled platform.AuthenticatedUser -- the exact same 4-step check
@@ -59,50 +74,60 @@ func Middleware(userSessions *postgres.UserSessionStore, users *postgres.UserSto
 // login flow (never a bare 401 JSON body the way Middleware's own
 // rejection responds) -- a fundamentally different response shape than
 // Middleware's own gate, but the exact same underlying authentication
-// check either way. ok=false means any of the 4 checks failed (see this
-// package's own security note above on why none of them are
+// check either way. ErrNoSession means any of the 4 checks said no (see
+// this package's own security note above on why none of them are
 // distinguished in a caller-visible way); every rejection reason is still
 // logged server-side, identically to Middleware's own previous inline
 // logging.
-func Authenticate(ctx context.Context, userSessions *postgres.UserSessionStore, users *postgres.UserStore, r *http.Request) (platform.AuthenticatedUser, bool) {
+//
+// Any other error means a check could not be made: the session or its user
+// could not be read. It is logged here, and it is not a "no": a caller
+// refuses the request, as it does without a session, but answers that it
+// failed, never that nobody is signed in.
+func Authenticate(ctx context.Context, userSessions *postgres.UserSessionStore, users *postgres.UserStore, r *http.Request) (platform.AuthenticatedUser, error) {
 	logger := platform.Logger(ctx)
 
 	cookie, err := r.Cookie(platform.AuthSessionCookieName)
 	if err != nil || cookie.Value == "" {
 		logger.Warn("auth: authenticate rejected: no session cookie")
-		return platform.AuthenticatedUser{}, false
+		return platform.AuthenticatedUser{}, ErrNoSession
 	}
 
 	row, err := userSessions.GetByHash(ctx, platform.HashToken(cookie.Value))
+	if errors.Is(err, pgx.ErrNoRows) {
+		logger.Warn("auth: authenticate rejected: session hash not found")
+		return platform.AuthenticatedUser{}, ErrNoSession
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			logger.Warn("auth: authenticate rejected: session hash not found")
-		} else {
-			logger.Error("auth: authenticate: lookup session failed", "error", err)
-		}
-		return platform.AuthenticatedUser{}, false
+		logger.Error("auth: authenticate: lookup session failed", "error", err)
+		return platform.AuthenticatedUser{}, fmt.Errorf("auth: lookup session: %w", err)
 	}
 
 	if row.ExpiresAt.Time.Before(time.Now()) {
 		logger.Warn("auth: authenticate rejected: session expired")
-		return platform.AuthenticatedUser{}, false
+		return platform.AuthenticatedUser{}, ErrNoSession
 	}
 
 	userRow, err := users.GetByID(ctx, row.UserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Deleted since the read above, its sessions with it.
+		logger.Warn("auth: authenticate rejected: user not found")
+		return platform.AuthenticatedUser{}, ErrNoSession
+	}
 	if err != nil {
 		logger.Error("auth: authenticate: lookup user failed", "error", err)
-		return platform.AuthenticatedUser{}, false
+		return platform.AuthenticatedUser{}, fmt.Errorf("auth: lookup user: %w", err)
 	}
 	if userRow.Disabled {
 		logger.Warn("auth: authenticate rejected: user disabled")
-		return platform.AuthenticatedUser{}, false
+		return platform.AuthenticatedUser{}, ErrNoSession
 	}
 
 	return platform.AuthenticatedUser{
 		ID:    userRow.ID.String(),
 		Role:  string(userRow.Role),
 		Email: userRow.PrimaryEmail,
-	}, true
+	}, nil
 }
 
 // writeUnauthorized writes the single, generic 401 body every rejection
@@ -112,4 +137,12 @@ func writeUnauthorized(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
 	_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+}
+
+// writeInternalError writes the 500 of a request whose credential could
+// not be checked: the generic body, never the reason, which is logged.
+func writeInternalError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusInternalServerError)
+	_, _ = w.Write([]byte(`{"error":"internal error"}`))
 }

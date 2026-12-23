@@ -1,7 +1,8 @@
 // This file (metrics.go) implements the client socket's access-check
 // counter (technical plan §6.2, §13.3): every session read check the
 // client socket makes, at subscribe and on an open socket, is counted by
-// phase and outcome.
+// phase and outcome. And the sandbox socket's rejections (§51.4): every
+// handshake refused before the socket opens, by reason.
 
 package wshub
 
@@ -71,4 +72,48 @@ func recordAccessCheck(ctx context.Context, phase string, v actorauthz.LinkedAct
 		attribute.String("phase", phase),
 		attribute.String("outcome", accessCheckOutcome(v)),
 	))
+}
+
+// The reason attribute of sandbox_ws_rejected_total, one per refusal of
+// NewSandboxHandler's handshake.
+const (
+	// rejectedMalformedHandshake: no ws type, no bearer token, no sandbox
+	// id, or a gen that is no number.
+	rejectedMalformedHandshake = "malformed_handshake"
+	// rejectedUnknownSession: no such session, or one with no sandbox.
+	rejectedUnknownSession = "unknown_session"
+	// rejectedSandboxStopped: the session's sandbox is stopped, stale or
+	// failed.
+	rejectedSandboxStopped = "sandbox_stopped"
+	// rejectedStaleGen: a gen that is not the session's current one (§3.2).
+	rejectedStaleGen = "stale_gen"
+	// rejectedInvalidToken: the current gen, with a token not its own.
+	rejectedInvalidToken = "invalid_token"
+	// rejectedActorElsewhere and rejectedActorUnavailable: this replica
+	// does not hold the session's actor, or could not hydrate it in time.
+	// The sandbox tries again.
+	rejectedActorElsewhere   = "actor_elsewhere"
+	rejectedActorUnavailable = "actor_unavailable"
+	// rejectedError: the handshake could not be checked.
+	rejectedError = "error"
+)
+
+// sandboxWSRejectedTotal is resolved lazily, as clientWSAccessCheckTotal
+// is.
+var sandboxWSRejectedTotal = sync.OnceValue(func() metric.Int64Counter {
+	c, err := otel.Meter(wshubMeterName).Int64Counter(
+		"sandbox_ws_rejected_total",
+		metric.WithDescription("Sandbox socket handshakes refused before the socket opened (technical plan §3.2, §51.4), by reason: malformed_handshake, unknown_session, sandbox_stopped, stale_gen (a superseded sandbox still trying, ordinary until it is stopped), invalid_token, actor_elsewhere and actor_unavailable (another replica holds the session, or this one could not take it in time; the sandbox tries again), error (the handshake could not be checked). A sandbox agent retries on its own backoff, so one sandbox can count many times."),
+		metric.WithUnit("{handshake}"),
+	)
+	if err != nil {
+		slog.Error("wshub: construct sandbox_ws_rejected_total counter failed", "error", err)
+	}
+	return c
+})
+
+// recordSandboxRejected counts one handshake refused for reason. No session
+// or sandbox id is attached (cardinality).
+func recordSandboxRejected(ctx context.Context, reason string) {
+	sandboxWSRejectedTotal().Add(ctx, 1, metric.WithAttributes(attribute.String("reason", reason)))
 }

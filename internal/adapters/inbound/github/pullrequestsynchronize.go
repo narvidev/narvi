@@ -103,6 +103,7 @@ func handlePullRequestSynchronize(
 	var payload pullRequestPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		logger.Error("github: decode pull_request synchronize webhook payload failed", "error", err, "delivery_id", deliveryID)
+		platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 		releaseAndFail(http.StatusBadRequest)
 		return
 	}
@@ -116,6 +117,7 @@ func handlePullRequestSynchronize(
 	if payload.Repository.FullName == "" || payload.PullRequest.Number == 0 || payload.PullRequest.Head.SHA == "" {
 		logger.Error("github: pull_request synchronize webhook payload missing repository.full_name/pull_request.number/pull_request.head.sha",
 			"delivery_id", deliveryID)
+		platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 		releaseAndFail(http.StatusBadRequest)
 		return
 	}

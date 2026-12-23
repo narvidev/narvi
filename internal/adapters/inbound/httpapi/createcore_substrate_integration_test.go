@@ -25,6 +25,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // fakeSubstrateProvider is a minimal, test-only ports.SandboxProvider
@@ -118,7 +119,12 @@ func TestCreateSessionCore_RefusesDockerRequiredSessionWhenProviderUnsupported(t
 	req.Docker = true
 
 	var nilCreator pgtype.UUID
-	_, cerr := CreateSessionCore(ctx, pool, sessions, turns, environments, auditLog, registry, req, nilCreator, false, platform.RolloutModeOpen, repoSettings, prSessions)
+	var cerr *CreateSessionError
+	refused := metrictest.SumFrom(t, gateMetrics(), "sandbox_capability_refused_total", metrictest.Attrs{"capability": "docker"})
+	_, cerr = CreateSessionCore(ctx, pool, sessions, turns, environments, auditLog, registry, req, nilCreator, false, platform.RolloutModeOpen, repoSettings, prSessions)
+	if got := metrictest.SumFrom(t, gateMetrics(), "sandbox_capability_refused_total", metrictest.Attrs{"capability": "docker"}) - refused; got != 1 {
+		t.Errorf("sandbox_capability_refused_total for docker moved by %d, want 1", got)
+	}
 	if cerr == nil {
 		t.Fatal("CreateSessionCore: got nil error, want a refusal for docker=true against a DockerInSandbox=false provider")
 	}
@@ -206,7 +212,12 @@ func TestCreateSessionCore_RefusesEgressAllowlistSessionWhenProviderUnsupported(
 	}
 
 	var nilCreator pgtype.UUID
-	_, cerr := CreateSessionCore(ctx, pool, sessions, turns, environments, auditLog, registry, req, nilCreator, false, platform.RolloutModeOpen, repoSettings, prSessions)
+	var cerr *CreateSessionError
+	refused := metrictest.SumFrom(t, gateMetrics(), "sandbox_capability_refused_total", metrictest.Attrs{"capability": "egress_policy"})
+	_, cerr = CreateSessionCore(ctx, pool, sessions, turns, environments, auditLog, registry, req, nilCreator, false, platform.RolloutModeOpen, repoSettings, prSessions)
+	if got := metrictest.SumFrom(t, gateMetrics(), "sandbox_capability_refused_total", metrictest.Attrs{"capability": "egress_policy"}) - refused; got != 1 {
+		t.Errorf("sandbox_capability_refused_total for egress_policy moved by %d, want 1", got)
+	}
 	if cerr == nil {
 		t.Fatal("CreateSessionCore: got nil error, want a refusal for an allowlist egressPolicy against an EgressPolicy=false provider")
 	}

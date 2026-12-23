@@ -110,7 +110,7 @@ func PostRevokeRepoEntitlement(pool *pgxpool.Pool, revocations *postgres.RepoEnt
 		// that type's generated decoder refuses a missing or empty reason
 		// with its own error text, and both are the same "reason is
 		// required" here, as is a reason of white space alone.
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var body struct {
 			Reason *string `json:"reason"`
 		}

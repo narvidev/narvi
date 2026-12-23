@@ -149,7 +149,7 @@ func TestApplyFindingStatuses(t *testing.T) {
 	t.Run("a fix applied lapses at a stated head, whatever the kind", func(t *testing.T) {
 		const pr = 30
 		seed(t, pr, "f")
-		if _, err := findings.MarkFixApplied(ctx, repo, pr, "f"); err != nil {
+		if _, err := findings.MarkFixApplied(ctx, repo, pr, "f", ""); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
 		if changes := applyAs(t, pr, older, false, "sha-1", nil, "f"); changes != nil || status(t, pr, "f") != "fix_applied" {

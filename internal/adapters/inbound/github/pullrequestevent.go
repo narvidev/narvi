@@ -306,6 +306,7 @@ func handlePullRequestClosed(
 	var payload pullRequestEventPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
 		logger.Error("github: decode pull_request webhook payload failed", "error", err)
+		platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}

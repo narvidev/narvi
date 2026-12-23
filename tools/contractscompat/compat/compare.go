@@ -37,13 +37,14 @@ type Input struct {
 	// substitutes HEAD's own copy, so the SURFACE SET lines up and
 	// DiffSurfaceSet/validateManifestMatchesFiles have something
 	// structurally sound to work with), but E8 (round 3): its RELAXATIONS
-	// must never be trusted -- an openEnums pointer or a `retired` status
-	// that only exists because it is literally a copy of HEAD's own
-	// manifest is not a relaxation any earlier, reviewed PR actually
-	// established, which is the entire premise both relaxations rely on
-	// (COMPATIBILITY.md's "Relaxations" section, and this file's own C1
-	// comment on openEnums below). Compare neutralizes both the moment
-	// this is true, regardless of what BaseManifestRaw's own content says.
+	// must never be trusted -- an openEnums or openPatterns pointer or a
+	// `retired` status that only exists because it is literally a copy of
+	// HEAD's own manifest is not a relaxation any earlier, reviewed PR
+	// actually established, which is the entire premise every relaxation
+	// relies on (COMPATIBILITY.md's "Relaxations" section, and this file's
+	// own C1 comment on openEnums below). Compare neutralizes them all the
+	// moment this is true, regardless of what BaseManifestRaw's own content
+	// says.
 	Genesis bool
 }
 
@@ -66,14 +67,16 @@ func Compare(in Input) (Report, error) {
 
 	// E8 (round 3): in genesis mode, BaseManifestRaw's own content is a
 	// synthesized stand-in for "no prior governance," never a real
-	// merge-base -- strip BOTH relaxations from the parsed copy before
+	// merge-base -- strip EVERY relaxation from the parsed copy before
 	// anything below can read them, rather than trusting whatever HEAD
 	// itself happens to say. openEnums empty means every enum in this
-	// diff is scored as CLOSED (row 11 MAJOR on P2C); no `retired`
+	// diff is scored as CLOSED (row 11 MAJOR on P2C); openPatterns empty
+	// means every changed pattern is row 22 MAJOR; no `retired`
 	// status means DiffSurfaceSet's row 37 exemption never fires, so a
 	// file disappearing still requires the MAJOR bump row 37 demands.
 	if in.Genesis {
 		baseManifest.OpenEnums = nil
+		baseManifest.OpenPatterns = nil
 		for i := range baseManifest.Surfaces {
 			if baseManifest.Surfaces[i].Status == StatusRetired {
 				baseManifest.Surfaces[i].Status = StatusCurrent
@@ -134,6 +137,14 @@ func Compare(in Input) (Report, error) {
 			RuleID:   "fc-openenums-scope",
 			Severity: SeverityFailClosed,
 			Pointer:  "#/openEnums",
+			Message:  err.Error(),
+		})
+	}
+	if err := baseManifest.ValidateOpenPatterns(); err != nil {
+		all = append(all, Finding{
+			RuleID:   "fc-openpatterns-scope",
+			Severity: SeverityFailClosed,
+			Pointer:  "#/openPatterns",
 			Message:  err.Error(),
 		})
 	}
@@ -372,7 +383,7 @@ func Compare(in Input) (Report, error) {
 			changedSurfaces[path] = true
 		}
 
-		findings, err := diffSurfaceDirected(directive, overrides, baseRaw, headRaw, baseManifest.OpenEnumSetForSurface(path))
+		findings, err := diffSurfaceDirected(directive, overrides, baseRaw, headRaw, baseManifest.OpenEnumSetForSurface(path), baseManifest.OpenPatternSetForSurface(path))
 		if err != nil {
 			return Report{}, fmt.Errorf("diff %s: %w", path, err)
 		}

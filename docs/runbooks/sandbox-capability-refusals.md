@@ -1,9 +1,9 @@
 # Sandbox substrate capability refusals (Docker / egress policy)
 
 Step 74 ("sandbox substrate: docker, egress policy, toolchain", §27.5/§27.6).
-No alert backs this today — see "No metric exists yet" below; this entry
-exists because the symptom is real and worth an operator knowing how to
-read, even without a dashboard panel pointing at it yet.
+No alert backs this: a refusal is one session asking for what the provider
+does not offer, told so at once, and it is counted (see "Confirm") on the
+`security` dashboard.
 
 ## Symptom
 
@@ -20,9 +20,8 @@ Two SEPARATE, independent checks, run at two different times (§27.5's own
 - **Session-creation time**: `checkSubstrateCapabilitiesUpFront`
   (`internal/adapters/inbound/httpapi/create.go`) — a `422` HTTP response
   body naming the mismatch directly (from
-  `environment.CheckSubstrateCapabilities`). No log line of its own; the
-  HTTP response IS the signal, visible to whichever client attempted the
-  create.
+  `environment.CheckSubstrateCapabilities`). No log line of its own: the
+  HTTP response, and the count below.
 - **Dispatch time** (every spawn/restore/resume attempt, not just the
   first): `refuseIfSubstrateUnsupported`
   (`internal/app/sessionactor/dispatch.go`) — log line
@@ -34,23 +33,19 @@ Two SEPARATE, independent checks, run at two different times (§27.5's own
   (or whose capabilities genuinely changed) after creation — the up-front
   check alone cannot catch that.
 
-## No metric exists yet
+Both are counted:
 
 ```json narvi-metrics
-{"metrics": ["session_rollout_refused_total"]}
+{"metrics": ["sandbox_capability_refused_total", "session_rollout_refused_total"]}
 ```
 
-Unlike `session_rollout_refused_total` (the rollout gate's own counter,
-§32, named above so the comparison itself stays checked against a real
-instrument), neither refusal path above increments an OTel instrument
-today —
-this is a genuine, currently-unbuilt gap, named honestly rather than
-invented for this Step: IMPLEMENTATION_PLAN.md row 77 names four specific
-dashboard subjects (false failures, outbox lag, orphans, boot p95) plus
-§5.3's own list (spawn latency, boot phase durations, liveness gaps,
-watchdog activations, outbox lag, orphan GC count) — a substrate-refusal
-counter is not among either, so adding one is out of this Step's own
-scope. The log line above is the only confirmable signal today.
+- `sandbox_capability_refused_total{capability}`: `docker` or
+  `egress_policy`. A sandbox that lacks both counts `docker`, the first
+  checked. A refusal at spawn is counted once the transaction that ends the
+  session's turns has committed.
+- `session_rollout_refused_total` is the other refusal a session can meet
+  at the same two moments, the cohort rollout's (§32): a repository not
+  enrolled, never a missing capability.
 
 ## Remediation
 

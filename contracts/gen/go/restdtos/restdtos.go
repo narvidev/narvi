@@ -129,7 +129,9 @@ type AddedModel struct {
 	LastProbe *AddedModelProbe `json:"lastProbe,omitempty,omitzero" yaml:"lastProbe,omitempty" mapstructure:"lastProbe,omitempty"`
 
 	// The provider's id of the model, with no provider prefix: a turn names it
-	// "<provider>/<modelId>".
+	// "<provider>/<modelId>". An OPEN pattern (manifest.json's openPatterns): a later
+	// version may accept more, never less, so a consumer MUST tolerate a value this
+	// pattern refuses.
 	ModelId string `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// The display name the administrator gave it, or null for none.
@@ -13727,7 +13729,9 @@ type ProviderCredential struct {
 	// perspective and is never returned by any route, ever.
 	MaskedValue string `json:"maskedValue" yaml:"maskedValue" mapstructure:"maskedValue"`
 
-	// Matches Postgres provider_credential_provider exactly.
+	// Matches Postgres provider_credential_provider exactly. An OPEN enum
+	// (manifest.json's openEnums): a consumer MUST tolerate a value it does not
+	// recognise.
 	Provider ProviderCredentialProvider `json:"provider" yaml:"provider" mapstructure:"provider"`
 
 	// Matches Postgres provider_credential_scope exactly.

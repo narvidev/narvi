@@ -345,7 +345,7 @@ func serve(modules ...extension.Module) error {
 
 	// cfg.OTLPEndpoint is §33's control-plane-only OTLP opt-in
 	// (platform.Config.OTLPEndpoint's own doc comment has the full gating
-	// rule) -- empty keeps building the stdouttrace/stdoutmetric exporters
+	// rule) -- empty keeps building the stdoutmetric exporter
 	// this call has always used, non-empty swaps in a real OTLP/HTTP
 	// exporter pointed at it instead. cmd/sandbox-agent/main.go's own
 	// identical-looking call hardcodes "" here instead of threading any
@@ -432,7 +432,7 @@ func serve(modules ...extension.Module) error {
 	// preflightGitHubAppClient signs and sends the GitHub App's OWN JWT --
 	// never a user's OAuth token -- so cfg.GitHubAPIBaseURL is correct here
 	// (§41.1 review round 2, findings Q2/Q11).
-	preflightGitHubAppClient := githubapp.New(http.DefaultClient, cfg.GitHubAPIBaseURL, cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.Timeouts.GitHubAppJWTTTL, cfg.Timeouts.GitHubAppJWTClockSkew)
+	preflightGitHubAppClient := githubapp.New(githubAppHTTPClient, cfg.GitHubAPIBaseURL, cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.Timeouts.GitHubAppJWTTTL, cfg.Timeouts.GitHubAppJWTClockSkew)
 	if err := verifyGitHubAppScopeAtBoot(ctx, preflightGitHubAppClient, cfg.Timeouts.GitHubAppScopeCheckTimeout); err != nil {
 		return err
 	}
@@ -718,7 +718,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// and sends the GitHub App's OWN JWT/installation-token credential --
 	// never a user's OAuth token -- so cfg.GitHubAPIBaseURL is correct
 	// here too (§41.1 review round 2, findings Q2/Q11).
-	githubAppClient := githubapp.New(http.DefaultClient, cfg.GitHubAPIBaseURL, cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.Timeouts.GitHubAppJWTTTL, cfg.Timeouts.GitHubAppJWTClockSkew)
+	githubAppClient := githubapp.New(githubAppHTTPClient, cfg.GitHubAPIBaseURL, cfg.GitHubAppID, cfg.GitHubAppPrivateKey, cfg.Timeouts.GitHubAppJWTTTL, cfg.Timeouts.GitHubAppJWTClockSkew)
 
 	// liveSourceControl carries per-call tokens that are NOT the GitHub
 	// App's own credential -- cfg.GitHubOutbound's bot token for the notifier wrappers
@@ -1502,8 +1502,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	}
 
 	router := chi.NewRouter()
-	router.Use(middleware.Recoverer)
-	router.Use(platform.CorrelationIDMiddleware)
+	useRequestMiddleware(router)
 	// Deliberately NOT chi's own middleware.Logger/RequestID: PR-03 already
 	// built our own correlation-id + platform.Logger(ctx) convention above,
 	// and stacking chi's competing convention on top would give every
@@ -4090,6 +4089,28 @@ func runOutbox(groupCtx context.Context, shutdown *platform.ShutdownState, run f
 		return fmt.Errorf("outbox delivery worker: %w", err)
 	}
 	return nil
+}
+
+// githubAppHTTPClient is the App client's: it mints read-only tokens and
+// passes no shadow gate, so it counts the code host's errors itself, as the
+// gated clients do under theirs (technical plan §51.4).
+var githubAppHTTPClient = &http.Client{Transport: githubapi.CountErrors(http.DefaultTransport)}
+
+// useRequestMiddleware mounts what every request passes, whatever its
+// route. Technical plan §51.4: each is counted and traced by its route's
+// pattern, before Recoverer, so a panic is counted as the 500 it answers,
+// and after the correlation id, which the span carries.
+func useRequestMiddleware(router chi.Router) {
+	router.Use(platform.CorrelationIDMiddleware)
+	router.Use(platform.HTTPTelemetry(routePattern))
+	router.Use(middleware.Recoverer)
+}
+
+// routePattern is the pattern of the route that served r, which chi fills
+// in as it routes: the group's, "/api/sessions/*", when the group's own
+// gate answered before a route was chosen, and "" when none matched.
+func routePattern(r *http.Request) string {
+	return chi.RouteContext(r.Context()).RoutePattern()
 }
 
 // newHTTPServer is Run's HTTP server: addr and handler, and the replica's

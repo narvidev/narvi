@@ -456,14 +456,16 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxWebhookBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxWebhookBodyBytes)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			var maxBytesErr *http.MaxBytesError
 			if errors.As(err, &maxBytesErr) {
+				platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookTooLarge)
 				w.WriteHeader(http.StatusRequestEntityTooLarge)
 				return
 			}
+			platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -475,6 +477,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		presentedSig := strings.TrimPrefix(r.Header.Get("X-Hub-Signature-256"), signatureHeaderPrefix)
 		if err := platform.VerifyWebhookSignature(secret, body, presentedSig); err != nil {
 			logger.Warn("github: webhook signature verification failed", "error", err)
+			platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookBadSignature)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -486,6 +489,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		deliveryID := r.Header.Get("X-GitHub-Delivery")
 		if deliveryID == "" {
 			logger.Warn("github: webhook request missing X-GitHub-Delivery header")
+			platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -681,6 +685,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 			if releaseErr := deliveries.Release(ctx, githubDeliveryProvider, deliveryID); releaseErr != nil {
 				logger.Error("github: release webhook delivery claim failed", "error", releaseErr, "delivery_id", deliveryID)
 			}
+			platform.CountWebhookRejected(ctx, platform.WebhookGitHub, platform.WebhookMalformed)
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}

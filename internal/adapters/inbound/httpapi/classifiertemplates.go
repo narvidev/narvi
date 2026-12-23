@@ -163,7 +163,7 @@ func PreviewIntentTemplate() http.HandlerFunc {
 		ctx := r.Context()
 		logger := platform.Logger(ctx)
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req intentTemplatePreviewRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")
@@ -278,7 +278,7 @@ func UpsertIntentTemplate(pool *pgxpool.Pool, templates *postgres.PromptTemplate
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req intentTemplateUpsertRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body")

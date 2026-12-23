@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // codeInvalidRequest is JSON-RPC 2.0's own "Invalid Request" error code.
@@ -74,7 +76,7 @@ func rejectBatches(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, MaxRequestBodyBytes)
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			var mbe *http.MaxBytesError

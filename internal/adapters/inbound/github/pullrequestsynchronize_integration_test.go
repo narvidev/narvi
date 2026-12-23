@@ -24,6 +24,7 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // pullRequestSynchronizeBody builds a synthetic, real-shaped `pull_request`
@@ -378,10 +379,17 @@ func TestGitHubIntegration_PullRequestSynchronize_MalformedPayload_ReleasesClaim
 		t.Fatalf("set github pr session id: %v", err)
 	}
 
+	// Twice refused, twice counted: once undecodable, once naming no head
+	// commit.
 	const deliveryID = "delivery-malformed-retry"
-	status := postWebhookEventType(t, rig, malformedSynchronizeBody(), deliveryID, "pull_request")
-	if status != 400 {
-		t.Fatalf("malformed body status = %d, want 400", status)
+	var status int
+	for _, body := range [][]byte{malformedSynchronizeBody(), pullRequestSynchronizeBody(repoFullName, prNumber, "")} {
+		metrictest.Moved(t, "webhook_rejected_total", metrictest.Attrs{"provider": "github", "reason": "malformed"}, func() {
+			status = postWebhookEventType(t, rig, body, deliveryID, "pull_request")
+		})
+		if status != 400 {
+			t.Fatalf("malformed body %s: status = %d, want 400", body, status)
+		}
 	}
 
 	// Re-post the SAME delivery id, now with a valid body -- if the claim

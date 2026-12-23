@@ -123,7 +123,7 @@ func PostReleaseCompositionFindings(sandboxes *postgres.SandboxStore, releaseMan
 			return
 		}
 
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.PostReleaseCompositionFindingsRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())

@@ -2,11 +2,13 @@ package platform_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	colmetricpb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/sync/errgroup"
@@ -164,6 +168,161 @@ func TestSetupOTel_UnsetEndpoint_ExportsToStdout(t *testing.T) {
 	}
 	if !strings.Contains(string(captured), "narvi_test_stdout_marker_total") {
 		t.Errorf("captured stdout = %q, want it to contain the recorded counter's own name (proves this is a REAL stdout metric export, not incidental output)", captured)
+	}
+}
+
+// TestSetupOTel_UnsetEndpoint_WritesNoSpan: with no collector a span is
+// not sampled, so requests, each of which starts one, add nothing to the
+// process's own log (technical plan §51.4).
+func TestSetupOTel_UnsetEndpoint_WritesNoSpan(t *testing.T) {
+	ctx := t.Context()
+
+	captured := captureStdoutFD(t, func() {
+		shutdown, err := platform.SetupOTel(ctx, "narvi-test-no-span", "")
+		if err != nil {
+			t.Fatalf("SetupOTel() error = %v, want nil", err)
+		}
+		_, span := otel.Tracer("test-no-span").Start(ctx, "narvi_test_unsampled_span")
+		if span.SpanContext().IsSampled() {
+			t.Error("the span is sampled with no collector to send it to")
+		}
+		span.End()
+		if err := shutdown(ctx); err != nil {
+			t.Fatalf("shutdown() error = %v, want nil", err)
+		}
+	})
+	if strings.Contains(string(captured), "narvi_test_unsampled_span") {
+		t.Errorf("stdout holds the span: %q", captured)
+	}
+}
+
+// TestSetupOTel_InstallsTheRequestMetricsView: the provider the process
+// runs on keeps the request metric to its three attributes, whatever the
+// library that records it adds (technical plan §51.4).
+func TestSetupOTel_InstallsTheRequestMetricsView(t *testing.T) {
+	ctx := t.Context()
+
+	captured := captureStdoutFD(t, func() {
+		shutdown, err := platform.SetupOTel(ctx, "narvi-test-view", "")
+		if err != nil {
+			t.Fatalf("SetupOTel() error = %v, want nil", err)
+		}
+		h, err := otel.Meter("test-view").Float64Histogram(platform.HTTPServerDurationMetric)
+		if err != nil {
+			t.Fatalf("Float64Histogram() error = %v, want nil", err)
+		}
+		h.Record(ctx, 1, metric.WithAttributes(attribute.String("http.route", "/a-kept-route"), attribute.String("client.address", "a-dropped-address")))
+		if err := shutdown(ctx); err != nil {
+			t.Fatalf("shutdown() error = %v, want nil", err)
+		}
+	})
+	if got := string(captured); !strings.Contains(got, "/a-kept-route") || strings.Contains(got, "a-dropped-address") {
+		t.Errorf("exported %q, want the route kept and the address dropped", got)
+	}
+}
+
+// otlpReceiver is a collector that decodes every metrics export it gets and
+// answers traces with onTraces.
+func otlpReceiver(t *testing.T, onTraces http.HandlerFunc) (url string, exports func() []*colmetricpb.ExportMetricsServiceRequest) {
+	t.Helper()
+	var mu sync.Mutex
+	var got []*colmetricpb.ExportMetricsServiceRequest
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/traces", onTraces)
+	mux.HandleFunc("/v1/metrics", func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		req := &colmetricpb.ExportMetricsServiceRequest{}
+		if err != nil || proto.Unmarshal(body, req) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, req)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL, func() []*colmetricpb.ExportMetricsServiceRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// TestSetupOTel_TheLastMetricsSurviveASilentTracesRoute: a collector whose
+// traces route never answers costs the shutdown its deadline and the spans,
+// never the last metrics.
+func TestSetupOTel_TheLastMetricsSurviveASilentTracesRoute(t *testing.T) {
+	ctx := t.Context()
+	over := make(chan struct{})
+	url, exports := otlpReceiver(t, func(http.ResponseWriter, *http.Request) { <-over })
+	t.Cleanup(func() { close(over) }) // before the receiver's own Close, which waits for the handler
+
+	shutdown, err := platform.SetupOTel(ctx, "narvi-test-silent-traces", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := otel.Tracer("test-silent-traces").Start(ctx, "a span to flush")
+	span.End()
+	counter, err := otel.Meter("test-silent-traces").Int64Counter("narvi_test_last_export_total")
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.Add(ctx, 7)
+
+	bounded, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := shutdown(bounded); err == nil {
+		t.Error("shutdown() = nil, want the traces route's failure reported")
+	}
+	for _, export := range exports() {
+		if metricsRequestContainsIntSum(export, "narvi_test_last_export_total", 7) {
+			return
+		}
+	}
+	t.Errorf("the collector got %d metrics exports, none with the last count", len(exports()))
+}
+
+// TestSetupOTel_NoRequestSeriesIsFolded: the provider the process runs on
+// holds more routes and statuses than the SDK's own limit of 2000 series,
+// so an outage's first 500 on a route still keeps its route and its status.
+func TestSetupOTel_NoRequestSeriesIsFolded(t *testing.T) {
+	ctx := t.Context()
+	url, exports := otlpReceiver(t, func(http.ResponseWriter, *http.Request) {})
+	shutdown, err := platform.SetupOTel(ctx, "narvi-test-series", url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := otel.Meter("test-series").Float64Histogram(platform.HTTPServerDurationMetric)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const statuses = 12
+	for route := range platform.MaxRoutePatterns {
+		for status := range statuses {
+			h.Record(ctx, 1, metric.WithAttributes(attribute.String("http.route", fmt.Sprintf("/route/%d", route)), attribute.Int("http.response.status_code", 400+status)))
+		}
+	}
+	if err := shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	series := 0
+	for _, export := range exports() {
+		for _, rm := range export.GetResourceMetrics() {
+			for _, sm := range rm.GetScopeMetrics() {
+				for _, m := range sm.GetMetrics() {
+					for _, dp := range m.GetHistogram().GetDataPoints() {
+						series++
+						if len(dp.GetAttributes()) != 2 {
+							t.Fatalf("a series with attributes %v, want its route and its status", dp.GetAttributes())
+						}
+					}
+				}
+			}
+		}
+	}
+	if want := platform.MaxRoutePatterns * statuses; series != want {
+		t.Errorf("%d series exported, want %d", series, want)
 	}
 }
 

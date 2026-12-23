@@ -7,18 +7,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/narvidev/narvi/internal/app/actorauthz"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
 
 // accessCheckMetrics is a reader on the global OTel meter provider, set
@@ -26,11 +24,7 @@ import (
 // provider (sync.OnceValue), which hands every instrument made before a
 // provider is set over to the first one set, so this reader sees the
 // counter whichever test used it first.
-var accessCheckMetrics = sync.OnceValue(func() *sdkmetric.ManualReader {
-	reader := sdkmetric.NewManualReader()
-	otel.SetMeterProvider(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
-	return reader
-})
+var accessCheckMetrics = metrictest.Reader
 
 // accessCheckCount is client_ws_access_check_total{phase, outcome} so far.
 func accessCheckCount(t *testing.T, phase, outcome string) int64 {

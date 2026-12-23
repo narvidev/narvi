@@ -25,11 +25,12 @@ import (
 // Step) -- rendered inside the collapsed appendix below, EXACTLY the same
 // "typed fields -> rendered text, never parsed back" discipline as every
 // other field this function renders (review/doc.go's own top-level
-// stance): a finding's own IdentityHash is deliberately NOT rendered here
-// (an internal reconciliation key, not something a PR reader needs to
-// see) -- RenderAlreadyAnsweredFacts (reconcile.go) is the one place a
-// short form of it is ever surfaced, for a different, internal audience
-// (a re-reviewing agent's own prompt, not a human reading the PR).
+// stance): a finding's own IdentityHash is deliberately NOT rendered on its
+// line (an internal reconciliation key, not something a PR reader needs to
+// see). A short form of it is surfaced in two places: to a re-reviewing
+// agent (RenderAlreadyAnsweredFacts, reconcile.go), and here for the earlier
+// finding an escalated one names (rethinkNote), whose own line this comment
+// may not carry.
 //
 // # (§26.1): restructured into a merge readout
 //
@@ -324,14 +325,14 @@ func renderVerdictComment(cut *commentCut, v review.Verdict, shippable review.Sh
 			if f.Source == FindingSourceCounterReview {
 				note = checkedAdditionNote
 			}
-			list.add(f, note+repairNote(f)+findings.notCountedNote(f))
+			list.add(f, note+findings.repairNote(f)+findings.notCountedNote(f))
 		}
 		lists = append(lists, list)
 	}
 	if len(unverified) > 0 {
 		list := findingList{heading: fmt.Sprintf("\n"+unverifiedAdditionsHeading+"\n\n", len(unverified))}
 		for _, f := range unverified {
-			list.add(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+repairNote(f)+findings.notCountedNote(f))
+			list.add(f, " _(unverified: "+unverifiedAdditionReason(f.AdditionCheck)+")_"+findings.repairNote(f)+findings.notCountedNote(f))
 		}
 		lists = append(lists, list)
 	}
@@ -348,7 +349,7 @@ func renderVerdictComment(cut *commentCut, v review.Verdict, shippable review.Sh
 	if len(findings.CarriedOver) > 0 || withheld > 0 || withheldCouldNotRead > 0 {
 		list := findingList{heading: fmt.Sprintf("\n"+carriedOverHeading+"\n\n", len(findings.CarriedOver)+withheld+withheldCouldNotRead)}
 		for _, f := range findings.CarriedOver {
-			list.add(f.Finding, carriedOverNote(f))
+			list.add(f.Finding, carriedOverNote(f, findings.repairNote(f.Finding)))
 		}
 		if withheld > 0 {
 			list.after += fmt.Sprintf(withheldLine+"\n", withheld, severityCounts(findings.Withheld))
@@ -498,9 +499,10 @@ func severityCounts(c review.OpenFindings) string {
 
 // carriedOverNote is the server's note on a carried-over finding: whether
 // a fix was recorded without reaching the head, whether it is a
-// counter-review addition, checked or not, and what it rests on that the
+// counter-review addition, checked or not, how wide its fix must be
+// (repair, FindingsView.repairNote's answer) and what it rests on that the
 // reviewer could not read. An ordinary open finding gets none.
-func carriedOverNote(f StoredFinding) string {
+func carriedOverNote(f StoredFinding, repair string) string {
 	note := ""
 	if f.Source == FindingSourceCounterReview {
 		if f.UnverifiedAddition() {
@@ -512,7 +514,7 @@ func carriedOverNote(f StoredFinding) string {
 	if f.Status == FindingStatusFixRecorded {
 		note += " _(a fix was recorded and has not reached the head; still counted)_"
 	}
-	note += repairNote(f.Finding)
+	note += repair
 	if f.Standing() == StandingCouldNotRead {
 		note += couldNotReadNote(f.CouldNotRead)
 	}
@@ -540,11 +542,15 @@ func storedTextInCodeSpan(s string) string {
 
 // repairNote says how wide a finding's fix must be (§26.1) when it reaches
 // past the cited place: every place the same cause shows, with the
-// locator that finds them, or the approach itself. A local finding, or one
-// naming no scope, gets none. The locator is reviewer text, stored
-// sanitized, and shown in a code span that nothing in it can close or
-// break.
-func repairNote(f Finding) string {
+// locator that finds them, or the approach itself, naming the earlier
+// finding when it is the server that asks for it (v.Rethink, whatever the
+// reviewer's scope). A local finding, or one naming no scope, gets none.
+// The locator is reviewer text, stored sanitized, and shown in a code span
+// that nothing in it can close or break.
+func (v FindingsView) repairNote(f Finding) string {
+	if cause, ok := v.Rethink[f.IdentityHash]; ok {
+		return rethinkNote(f, cause)
+	}
 	switch f.RepairScope {
 	case review.RepairScopePattern:
 		return " _(repair every place the same cause shows: `" + storedTextInCodeSpan(f.RepairLocator) + "`)_"
