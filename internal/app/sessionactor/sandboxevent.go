@@ -280,7 +280,9 @@ func (a *Actor) armReadyWatchdogs(ctx context.Context, tx pgx.Tx, now time.Time)
 // why: those side effects can each individually exceed
 // platform.Timeouts.SandboxEventAckTimeout on real network latency, and
 // must never be able to delay a critical event's own ack past its 5s
-// window) -- and this function then returns transact's own error upward
+// window; a request_segment alone is answered after its write to the
+// request store, itself bounded under that window, since its ack says the
+// chunks are held) -- and this function then returns transact's own error upward
 // unchanged, so run()'s existing ErrStaleEpoch-is-fatal /
 // other-errors-are-logged-not-fatal behavior (actor.go) keeps working
 // exactly as it does today.
@@ -359,10 +361,10 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	var artifactEnded *artifactEndNote
 	// storeChunk and storeStep are what this event gives the request
 	// store (technical plan §52.4, requeststore.go): a request_segment's
-	// chunk, or the layout of a step whose manifest this event recorded.
+	// chunks, or the layout of a step whose manifest this event recorded.
 	// Read in the transact, written through the store only once it has
 	// committed, never inside it.
-	var storeChunk *requestChunk
+	var storeChunks *requestChunks
 	var storeStep *requestStep
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -371,7 +373,7 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		recapDelivered = false
 		interruptHandled, interrupted = false, nil
 		artifactEnded = nil
-		storeChunk, storeStep = nil, nil
+		storeChunks, storeStep = nil, nil
 		now := time.Now()
 
 		row, err := a.stores.sandbox.WithTx(tx).Get(ctx, a.sessionID)
@@ -431,17 +433,19 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 			return nil
 		}
 
-		// Technical plan §52.4 (requeststore.go): a chunk of a step's
-		// request is consumed into the request store, on the turn
+		// Technical plan §52.4 (requeststore.go): chunks of a step's
+		// request are consumed into the request store, on the turn
 		// processing under its prompt, and never stored in the session's
-		// events nor relayed to a page. It is read here and written once
-		// this transact has committed.
+		// events nor relayed to a page. They are read here and written once
+		// this transact has committed, before the event is answered. An
+		// event there is nothing to store of is acked: sending it again
+		// would change nothing.
 		if cmd.Type == requestSegmentEventType {
-			chunk, err := a.readRequestSegment(ctx, tx, cmd.Raw)
+			chunks, err := a.readRequestSegment(ctx, tx, cmd.Raw)
 			if err != nil {
 				return err
 			}
-			storeChunk = chunk
+			storeChunks = chunks
 			outcome.Persisted = true
 			outcome.AckID = peekAckID(cmd.Raw)
 			return nil
@@ -945,18 +949,23 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	// critical event's own ack to miss its window. The non-blocking
 	// select-with-default is safe regardless: the buffered channel wshub
 	// constructs makes this send always succeed immediately.
+	//
+	// One event waits: a request_segment's ack says its chunks' fate is
+	// settled (technical plan §52.4), so its write to the request store
+	// comes first, given up after RequestStoreCallTimeout, at most half
+	// that budget. It is never critical, and has no side effect below.
+	if err == nil && !staleGen && storeChunks != nil && !a.writeRequestChunks(ctx, storeChunks) {
+		outcome.AckID = ""
+	}
 	select {
 	case cmd.Reply <- outcome:
 	default:
 	}
 
 	if err == nil && !staleGen {
-		// The request store's writes (technical plan §52.4), each in a
-		// transaction of the store's own: this event's transact has
-		// committed, so neither waits on the actor's locks.
-		if storeChunk != nil {
-			a.writeRequestChunk(ctx, storeChunk)
-		}
+		// A step's layout (technical plan §52.4), in a transaction of the
+		// store's own: this event's transact has committed, so it never
+		// waits on the actor's locks.
 		if storeStep != nil {
 			a.writeRequestStep(ctx, storeStep)
 		}

@@ -16,7 +16,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type * as ReactRouter from '@tanstack/react-router'
 
-import type { Member, Plan, Session, SessionActivity, SessionListActivity, SessionOutcome } from '@narvi/contracts/rest-dtos'
+import type { Member, Plan, Session, SessionActivity, SessionListActivity, SessionOutcome, SessionTurn } from '@narvi/contracts/rest-dtos'
 
 import { ApiError } from '../../api/http'
 import { authQueryKeys, planQueryKeys, sessionListQueryKeys, sessionQueryKeys } from '../../api/queryKeys'
@@ -30,6 +30,7 @@ import type { SessionStreamSnapshot } from '../../ws/sessionStream'
 import type { EventEnvelope, SyncState } from '../../ws/types'
 import { activity, outcome, REVIEWED } from './fixtures/statePanel'
 import { chipsIn, ROW_CASES } from './fixtures/listRows'
+import { routing, turnThat } from './fixtures/routing'
 
 const SESSION = vi.hoisted(() => 'sess-open')
 
@@ -102,6 +103,9 @@ interface Reads {
   /** The session's action mark: an action in flight, or settled with no read after it yet. */
   mark?: SessionActionMark
   plans?: Plan[]
+  /** The turns read's answer, or its failure after an earlier answer. */
+  turns?: SessionTurn[]
+  turnsFailed?: boolean
 }
 
 function render(reads: Reads): string {
@@ -119,6 +123,8 @@ function render(reads: Reads): string {
   if (reads.list !== undefined) client.setQueryData(sessionListQueryKeys.list('mine'), { sessions: reads.list })
   if (reads.mark !== undefined) client.setQueryData(sessionQueryKeys.action(SESSION), reads.mark)
   if (reads.plans !== undefined) client.setQueryData(planQueryKeys.list(SESSION), { plans: reads.plans })
+  if (reads.turns !== undefined) client.setQueryData(sessionQueryKeys.turns(SESSION), { turns: reads.turns, truncated: false })
+  if (reads.turnsFailed) client.getQueryCache().find({ queryKey: sessionQueryKeys.turns(SESSION) })?.setState({ status: 'error', error: new ApiError(500, 'internal error', null), fetchStatus: 'idle' })
   const Workspace = Route.options.component
   if (!Workspace) throw new Error('the session route has no component')
   return renderToStaticMarkup(
@@ -540,5 +546,27 @@ describe("the rail's Plan names the build model (decision 71)", () => {
     const html = render({ session: session({ buildModelId: 'anthropic/claude-sonnet-5', buildEffort: 'medium' }), status: COMPLETED_RUN, plans: [plan] })
     const rail = /<h3>Plan<\/h3>([\s\S]*?)<h3>Turns<\/h3>/.exec(html)?.[1] ?? ''
     expect(rail).toContain('<dt>build</dt><dd><span class="nw">anthropic/claude-sonnet-5</span> · medium</dd>')
+  })
+})
+
+describe("the model router's chip on the session (technical plan §50.7, decision 87)", () => {
+  /** The router's chip in the header: its words, or null. */
+  const routerChipIn = (html: string): string | null => {
+    const head = /<header class="sess-head">([\s\S]*?)<\/header>/.exec(html)?.[1] ?? ''
+    const button = /<button type="button" class="chip rchip [a-z]+"[^>]*>([\s\S]*?)<\/button>/.exec(head)?.[1]
+    return button === undefined ? null : button.replace(/<[^>]*>/g, '')
+  }
+  const routed = session({ routing: routing() })
+
+  it.each<[string, Reads, string | null]>([
+    ['the last turn ran the pick', { session: routed, turns: [turnThat.ranThePick()] }, 'Routed · M· claude-sonnet-5 medium'],
+    ['the last turn did not', { session: routed, turns: [turnThat.ranThePick(), turnThat.namedItsModel()] }, 'Routed · M· not turn 2'],
+    ['the turns are not read yet', { session: routed }, 'Routed · M'],
+    // MUTATION TEST: pass turnsRead without looking at turnsQuery.isError and
+    // re-run -- the chip names the model an older read said ran.
+    ['the turns could not be read again', { session: routed, turns: [turnThat.ranThePick()], turnsFailed: true }, 'Routed · M'],
+    ['the router never considered the session', { session: session({ routing: null }), turns: [turnThat.ranWithTheRouterOff()] }, null],
+  ])('%s', (_name, reads, expected) => {
+    for (const role of ['admin', 'viewer'] as const) expect(routerChipIn(render({ ...reads, me: member(role) }))).toBe(expected)
   })
 })

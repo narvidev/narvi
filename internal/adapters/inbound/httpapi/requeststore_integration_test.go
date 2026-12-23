@@ -184,7 +184,7 @@ func TestGetStepRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, seg := range segments {
-		if _, err := withKey.WriteChunk(ctx, turn.ID, seg.SHA256, 0, 1, seg.Data); err != nil {
+		if _, err := withKey.WriteChunks(ctx, turn.ID, []requeststore.Chunk{{SHA256: seg.SHA256, Chunks: 1, Data: seg.Data}}); err != nil {
 			t.Fatal(err)
 		}
 	}

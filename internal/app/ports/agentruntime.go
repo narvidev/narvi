@@ -18,7 +18,8 @@ import (
 type AgentEvent struct {
 	// Payload is the concrete sandboxws.* event value (e.g.
 	// sandboxws.Token{...}, sandboxws.ExecutionComplete{...}), ready to
-	// hand directly to wsbridge.Bridge.SendCritical/SendBestEffort.
+	// hand directly to wsbridge.Bridge.SendCritical/SendBestEffort, or a
+	// RequestSegments.
 	Payload any
 
 	// Critical reports whether Payload is one of the 6 critical types
@@ -34,6 +35,25 @@ type AgentEvent struct {
 	// AckID is the deterministic "{type}:{messageId}" ack identifier
 	// (§6.1), populated only when Critical is true.
 	AckID string
+}
+
+// RequestSegments is an AgentEvent's Payload that is no wire event: the
+// segments of one model step's request, on a turn whose prompt asked for
+// them (technical plan §52.4). The caller hands them to wsbridge.Bridge.
+// SendRequestSegments, which sends what the control plane does not hold
+// yet and buffers nothing; never critical. Data belongs to the adapter:
+// nothing keeps it past the call.
+type RequestSegments struct {
+	// PromptMessageID is the turn's prompt.
+	PromptMessageID string
+	Segments        []RequestSegment
+}
+
+// RequestSegment is one segment of a step's request: its bytes, named by
+// their hex sha256.
+type RequestSegment struct {
+	SHA256 string
+	Data   []byte
 }
 
 // ConversationIDReporter is StartTurn's early-conversation-id-reporting

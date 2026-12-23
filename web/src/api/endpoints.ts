@@ -50,6 +50,7 @@ import type {
   EventsResponse,
   FalsePositivePattern,
   FreezeAutonomyRequest,
+  LabelModelRouterSessionRequest,
   LinkMemberIdentityRequest,
   ListAuditLogResponse,
   ListAutomationInvocationsResponse,
@@ -78,6 +79,7 @@ import type {
   MintUploadRequest,
   MintUploadResponse,
   ModelCatalog,
+  ModelRouter,
   OpenCodeConfig,
   PlanActionResponse,
   PreviewIntentTemplateRequest,
@@ -107,6 +109,7 @@ import type {
   SetAutomationModelRequest,
   SessionActivity,
   SessionOutcome,
+  SessionRoutingDecision,
   ShadowLedgerSummary,
   StopSessionResponse,
   TurnPlatformSwitchOffRequest,
@@ -343,6 +346,16 @@ export function retireAddedModel(addedModelId: string, signal?: AbortSignal): Pr
 /** restoreAddedModel calls POST /api/models/added/:id/restore -- a new revision, probed before it serves. Admin only server-side. */
 export function restoreAddedModel(addedModelId: string, signal?: AbortSignal): Promise<AddedModel> {
   return request<AddedModel>(addedModelPath(addedModelId, 'restore'), { method: 'POST', signal })
+}
+
+/** getModelRouter calls GET /api/model-router (technical plan §50.7) -- the model router's trigger and every version of its parameters. Readable by every signed-in role (authz.ActionViewAnalytics): the Session view's chip reads a version's limits from it. */
+export function getModelRouter(signal?: AbortSignal): Promise<ModelRouter> {
+  return request<ModelRouter>('/api/model-router', { signal })
+}
+
+/** labelModelRouterSession calls PUT /api/model-router/sessions/:id/label (technical plan §50.6) -- an administrator's say on how hard a rated session's work truly was; answers the session's routing decision with its label. Admin only server-side (authz.ActionManageModelRouter); 409 for a session whose rater stated nothing to label. It changes no turn. */
+export function labelModelRouterSession(sessionId: string, body: LabelModelRouterSessionRequest, signal?: AbortSignal): Promise<SessionRoutingDecision> {
+  return request<SessionRoutingDecision>(`/api/model-router/sessions/${encodeURIComponent(sessionId)}/label`, { method: 'PUT', body, signal })
 }
 
 /** mintUpload calls POST /api/sessions/:id/uploads (§28.4/§28.5) -- the browser-facing mint variant (attachments.ts's own runUpload calls this as step 1 of mint -> PUT -> confirm). */

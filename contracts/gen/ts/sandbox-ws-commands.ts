@@ -193,7 +193,7 @@ export interface Shutdown {
   gen: number;
 }
 /**
- * Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol).
+ * Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol), or a request_segment whose chunks' fate is settled (§52.4).
  */
 export interface Ack {
   type: 'ack';
