@@ -2129,6 +2129,48 @@ type McpOauthRefreshToken struct {
 	SupersededBy   pgtype.UUID        `json:"superseded_by"`
 }
 
+type ModelRelayCall struct {
+	ID                 pgtype.UUID        `json:"id"`
+	ScopeID            pgtype.UUID        `json:"scope_id"`
+	Issuance           int32              `json:"issuance"`
+	Pass               string             `json:"pass"`
+	Model              string             `json:"model"`
+	State              string             `json:"state"`
+	ReservedMicros     int64              `json:"reserved_micros"`
+	CostMicros         *int64             `json:"cost_micros"`
+	AnsweredModel      *string            `json:"answered_model"`
+	InputTokens        *int64             `json:"input_tokens"`
+	CacheReadTokens    *int64             `json:"cache_read_tokens"`
+	CacheWriteTokens   *int64             `json:"cache_write_tokens"`
+	CacheWrite1hTokens *int64             `json:"cache_write_1h_tokens"`
+	OutputTokens       *int64             `json:"output_tokens"`
+	HttpStatus         *int32             `json:"http_status"`
+	StartedAt          pgtype.Timestamptz `json:"started_at"`
+	EndedAt            pgtype.Timestamptz `json:"ended_at"`
+}
+
+type ModelRelayScope struct {
+	ID            pgtype.UUID        `json:"id"`
+	Kind          string             `json:"kind"`
+	TurnID        pgtype.UUID        `json:"turn_id"`
+	Models        []string           `json:"models"`
+	CeilingMicros int64              `json:"ceiling_micros"`
+	ChargedMicros int64              `json:"charged_micros"`
+	Issuance      int32              `json:"issuance"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	Refusal       *string            `json:"refusal"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type ModelRelayToken struct {
+	TokenHash string             `json:"token_hash"`
+	ScopeID   pgtype.UUID        `json:"scope_id"`
+	Issuance  int32              `json:"issuance"`
+	Pass      string             `json:"pass"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type ModelRouterParameter struct {
 	ID            pgtype.UUID        `json:"id"`
 	Version       string             `json:"version"`

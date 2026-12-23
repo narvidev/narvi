@@ -13333,13 +13333,13 @@ Steps 209-211, Phase 21: accounts and the adapter in either order, then the choi
 
 The model relay is the control plane's route between an engine run and a model's provider: the run
 holds a token, never the provider's key. This section is what a relayed call may ask and what it
-costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
-pull requests. The defaults, and the page each fact about a provider comes from, are in
-docs/DECISIONS.md.
+costs, `internal/domain/modelrelay`, pure, and the ledger that holds an attempt to it,
+`internal/app/modelrelay`; the routes are Step 283's later pull requests. The defaults, and the page
+each fact about a provider comes from, are in docs/DECISIONS.md.
 
 The relay speaks the provider's own protocol, so pi keeps its own client and only the address
 changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
-first.
+first, OpenAI's comes next, and Google's before reviews move to the engine by default (Step 281).
 
 - **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
   those the pinned pi sends. Anything else is refused, by its path and never its value, before
@@ -13363,6 +13363,24 @@ first.
 
 A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
 and the attempt's next call is the one refused.
+
+**The ledger** (migration `000228`) holds, for one attempt, keyed by its turn:
+
+- **Its scope** (`model_relay_scopes`): the models it may call, its ceiling, what its calls are
+  charged, and the turn's deadline. Every reservation and every settlement takes this row's lock and holds it for
+  a few statements, never during a call.
+- **Its tokens** (`model_relay_tokens`): one per engine pass, kept as a sha256 alone. A call counts
+  for the pass whose token it was made under. Issued again, for another run of the same attempt, the
+  earlier tokens stop; what was spent stays charged. Revoked, the attempt has no token again.
+- **Its calls** (`model_relay_calls`): each written with its reservation before the provider is
+  called, then ended once, `answered` or `failed`, at what it cost. A call cut off by a crash stays
+  `open` and charged its reservation. No request and no answer is stored.
+
+The ingest of a run record reads `reviewengine.RelayLedger` from it: for each pass, the calls of the
+current issuance that the provider answered. A read that fails gives an unread ledger, never an empty
+one. An attempt whose ceiling, or whose number of calls, refused a call for good keeps that reason, and
+its review check says so when it ends with no verdict (`relay_ceiling`). A call the ceiling refuses
+only for what the running calls hold is told to wait, and nothing is kept.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -15457,9 +15475,10 @@ and calls it again on the strict-tools fallback). `piruntime/extension/trace.ts`
 API family, `anthropic-messages`: its body is what the Anthropic SDK sends, the payload with `stream`
 set as pi-ai sets it, a deprecated `output_format` moved and `betas`, `user_profile_id` and
 `workspace_id` taken out (`@anthropic-ai/sdk` `resources/beta/messages/messages.js`, `create`), then
-`JSON.stringify` (`internal/request-options.js`). Step 283 has not named its first providers; this is
-the family pi runs Anthropic's models through and the one the rig's loopback fake serves, and any
-other family is recorded as one unsegmented unit with no digest, its bytes not this file's to know.
+`JSON.stringify` (`internal/request-options.js`). Of Step 283's first providers, Anthropic and
+OpenAI, this is the family pi runs Anthropic's models through, and the one the rig's loopback fake
+serves; any other family is recorded as one unsegmented unit with no digest, its bytes not this
+file's to know.
 The serialiser writes what `JSON.stringify` writes, and the result is compared with
 `JSON.stringify` itself, a difference recording the request unsegmented: "exactly" holds by check,
 not by care. A span is a section of pi's system text (each tagged `<name>` section, Narvi's
