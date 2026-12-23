@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,7 +74,41 @@ func newSlowFakeSlackMember(t *testing.T, member map[string]any, delay time.Dura
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(server.Close)
-	return slackapi.New(server.Client(), server.URL, "test-bot-token"), &usersInfoCalls, &authTestCalls
+	httpClient := server.Client()
+	transport := &closableTransport{next: httpClient.Transport}
+	httpClient.Transport = transport
+	t.Cleanup(transport.close) // runs before server.Close
+	return slackapi.New(httpClient, server.URL, "test-bot-token"), &usersInfoCalls, &authTestCalls
+}
+
+// closableTransport carries a fake Slack client's calls until close, which
+// waits for those under way; every later call fails without being sent.
+//
+// GetUserEmail starts auth.test on a context of its own and, when
+// users.info fails, returns while that call may still be to send. Sent once
+// the test is over, it would reach the fake a later test started on the
+// freed port, and be counted there.
+type closableTransport struct {
+	next http.RoundTripper
+
+	// mu is read-locked for the length of a call.
+	mu     sync.RWMutex
+	closed bool
+}
+
+func (c *closableTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.closed {
+		return nil, errors.New("the test that owns this fake Slack is over")
+	}
+	return c.next.RoundTrip(r)
+}
+
+func (c *closableTransport) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
 }
 
 // fastIdentityFetchTimeouts is DefaultTimeouts with a short profile-email

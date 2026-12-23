@@ -442,6 +442,7 @@ func NewHandler(deps Deps) http.HandlerFunc {
 		if !verifySlackRequest(w, r, body, deps.SigningSecret, deps.TimestampWindow, logger) {
 			return
 		}
+		body = platform.StorableJSON(body)
 
 		// Cheapest possible check first: a url_verification handshake
 		// carries no "event"/"event_id" at all, so it is recognized (and

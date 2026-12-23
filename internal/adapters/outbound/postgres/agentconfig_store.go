@@ -61,3 +61,10 @@ func (s *AgentConfigStore) Delete(ctx context.Context, environmentID *string) (s
 	}
 	return s.q.DeleteEnvironmentAgentConfig(ctx, environmentID)
 }
+
+// ListForDelivery reads the global document and, when environmentID is not
+// nil, that environment's, in one query: 0, 1 or 2 rows, the sandbox
+// delivery route's one read.
+func (s *AgentConfigStore) ListForDelivery(ctx context.Context, environmentID *string) ([]sqlcgen.AgentConfig, error) {
+	return s.q.ListAgentConfigsForDelivery(ctx, environmentID)
+}

@@ -231,12 +231,12 @@ type Config struct {
 	RuntimeGID uint32
 
 	// GitDirRoot (§30.5) is the sandbox-wide root
-	// internal/sandboxagent/gitdir seeds every repo's own agent-owned
-	// git-dir under -- gitdir.Layout.Root, gitdir.EnsureRoot's own
+	// internal/sandboxagent/gitdir keeps every repo's own private
+	// repository under -- gitdir.Layout.Root, gitdir.EnsureRoot's own
 	// argument. Resolved by Load from NARVI_GIT_DIR_ROOT: unset uses
 	// defaultGitDirRoot; set to anything empty, non-absolute, or nested
-	// UNDER WorkspaceDir is a fail-fast *InvalidGitDirRootError -- an
-	// agent-owned git-dir living inside the runtime-owned workspace tree
+	// UNDER WorkspaceDir is a fail-fast *InvalidGitDirRootError -- a
+	// private repository living inside the runtime-owned workspace tree
 	// would defeat the entire structural guarantee this Step exists to
 	// provide (the runtime could then reach it via an ordinary path
 	// inside its own tree).
@@ -452,9 +452,9 @@ func (e *RuntimeGIDIsRootError) Error() string {
 // an absolute NARVI_GIT_DIR_ROOT (e.g. "/srv/narvi") would satisfy
 // neither the forward nor the reverse check, silently accepting a
 // configuration where a session repo literally named "workspace" resolves
-// GitDir to WorkspaceDir itself -- gitdir.Seed's own first destructive
-// step, os.RemoveAll(repo.GitDir), would then delete the entire
-// workspace. GitDirRoot was already required absolute; WorkspaceDir was
+// the repo's private repository to WorkspaceDir itself --
+// gitdir.EnsureStore, which removes whatever is not a private repository
+// at that path (os.RemoveAll), would then delete the entire workspace. GitDirRoot was already required absolute; WorkspaceDir was
 // not. Failing closed here -- rejecting a relative WorkspaceDir outright,
 // before validateGitDirRoot's own relationship checks ever run -- removes
 // the mismatched-operand case that made filepath.Rel error in the first
@@ -504,16 +504,16 @@ func (e *InvalidGitDirRootError) Error() string {
 // (Correction, review): the original version of this function only ever
 // checked the first direction (root under-or-equal workspaceDir). It
 // never checked the REVERSE -- workspaceDir under-or-equal root -- which
-// is exactly as dangerous: gitdir.Layout.Repo builds GitDir as
-// filepath.Join(Root, name), and gitdir.Seed's very first destructive
-// step is os.RemoveAll(repo.GitDir). An operator who sets GitDirRoot to
-// WorkspaceDir's own parent directory (e.g. WorkspaceDir=/srv/narvi/
-// workspace, GitDirRoot=/srv/narvi) makes a session repo NAMED
-// "workspace" resolve GitDir to WorkspaceDir itself
-// (filepath.Join("/srv/narvi", "workspace") == "/srv/narvi/workspace") --
-// reposource.ValidateRepoName accepts "workspace" as an ordinary
-// identifier -- so Seed's own RemoveAll deletes the entire workspace,
-// every repo in it, not just the one being (re-)seeded. Both directions
+// is exactly as dangerous: gitdir.Layout.Store names a repo's private
+// repository filepath.Join(Root, name), and gitdir.EnsureStore removes
+// whatever is not one at that path (os.RemoveAll). An operator who sets
+// GitDirRoot to WorkspaceDir's own parent directory (e.g.
+// WorkspaceDir=/srv/narvi/workspace, GitDirRoot=/srv/narvi) makes a session
+// repo NAMED "workspace" resolve its private repository to WorkspaceDir
+// itself (filepath.Join("/srv/narvi", "workspace") ==
+// "/srv/narvi/workspace") -- reposource.ValidateRepoName accepts
+// "workspace" as an ordinary identifier -- so EnsureStore deletes the
+// entire workspace, every repo in it, not just that one. Both directions
 // are checked here, symmetrically, against CLEANED paths (filepath.Clean
 // -- so a trailing slash or a "GitDirRoot/.." style value cannot dodge
 // either check).
@@ -527,10 +527,10 @@ func validateGitDirRoot(root, workspaceDir string) error {
 	cleanRoot := filepath.Clean(root)
 	cleanWorkspace := filepath.Clean(workspaceDir)
 	if isPathUnderOrEqual(cleanRoot, cleanWorkspace) {
-		return &InvalidGitDirRootError{Value: root, Reason: fmt.Sprintf("must not be nested under WorkspaceDir (%s) -- an agent-owned git-dir inside the runtime-owned workspace tree defeats the structural guarantee §30.5 provides", workspaceDir)}
+		return &InvalidGitDirRootError{Value: root, Reason: fmt.Sprintf("must not be nested under WorkspaceDir (%s) -- a private repository inside the runtime-owned workspace tree defeats the structural guarantee §30.5 provides", workspaceDir)}
 	}
 	if isPathUnderOrEqual(cleanWorkspace, cleanRoot) {
-		return &InvalidGitDirRootError{Value: root, Reason: fmt.Sprintf("must not contain WorkspaceDir (%s) -- a session repo name could then resolve GitDirRoot/<name> to WorkspaceDir itself, letting gitdir.Seed's own RemoveAll delete the whole workspace", workspaceDir)}
+		return &InvalidGitDirRootError{Value: root, Reason: fmt.Sprintf("must not contain WorkspaceDir (%s) -- a session repo name could then resolve GitDirRoot/<name> to WorkspaceDir itself, which gitdir.EnsureStore would then delete", workspaceDir)}
 	}
 	return nil
 }

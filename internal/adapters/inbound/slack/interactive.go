@@ -284,7 +284,7 @@ func NewInteractivityHandler(deps InteractiveDeps) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "malformed form-encoded body")
 			return
 		}
-		rawPayload := values.Get("payload")
+		rawPayload := string(platform.StorableJSON([]byte(values.Get("payload"))))
 		if rawPayload == "" {
 			platform.CountWebhookRejected(ctx, platform.WebhookSlack, platform.WebhookMalformed)
 			writeError(w, http.StatusBadRequest, "missing payload field")

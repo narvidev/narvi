@@ -3,10 +3,12 @@ package gitclone_test
 import (
 	"context"
 	"encoding/hex"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/gitstate"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitclone"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
+	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
@@ -85,7 +88,7 @@ func originCommit(t *testing.T, origin, file, content string) string {
 }
 
 // TestSyncAll_FetchesThroughTheStoreAndPublishes: a warm boot fetches
-// origin into the repo's private store, at <git-dir root>/<name>.store,
+// origin into the repo's private store, at <git-dir root>/<name>,
 // and publishes what it fetched into the runtime's tree; nothing of the
 // store's own namespace reaches the tree, and no tag either: the boot's
 // fetch of one branch follows none, as it never did.
@@ -100,8 +103,8 @@ func TestSyncAll_FetchesThroughTheStoreAndPublishes(t *testing.T) {
 	if result.Err != nil || result.State != gitstate.StateReady {
 		t.Fatalf("the boot = state %q, error %v, want ready", result.State, result.Err)
 	}
-	if _, err := os.Stat(filepath.Join(r.layout.Root, "repo1.store", "objects")); err != nil {
-		t.Fatalf("no store at <git-dir root>/repo1.store: %v", err)
+	if _, err := os.Stat(filepath.Join(r.layout.Root, "repo1", "objects")); err != nil {
+		t.Fatalf("no store at <git-dir root>/repo1: %v", err)
 	}
 	if got := r.store(t, "rev-parse", "refs/remotes/origin/main"); got != tip {
 		t.Errorf("store origin/main = %q, want origin's %s", got, tip)
@@ -467,5 +470,84 @@ func TestCheckoutPullRef_BuildsAMissingStoreWithinOneBound(t *testing.T) {
 				t.Errorf("worktree HEAD = %s, want it untouched at %s", head, before)
 			}
 		})
+	}
+}
+
+// TestEnsureStore_LegacyAgentGitDirRemovedAtBoot: an image or a snapshot
+// taken by an earlier sandbox-agent carries, at the store's own path, the
+// git-dir it shared with the runtime, whose objects, refs and logs are
+// links into the runtime's .git. A warm boot removes it before any git
+// command opens it, builds a store in its place, and leaves the runtime's
+// repository whole.
+func TestEnsureStore_LegacyAgentGitDirRemovedAtBoot(t *testing.T) {
+	t.Parallel()
+	r := newStoreRig(t)
+	local := originCommit(t, r.wt, "local.txt", "the runtime's own\n")
+	store := r.layout.Store("repo1").GitDir
+	gitdirtest.NewLayout(t, gitdirtest.Self()).SharedShape(t, r.wt, store)
+	var onStore []string
+	sup := supervisor.New()
+	sup.Observe(func(spec supervisor.Spec) {
+		if spec.Dir == store || slices.ContainsFunc(spec.Args, func(arg string) bool { return strings.Contains(arg, store) }) {
+			onStore = append(onStore, strings.Join(spec.Args, " "))
+		}
+	})
+
+	_, err := gitclone.SyncAll(context.Background(), sup, r.layout, r.rt, []sessionconfig.SessionConfigReposElem{{Name: "repo1", Url: r.url}}, nil, "legacy",
+		testCloneTimeout, testFetchStepTimeout, testSyncStepTimeout, testStopGrace, func(string, string, string) {},
+		func(string, float64, bool) {}, noopGitCheckoutTiming)
+
+	if err != nil {
+		t.Fatalf("the boot = %v, want success", err)
+	}
+	if len(onStore) == 0 || !strings.HasPrefix(onStore[0], "init ") {
+		t.Errorf("git commands on the store's path = %q, want init first: nothing opens the shared git-dir", onStore)
+	}
+	entries, err := os.ReadDir(store)
+	if err != nil {
+		t.Fatalf("read the store: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink != 0 {
+			t.Errorf("the store still holds the link %s", entry.Name())
+		}
+	}
+	if got := r.store(t, "rev-parse", "--is-bare-repository"); got != "true" {
+		t.Errorf("the store's is-bare-repository = %q, want true", got)
+	}
+	if got := r.runtime(t, "rev-parse", "refs/heads/main"); got != local {
+		t.Errorf("the runtime's main = %q, want its own %s kept", got, local)
+	}
+	runGit(t, r.wt, "fsck", "--connectivity-only")
+}
+
+// TestCleanForImageBuild_LeavesTheStoreIntact: the clean before an image
+// is captured discards what setup.sh left in the runtime's tree and
+// changes nothing of the repo's store, so a boot from the image fetches
+// into it incrementally.
+func TestCleanForImageBuild_LeavesTheStoreIntact(t *testing.T) {
+	t.Parallel()
+	r := newStoreRig(t)
+	if result, _ := r.boot(t, r.url, strPtr("main")); result.Err != nil {
+		t.Fatalf("the boot = %v, want success", result.Err)
+	}
+	writeWorktreeFile(t, r.wt, "residue.txt", "setup's\n")
+	store := r.layout.Store("repo1")
+	before := gitdirtest.Snapshot(t, store.GitDir)
+
+	err := gitclone.CleanForImageBuild(context.Background(), supervisor.New(), r.rt, []string{"repo1"}, filepath.Join(t.TempDir(), "credentials"),
+		testSyncStepTimeout, testStopGrace)
+
+	if err != nil {
+		t.Fatalf("CleanForImageBuild = %v, want nil", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.wt, "residue.txt")); !os.IsNotExist(err) {
+		t.Errorf("residue.txt after the clean: %v, want it gone", err)
+	}
+	if after := gitdirtest.Snapshot(t, store.GitDir); !maps.Equal(before, after) {
+		t.Errorf("the clean changed the store:\nbefore %v\nafter  %v", before, after)
+	}
+	if !gitdir.StoreBuilt(store) {
+		t.Errorf("no store at %s after the clean", store.GitDir)
 	}
 }

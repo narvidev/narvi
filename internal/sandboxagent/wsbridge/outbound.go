@@ -49,8 +49,8 @@ func (b *Bridge) SendCritical(ctx context.Context, msg any, ackID string) error 
 			ErrFrameTooLarge, ackID, len(payload), platform.DefaultFrameReadLimitBytes)
 	}
 
-	entry, conn, bound := b.enqueue(ctx, outboundEntry{ackID: ackID, critical: true, payload: payload})
-	b.bestEffortSend(ctx, entry, conn, bound)
+	entry, conn, terms := b.enqueue(ctx, outboundEntry{ackID: ackID, critical: true, payload: payload})
+	b.bestEffortSend(ctx, entry, conn, terms)
 	return nil
 }
 
@@ -84,8 +84,8 @@ func (b *Bridge) SendBestEffort(ctx context.Context, msg any) error {
 		entry.payload, entry.cutPath = fitted, path
 	}
 
-	entry, conn, bound := b.enqueue(ctx, entry)
-	b.bestEffortSend(ctx, entry, conn, bound)
+	entry, conn, terms := b.enqueue(ctx, entry)
+	b.bestEffortSend(ctx, entry, conn, terms)
 	return nil
 }
 
@@ -98,8 +98,8 @@ func (b *Bridge) warnNotSent(ctx context.Context, payload []byte, bound int) {
 	if err != nil {
 		return
 	}
-	entry, conn, connBound := b.enqueue(ctx, outboundEntry{payload: warning, notice: true})
-	b.bestEffortSend(ctx, entry, conn, connBound)
+	entry, conn, terms := b.enqueue(ctx, outboundEntry{payload: warning, notice: true})
+	b.bestEffortSend(ctx, entry, conn, terms)
 }
 
 // SendBootProgress translates one internal/sandboxagent/services.
@@ -135,8 +135,8 @@ func (b *Bridge) SendBootProgress(ctx context.Context, event services.BootProgre
 }
 
 // bestEffortSend attempts to write entry on conn, the connection enqueue
-// returned when it buffered entry, fitted to bound, the largest message
-// that connection's peer reads (Fit), silently doing nothing if there was
+// returned when it buffered entry, fitted to the largest message that
+// connection's peer reads (terms.bound, Fit), silently doing nothing if there was
 // no connection or the write fails -- the caller (SendCritical/
 // SendBestEffort) has already buffered entry, so eventual delivery is
 // guaranteed via the next (re)connect's flushBuffer regardless of whether
@@ -146,18 +146,21 @@ func (b *Bridge) SendBootProgress(ctx context.Context, event services.BootProgre
 //
 // An entry that cannot be fitted is not written on conn, and stays
 // buffered for a later connection that reads more; a warning naming it
-// goes out once (warnOnce), written here on conn.
-func (b *Bridge) bestEffortSend(ctx context.Context, entry outboundEntry, conn *websocket.Conn, bound int) {
-	if conn == nil {
+// goes out once (warnOnce), written here on conn. A request_segment is
+// not written on a connection whose control plane did not state that it
+// consumes them (terms.admits): it stays buffered the same way, with no
+// warning.
+func (b *Bridge) bestEffortSend(ctx context.Context, entry outboundEntry, conn *websocket.Conn, terms connTerms) {
+	if conn == nil || !terms.admits(entry) {
 		return
 	}
-	payload, _, ok := Fit(entry.payload, bound, entry.cutPath)
+	payload, _, ok := Fit(entry.payload, terms.bound, entry.cutPath)
 	if !ok {
-		warning, warned := b.warnOnce(entry, bound)
+		warning, warned := b.warnOnce(entry, terms.bound)
 		if !warned {
 			return
 		}
-		if payload, _, ok := Fit(warning.payload, bound, nil); ok {
+		if payload, _, ok := Fit(warning.payload, terms.bound, nil); ok {
 			_ = conn.Write(ctx, websocket.MessageText, payload)
 		}
 		return

@@ -24,9 +24,6 @@ type Side struct {
 	store    *githarden.Store
 	runtime  *Runtime
 	workTree string
-	// legacyObjects makes a receive into the store report
-	// legacyObjectChecks rather than fail on them.
-	legacyObjects bool
 }
 
 // StoreSide is the private store, every process on it run as
@@ -35,25 +32,24 @@ func StoreSide(store githarden.Store) Side {
 	return Side{store: &store}
 }
 
-// StoreSideAcceptingLegacyObjects is StoreSide, except that a receive into
-// it reports the checks legacyObjectChecks names instead of failing on
-// them. It is for the store's seed: origin's history as the runtime's tree
-// holds it, which may carry objects an early git, or another tool, wrote.
-// As a sending side it is StoreSide.
-func StoreSideAcceptingLegacyObjects(store githarden.Store) Side {
-	return Side{store: &store, legacyObjects: true}
+// legacyObjectChecks are the fsck checks transfer.fsckObjects makes fatal
+// that objects written by an early git or another tool can fail without
+// harm: a tree entry's mode padded with a zero, a tree entry naming the
+// null object, a NUL in a commit, and an author's, committer's or tagger's
+// date or time zone git would not write (no space before it, padded with a
+// zero, out of range, not a number). A receive into the store reports them
+// and takes the object: a repository's own history can hold one, and so
+// can a history the runtime merged into the branch it pushes, which the
+// remote judges. Every other check stays fatal on every receive into the
+// store: every other error-level one, the .gitmodules and symlink checks
+// among them, and each warning about a tree entry's name (empty, holding a
+// '/', '.', '..', '.git', or too long), a path no checkout may write. An
+// object the store holds is never checked again: a later receive finds it
+// there and does not move it.
+var legacyObjectChecks = []string{
+	"zeroPaddedFilemode", "nullSha1", "nulInCommit",
+	"missingSpaceBeforeDate", "zeroPaddedDate", "badDate", "badDateOverflow", "badTimezone",
 }
-
-// legacyObjectChecks are the fsck checks, warnings by default, that
-// transfer.fsckObjects makes fatal and that objects written by an early
-// git or another tool can fail: a tree entry's mode padded with a zero, a
-// tree entry naming the null object, a NUL in a commit. Every other check
-// stays fatal on every receive into the store: each error-level one, the
-// .gitmodules checks among them, and each warning about a tree entry's
-// name (empty, holding a '/', '.', '..', '.git', or too long), a path no
-// checkout may write. An object the store holds is never checked again: a
-// later receive finds it there and does not move it.
-var legacyObjectChecks = []string{"zeroPaddedFilemode", "nullSha1", "nulInCommit"}
 
 // RuntimeSide is the runtime's work tree workTree, every process on it run
 // as rt.
@@ -75,21 +71,19 @@ const bridgeURL = "fd::3"
 // error message.
 const stderrTailBytes = 4096
 
-// bridgeFetchFlags keep a receiving fetch to the refs its refspecs name:
-// no tag following, no FETCH_HEAD, no pruning, no submodules, no
-// automatic gc or maintenance, whatever the receiving repository's
-// configuration says (the shared agent git-dir's fetches, gitdir.Seed's
-// config, did none of these either).
-var bridgeFetchFlags = []string{
+// fetchFlags keep a receiving fetch to the refs its refspecs name: no tag
+// following, no FETCH_HEAD, no pruning, no submodules, no automatic gc or
+// maintenance, whatever the receiving repository's configuration says.
+var fetchFlags = []string{
 	"--no-tags", "--no-write-fetch-head", "--no-prune", "--no-recurse-submodules", "--no-auto-maintenance",
 }
 
 // Transfer moves the objects refspecs need, and the refs they name, from
 // one side to the other, through a socket between two git processes
 // (technical plan §30.5): `git upload-pack` on the sending side, `git
-// fetch fd::3` on the receiving one, joined by a Unix socket pair. Each process runs as the
-// uid that owns the repository it opens, and opens no path of the other
-// side: what crosses is git's own protocol, version 2.
+// fetch fd::3` on the receiving one, joined by a Unix socket pair. Each
+// process runs as the uid that owns the repository it opens, and opens no
+// path of the other side: what crosses is git's own protocol, version 2.
 //
 // So sandbox-agent's processes open the store and nothing else, whatever
 // the runtime planted in its tree. Publishing (store to runtime), the
@@ -100,8 +94,11 @@ var bridgeFetchFlags = []string{
 // store), the runtime's upload-pack resolves the runtime's tree, its
 // objects/info/alternates included, as the runtime; sandbox-agent's fetch
 // only receives bytes, checks every object (transfer.fsckObjects, less
-// legacyObjectChecks for StoreSideAcceptingLegacyObjects; index-pack
-// hashes each one), and writes the store under refs/narvi/ alone.
+// legacyObjectChecks; index-pack hashes each one), and writes the store
+// under refs/narvi/ alone, once it has received everything: a read that
+// fails or is cut leaves nothing there (incoming). A branch whose history
+// is shallow and which the store cannot complete is not taken: git exits 0,
+// and the store has no ref for it (StoreRef).
 //
 // Both ends allow the fd transport alone (githarden.EnvBridge). Both
 // processes are bounded by timeout and stopped with stopGrace when they
@@ -118,7 +115,12 @@ func Transfer(ctx context.Context, sup *supervisor.Supervisor, from, to Side, re
 	if err != nil {
 		return err
 	}
-	receiver, err := to.receiverSpec(refspecs)
+	if to.store != nil {
+		return receive(ctx, sup, *to.store, "", timeout, stopGrace, func(in incoming, timeout time.Duration) error {
+			return transfer(ctx, sup, sender, in.bridgeSpec(refspecs), timeout, stopGrace)
+		})
+	}
+	receiver, err := to.runtimeReceiverSpec(refspecs)
 	if err != nil {
 		return err
 	}
@@ -172,34 +174,28 @@ func (s Side) senderSpec() (supervisor.Spec, error) {
 	}, nil
 }
 
-// receiverSpec is the fetch receiving into this side, its fds 3 and 4
-// left for transfer to set.
-func (s Side) receiverSpec(refspecs []string) (supervisor.Spec, error) {
-	fetch := append([]string{"-c", "protocol.version=2"}, "fetch")
-	fetch = append(fetch, bridgeFetchFlags...)
-	fetch = append(append(fetch, bridgeURL, "--"), refspecs...)
-	if s.store != nil {
-		fsck := []string{"-c", "transfer.fsckObjects=true"}
-		if s.legacyObjects {
-			for _, check := range legacyObjectChecks {
-				fsck = append(fsck, "-c", "fetch.fsck."+check+"=warn")
-			}
-		}
-		args := s.store.Args(append(fsck, fetch...)...)
-		return supervisor.Spec{
-			Path: "git",
-			Args: args,
-			Dir:  s.store.GitDir,
-			Env:  githarden.EnvBridge(supervisor.EnvWithout(sessionConfigEnvVar)),
-		}, nil
+// bridgeSpec is the fetch receiving the runtime's refs into an incoming
+// directory of the store, its fd 3 left for transfer to set.
+func (in incoming) bridgeSpec(refspecs []string) supervisor.Spec {
+	args := []string{"-c", "protocol.version=2", "-c", "transfer.fsckObjects=true"}
+	for _, check := range legacyObjectChecks {
+		args = append(args, "-c", "fetch.fsck."+check+"=warn")
 	}
+	return in.fetchSpec(bridgeURL, refspecs, args, githarden.EnvBridge(supervisor.EnvWithout(sessionConfigEnvVar)))
+}
+
+// runtimeReceiverSpec is the fetch receiving into this side, the runtime's
+// tree, its fd 3 left for transfer to set.
+func (s Side) runtimeReceiverSpec(refspecs []string) (supervisor.Spec, error) {
 	if err := s.runtime.check(s.workTree); err != nil {
 		return supervisor.Spec{}, err
 	}
 	args := append([]string{"-C", s.workTree}, behaviourFlags...)
+	args = append(args, "-c", "protocol.version=2", "fetch")
+	args = append(append(args, fetchFlags...), bridgeURL, "--")
 	return supervisor.Spec{
 		Path:       "git",
-		Args:       append(args, fetch...),
+		Args:       append(args, refspecs...),
 		Dir:        s.workTree,
 		Env:        githarden.EnvBridge(s.runtime.env()),
 		Credential: s.runtime.Credential,

@@ -40,3 +40,13 @@ RETURNING *;
 -- Same as DeleteEnvironmentAgentConfig, for the global document.
 DELETE FROM agent_configs WHERE scope = 'global' AND scope_target_id IS NULL
 RETURNING *;
+
+-- name: ListAgentConfigsForDelivery :many
+-- The sandbox delivery route's one read (POST /sessions/{sessionID}/
+-- agent-config): the global document and the session's environment's, 0,
+-- 1 or 2 rows, split by scope by the caller and merged by the sandbox agent
+-- (agentconfig.Merge). environment_id is NULL for a session with no
+-- environment, which matches no environment row.
+SELECT * FROM agent_configs
+WHERE scope = 'global'
+   OR (scope = 'environment' AND scope_target_id IS NOT NULL AND scope_target_id = sqlc.narg('environment_id'));

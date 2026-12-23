@@ -95,6 +95,13 @@ func readLoop(ctx context.Context, conn *websocket.Conn, actor *sessionactor.Act
 			return
 		}
 
+		// Postgres refuses a NUL, which a tool's output can hold: the event
+		// was then neither stored nor acknowledged, and the agent sent it
+		// again, to the same end, on every reconnect. Only the escape is
+		// replaced, and a hash or a base64 field never holds one, so bytes
+		// sent for their exactness are left as they are.
+		data = platform.StorableJSON(data)
+
 		var env envelope
 		if err := json.Unmarshal(data, &env); err != nil {
 			logger.Warn("wshub: dropping malformed inbound sandbox event", "error", err)

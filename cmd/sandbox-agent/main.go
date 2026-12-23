@@ -149,6 +149,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -395,11 +396,11 @@ type commandHandler struct {
 	sup      *supervisor.Supervisor
 
 	// layout/cred (§30.5) are run()'s own already-built
-	// gitdir.Layout/*syscall.Credential: the push runs through the
-	// agent-owned git-dir (layout), and every local git command -- the
-	// head sha a push reports, a non-origin remote's url, the checkout
-	// command's local steps -- runs as the runtime (cred, through
-	// gitRuntimeFor).
+	// gitdir.Layout/*syscall.Credential: a push and a checkout's fetch run
+	// on the repo's private repository (layout), and every git command that
+	// opens the runtime's tree -- a non-origin remote's url, the checkout
+	// command's local steps, the runtime's end of each transfer -- runs as
+	// the runtime (cred, through gitRuntimeFor).
 	layout gitdir.Layout
 	cred   *syscall.Credential
 
@@ -585,42 +586,26 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 	h.sendPushComplete(cmd, completed)
 }
 
-// pushOneRepo runs `git push` for exactly one repo, then reads back the
-// resulting HEAD sha, both via h.sup (never a bare exec.Command).
+// originRemote is the one remote a repo's private repository configures
+// (gitdir.EnsureStore), from the session config's own url.
+const originRemote = "origin"
+
+// pushOneRepo pushes one repo's branch and returns the commit it pushed,
+// every git command of it through h.sup.
 //
 // Every one of repoSpec.Name/Branch/Remote is session-controlled
 // (sandboxws.Push.Repos[], relayed from the control plane) and is
-// validated via internal/domain/reposource BEFORE this repo's target
-// directory is even computed (filepath.Join) or any Args are built for
-// h.sup.Spawn -- the exact same argument-injection/path-traversal
-// reasoning internal/sandboxagent/gitclone.CloneAll's own validateRepoSpec
-// closes for clone, applied here for push's own two call-site-specific
-// fields (remote, in addition to name/branch). See reposource's own
-// package doc comment for the full reasoning.
+// validated by internal/domain/reposource before a path is joined, an
+// argument built or a process spawned, as gitclone's validateRepoSpec does
+// for a clone.
 //
-// This function's own `git push` goes through githarden.Args, on the
-// agent-owned git-dir, plus githarden.Env (GIT_ALLOW_PROTOCOL) and
-// githarden.RemoteProxyArg -- and that is the whole of the hardening it
-// gets. headSHA's `git rev-parse HEAD` and a non-origin remote's url are
-// local reads, run as the runtime on its own .git. No attributes override precedes them: one was tried for
-// the content-filter class, measured, and withdrawn as net-negative --
-// see githarden's own doc comment for why, and for the two further
-// command classes (merge drivers, the uploadpack/receivepack transport
-// pair) that no flag in this package reaches either.
-//
-// pushOneRepo is also the one network-touching git invocation in this
-// codebase with no validated repo URL of its own (sandboxws.
-// Push.Repos[] carries name/branch/remote, never a url) -- so unlike
-// gitclone.probeRemoteHead, it cannot add githarden.RepoURLProxyArg for the
-// http.<url>.proxy vector; a repository-authored proxy scoped to the
-// exact url `git push` resolves remote.<remote>.url to is a recorded,
-// accepted residual here, not a fixed one -- see docs/DECISIONS.md and
-// githarden's own http.proxy doc comment for the full reasoning.
-// gitclone's own fetch/ls-remote helpers (gitFetchRef, resolveDefaultBranch)
-// are not a comparison point here either way: they target "origin" by
-// NAME, so RemoteProxyArg's own unconditional guarantee (githarden.go's
-// hardeningFlags carries the "origin" case already) covers them without
-// needing a URL at all -- see githarden's own RepoURLProxyArg doc comment.
+// The push runs on the repo's private repository, never on the runtime's
+// tree (pushFromStore; technical plan §30.5). That repository configures
+// one remote, "origin", at the session config's own url, so a push to it
+// is by name. Any other remote exists only in the runtime's own
+// configuration, where the coding agent may have added it: its url is read
+// there as the runtime, validated like every url sandbox-agent hands git
+// (reposource.ValidateRepoURL), and pushed to as a url.
 //
 // # Through the control plane (technical plan §30.4)
 //
@@ -636,9 +621,8 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 // endpoint is the only destination such a command can mean. The push is
 // still never forced, and the endpoint forwards the code host's
 // advertisement, so git refuses a push behind its remote exactly as
-// before. Since the URL is this command line's own argument,
-// githarden.RepoURLProxyArg closes http.<url>.proxy for it, which a push
-// to a remote name cannot have.
+// before. The URL is this command line's own argument, so
+// githarden.RepoURLProxyArg closes http.<url>.proxy for it.
 func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaControlPlane bool) (string, error) {
 	if err := reposource.ValidateRepoName(repoSpec.Name); err != nil {
 		return "", fmt.Errorf("invalid repo name: %w", err)
@@ -650,7 +634,7 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		return h.pushOneRepoViaControlPlane(repoSpec)
 	}
 
-	remote := "origin"
+	remote := originRemote
 	if repoSpec.Remote != nil && *repoSpec.Remote != "" {
 		remote = *repoSpec.Remote
 	}
@@ -658,115 +642,29 @@ func (h *commandHandler) pushOneRepo(repoSpec sandboxws.PushReposElem, viaContro
 		return "", fmt.Errorf("invalid remote: %w", err)
 	}
 
-	repo := h.layout.Repo(repoSpec.Name)
-	rt := gitRuntimeFor(h.cfg, h.cred)
-
 	credHelperArg, err := gitclone.CredHelperGitArg()
 	if err != nil {
 		return "", fmt.Errorf("determine credential helper: %w", err)
 	}
-
 	pushArgs := gitclone.CredHelperArgs(credHelperArg)
-	// pushDestination is what `git push` actually names on its own command
-	// line -- a remote NAME by default, or a raw URL for the one case
-	// below where no remote of that name exists in the agent's own config
-	// at all.
-	pushDestination := remote
-
-	if remote == "origin" {
-		// "origin" is the one remote name gitdir.Seed ALWAYS configures
-		// (remote.origin.url, from this repo's own TRUSTED session config
-		// Repo.Url) -- push by NAME, hardened the same remote-NAME-keyed
-		// way every other origin-targeting call in this codebase already
-		// is. See githarden.RemoteProxyArg's own doc comment.
-		pushArgs = append(pushArgs, githarden.RemoteProxyArg(remote)...)
-	} else {
-		// A non-"origin" remote is never named in session config at all --
-		// sessionconfig.SessionConfigReposElem carries exactly one URL,
-		// this repo's own primary clone url -- so the agent's own seeded
-		// git-dir (gitdir.Seed) never configures anything but "origin"
-		// either; there is no "remote.<name>.url" key in the AGENT's own
-		// config to resolve a bare name against. If the coding agent
-		// itself added this remote during the session (an ordinary,
-		// unprivileged `git remote add` the runtime is free to run), its
-		// URL exists ONLY in the RUNTIME's own worktree config -- read it
-		// there, AS THE RUNTIME's OWN IDENTITY (gitdir.Runtime.Run, never
-		// sandbox-agent's own), validate it exactly like every other
-		// git-subprocess-bound value this codebase accepts from a
-		// less-trusted source (reposource.ValidateRepoURL), and push BY
-		// THAT URL directly instead of by name.
-		runtimeURL, err := readRuntimeRemoteURL(h.runCtx, h.sup, rt, repo.WorkTree, remote, h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
+	destination := remote
+	if remote != originRemote {
+		destination, err = readRuntimeRemoteURL(h.runCtx, h.sup, gitRuntimeFor(h.cfg, h.cred), filepath.Join(h.cfg.WorkspaceDir, repoSpec.Name),
+			remote, h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
 		if err != nil {
 			return "", fmt.Errorf("resolve remote %q url from runtime config: %w", remote, err)
 		}
-		if err := reposource.ValidateRepoURL(runtimeURL); err != nil {
+		if err := reposource.ValidateRepoURL(destination); err != nil {
 			return "", fmt.Errorf("remote %q url from runtime config: %w", remote, err)
 		}
-		pushDestination = runtimeURL
-		pushArgs = append(pushArgs, githarden.RepoURLProxyArg(runtimeURL)...)
+		pushArgs = append(pushArgs, githarden.RepoURLProxyArg(destination)...)
 	}
 
-	// "--" ends option parsing for everything after it (verified
-	// directly against real `git push` behavior, not assumed) --
-	// defense in depth alongside the validation above: even an
-	// already-validated destination/branch should never be positionally
-	// ambiguous to git's own argument parser.
-	pushArgs = append(pushArgs, "push", "--", pushDestination, repoSpec.Branch)
-
-	// RepoCloneTimeout is reused here rather than a distinct field:
-	// `git push` and `git clone` are both single, network-bound git
-	// transport operations against the SAME remote, and a push can carry
-	// a comparably large object set (a fresh branch's full diff) -- the
-	// same generous, "large repo" budget CloneAll's own calls already use
-	// (see RepoCloneTimeout's own doc comment) fits push equally well,
-	// matching headSHA's own precedent just below of reusing an existing
-	// Timeouts field for a materially identical class of operation rather
-	// than inventing a near-duplicate one.
-	var stderr bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, pushArgs...),
-		Stderr: &stderr,
-		// Built via githarden.Env, not left at Spec.Env's nil zero value:
-		// GIT_ALLOW_PROTOCOL is now the actual guarantee behind the
-		// transport class (see githarden's own doc comment) and every
-		// hardened invocation carries it. Everything else about env
-		// inheritance here is UNCHANGED from before this Step, and still
-		// deliberate, not an oversight: git's own credential.helper
-		// mechanism re-execs THIS SAME sandbox-agent binary as `<binary>
-		// credential-helper get`, as git's OWN child process, inheriting
-		// whatever env git itself received here -- i.e. exactly what this
-		// Spec.Env carries, nothing more. runCredentialHelper's own
-		// boot.Load() call reads NARVI_SESSION_CONFIG via os.Getenv and
-		// fails outright if it is absent (see its own "nothing to fetch
-		// credentials for" error), so stripping it here would BREAK git
-		// authentication for every push -- a real functional regression,
-		// not a hardening win. A hand-built allowlist would also risk
-		// silently omitting something the real `git` binary or its
-		// transport (http/ssh) legitimately needs (PATH, HOME, an
-		// ssh-agent socket, ...) that isn't yet enumerated anywhere in
-		// this codebase. gitclone's own network commands (sandboxAgentGit)
-		// inherit this process's environment for the same reason. It also
-		// carries credentials.PushToRemoteEnv (remotePushEnv): a push to
-		// the remote asks for its credential as before the push endpoint.
-		Env: remotePushEnv(),
-	}
-	result, err := gitdir.RunNetwork(h.runCtx, h.sup, repo, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
-	if err != nil {
-		return "", fmt.Errorf("git push %s: %w", repoSpec.Name, err)
-	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git push %s: %w", repoSpec.Name, result.Err)
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git push %s: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
-	}
-
-	sha, err := h.headSHA(rt, repo.WorkTree)
-	if err != nil {
-		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
-	}
-	return sha, nil
+	// The environment is this process's own, deliberately: git re-execs
+	// this binary as its credential helper, which reads the session config
+	// from it. remotePushEnv adds what makes the helper ask for a push's
+	// credential.
+	return h.pushFromStore(repoSpec, destination, pushArgs, remotePushEnv())
 }
 
 // pushOneRepoViaControlPlane is pushOneRepo's push through the control
@@ -789,31 +687,9 @@ func (h *commandHandler) pushOneRepoViaControlPlane(repoSpec sandboxws.PushRepos
 	}
 	pushArgs := append(gitclone.CredHelperArgs(credHelperArg), extraArgs...)
 	pushArgs = append(pushArgs, githarden.RepoURLProxyArg(gitURL)...)
-	pushArgs = append(pushArgs, "push", "--", gitURL, repoSpec.Branch)
-
-	repo := h.layout.Repo(repoSpec.Name)
-	var stderr bytes.Buffer
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   githarden.Args(repo, pushArgs...),
-		Stderr: &stderr,
-		// As pushOneRepo's: the credential helper git re-execs reads
-		// NARVI_SESSION_CONFIG from this environment.
-		Env: env,
-	}
-	result, err := gitdir.RunNetwork(h.runCtx, h.sup, repo, spec, h.timeouts.RepoCloneTimeout, h.timeouts.ProcessStopGracePeriod)
+	sha, err := h.pushFromStore(repoSpec, gitURL, pushArgs, env)
 	if err != nil {
-		return "", fmt.Errorf("git push %s through the control plane: %w", repoSpec.Name, err)
-	}
-	if result.Err != nil {
-		return "", fmt.Errorf("git push %s through the control plane: %w", repoSpec.Name, result.Err)
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git push %s through the control plane: exited %d: %s", repoSpec.Name, result.ExitCode, strings.TrimSpace(stderr.String()))
-	}
-	sha, err := h.headSHA(gitRuntimeFor(h.cfg, h.cred), repo.WorkTree)
-	if err != nil {
-		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
+		return "", fmt.Errorf("through the control plane: %w", err)
 	}
 	return sha, nil
 }
@@ -841,30 +717,6 @@ func readRuntimeRemoteURL(ctx context.Context, sup *supervisor.Supervisor, rt gi
 	}
 	if result.ExitCode != 0 {
 		return "", fmt.Errorf("git config --get remote.%s.url exited %d (remote not configured anywhere this sandbox can see)", remote, result.ExitCode)
-	}
-	return strings.TrimSpace(stdout.String()), nil
-}
-
-// headSHA runs `git rev-parse HEAD` in workTree and returns its trimmed
-// stdout -- a very minor, sub-second local git-plumbing call (matching
-// platform.Timeouts.RepoSHADiscoveryTimeout's own existing "boot
-// fingerprint" precedent exactly, reused rather than duplicated for a
-// materially identical class of operation), as the runtime on its own .git
-// (gitdir.Runtime.Run): HEAD is the runtime's own file, read by the
-// runtime's own git, so it is whatever branch or commit the runtime last
-// left checked out.
-func (h *commandHandler) headSHA(rt gitdir.Runtime, workTree string) (string, error) {
-	var stdout bytes.Buffer
-	result, err := rt.Run(h.runCtx, h.sup, gitdir.LocalGit{WorkTree: workTree, Args: []string{"rev-parse", "HEAD"}, Stdout: &stdout},
-		h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
-	if err != nil {
-		return "", fmt.Errorf("spawn git rev-parse HEAD: %w", err)
-	}
-	if result.Err != nil {
-		return "", result.Err
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("exited %d", result.ExitCode)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -1588,6 +1440,10 @@ func run() error {
 	// below; on pi only API keys ever reach the runtime (technical plan
 	// §45.3).
 	var openCodeAdapter *opencode.Adapter
+	// piConfiguredInstructions are a pi session's instructions from its
+	// agent configuration (§27.2), which every rewrite of pi's
+	// instructions keeps after the manifest.
+	var piConfiguredInstructions []string
 	// runtimeName is the runtime SESSION_CONFIG names, OpenCode when it
 	// names none.
 	runtimeName := sessionRuntime(cfg.SessionConfig)
@@ -1947,7 +1803,16 @@ func run() error {
 			// first prompt; the boot writes its command environment file
 			// (the same entries OpenCode's commands get, without OpenCode's
 			// configuration) and its instructions, and runs the preflight.
-			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv)
+			// The agent configuration (§27.2): fetched once, here, its
+			// secret references read from the sandbox secrets fetched
+			// above, never from the control plane again.
+			agentConfigDelivery, agentConfigFetchOK := fetchAgentConfig(ctx, cfg, timeouts)
+			agentCfg, agentCfgErr := buildPiAgentConfig(agentConfigDelivery, agentConfigFetchOK, resolvedSandboxSecrets, boot.RuntimeHomePath(cfg.WorkspaceDir))
+			if agentCfgErr != nil {
+				return fmt.Errorf("sandbox-agent: prepare pi's agent configuration: %w", agentCfgErr)
+			}
+			piConfiguredInstructions = agentCfg.Instructions
+			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv, agentCfg)
 			if piErr != nil {
 				return fmt.Errorf("sandbox-agent: prepare pi: %w", piErr)
 			}
@@ -2367,7 +2232,7 @@ func run() error {
 		runBoot: func() error {
 			var onManifest func(string) error
 			if runtimeName == agentruntime.Pi {
-				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest) }
+				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest, piConfiguredInstructions) }
 			}
 			return runBootSequence(ctx, sup, cfg, layout, runtimeCredential, timeouts, sandboxSecretEnv, bootDegradeNotes, reportBootProgress, onGitSync, onGitFetchTiming, onGitCheckoutTiming, onHookRerunTiming, onManifest)
 		},

@@ -22,6 +22,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
+	"github.com/narvidev/narvi/internal/app/requeststore"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
@@ -397,6 +398,9 @@ type Registry struct {
 	// traceKeyer -- see RegistryOptions.TraceKeyer's own doc comment.
 	traceKeyer *decisiontrace.Keyer
 
+	// requestStore -- see RegistryOptions.RequestStore's own doc comment.
+	requestStore *requeststore.Service
+
 	// diffFetcher is §14.4's ("handoff-readiness sentinel", §14.4) own
 	// addition, threaded through to every Actor this Registry hydrates
 	// exactly like the fields above: handoffsentinel.go's own
@@ -699,6 +703,7 @@ func NewRegistry(
 		runtimeOffer:            opt.RuntimeOffer,
 		openCodeRuntimeVersion:  opt.OpenCodeRuntimeVersion,
 		traceKeyer:              opt.TraceKeyer,
+		requestStore:            opt.RequestStore,
 		rolloutMode:             opt.RolloutMode,
 		contractDriftDetected:   contractDriftDetected,
 		opsMetrics:              opsMetrics,
@@ -798,6 +803,15 @@ type RegistryOptions struct {
 	// deployment with no trace key: manifests are stored unkeyed, their
 	// digests of content dropped (decisiontrace.Key), never stored as sent.
 	TraceKeyer *decisiontrace.Keyer
+
+	// RequestStore keeps the exact provider request of each step of a
+	// turn whose session's every repository opted in (technical plan
+	// §52.4, requeststore.go): each dispatch asks it whether the turn
+	// stores, and a storing turn's request_segment events and its steps'
+	// layouts are written through it, each after the event's own
+	// transaction has committed, never inside it. Nil, the zero value,
+	// stores nothing: no prompt asks for it, and the events are dropped.
+	RequestStore *requeststore.Service
 
 	// SandboxBaseImage is platform.Config.SandboxBaseImage
 	// (NARVI_SANDBOX_BASE_IMAGE): the image reference every spawn and

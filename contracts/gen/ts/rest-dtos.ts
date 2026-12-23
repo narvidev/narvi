@@ -3194,7 +3194,7 @@ export interface AgentConfig {
   updatedAt: string;
 }
 /**
- * An agent configuration document's closed shape: mcpServers, instructions, or both, and no other key at any level; the server refuses anything else with a 400 naming where it is (internal/domain/agentconfig.Parse). Every value is literal: no runtime's substitution syntax applies to it. Bounds the server enforces: 256 KiB in all, 32 servers, 32 instructions.
+ * An agent configuration document's closed shape: mcpServers, instructions, or both, and no other key at any level; the server refuses anything else with a 400 naming where it is (internal/domain/agentconfig.Parse). Every value is literal: no runtime's substitution syntax applies to it. A credential is not written in the document: secretEnv and secretHeaders name the sandbox secret it is read from at delivery. Bounds the server enforces: 256 KiB in all, 32 servers, 32 instructions.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AgentConfigDocument".
@@ -3212,18 +3212,18 @@ export interface AgentConfigDocument {
   instructions?: string[];
 }
 /**
- * One MCP server: a command (a local program speaking MCP over stdin and stdout: command, with args and env) or a url (an MCP server over HTTP: url, with headers), never both and never neither. A command server takes no headers, a url server no args or env. Each value is one line of at most 4 KiB; a server takes at most 64 args, 64 env entries and 64 headers.
+ * One MCP server: a command (a local program speaking MCP over stdin and stdout: command, with args, env and secretEnv) or a url (an MCP server over HTTP: url, with headers and secretHeaders), never both and never neither. A command server takes no headers or secretHeaders, a url server no args, env or secretEnv. Each value is one line of at most 4 KiB; a server takes at most 64 args, and at most 64 entries in each of env, secretEnv, headers and secretHeaders.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AgentConfigMCPServer".
  */
 export interface AgentConfigMCPServer {
   /**
-   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args.
+   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args. It does not start with ~, which a runtime would read as a home directory: the path is written whole.
    */
   command?: string;
   /**
-   * The command's arguments.
+   * The command's arguments, each literal: none starts with ~, which a runtime would read as a home directory.
    */
   args?: string[];
   /**
@@ -3231,6 +3231,12 @@ export interface AgentConfigMCPServer {
    */
   env?: {
     [k: string]: string;
+  };
+  /**
+   * Added to the command's environment too, by name (the rule env's names follow), each value read at delivery from the sandbox secret its reference names, so the document holds the secret's name and never its value. A name is in env or in secretEnv, never both.
+   */
+  secretEnv?: {
+    [k: string]: AgentConfigSecretReference;
   };
   /**
    * A url server's endpoint: an absolute http or https URL carrying no credentials.
@@ -3242,6 +3248,28 @@ export interface AgentConfigMCPServer {
   headers?: {
     [k: string]: string;
   };
+  /**
+   * Sent with every request to a url server too, by name (an HTTP token), each value read at delivery from the sandbox secret its reference names. A header is in headers or in secretHeaders, never both, whatever its case. A server with secretHeaders has an https url, or an http one to loopback (localhost, 127.0.0.0/8, ::1): a secret never crosses the network in clear.
+   */
+  secretHeaders?: {
+    [k: string]: AgentConfigSecretReference;
+  };
+}
+/**
+ * A value read at delivery from a sandbox secret (§27.1): prefix, a literal, then the secret's value, the one the session's commands see under that name (repository, then environment, then global). A secret the session does not have leaves its server out of that session, which is warned of it; its other servers run.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentConfigSecretReference".
+ */
+export interface AgentConfigSecretReference {
+  /**
+   * The sandbox secret's name, accepted as a sandbox secret's name is: uppercase letters, digits and _, not starting with a digit, outside the reserved names.
+   */
+  secret: string;
+  /**
+   * Comes before the secret's value: `Bearer ` for an Authorization header whose secret holds the token alone. One line of at most 4 KiB.
+   */
+  prefix?: string;
 }
 /**
  * One opencode_configs row's own REST wire shape (§27.2, migrations/000091_opencode_configs.up.sql). Returned by GET/PUT /api/environments/{environmentID}/opencode-config and GET/PUT /api/opencode-config (global). UNLIKE SandboxSecret/ProviderCredential, document is returned in FULL, plaintext -- this is configuration a human reads and edits in Settings, not secret material (that table's own top migration comment); anything secret-shaped belongs in sandbox_secrets and is referenced from document via OpenCode's own {env:VAR} substitution.
