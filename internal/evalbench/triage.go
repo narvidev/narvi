@@ -43,9 +43,9 @@ func diffFile(dir, caseID string) string { return filepath.Join(dir, caseID+".di
 // skip), or whose diff is longer than production reads
 // (githubapi.MaxPRDiffResponseBytes: production cuts it and routes the
 // review deep, which signals from the whole diff would not say). It
-// refuses an empty case list. Run in the required checks job (make
-// eval-triage), it keeps a stored signal from outliving a change to
-// production's parsers.
+// refuses an empty case list. Run in CI's fast-checks job (make
+// eval-triage), which the required checks job needs, it keeps a stored
+// signal from outliving a change to production's parsers.
 func CheckTriage(cases []Case, diffDir string) []error {
 	if len(cases) == 0 {
 		return []error{errors.New("evalbench: no case to check")}
