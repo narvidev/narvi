@@ -2,6 +2,8 @@ package platform
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,14 +27,25 @@ func StorableText(b []byte) string {
 
 // StorableJSON returns the JSON document doc with each \u0000 escape its
 // strings carry replaced by \ufffd, as StorableText marks a NUL. A NUL is
-// the one character JSON can deliver that Postgres cannot store, in a text
-// column (22021) or a jsonb one (22P05); invalid UTF-8 cannot get through,
-// since encoding/json decodes it to U+FFFD. Run on a document before it is
-// decoded, this covers every string in it.
+// the one character a decoded string can hold that Postgres cannot store
+// (22021, or 22P05 in jsonb): encoding/json decodes invalid UTF-8 to U+FFFD.
+// Run on a document before it is decoded, this covers every string in it.
 //
-// Nothing else changes, the length included: an escaped backslash followed
-// by the letters u0000 is not an escape and is kept. doc itself is never
-// written to, and is returned as is when it holds no such escape.
+// A document stored in jsonb as it came, never decoded, can hold one more
+// thing Postgres refuses: half a surrogate pair, escaped alone (\ud83d).
+// It is not handled here. A sandbox's frame never holds one, since the agent
+// encodes its frames with encoding/json, which writes a character outside
+// the basic plane as itself and invalid text as \ufffd. A payload the model
+// writes itself, as a workflow step's structuredPayload, still can.
+//
+// Nothing else in the document changes, its length included: an escaped
+// backslash followed by the letters u0000 is not an escape and is kept. doc
+// itself is never written to, and is returned as is when it holds no such
+// escape. The decoded text does get longer, one byte becoming three, so a
+// length counted before no longer matches it: a streamed part stored whole,
+// then sent again cut (framecut.YieldsTo), can read as cut. Accepted: it
+// takes a NUL in a text over the frame limit, and a reconnect to a control
+// plane that reads shorter frames.
 func StorableJSON(doc []byte) []byte {
 	nul := []byte(`\u0000`)
 	if !bytes.Contains(doc, nul) {
@@ -51,4 +64,14 @@ func StorableJSON(doc []byte) []byte {
 		i++
 	}
 	return out
+}
+
+// DecodeStorableJSON decodes one JSON value from r into v, as json.Decoder
+// does, once StorableJSON has marked its NULs.
+func DecodeStorableJSON(r io.Reader, v any) error {
+	var doc json.RawMessage
+	if err := json.NewDecoder(r).Decode(&doc); err != nil {
+		return err
+	}
+	return json.Unmarshal(StorableJSON(doc), v)
 }

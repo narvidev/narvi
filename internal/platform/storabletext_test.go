@@ -86,6 +86,33 @@ func TestStorableJSON(t *testing.T) {
 	}
 }
 
+func TestDecodeStorableJSON(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		doc     string
+		want    string
+		wantErr bool
+	}{
+		{"a NUL is marked", `{"a":"x\u0000y"}`, "x\uFFFDy", false},
+		{"what follows the value is not read", `{"a":"x"} not JSON`, "x", false},
+		{"not JSON", `{"a":`, "", true},
+		{"nothing", ``, "", true},
+		{"another type", `{"a":1}`, "", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var got struct{ A string }
+			err := DecodeStorableJSON(strings.NewReader(tt.doc), &got)
+			if (err != nil) != tt.wantErr || got.A != tt.want {
+				t.Errorf("DecodeStorableJSON(%s) = %q, %v, want %q, error %v", tt.doc, got.A, err, tt.want, tt.wantErr)
+			}
+		})
+	}
+}
+
 // TestJSONDecodingReplacesInvalidUTF8 pins what StorableJSON rests on: the
 // decoder itself turns invalid UTF-8 and lone surrogates into U+FFFD, so a
 // NUL is the only character a decoded string can hold that Postgres refuses.
@@ -99,6 +126,23 @@ func TestJSONDecodingReplacesInvalidUTF8(t *testing.T) {
 		}
 		if !utf8.ValidString(got) || !strings.ContainsRune(got, utf8.RuneError) {
 			t.Errorf("decode %q = %q, want valid UTF-8 with U+FFFD", doc, got)
+		}
+	}
+}
+
+// TestJSONEncodingNeverHalvesACharacter pins why a sandbox's frame never
+// holds half a surrogate pair, which jsonb refuses and StorableJSON leaves:
+// the agent's encoder writes no surrogate escape at all.
+func TestJSONEncodingNeverHalvesACharacter(t *testing.T) {
+	t.Parallel()
+
+	for _, text := range []string{"\U0001F389", "\xed\xa0\xbd", "\U0001F389"[:2]} {
+		doc, err := json.Marshal(text)
+		if err != nil {
+			t.Fatalf("encode %q: %v", text, err)
+		}
+		if strings.Contains(strings.ToLower(string(doc)), `\ud`) {
+			t.Errorf("encode %q = %s, which holds a surrogate escape", text, doc)
 		}
 	}
 }

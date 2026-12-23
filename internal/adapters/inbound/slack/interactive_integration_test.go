@@ -403,7 +403,7 @@ func TestInteractivityHandler_ViewSubmission_CreatesRequestChangesTurn(t *testin
 				"values": map[string]any{
 					slackapi.RequestChangesBlockID: map[string]any{
 						slackapi.RequestChangesActionID: map[string]any{
-							"type":  "plain_text_input",
+							"type": "plain_text_input",
 							// The NUL is marked, not refused by Postgres.
 							"value": "please keep the\x00 fallback path",
 						},

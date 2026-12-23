@@ -26,7 +26,6 @@
 package verdictwire
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 
@@ -55,11 +54,7 @@ const MaxBodyBytes = 1 << 20
 // answered 500 and the review never posted.
 func Decode(r io.Reader) (restdtos.PostReviewVerdictRequest, error) {
 	var req restdtos.PostReviewVerdictRequest
-	var body json.RawMessage
-	if err := json.NewDecoder(http.MaxBytesReader(nil, io.NopCloser(r), MaxBodyBytes)).Decode(&body); err != nil {
-		return req, err
-	}
-	err := json.Unmarshal(platform.StorableJSON(body), &req)
+	err := platform.DecodeStorableJSON(http.MaxBytesReader(nil, io.NopCloser(r), MaxBodyBytes), &req)
 	return req, err
 }
 
