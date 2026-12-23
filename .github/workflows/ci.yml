@@ -162,6 +162,22 @@ jobs:
             exit 1
           fi
 
+      # The model relay refuses a request field it does not know (technical
+      # plan §45.5, docs/DECISIONS.md), and its tests read the requests the
+      # pinned pi-ai package sends: recorded again here, with no network,
+      # they must equal the committed files, so a pi bump that changes a
+      # request meets those tests in the pull request that bumps it.
+      - name: pi relay requests drift
+        run: |
+          set -euo pipefail
+          make pi-relay-requests
+          if [ -n "$(git status --porcelain -- internal/domain/modelrelay/testdata/)" ]; then
+            git --no-pager diff -- internal/domain/modelrelay/testdata/
+            git status --porcelain -- internal/domain/modelrelay/testdata/
+            echo "internal/domain/modelrelay/testdata/ differs from the requests the pinned pi-ai package sends: run 'make pi-relay-requests' and commit the result, never edit it by hand"
+            exit 1
+          fi
+
       # The data files Narvi's pi extension reads are rendered from the Go
       # values they come from (technical plan §17.2, docs/DECISIONS.md):
       # today the sentinel fix's path patterns,

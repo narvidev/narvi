@@ -1,0 +1,46 @@
+{
+  "anthropic-beta": null,
+  "body": {
+    "model": "claude-sonnet-5",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Review this change."
+      }
+    ],
+    "max_tokens": 128000,
+    "stream": true,
+    "system": [
+      {
+        "type": "text",
+        "text": "You review pull requests."
+      }
+    ],
+    "tools": [
+      {
+        "name": "read",
+        "description": "The read tool.",
+        "eager_input_streaming": true,
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "thinking": {
+      "type": "adaptive",
+      "display": "summarized"
+    },
+    "output_config": {
+      "effort": "low"
+    }
+  }
+}

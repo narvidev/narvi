@@ -2,7 +2,7 @@
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
 	sqlc-generate sqlc-check sqlc-install \
-	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
+	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog pi-relay-requests \
 	pi-extension-data pi-extension-test dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
 	verify-control-plane-image
@@ -589,6 +589,15 @@ sqlc-install:
 # edited by hand.
 pi-catalog:
 	node piruntime/catalog/generate.mjs internal/app/modelcatalog/snapshot.json
+
+# pi-relay-requests (technical plan §45.5, docs/DECISIONS.md) records the
+# Messages requests the pinned pi-ai sends, with no network, into the test
+# data of internal/domain/modelrelay: the model relay refuses a field it does
+# not know, so its tests must read what the pinned pi sends today. Same
+# prerequisite as pi-catalog. CI's checks job runs it on the pinned Node and
+# fails on any difference, so the files are never edited by hand.
+pi-relay-requests:
+	node piruntime/relay/record.mjs internal/domain/modelrelay/testdata
 
 # pi-extension-data (technical plan §17.2, §45.3, docs/DECISIONS.md)
 # writes the data files Narvi's pi extension reads beside its index.ts,
