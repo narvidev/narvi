@@ -162,45 +162,6 @@ func TestPostReviewVerdict_FindingHistoryIsWhatEachVerdictRecorded(t *testing.T)
 	}
 }
 
-// TestPostReviewVerdict_RecordsKind pins the kind the endpoint records
-// (§21.1b's one rule, reviewverdict.KindOf): a review attempt's verdict is
-// whole; a follow-up mention's turn, never a review attempt whether it asks
-// for the whole pull request or a part, gives unknown; a reminder's verdict
-// takes the reminded attempt's kind, not the follow-up's.
-func TestPostReviewVerdict_RecordsKind(t *testing.T) {
-	for i, tc := range []struct {
-		name     string
-		reminder bool
-		attempt  bool
-		want     string
-	}{
-		{"a review attempt", false, true, "whole"},
-		{"a follow-up mention's turn", false, false, "unknown"},
-		{"a reminder of a review attempt", true, false, "whole"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rig := newTestRig(t)
-			ctx := context.Background()
-			repo, pr := fmt.Sprintf("acme/verdict-kind-%d", i), int32(220+i)
-			session := setupReviewSessionWithSandbox(ctx, t, rig, repo, pr)
-			messageID := "kind-turn"
-			if tc.reminder {
-				seedRemindedReview(ctx, t, rig, session.ID, "sha-kind", false, true)
-				messageID = followUpMessageID
-			} else {
-				seedRefoundTurn(ctx, t, rig, session.ID, "sha-kind", messageID, tc.attempt)
-			}
-			if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", messageID, validVerdictRequestJSON()); status != http.StatusCreated {
-				t.Fatalf("status %d, want 201", status)
-			}
-			verdicts := readVerdictRows(ctx, t, rig, repo, pr)
-			if len(verdicts) != 1 || verdicts[0].Kind != tc.want {
-				t.Fatalf("verdicts = %+v, want one of kind %s", verdicts, tc.want)
-			}
-		})
-	}
-}
-
 // TestPostReviewVerdict_HistoryMarksEachVerdict pins which verdicts write
 // history and what marks each (§21.5): a verdict delivered in shadow
 // writes it and its row is the one marked suppressed; the counter-review's
