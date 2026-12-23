@@ -13224,6 +13224,41 @@ Step 212, which comes before Step 272's flip.
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
 
+### 45.5 The model relay's rules (Step 283)
+
+The model relay is the control plane's route between an engine run and a model's provider: the run
+holds a token, never the provider's key. This section is what a relayed call may ask and what it
+costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
+pull requests. The defaults, and the page each fact about a provider comes from, are in
+docs/DECISIONS.md.
+
+The relay speaks the provider's own protocol, so pi keeps its own client and only the address
+changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
+first.
+
+- **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
+  those the pinned pi sends. Anything else is refused, by its path and never its value, before
+  anything is spent. Two readers must never see two requests in one body, so a key given twice, a
+  key in another case and a byte that is not UTF-8 are refused too. What a tool takes and was given
+  (`input_schema`, `input`) is data: it is forwarded unread, a key given twice included. The body
+  leaves as it came, value for value, but for `max_tokens`, held to the relay's cap and the model's
+  own limit, and `fallbacks`, removed. The relay names no geography, so the workspace of the
+  deployment's key needs a default one: without it the provider refuses the call
+  (`inference_geo_required`, https://platform.claude.com/docs/en/api/messages/create).
+- **Reservation.** Before the call, the most it can cost: its bytes as tokens, its images apart, at
+  the dearest price a request of its size can reach, with its whole output limit. A cache price of 0
+  is read as the provider's own, here and in the call's cost. The ledger adds it
+  to what the attempt has spent, and the ceiling is held against the sum, so parallel calls cannot
+  pass it together.
+- **Settlement.** After it, what it has cost: its usage at the model's prices, once the provider has
+  finished its message and only then. What is not certain costs the reservation: a stream cut short,
+  an answer from another model, an error the provider does not say it leaves unbilled. The answer's
+  last event is held back until the cost is recorded, so a host that has seen a call finish finds it
+  in the ledger.
+
+A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
+and the attempt's next call is the one refused.
+
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
 Problem this solves: a repository's instructions to its agents increasingly come as Agent Skills,
