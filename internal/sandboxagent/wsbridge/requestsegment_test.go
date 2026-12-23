@@ -31,6 +31,10 @@ const segmentWait = 20 * time.Second
 // noBudget is a send budget no test reaches.
 const noBudget = time.Hour
 
+// mostCarried is how many different things segmentTurns lets its calls carry
+// before what it waits for, more than the events of any request here.
+const mostCarried = 20
+
 func testToken(id string) sandboxws.Token {
 	return sandboxws.Token{Type: "token", MessageId: id, SessionId: testSessionID, Gen: testGen, Text: "t"}
 }
@@ -65,10 +69,13 @@ func carried(t *testing.T, frames []receivedFrame) string {
 
 // segmentTurns calls send, then sends a token to tell when everything
 // before it has arrived, until what the connection carried in between is
-// want: an ack is read on a goroutine of the bridge's own.
+// want: an ack is read on a goroutine of the bridge's own, so calls may carry
+// the same again before it is. Calls that carry something else each time are
+// no late ack: past mostCarried of them it fails.
 func segmentTurns(ctx context.Context, t *testing.T, bridge *wsbridge.Bridge, srv *boundServer, name, want string, send func()) {
 	t.Helper()
 	deadline := time.Now().Add(segmentWait)
+	last, changes := "", 0
 	for n := 0; ; n++ {
 		before := len(srv.frames(0))
 		send()
@@ -91,8 +98,11 @@ func segmentTurns(ctx context.Context, t *testing.T, bridge *wsbridge.Bridge, sr
 		if got == want {
 			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: the connection carried %q, want %q", name, got, want)
+		if got != last {
+			last, changes = got, changes+1
+		}
+		if changes > mostCarried || time.Now().After(deadline) {
+			t.Fatalf("%s: call %d carried %q, want %q", name, n+1, got, want)
 		}
 	}
 }
