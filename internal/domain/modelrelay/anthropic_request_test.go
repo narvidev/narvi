@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -21,23 +22,40 @@ type recorded struct {
 	Body json.RawMessage `json:"body"`
 }
 
+// recordings are every one, by scenario, and by "models/" and the model's id
+// for the one conversation recorded on each model pi lists.
 func recordings(t *testing.T) map[string]recorded {
 	t.Helper()
 	paths, err := filepath.Glob("testdata/pi-*.json")
-	if err != nil || len(paths) == 0 {
-		t.Fatalf("no recording in testdata: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	out := map[string]recorded{}
-	for _, p := range paths {
-		raw, err := os.ReadFile(p)
+	read := func(path string, into any) {
+		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var r recorded
-		if err := json.Unmarshal(raw, &r); err != nil {
-			t.Fatalf("%s: %v", p, err)
+		if err := json.Unmarshal(raw, into); err != nil {
+			t.Fatalf("%s: %v", path, err)
 		}
+	}
+	const models = "testdata/pi-models.json"
+	out := map[string]recorded{}
+	for _, p := range paths {
+		if p == models {
+			continue
+		}
+		var r recorded
+		read(p, &r)
 		out[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(p), "pi-"), ".json")] = r
+	}
+	byModel := map[string]recorded{}
+	read(models, &byModel)
+	if len(out) == 0 || len(byModel) == 0 {
+		t.Fatalf("%d scenarios and %d models recorded, want some of each", len(out), len(byModel))
+	}
+	for id, r := range byModel {
+		out["models/"+id] = r
 	}
 	return out
 }
@@ -66,6 +84,7 @@ func TestAdmitAnthropic_PinnedPi(t *testing.T) {
 	t.Parallel()
 
 	betas := map[string]bool{}
+	fallbacks := 0
 	for name, r := range recordings(t) {
 		want := decode(t, r.Body)
 		got, err := AdmitAnthropic(r.Body, []string{r.Beta}, []Model{anthropicModel("other"), anthropicModel(want["model"].(string))})
@@ -81,10 +100,10 @@ func TestAdmitAnthropic_PinnedPi(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		if name == "fallbacks" && want["fallbacks"] == nil {
-			t.Errorf("%s carries no fallbacks: the recording no longer proves they are removed", name)
+		if want["fallbacks"] != nil {
+			fallbacks++
+			delete(want, "fallbacks")
 		}
-		delete(want, "fallbacks")
 		want["max_tokens"] = min(want["max_tokens"].(float64), MaxOutputTokens)
 		if !reflect.DeepEqual(decode(t, got.Body), want) {
 			t.Errorf("%s: forwarded\n%s\nwant what pi sent, its output limit lowered and its fallbacks removed", name, got.Body)
@@ -98,6 +117,9 @@ func TestAdmitAnthropic_PinnedPi(t *testing.T) {
 		if strings.Contains(strings.Join(got.Betas, ","), "fallback") {
 			t.Errorf("%s: betas %v still ask for fallbacks", name, got.Betas)
 		}
+	}
+	if fallbacks == 0 {
+		t.Error("no recording carries fallbacks: nothing proves they are removed")
 	}
 	if got := slices.Sorted(maps.Keys(betas)); !slices.Equal(got, anthropicBetas) {
 		t.Errorf("the recordings turn on %v, the relay lets through %v: a feature pi does not ask for has no reason to be there", got, anthropicBetas)
@@ -120,6 +142,7 @@ func TestAdmitAnthropic_Refusals(t *testing.T) {
 	const (
 		png  = `"media_type":"image/png","data":"SECRET"`
 		tool = `"name":"read","input_schema":{}`
+		hour = `"cache_control":{"type":"ephemeral","ttl":"1h"}`
 	)
 	result := func(content string) string {
 		return withBlock(`{"type":"tool_result","tool_use_id":"t","content":` + content + `}`)
@@ -168,6 +191,9 @@ func TestAdmitAnthropic_Refusals(t *testing.T) {
 		{"a service tier", with(`"service_tier":"auto"`), Refusal{ReasonUnknownField, "service_tier"}},
 		{"metadata", with(`"metadata":{"user_id":"SECRET"}`), Refusal{ReasonUnknownField, "metadata"}},
 		{"context management", with(`"context_management":{}`), Refusal{ReasonUnknownField, "context_management"}},
+		{"a sampling field pi does not send", with(`"top_k":5`), Refusal{ReasonUnknownField, "top_k"}},
+		{"stop sequences", with(`"stop_sequences":["SECRET"]`), Refusal{ReasonUnknownField, "stop_sequences"}},
+		{"citations", with(`"citations":{"enabled":true}`), Refusal{ReasonUnknownField, "citations"}},
 		{"a cache for the whole request", with(`"cache_control":{"type":"ephemeral"}`), Refusal{ReasonUnknownField, "cache_control"}},
 
 		{"a tool the provider runs", with(`"tools":[{` + tool + `},{"type":"web_search_20260318","name":"SECRET"}]`), Refusal{ReasonNotAllowed, "tools[1].type"}},
@@ -185,6 +211,16 @@ func TestAdmitAnthropic_Refusals(t *testing.T) {
 		{"a system cached an hour", with(`"system":[{"type":"text","text":"","cache_control":{"type":"ephemeral","ttl":"1h"}}]`), Refusal{ReasonNotAllowed, "system[0].cache_control.ttl"}},
 		{"another kind of cache", with(`"system":[{"type":"text","text":"","cache_control":{"type":"persistent"}}]`), Refusal{ReasonNotAllowed, "system[0].cache_control.type"}},
 
+		{"a call cached an hour", withBlock(`{"type":"tool_use","id":"t","name":"read","input":{},` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].cache_control.ttl"}},
+		{"a result cached an hour", withBlock(`{"type":"tool_result","tool_use_id":"t","content":"",` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].cache_control.ttl"}},
+		{"a text in a result cached an hour", result(`[{"type":"text","text":"",` + hour + `}]`), Refusal{ReasonNotAllowed, "messages[0].content[0].content[0].cache_control.ttl"}},
+		{"an image cached an hour", withBlock(`{"type":"image","source":{"type":"base64",` + png + `},` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].cache_control.ttl"}},
+		{"an added tool cached an hour", withBlock(`{"type":"tool_addition","tool":{"type":"tool_definition","definition":{` + tool + `}},` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].cache_control.ttl"}},
+		{"an added tool's definition cached an hour", added(`{` + tool + `,` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].tool.definition.cache_control.ttl"}},
+		{"a removed tool cached an hour", withBlock(`{"type":"tool_removal","tool":{"type":"tool_reference","name":"read"},` + hour + `}`), Refusal{ReasonNotAllowed, "messages[0].content[0].cache_control.ttl"}},
+		{"a cached thought", withBlock(`{"type":"thinking","thinking":"SECRET","signature":"","cache_control":{"type":"ephemeral"}}`), Refusal{ReasonUnknownField, "messages[0].content[0].cache_control"}},
+		{"a cached redacted thought", withBlock(`{"type":"redacted_thinking","data":"SECRET","cache_control":{"type":"ephemeral"}}`), Refusal{ReasonUnknownField, "messages[0].content[0].cache_control"}},
+
 		{"a document", withBlock(`{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"SECRET"}}`), Refusal{ReasonNotAllowed, "messages[0].content[0].type"}},
 		{"what a provider's tool returned", withBlock(`{"type":"web_search_tool_result","content":[]}`), Refusal{ReasonNotAllowed, "messages[0].content[0].type"}},
 		{"an uploaded file", withBlock(`{"type":"container_upload","file_id":"SECRET"}`), Refusal{ReasonNotAllowed, "messages[0].content[0].type"}},
@@ -199,6 +235,7 @@ func TestAdmitAnthropic_Refusals(t *testing.T) {
 		{"an image at an address", withBlock(`{"type":"image","source":{"type":"url","url":"SECRET"}}`), Refusal{ReasonNotAllowed, "messages[0].content[0].source.type"}},
 		{"an image in the account's files", withBlock(`{"type":"image","source":{"type":"file","file_id":"SECRET"}}`), Refusal{ReasonNotAllowed, "messages[0].content[0].source.type"}},
 		{"an image that is not one", withBlock(`{"type":"image","source":{"type":"base64","media_type":"application/pdf","data":"SECRET"}}`), Refusal{ReasonNotAllowed, "messages[0].content[0].source.media_type"}},
+		{"an image that is a drawing in text", withBlock(`{"type":"image","source":{"type":"base64","media_type":"image/svg+xml","data":"SECRET"}}`), Refusal{ReasonNotAllowed, "messages[0].content[0].source.media_type"}},
 		{"an image with no bytes", withBlock(`{"type":"image","source":{"type":"base64","media_type":"image/png","data":["SECRET"]}}`), Refusal{ReasonMalformed, "messages[0].content[0].source.data"}},
 
 		{"a document in a result", result(`[{"type":"document","source":{"type":"text","data":"SECRET"}}]`), Refusal{ReasonNotAllowed, "messages[0].content[0].content[0].type"}},
@@ -244,6 +281,7 @@ func TestAdmitAnthropic_Betas(t *testing.T) {
 		{"fallbacks removed", []string{"server-side-fallback-2026-07-01,inline-tools-2026-09-15"}, []string{"inline-tools-2026-09-15"}, ""},
 		{"threads", []string{"inline-tools-2026-09-15,message-threads-2026-08-12"}, nil, "anthropic-beta: message-threads-2026-08-12"},
 		{"an account's own", []string{"oauth-2025-04-20"}, nil, "anthropic-beta: oauth-2025-04-20"},
+		{"another fallback feature", []string{"server-side-fallback-2027-01-01"}, nil, "anthropic-beta: server-side-fallback-2027-01-01"},
 		{"another date", []string{"inline-tools-2027-01-01"}, nil, "anthropic-beta: inline-tools-2027-01-01"},
 		{"content where a feature goes", []string{"a secret"}, nil, "anthropic-beta: (unnamed)"},
 	}
@@ -262,6 +300,99 @@ func TestAdmitAnthropic_Betas(t *testing.T) {
 				t.Errorf("betas %q = %q, %v, want %q", tt.header, got.Betas, err, tt.want)
 			}
 		})
+	}
+}
+
+// TestAdmitAnthropic_Admits holds what the pinned pi can send and no
+// recording shows.
+func TestAdmitAnthropic_Admits(t *testing.T) {
+	t.Parallel()
+
+	image := func(media string) string {
+		return withBlock(`{"type":"image","source":{"type":"base64","media_type":"` + media + `","data":"AAAA"}}`)
+	}
+	for name, body := range map[string]string{
+		"a JPEG image":          image("image/jpeg"),
+		"a PNG image":           image("image/png"),
+		"a GIF image":           image("image/gif"),
+		"a WebP image":          image("image/webp"),
+		"a tool chosen by name": with(`"tools":[{"name":"read","input_schema":{}}],"tool_choice":{"type":"tool","name":"read","disable_parallel_tool_use":true}`),
+		"a cache kept five minutes, said": withBlock(
+			`{"type":"tool_result","tool_use_id":"t","content":"","cache_control":{"type":"ephemeral","ttl":"5m"}}`),
+	} {
+		if got, err := AdmitAnthropic([]byte(body), nil, []Model{flat}); err != nil || string(got.Body) != body {
+			t.Errorf("%s: forwarded %s, %v; want it as it came", name, got.Body, err)
+		}
+	}
+}
+
+// TestAdmitAnthropic_CachePrices: a cache price of 0, the one a model added
+// in Settings has until someone enters it, is read as the provider's own, so
+// neither the reservation nor the cost leaves the cache out.
+func TestAdmitAnthropic_CachePrices(t *testing.T) {
+	t.Parallel()
+
+	added := Model{ID: "claude-opus-5", Prices: addedmodel.Prices{Input: 4_000_000, Output: 20_000_000}}
+	added.Tiers = []Tier{{InputTokensAbove: 100_000, Prices: addedmodel.Prices{Input: 8_000_001, Output: 40_000_000}}}
+	entered := flat
+	entered.Prices.CacheRead, entered.Prices.CacheWrite = 1, 2
+	for _, tc := range []struct {
+		name        string
+		model       Model
+		prices      addedmodel.Prices
+		tier        addedmodel.Prices
+		written     int64
+		wantCharged MicroUSD
+	}{
+		{"no cache price", added, addedmodel.Prices{Input: 4_000_000, Output: 20_000_000, CacheRead: 400_000, CacheWrite: 5_000_000},
+			addedmodel.Prices{Input: 8_000_001, Output: 40_000_000, CacheRead: 800_001, CacheWrite: 10_000_002}, 90_000, 450_000},
+		{"prices entered", entered, entered.Prices, addedmodel.Prices{}, 1_000_000, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := AdmitAnthropic([]byte(request), nil, []Model{tc.model})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Model.Prices != tc.prices || len(got.Model.Tiers) > 0 && got.Model.Tiers[0].Prices != tc.tier {
+				t.Errorf("admitted at %+v and %+v, want %+v and %+v", got.Model.Prices, got.Model.Tiers, tc.prices, tc.tier)
+			}
+			if want := got.Model.maxCost(int64(len(got.Body))+2_048, 1_000); got.Reservation != want {
+				t.Errorf("Reservation = %d, want %d, at the prices the call is charged at", got.Reservation, want)
+			}
+			if cost, ok := got.Model.Cost(Usage{Model: "claude-opus-5", CacheWriteTokens: tc.written, Geo: "global"}); !ok || cost != tc.wantCharged {
+				t.Errorf("%d tokens written to the cache cost %d, %v; want %d", tc.written, cost, ok, tc.wantCharged)
+			}
+		})
+	}
+	if added.Tiers[0].Prices.CacheWrite != 0 {
+		t.Error("admitting a request changed the caller's own model")
+	}
+}
+
+// TestAdmitAnthropic_RefusesWithoutReadingOn: a refusal keeps nothing of what
+// follows it, so a body built to be long costs no more memory than its own.
+// It is not parallel: it reads what the whole process allocates.
+func TestAdmitAnthropic_RefusesWithoutReadingOn(t *testing.T) {
+	const size = 4 << 20
+	for name, body := range map[string]string{
+		"messages":      `{"messages":[0` + strings.Repeat(",0", size/2) + `]}`,
+		"blocks":        withBlock(`0` + strings.Repeat(",0", size/2)),
+		"tools":         with(`"tools":[0` + strings.Repeat(",0", size/2) + `]`),
+		"members":       `{"a":0` + strings.Repeat(`,"a":0`, size/6) + `}`,
+		"a block's own": withBlock(`{"type":"text"` + strings.Repeat(`,"a":0`, size/6) + `}`),
+	} {
+		raw := []byte(body)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := AdmitAnthropic(raw, nil, []Model{flat})
+		runtime.ReadMemStats(&after)
+		var refusal *Refusal
+		if !errors.As(err, &refusal) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+		if used := after.TotalAlloc - before.TotalAlloc; used > 64<<10 {
+			t.Errorf("%s: refusing %d bytes allocated %d", name, len(raw), used)
+		}
 	}
 }
 
@@ -319,17 +450,22 @@ func TestAdmitAnthropic_OutputLimit(t *testing.T) {
 func TestAdmitAnthropic_Reservation(t *testing.T) {
 	t.Parallel()
 
-	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}`
+	const (
+		image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}`
+		// framing is over the 804 tokens the provider adds to a request with
+		// tools, with room for the marks around messages.
+		framing = 2_048
+	)
 	picture := func(size int) string { return strings.Replace(image, "%s", strings.Repeat("A", size), 1) }
 	tests := []struct {
 		name, body string
 		// input is the tokens reserved beyond the forwarded body's bytes.
 		input int64
 	}{
-		{"text", request, anthropicFramingTokens},
-		{"an image, its bytes apart", withBlock(picture(1_000_000)), anthropicFramingTokens + 4_784 - 1_000_002},
-		{"a small image costs as much", withBlock(picture(4)), anthropicFramingTokens + 4_784 - 6},
-		{"two, one in a result", withBlock(picture(10) + `,{"type":"tool_result","tool_use_id":"t","content":[` + picture(20) + `]}`), anthropicFramingTokens + 2*4_784 - 12 - 22},
+		{"text", request, framing},
+		{"an image, its bytes apart", withBlock(picture(1_000_000)), framing + 4_784 - 1_000_002},
+		{"a small image costs as much", withBlock(picture(4)), framing + 4_784 - 6},
+		{"two, one in a result", withBlock(picture(10) + `,{"type":"tool_result","tool_use_id":"t","content":[` + picture(20) + `]}`), framing + 2*4_784 - 12 - 22},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

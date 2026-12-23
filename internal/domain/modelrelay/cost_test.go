@@ -62,6 +62,7 @@ func TestModel_Cost(t *testing.T) {
 		}), 2_000*6.25 + 1_000*10, true},
 		{"in the US", flat, usage(func(u *Usage) { u.InputTokens, u.Geo = 1_000, "us" }), 5_500, true},
 		{"no geography reported", flat, usage(func(u *Usage) { u.InputTokens, u.Geo = 1_000, "" }), 5_500, true},
+		{"a model with no choice of geography", flat, usage(func(u *Usage) { u.InputTokens, u.Geo = 1_000, "not_available" }), 5_500, true},
 		{"no speed reported", flat, usage(func(u *Usage) { u.InputTokens, u.Speed = 1_000, "" }), 5_000, true},
 		{"the model's dated form", flat, usage(func(u *Usage) { u.InputTokens, u.Model = 1_000, "claude-opus-5-20260401" }), 5_000, true},
 

@@ -15,19 +15,25 @@ func splitAll(t *testing.T, raw json.RawMessage) any {
 	if len(bytes.Trim(raw, " \t\r\n")) != len(raw) {
 		t.Errorf("split out %q with white space around it", raw)
 	}
-	if got, ok := members(raw); ok {
-		out := make(map[string]any, len(got))
-		for _, m := range got {
-			out[m.key] = splitAll(t, m.raw)
+	if isObject(raw) {
+		out := map[string]any{}
+		for key, value := range members(raw) {
+			out[key] = splitAll(t, value)
 		}
 		return out
 	}
-	if got, ok := elements(raw); ok {
-		out := make([]any, 0, len(got))
-		for _, e := range got {
+	if isArray(raw) {
+		out := []any{}
+		for e := range elements(raw) {
 			out = append(out, splitAll(t, e))
 		}
 		return out
+	}
+	for range members(raw) {
+		t.Errorf("%q, which is not an object, has a member", raw)
+	}
+	for range elements(raw) {
+		t.Errorf("%q, which is not an array, has an element", raw)
 	}
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {

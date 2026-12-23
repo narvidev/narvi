@@ -18,9 +18,10 @@ import (
 // FrameKind is the kind of a part no span labels.
 const FrameKind = "frame"
 
-// MaxRequestParts bounds a layout's parts: twice the spans a trace entry
-// is read with, plus one, as many as spans and the gaps between them make.
-const MaxRequestParts = 2*8192 + 1
+// MaxRequestParts bounds a layout's parts: about as many of the shortest
+// parts as one step_manifest carries within the event bound
+// (platform.MaxEventFrameBytes; the contract tests hold the two together).
+const MaxRequestParts = 10 * 1024
 
 // MaxRequestBytes bounds the length a layout announces, the sum of its
 // parts: what a read of a stored request may build. At most what one turn

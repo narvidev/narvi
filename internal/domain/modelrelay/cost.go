@@ -67,10 +67,12 @@ const (
 	cacheWrite1hFactor = 2
 )
 
-// Geographies usage.inference_geo reports.
+// Geographies usage.inference_geo reports. geoNotAvailable is the
+// provider's word for a model that has no choice of geography.
 const (
-	geoGlobal = "global"
-	geoUS     = "us"
+	geoGlobal       = "global"
+	geoUS           = "us"
+	geoNotAvailable = "not_available"
 )
 
 // Usage is what the provider reports a finished message used. Its token
@@ -126,8 +128,9 @@ func (m Model) Cost(u Usage) (cost MicroUSD, ok bool) {
 	num, den := int64(1), int64(1)
 	switch u.Geo {
 	case geoGlobal:
-	case geoUS, "":
-		// A usage that names no geography may have run in the US.
+	case geoUS, geoNotAvailable, "":
+		// A usage that names no geography may have run in the US. A model
+		// with no choice of one is at the standard price: a tenth less.
 		num, den = usGeoNum, usGeoDen
 	default:
 		return 0, false

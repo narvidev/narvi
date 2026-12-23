@@ -9,10 +9,12 @@
 //
 // CI records them again and fails on any difference, so a pi bump that adds a
 // field to a request meets the relay's tests in the pull request that bumps
-// it. Each file holds the anthropic-beta header and the body, as sent but for
-// the white space. The conversations below are written to reach every part of
-// a request pi-ai builds: each thinking protocol, tools defined and removed
-// midway, images, fallbacks and the two cache lifetimes.
+// it. A pi-<scenario>.json holds the anthropic-beta header and the body, as
+// sent but for the white space; pi-models.json holds the same for one
+// conversation on every Anthropic model pi-ai lists, by the model's id, one a
+// line, so a model pi adds is met there too. The conversations are written to
+// reach every part of a request pi-ai builds: each thinking protocol, tools
+// defined and removed midway, images, fallbacks and the two cache lifetimes.
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,15 +90,11 @@ const opening = () => [
   { role: "user", content: "Review this change.", timestamp: 0 },
 ];
 
-// Every scenario: the file it writes, the model, the messages and the call's
-// options.
+// Every scenario beside the conversation on each model: the file it writes,
+// the model, the messages and the call's options.
 const SCENARIOS = [
   ["opening", "claude-sonnet-5", opening, { reasoning: "medium" }],
-  ["budget-thinking", "claude-haiku-4-5", conversation, { reasoning: "high" }],
   ["temperature", "claude-haiku-4-5", opening, { temperature: 0, maxTokens: 4096 }],
-  ["adaptive-thinking", "claude-opus-4-7", conversation, { reasoning: "high" }],
-  ["effort-messages", "claude-opus-5-5", conversation, { reasoning: "high" }],
-  ["fallbacks", "claude-fable-5-2", conversation, { reasoning: "high" }],
   ["no-cache", "claude-sonnet-5", opening, { reasoning: "low", cacheRetention: "none" }],
   ["cache-one-hour", "claude-sonnet-5", opening, { reasoning: "low", cacheRetention: "long" }],
 ];
@@ -145,3 +143,9 @@ for (const [name, id, messages, options] of SCENARIOS) {
   const request = await record(id, messages, options);
   writeFileSync(join(output, `pi-${name}.json`), `${JSON.stringify(request, null, 2)}\n`);
 }
+
+const lines = [];
+for (const { id } of getBuiltinModels("anthropic").toSorted((a, b) => (a.id < b.id ? -1 : 1))) {
+  lines.push(`${JSON.stringify(id)}: ${JSON.stringify(await record(id, conversation, { reasoning: "high" }))}`);
+}
+writeFileSync(join(output, "pi-models.json"), `{\n${lines.join(",\n")}\n}\n`);
