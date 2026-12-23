@@ -37,8 +37,9 @@ type Input struct {
 	// substitutes HEAD's own copy, so the SURFACE SET lines up and
 	// DiffSurfaceSet/validateManifestMatchesFiles have something
 	// structurally sound to work with), but E8 (round 3): its RELAXATIONS
-	// must never be trusted -- an openEnums or openPatterns pointer or a
-	// `retired` status that only exists because it is literally a copy of
+	// must never be trusted -- an openEnums or openPatterns pointer, a
+	// retiredRoutes or retiredDefs entry or a `retired` status that only
+	// exists because it is literally a copy of
 	// HEAD's own manifest is not a relaxation any earlier, reviewed PR
 	// actually established, which is the entire premise every relaxation
 	// relies on (COMPATIBILITY.md's "Relaxations" section, and this file's
@@ -71,12 +72,15 @@ func Compare(in Input) (Report, error) {
 	// anything below can read them, rather than trusting whatever HEAD
 	// itself happens to say. openEnums empty means every enum in this
 	// diff is scored as CLOSED (row 11 MAJOR on P2C); openPatterns empty
-	// means every changed pattern is row 22 MAJOR; no `retired`
-	// status means DiffSurfaceSet's row 37 exemption never fires, so a
+	// means every changed pattern is row 22 MAJOR; retiredRoutes and
+	// retiredDefs empty mean every removed route and $defs entry is rows
+	// 40 and 31 MAJOR; no `retired` status means DiffSurfaceSet's row 37 exemption never fires, so a
 	// file disappearing still requires the MAJOR bump row 37 demands.
 	if in.Genesis {
 		baseManifest.OpenEnums = nil
 		baseManifest.OpenPatterns = nil
+		baseManifest.RetiredRoutes = nil
+		baseManifest.RetiredDefs = nil
 		for i := range baseManifest.Surfaces {
 			if baseManifest.Surfaces[i].Status == StatusRetired {
 				baseManifest.Surfaces[i].Status = StatusCurrent
@@ -148,6 +152,11 @@ func Compare(in Input) (Report, error) {
 			Message:  err.Error(),
 		})
 	}
+	listFindings, err := checkLists(baseManifest, headManifest, in.HeadRoutes, in.HeadSchemaFiles)
+	if err != nil {
+		return Report{}, err
+	}
+	all = append(all, listFindings...)
 	all = append(all, overrideFindings...)
 	all = append(all, DiffSurfaceSet(baseManifest, headManifest)...)
 	all = append(all, DiffRoutes(in.BaseRoutes, in.HeadRoutes)...)
@@ -394,6 +403,12 @@ func Compare(in Input) (Report, error) {
 			findings[i].Surface = path
 		}
 		all = append(all, findings...)
+	}
+
+	// A listed removal needs a MAJOR bump whatever its grade, as rows 37
+	// and 38 do above.
+	if baseManifest.allowRetired(all) {
+		forceMajorBump = true
 	}
 
 	anythingChanged := len(all) > 0 || !bytes.Equal(in.BaseManifestRaw, in.HeadManifestRaw) || len(changedSurfaces) > 0

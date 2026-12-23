@@ -1,5 +1,5 @@
 {
-  "version": "1.75.0",
+  "version": "1.75.2",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -100,5 +100,18 @@
     "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/modelId",
     "sandbox-ws/v1/commands.schema.json#/$defs/ModelsFileEntry/properties/id",
     "session-config/v1/session-config.schema.json#/$defs/SessionConfig/properties/agentRuntime/properties/defaultModel"
+  ],
+  "retiredRoutes": [
+    "DELETE /api/environments/{environmentID}/opencode-config",
+    "DELETE /api/opencode-config",
+    "GET /api/environments/{environmentID}/opencode-config",
+    "GET /api/opencode-config",
+    "POST /sessions/{sessionID}/opencode-config",
+    "PUT /api/environments/{environmentID}/opencode-config",
+    "PUT /api/opencode-config"
+  ],
+  "retiredDefs": [
+    "rest/v1/dtos.schema.json#/$defs/OpenCodeConfig",
+    "rest/v1/dtos.schema.json#/$defs/PutOpenCodeConfigRequest"
   ]
 }

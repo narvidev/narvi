@@ -7,13 +7,14 @@ import (
 )
 
 // Manifest mirrors contracts/manifest.json (§6.3 design spec §3): one row
-// per schema file under /contracts, plus the openEnums and openPatterns
-// relaxation lists. Relaxations (these two, a surface's retired status) are
-// only ever read from the MERGE-BASE copy of this file -- see
-// COMPATIBILITY.md and this package's own doc comments on
-// DirectionOf/ParseManifest's callers for why: a PR that both adds an enum
-// value AND opens the enum, or both deletes a file AND retires it in the
-// same diff, would otherwise grade its own homework.
+// per schema file under /contracts, plus the relaxation lists: openEnums and
+// openPatterns, retiredRoutes and retiredDefs (lists.go). Relaxations
+// (these four, a surface's retired status) are only ever read from the
+// MERGE-BASE copy of this file -- see COMPATIBILITY.md and this package's
+// own doc comments on DirectionOf/ParseManifest's callers for why: a PR that
+// both adds an enum value AND opens the enum, or both deletes a file, a
+// route or a definition AND retires it in the same diff, would otherwise
+// grade its own homework.
 //
 // G3 (round 5 review): every OpenEnums and OpenPatterns entry is qualified
 // by the surface it belongs to ("<surface path>#<json pointer>", e.g.
@@ -22,10 +23,12 @@ import (
 // used to leak a relaxation authored for one surface into any OTHER
 // surface with a same-named def.
 type Manifest struct {
-	Version      string            `json:"version"`
-	Surfaces     []ManifestSurface `json:"surfaces"`
-	OpenEnums    []string          `json:"openEnums"`
-	OpenPatterns []string          `json:"openPatterns"`
+	Version       string            `json:"version"`
+	Surfaces      []ManifestSurface `json:"surfaces"`
+	OpenEnums     []string          `json:"openEnums"`
+	OpenPatterns  []string          `json:"openPatterns"`
+	RetiredRoutes []string          `json:"retiredRoutes"`
+	RetiredDefs   []string          `json:"retiredDefs"`
 }
 
 // ManifestSurface is one row of Manifest.Surfaces.
