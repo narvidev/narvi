@@ -131,7 +131,7 @@ type plantCase struct {
 	// creates; r is the rig, for the object names a case needs.
 	plant func(t *testing.T, r twoUIDRig, workTree, target string)
 	// control is the root git command that follows the plant when run
-	// through the shared agent git-dir (gitdir.Seed's shape).
+	// through the shared agent git-dir (gitdirtest.Layout.SharedShape).
 	control []string
 }
 

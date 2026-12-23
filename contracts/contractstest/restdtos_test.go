@@ -1848,7 +1848,7 @@ func TestSessionTurnsRoundTrip(t *testing.T) {
 // model added in Settings awaiting a second administrator, one confirmed
 // and retired, the list carrying both, and every write's request body,
 // each through the schema and back; one of a provider opened to pi, its id
-// naming a maker's model (contracts 1.73.0); and the schema refuses an id
+// naming a maker's model (contracts 1.74.0); and the schema refuses an id
 // starting with a slash or holding a space, a provider outside the table, a
 // revision of 0 and an effort outside pi's levels.
 func TestAddedModelRoundTrip(t *testing.T) {

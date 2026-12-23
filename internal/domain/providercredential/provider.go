@@ -9,7 +9,7 @@ import (
 // Provider is a model provider Narvi stores a deployment API key for
 // (§25.1) -- matches the Postgres provider_credential_provider ENUM
 // (migrations/000056_provider_credentials.up.sql, widened by
-// migrations/000222_provider_credential_opened_providers.up.sql) verbatim.
+// migrations/000224_provider_credential_opened_providers.up.sql) verbatim.
 type Provider string
 
 // The three providers §25.3 opened with.

@@ -33,6 +33,10 @@
           "minItems": 1,
           "items": { "$ref": "#/$defs/ModelsFileEntry" },
           "description": "Technical plan §45.3, contracts 1.44.0: the models added in Settings that this turn's pi may select beside its generated catalogue, each declared to pi as an entry of the models file the agent writes, root-owned and read-only, into the agent directory of every pi process it starts for the turn, its sub-agents' included. The set is the turn's whole set, never a change to an earlier one: a turn carrying another set, or none, restarts pi on the same session before it runs, as a key rotation does, and a step on one of these models is priced at its entry's prices. Sent only to a gen whose ready advertised capabilities.modelsFile, and only on a session whose runtime is pi. Absent: no model is declared, pi selects only what its generated catalogue lists, and the agent writes no models file. Never empty when present. A turn whose set the agent cannot declare ends failed before pi is asked anything."
+        },
+        "requestStore": {
+          "type": "boolean",
+          "description": "Technical plan §52.4, contracts 1.72.0: true when this turn stores its steps' exact provider requests, decided when the control plane sends it: every repository of its session has the request store on (repo_settings.request_store_enabled) and the deployment has a trace key; a session with no repository never stores. The agent then sends, for each step of the turn, the segments of its request the turn has not sent yet as request_segment events, then the step's layout as its step_manifest's requestParts. Sent only as true, and only on a turn that stores: absent on every other turn, which sends neither, its prompt byte for byte what it was before. Absent too when the frame carrying it would be longer than the agent reads: the prompt is then sent without it. An agent that predates it ignores the key and sends neither, and the turn's steps then read not stored."
         }
       }
     },

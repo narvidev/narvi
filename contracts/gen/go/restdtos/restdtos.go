@@ -6911,6 +6911,44 @@ func (j *FindingCouldNotRead) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Why the server asks for a rethink of a finding (technical plan 26.1): its defect
+// class came back after another finding of the same pull request was fixed. Absent
+// on a finding the server asks for none of, and once it no longer reads true (the
+// finding dismissed, or that fix no longer holding).
+type FindingRethinkAfter struct {
+	// The head that finding's fix reached: the head of the review that confirmed it,
+	// or the commit that applied its suggestion. Null when none was recorded.
+	HeadSha FindingRethinkAfterHeadSha `json:"headSha" yaml:"headSha" mapstructure:"headSha"`
+
+	// The earlier finding, another of the same readout's findings.
+	IdentityHash string `json:"identityHash" yaml:"identityHash" mapstructure:"identityHash"`
+}
+
+// The head that finding's fix reached: the head of the review that confirmed it,
+// or the commit that applied its suggestion. Null when none was recorded.
+type FindingRethinkAfterHeadSha *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *FindingRethinkAfter) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["headSha"]; raw != nil && !ok {
+		return fmt.Errorf("field headSha in FindingRethinkAfter: required")
+	}
+	if _, ok := raw["identityHash"]; raw != nil && !ok {
+		return fmt.Errorf("field identityHash in FindingRethinkAfter: required")
+	}
+	type Plain FindingRethinkAfter
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = FindingRethinkAfter(plain)
+	return nil
+}
+
 // POST /api/autonomy/freeze's request body (technical plan §40.2). reason is
 // trimmed and must be 1 to 500 characters: blank is refused 400 "reason is
 // required", longer is refused 400 "reason must be at most 500 characters", and
@@ -17147,8 +17185,18 @@ type ReviewReadoutFinding struct {
 	AdditionCheck ReviewReadoutFindingAdditionCheck `json:"additionCheck" yaml:"additionCheck" mapstructure:"additionCheck"`
 
 	// Technical plan 26.1: what the finding's claim rests on that the reviewer could
-	// not read, as its latest publication named it; absent or null when nothing.
+	// not read, as its latest publication named it; absent or null when nothing. Its
+	// reference is served as the reviewer wrote it, less placeholder tokens: a
+	// consumer renders it as text.
 	CouldNotRead *ReviewReadoutFindingCouldNotRead `json:"couldNotRead,omitempty,omitzero" yaml:"couldNotRead,omitempty" mapstructure:"couldNotRead,omitempty"`
+
+	// Technical plan 26.1: what fails, from the reviewer's closed list, as the
+	// finding's latest publication named it. Absent when it named none: a low finding
+	// may, and a finding from before the list does. An open enum: a later list adds
+	// classes without a MAJOR, so a consumer shows one it does not know as it
+	// arrives. Display only: nothing that decides a standing, a count or a merge
+	// reads it.
+	DefectClass *ReviewReadoutFindingDefectClass `json:"defectClass,omitempty,omitzero" yaml:"defectClass,omitempty" mapstructure:"defectClass,omitempty"`
 
 	// Description corresponds to the JSON schema field "description".
 	Description string `json:"description" yaml:"description" mapstructure:"description"`
@@ -17174,6 +17222,27 @@ type ReviewReadoutFinding struct {
 
 	// RebuttalText corresponds to the JSON schema field "rebuttalText".
 	RebuttalText ReviewReadoutFindingRebuttalText `json:"rebuttalText" yaml:"rebuttalText" mapstructure:"rebuttalText"`
+
+	// Present when reportedRepairScope is 'pattern', absent otherwise: the search or
+	// the symbol that finds every place the same cause shows, as the reviewer wrote
+	// it less placeholder tokens. Reviewer text, at most 512 bytes when posted: a
+	// consumer renders it as text.
+	RepairLocator *string `json:"repairLocator,omitempty,omitzero" yaml:"repairLocator,omitempty" mapstructure:"repairLocator,omitempty"`
+
+	// Technical plan 26.1: how wide the finding's fix must be: 'local' (the cited
+	// place), 'pattern' (every place the same cause shows, which repairLocator finds)
+	// or 'rethink' (the approach itself). The server's answer: 'rethink' when it asks
+	// for one itself (rethinkAfter), the reviewer's own scope (reportedRepairScope)
+	// otherwise. Absent when neither named one. An open enum: a consumer shows a
+	// value it does not know as it arrives. Display only, as defectClass is.
+	RepairScope *ReviewReadoutFindingRepairScope `json:"repairScope,omitempty,omitzero" yaml:"repairScope,omitempty" mapstructure:"repairScope,omitempty"`
+
+	// The scope the reviewer wrote on the finding's latest publication, whatever the
+	// server asks for; absent when it wrote none. An open enum, as repairScope is.
+	ReportedRepairScope *ReviewReadoutFindingReportedRepairScope `json:"reportedRepairScope,omitempty,omitzero" yaml:"reportedRepairScope,omitempty" mapstructure:"reportedRepairScope,omitempty"`
+
+	// RethinkAfter corresponds to the JSON schema field "rethinkAfter".
+	RethinkAfter *FindingRethinkAfter `json:"rethinkAfter,omitempty,omitzero" yaml:"rethinkAfter,omitempty" mapstructure:"rethinkAfter,omitempty"`
 
 	// SentinelKind corresponds to the JSON schema field "sentinelKind".
 	SentinelKind ReviewReadoutFindingSentinelKind `json:"sentinelKind" yaml:"sentinelKind" mapstructure:"sentinelKind"`
@@ -17227,7 +17296,9 @@ type ReviewReadoutFinding struct {
 type ReviewReadoutFindingAdditionCheck *string
 
 // Technical plan 26.1: what the finding's claim rests on that the reviewer could
-// not read, as its latest publication named it; absent or null when nothing.
+// not read, as its latest publication named it; absent or null when nothing. Its
+// reference is served as the reviewer wrote it, less placeholder tokens: a
+// consumer renders it as text.
 type ReviewReadoutFindingCouldNotRead struct {
 	// What kind of thing was not read. An open enum: the server refuses a kind it
 	// does not list on a posted finding, and a later kind is added without a MAJOR,
@@ -17264,6 +17335,48 @@ func (j *ReviewReadoutFindingCouldNotRead) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ReviewReadoutFindingDefectClass string
+
+const ReviewReadoutFindingDefectClassAuthorizationIdentity ReviewReadoutFindingDefectClass = "authorization_identity"
+const ReviewReadoutFindingDefectClassConcurrencyOrdering ReviewReadoutFindingDefectClass = "concurrency_ordering"
+const ReviewReadoutFindingDefectClassContractCompatibility ReviewReadoutFindingDefectClass = "contract_compatibility"
+const ReviewReadoutFindingDefectClassDataIntegrity ReviewReadoutFindingDefectClass = "data_integrity"
+const ReviewReadoutFindingDefectClassErrorPath ReviewReadoutFindingDefectClass = "error_path"
+const ReviewReadoutFindingDefectClassInputValidation ReviewReadoutFindingDefectClass = "input_validation"
+const ReviewReadoutFindingDefectClassResourceBounds ReviewReadoutFindingDefectClass = "resource_bounds"
+const ReviewReadoutFindingDefectClassTestOnly ReviewReadoutFindingDefectClass = "test_only"
+
+var enumValues_ReviewReadoutFindingDefectClass = []interface{}{
+	"input_validation",
+	"error_path",
+	"concurrency_ordering",
+	"authorization_identity",
+	"resource_bounds",
+	"data_integrity",
+	"contract_compatibility",
+	"test_only",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReviewReadoutFindingDefectClass) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ReviewReadoutFindingDefectClass {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ReviewReadoutFindingDefectClass, v)
+	}
+	*j = ReviewReadoutFindingDefectClass(v)
+	return nil
+}
+
 // Technical plan 22.1.2: the head of the whole review that confirmed this finding
 // fixed, present only while its status is 'fixed', absent or null otherwise. A
 // later verdict that restates the finding, or the pull request's newest verdict
@@ -17274,6 +17387,70 @@ type ReviewReadoutFindingFixedHeadSha *string
 type ReviewReadoutFindingLine *int
 
 type ReviewReadoutFindingRebuttalText *string
+
+type ReviewReadoutFindingRepairScope string
+
+const ReviewReadoutFindingRepairScopeLocal ReviewReadoutFindingRepairScope = "local"
+const ReviewReadoutFindingRepairScopePattern ReviewReadoutFindingRepairScope = "pattern"
+const ReviewReadoutFindingRepairScopeRethink ReviewReadoutFindingRepairScope = "rethink"
+
+var enumValues_ReviewReadoutFindingRepairScope = []interface{}{
+	"local",
+	"pattern",
+	"rethink",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReviewReadoutFindingRepairScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ReviewReadoutFindingRepairScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ReviewReadoutFindingRepairScope, v)
+	}
+	*j = ReviewReadoutFindingRepairScope(v)
+	return nil
+}
+
+type ReviewReadoutFindingReportedRepairScope string
+
+const ReviewReadoutFindingReportedRepairScopeLocal ReviewReadoutFindingReportedRepairScope = "local"
+const ReviewReadoutFindingReportedRepairScopePattern ReviewReadoutFindingReportedRepairScope = "pattern"
+const ReviewReadoutFindingReportedRepairScopeRethink ReviewReadoutFindingReportedRepairScope = "rethink"
+
+var enumValues_ReviewReadoutFindingReportedRepairScope = []interface{}{
+	"local",
+	"pattern",
+	"rethink",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ReviewReadoutFindingReportedRepairScope) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ReviewReadoutFindingReportedRepairScope {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ReviewReadoutFindingReportedRepairScope, v)
+	}
+	*j = ReviewReadoutFindingReportedRepairScope(v)
+	return nil
+}
 
 type ReviewReadoutFindingSentinelKind *string
 
@@ -26545,45 +26722,17 @@ const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_de
 const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+type ReviewEngineBundleDiff_0 = ReviewEngineDiff
+
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+
+// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
+// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
+// exists before any turn does.
+type WorkflowStepRunTurnId *string
+
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
-var enumValues_WorkflowStepRunStatus = []interface{}{
-	"awaiting_decision",
-	"running",
-	"completed",
-	"failed",
-	"cancelled",
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
-
-type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -26642,29 +26791,58 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-// The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
-// sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
-// exists before any turn does.
-type WorkflowStepRunTurnId *string
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
-
-type SessionRouting_0 = SessionRoutingDecision
+var enumValues_WorkflowStepRunStatus = []interface{}{
+	"awaiting_decision",
+	"running",
+	"completed",
+	"failed",
+	"cancelled",
+}
 
 type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
+type SessionRouting_0 = SessionRoutingDecision
 
-type SessionTurnRouter_0 = TurnRouterRecord
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-type ReviewEngineBundleDiff_0 = ReviewEngineDiff
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
 
 type ReviewEngineModelsCounterReviewer_0 = ReviewEngineCounterReviewer
 
+type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
+
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
 type ReviewEngineBundleStack_0 = ReviewEngineStack
+
+type SessionTurnRouter_0 = TurnRouterRecord

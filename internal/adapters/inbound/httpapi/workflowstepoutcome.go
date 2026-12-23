@@ -33,7 +33,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -127,7 +126,7 @@ func PostWorkflowStepOutcome(sandboxes *postgres.SandboxStore, workflows *postgr
 
 		r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 		var req restdtos.PostWorkflowStepOutcomeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := platform.DecodeStorableJSON(r.Body, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "malformed request body: "+err.Error())
 			return
 		}

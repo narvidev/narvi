@@ -418,3 +418,36 @@ func TestFrameWriteBound(t *testing.T) {
 		t.Fatalf("frameWriteBound(nil) = %d, want the default", got)
 	}
 }
+
+// TestTermsOf_RequestSegments: only platform.RequestSegmentsHeader's one
+// value states that the control plane consumes request_segment; anything
+// else, and no response at all, reads as one that does not, which admits
+// every other entry.
+func TestTermsOf_RequestSegments(t *testing.T) {
+	t.Parallel()
+
+	segment, other := outboundEntry{requestSegment: true}, outboundEntry{}
+	for _, tc := range []struct {
+		name string
+		resp *http.Response
+		want bool
+	}{
+		{"stated", &http.Response{Header: http.Header{platform.RequestSegmentsHeader: {"1"}}}, true},
+		{"absent", &http.Response{Header: http.Header{}}, false},
+		{"empty", &http.Response{Header: http.Header{platform.RequestSegmentsHeader: {""}}}, false},
+		{"zero", &http.Response{Header: http.Header{platform.RequestSegmentsHeader: {"0"}}}, false},
+		{"a later value", &http.Response{Header: http.Header{platform.RequestSegmentsHeader: {"2"}}}, false},
+		{"no response", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			terms := termsOf(tc.resp)
+			if got := terms.admits(segment); got != tc.want {
+				t.Fatalf("a request_segment is admitted: %v, want %v", got, tc.want)
+			}
+			if !terms.admits(other) {
+				t.Fatal("another event is held back")
+			}
+		})
+	}
+}

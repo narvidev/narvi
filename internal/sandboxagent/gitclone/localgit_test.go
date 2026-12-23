@@ -57,10 +57,9 @@ func gitSubcommand(args []string) string {
 	return ""
 }
 
-// agentGitDirOf is the git-dir args name outside workspaceDir -- the
-// agent-owned git-dir a network command or Seed's own plumbing runs on --
-// or "" when they name none.
-func agentGitDirOf(args []string, workspaceDir string) string {
+// storeDirOf is the git-dir args name outside workspaceDir, a private store
+// sandbox-agent's own git runs on, or "" when they name none.
+func storeDirOf(args []string, workspaceDir string) string {
 	inWorkspace := func(path string) bool {
 		rel, err := filepath.Rel(workspaceDir, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
@@ -97,12 +96,10 @@ func runtimeEnvOf(rt gitdir.Runtime) []string {
 
 // assertLocalAsTheRuntime checks every spec in specs. sandbox-agent's own
 // git -- spawned with no credential -- runs on a directory of its own
-// outside the workspace, never in a work tree: Seed's plumbing on the
-// agent git-dir (init, config), the private store's upkeep (init, config,
-// rev-parse, for-each-ref, pack-refs), the network commands on the store
+// outside the workspace, never in a work tree: the private store's upkeep
+// (init, config, rev-parse, for-each-ref, update-ref, pack-refs), the network commands
 // (ls-remote, fetch) and the store's ends of a transfer (upload-pack,
-// fetch); a network command never runs on the agent git-dir
-// or the work tree. Every other git command runs as the runtime -- rt's
+// fetch), each on the store. Every other git command runs as the runtime -- rt's
 // credential, `git -C <a work tree of the workspace>`, no git-dir or work
 // tree of sandbox-agent's, the runtime's allowlisted environment, plus
 // the bridge's own variables for the runtime's end of a transfer -- and
@@ -116,28 +113,28 @@ func assertLocalAsTheRuntime(t *testing.T, rt gitdir.Runtime, specs []supervisor
 	receiverEnv := append(slices.Clone(wantEnv), "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=fd")
 	sort.Strings(receiverEnv)
 	agentCommands := map[string]bool{"clone": true, "ls-remote": true, "fetch": true, "init": true, "config": true,
-		"rev-parse": true, "for-each-ref": true, "pack-refs": true, "upload-pack": true}
+		"rev-parse": true, "for-each-ref": true, "update-ref": true, "pack-refs": true, "upload-pack": true}
 	inWorkspace := func(path string) bool {
 		rel, err := filepath.Rel(rt.WorkspaceDir, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
 	}
 	for _, spec := range specs {
 		sub := gitSubcommand(spec.Args)
-		agentDir := agentGitDirOf(spec.Args, rt.WorkspaceDir)
+		storeDir := storeDirOf(spec.Args, rt.WorkspaceDir)
 		switch {
 		case spec.Path != "git":
 			t.Errorf("spawned %s %v, want only git", spec.Path, spec.Args)
 		case spec.Credential == nil:
 			if !agentCommands[sub] {
-				t.Errorf("sandbox-agent's own git ran %s (%v): only the store's and Seed's plumbing and network commands may", sub, spec.Args)
+				t.Errorf("sandbox-agent's own git ran %s (%v): only the store's plumbing and the network commands may", sub, spec.Args)
 			}
-			if agentDir == "" && (spec.Dir == "" || inWorkspace(spec.Dir)) || slices.ContainsFunc(spec.Args, func(arg string) bool {
+			if storeDir == "" && (spec.Dir == "" || inWorkspace(spec.Dir)) || slices.ContainsFunc(spec.Args, func(arg string) bool {
 				return strings.HasPrefix(arg, "--work-tree")
 			}) {
 				t.Errorf("sandbox-agent's git %v (in %q) runs in the workspace, want a directory of its own outside it", spec.Args, spec.Dir)
 			}
-			if (sub == "ls-remote" || sub == "fetch") && !strings.HasSuffix(agentDir, ".store") {
-				t.Errorf("sandbox-agent's git %s ran on %q (%v), want the private store", sub, agentDir, spec.Args)
+			if (sub == "ls-remote" || sub == "fetch") && storeDir == "" {
+				t.Errorf("sandbox-agent's git %s (%v) names no private store", sub, spec.Args)
 			}
 		default:
 			local[sub] = true
@@ -286,7 +283,7 @@ func TestLocalGit_EverySpecRunsAsTheRuntime(t *testing.T) {
 	}
 
 	// Every local git command the paths above run was seen, so none of
-	// them can have stayed on the agent git-dir unnoticed.
+	// them can have run as sandbox-agent unnoticed.
 	for _, sub := range []string{"status", "stash", "checkout", "rev-parse", "sparse-checkout", "config", "clean", "diff-index", "read-tree", "update-index", "ls-files", "diff", "fetch", "upload-pack", "init", "remote", "pack-refs", "symbolic-ref", "update-ref"} {
 		if !seen[sub] {
 			t.Errorf("no local `git %s` was seen, want every local step covered (seen: %v)", sub, seen)

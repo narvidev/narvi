@@ -111,7 +111,7 @@ func TestSessionConfigRoundTrip(t *testing.T) {
 	// which omits it, stays valid and reads as OpenCode.
 	t.Run("AgentRuntime", func(t *testing.T) {
 		// An opened provider's id names a maker's model, or an alias
-		// starting with ~ (contracts 1.73.0).
+		// starting with ~ (contracts 1.74.0).
 		model, makers, alias := "anthropic/claude-sonnet-4-6", "together/maker/Next-Large", "openrouter/~maker/latest"
 		for i, rt := range []sessionconfig.SessionConfigAgentRuntime{
 			{Name: sessionconfig.SessionConfigAgentRuntimeNamePi, DefaultModel: &model},

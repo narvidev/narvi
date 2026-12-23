@@ -873,7 +873,9 @@ type Timeouts struct {
 	// (internal/sandboxagent/gitclone.CloneAll) before sandbox-agent
 	// kills it: the fetch of the whole history into the private store,
 	// its publish into the runtime's repository, and each local step
-	// after them. Not specified in the plan; chosen generously as 5m
+	// after them. It bounds one push whole too (cmd/sandbox-agent's
+	// pushFromStore): the read of the branch into the private store, the
+	// `git push`, and the publish of its tracking ref. Not specified in the plan; chosen generously as 5m
 	// since a large repo's initial clone can be slow.
 	RepoCloneTimeout time.Duration
 
@@ -4634,8 +4636,10 @@ type Timeouts struct {
 	// the push waits behind the mint -- which, even when it times out, does
 	// not stop the push), then in the sandbox RepoSHADiscoveryTimeout (the
 	// runtime's own remote URL, for a remote other than origin),
-	// RepoCloneTimeout (git push) and RepoSHADiscoveryTimeout again (the
-	// pushed head's sha), then on the control plane RepoSHAResolutionTimeout
+	// RepoCloneTimeout (the push: its read, git push and its publish) and
+	// RepoSHADiscoveryTimeout again (an agent an earlier image carries reads
+	// the pushed head's sha; today's reports the commit it pushed, and takes
+	// none of it), then on the control plane RepoSHAResolutionTimeout
 	// and PRCreateTimeout (createPRBestEffort). A session's repositories
 	// are pushed one after another, so several slow ones can outlast it.
 	// 10 minutes.
@@ -4649,8 +4653,8 @@ type Timeouts struct {
 	// No sandbox holds a write-capable credential to push with otherwise.
 	// What a slow delivery can still lose to it: the agent pushes its
 	// session's repositories one after another (each push bounded by
-	// RepoSHADiscoveryTimeout, RepoCloneTimeout and RepoSHADiscoveryTimeout
-	// again, 5m10s), and the endpoint checks the window when each push
+	// RepoSHADiscoveryTimeout, RepoCloneTimeout and, for the agent of an
+	// earlier image, RepoSHADiscoveryTimeout again, 5m10s), and the endpoint checks the window when each push
 	// starts. Two repositories pushing at their slowest both start inside
 	// the window (the snapshot mint, one push chain and the next
 	// repository's remote lookup, 6m15s; Validate holds that below the
@@ -4837,6 +4841,17 @@ type Timeouts struct {
 	// is therefore gone at most one interval after its 14 days. Not
 	// specified in the plan beyond "its own interval"; chosen as one hour.
 	RequestStoreSweepInterval time.Duration
+	// RequestStoreCallTimeout bounds each call the session actor makes to
+	// the request store (technical plan §52.4): a dispatch's decision, a
+	// segment's chunk, a step's layout. The actor makes them between two
+	// events, so a call waiting on a lock holds the turn's prompt and every
+	// later event's reply; past this it is given up and reads as a turn
+	// that does not store, and the actor makes no other call for
+	// SandboxEventAckTimeout, so a run of them never adds up. Validate
+	// keeps it at most half SandboxEventAckTimeout: an event behind one
+	// given-up call is still answered within its window. Not specified in
+	// the plan; chosen as 2s, far above a chunk's write (milliseconds).
+	RequestStoreCallTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -4852,9 +4867,9 @@ type Timeouts struct {
 // runs a subset of them, and each field below has kept the value it was
 // added with. A later agent built before the fix (2026-09-28) shows no
 // evidence until that boot_duration either, and its steps are not counted
-// here: since 2026-09-24 (b0bab4a), gitdir.Seed adds up to eleven local
-// git steps to every sync -- an init, six config writes and four
-// sparse-config steps -- which takes one repo_image repo with a moved
+// here: b0bab4a (2026-09-24) added up to eleven local git steps to every
+// sync -- an init, six config writes and four sparse-config steps -- which
+// took one repo_image repo with a moved
 // workspace, every step at its timeout, to at least 60m12s. Such a boot
 // reaches BootEvidenceFallback mid-boot. The bound is kept to the agent
 // that has no other way out of Booting; the later one does, at the end of
@@ -5427,6 +5442,7 @@ func DefaultTimeouts() Timeouts {
 
 		RequestStoreRetention:     14 * 24 * time.Hour, // §52.4; the owner's 14 days
 		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
+		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
 	}
 }
 
@@ -5583,6 +5599,19 @@ func (t Timeouts) Validate() error {
 	// delete a request before its retention began.
 	check("RequestStoreRetention > RequestStoreSweepInterval",
 		"RequestStoreRetention", t.RequestStoreRetention, "RequestStoreSweepInterval", t.RequestStoreSweepInterval)
+	// §52.4: an event behind one given-up store call is still answered
+	// within its ack window. Both are seconds, so the margin is the call's
+	// own length rather than MinTimeoutMargin.
+	if t.SandboxEventAckTimeout < 2*t.RequestStoreCallTimeout {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:          "SandboxEventAckTimeout > RequestStoreCallTimeout",
+			LesserField:    "RequestStoreCallTimeout",
+			LesserValue:    t.RequestStoreCallTimeout,
+			GreaterField:   "SandboxEventAckTimeout",
+			GreaterValue:   t.SandboxEventAckTimeout,
+			RequiredMargin: t.RequestStoreCallTimeout,
+		})
+	}
 
 	// (§27.3): CloudIdentitySigningKeyOverlapWindow must stay at
 	// least MinTimeoutMargin above CloudIdentityTokenLifetime, or a token

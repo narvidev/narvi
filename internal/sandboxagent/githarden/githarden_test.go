@@ -29,51 +29,34 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// soloRepo wraps a plain, non-split repository directory as a Repo whose
-// GitDir is that SAME directory's own real ".git" -- i.e. WorkTree and the
-// resolved .git are the ordinary, single-location shape most of this
-// file's transport-class tests only ever needed (they exercise
-// hardeningFlags/Env, which do not care whether GitDir is split from
-// WorkTree or not). Distinct from newSplitRepo (below), which builds the
-// REAL, measured §30.5 shape (an agent-owned git-dir seeded via
-// internal/sandboxagent/gitdir.Seed) for the tests that specifically need
-// to prove something about THAT split.
-func soloRepo(dir string) Repo {
-	return Repo{WorkTree: dir, GitDir: filepath.Join(dir, ".git")}
+// hardenedIn returns git's arguments for a command in the repository at
+// dir, carrying hardeningFlags: the shape most of this file's tests need.
+// They are about the flags and Env, which hold in any repository, so they
+// use one with a work tree, where every plant a test makes can act. The
+// production shape is Store.Args.
+func hardenedIn(dir string, rest ...string) []string {
+	return argsWithout(dir, nil, rest...)
 }
 
-// TestArgs_CarriesTheHardenedShape pins the pair that must never be
-// separated -- the §30.5 successor to this test's own
-// the old shape (which pinned safe.directory+hooksPath together;
-// safe.directory is gone entirely now, see Args' own doc comment for why
-// the explicit --git-dir/--work-tree pair replaces it structurally rather
-// than merely widening a config allowlist).
-func TestArgs_CarriesTheHardenedShape(t *testing.T) {
-	repo := soloRepo("/workspace/repo")
-	got := Args(repo, "push", "--", "origin", "main")
+// TestStoreArgs_CarriesTheHardenedShape pins what every command on the
+// store carries: --git-dir naming the store and nothing naming a work
+// tree, the hardening flags, then the caller's own arguments.
+func TestStoreArgs_CarriesTheHardenedShape(t *testing.T) {
+	store := Store{GitDir: "/var/lib/narvi/gitdirs/repo"}
+	rest := []string{"push", "--", "origin", "refs/narvi/push/main:refs/heads/main"}
+	got := store.Args(rest...)
 
-	if got[0] != "-C" || got[1] != "/workspace/repo" {
-		t.Errorf("args do not start with -C <worktree>: %v", got[:2])
+	if got[0] != "--git-dir="+store.GitDir {
+		t.Errorf("args do not start with --git-dir=%s: %v", store.GitDir, got)
 	}
-	if !slices.Contains(got, "--git-dir="+repo.GitDir) {
-		t.Errorf("args missing --git-dir=%s: %v", repo.GitDir, got)
+	if !slices.Equal(got[1:len(got)-len(rest)], hardeningFlags()) {
+		t.Errorf("args between --git-dir and the caller's own = %v, want hardeningFlags", got[1:len(got)-len(rest)])
 	}
-	if !slices.Contains(got, "--work-tree=/workspace/repo") {
-		t.Errorf("args missing --work-tree=/workspace/repo: %v", got)
+	if !slices.Equal(got[len(got)-len(rest):], rest) {
+		t.Errorf("args do not end with the caller's own %v: %v", rest, got)
 	}
-	assertFlag(t, got, "core.hooksPath=/dev/null",
-		"without it a hook the runtime planted in .git/hooks runs as this process")
-	assertFlag(t, got, "core.fsmonitor=",
-		"core.fsmonitor names a command git runs, and it is settable from the repository config the runtime owns")
-	for _, a := range got {
-		if strings.HasPrefix(a, "safe.directory=") || a == "safe.directory" {
-			t.Errorf("safe.directory must never be set any more (§30.5 -- --git-dir/--work-tree makes it moot): %v", got)
-		}
-	}
-
-	if !slices.Contains(got, "push") {
-		t.Errorf("the caller's own arguments were dropped: %v", got)
-	}
+	assertFlag(t, got, "core.hooksPath=/dev/null", "without it a hook the repository's configuration names runs as this process")
+	assertFlag(t, got, "core.fsmonitor=", "core.fsmonitor names a command git runs, and a repository's configuration can set it")
 }
 
 func assertFlag(t *testing.T, args []string, want, why string) {
@@ -105,10 +88,7 @@ func assertFlag(t *testing.T, args []string, want, why string) {
 // worth pinning by name -- it is just not, on its own, the reason the
 // class is closed any more.
 //
-// §30.5: only Args is asserted now -- Harden (the "insert
-// around an existing -C" entry point) is deleted, since every hardened
-// invocation now names an agent-owned Repo explicitly rather than
-// rewriting an already-built argv.
+// It asserts Store.Args, the one entry point beside ArgsForClone.
 func TestHardeningFlags_NeutralisesEveryRepoSettableCommandKey(t *testing.T) {
 	// Every key here makes git RUN something (or, for the proxy pair,
 	// redirect the one surviving transport) and is settable from the
@@ -136,7 +116,7 @@ func TestHardeningFlags_NeutralisesEveryRepoSettableCommandKey(t *testing.T) {
 		"remote.origin.proxy":     "",
 	}
 
-	got := Args(soloRepo("/workspace/repo"), "status")
+	got := Store{GitDir: "/var/lib/narvi/gitdirs/repo"}.Args("status")
 	set := map[string]string{}
 	for i := 0; i+1 < len(got); i++ {
 		if got[i] != "-c" {
@@ -170,7 +150,7 @@ func TestHardeningFlags_NeutralisesEveryRepoSettableCommandKey(t *testing.T) {
 // own helper, added after, is then the only survivor. Reversed, the
 // reset would wipe Narvi's own helper and leave the repository's.
 func TestArgs_CredentialHelperResetPrecedesTheCallersOwn(t *testing.T) {
-	args := Args(soloRepo("/workspace/repo"), "-c", "credential.helper=!narvi credential-helper", "fetch")
+	args := Store{GitDir: "/var/lib/narvi/gitdirs/repo"}.Args("-c", "credential.helper=!narvi credential-helper", "fetch")
 
 	resetAt, oursAt := -1, -1
 	for i, a := range args {
@@ -236,22 +216,18 @@ func payload(marker, passthrough string) string {
 
 // -- transport class: protocol.allow, core.gitProxy, http.proxy ------------
 //
-// §30.5 also hands the runtime remote.origin.url and every protocol.*/
-// core.gitProxy/http.proxy key -- but unlike filter.<driver>/merge.<driver>
-// above, EVERY key in this class has a FIXED, enumerable name, which is
-// exactly what makes a -c override able to close it. Each test below
-// follows the same three-beat shape: CONTROL (zero hardening, against the
-// plain runtime repo -- the attack must succeed, or the test proves
-// nothing), FIXED (the real Args() output, via soloRepo -- the attack must
-// fail), MUTATION (drop exactly the one flag under test -- the attack must
-// succeed again, or some OTHER flag is silently doing its job and the test
-// is not actually pinning what it claims to). soloRepo wraps a plain,
-// non-split repo directory as a Repo whose GitDir is its own real ".git"
-// -- these tests are about hardeningFlags/GIT_ALLOW_PROTOCOL's own
-// contents, not about the agent/runtime split itself (which
-// TestClosedClass_*/TestSharedObjects_VisibleBothWays, above, and
-// TestTransportClass_AgentConfigArbitraryHelperBlockedByAllowProtocol,
-// below, already cover).
+// A repository's own configuration can name remote.origin.url and every
+// protocol.*/core.gitProxy/http.proxy key, and EVERY key in this class has
+// a FIXED, enumerable name, which is exactly what makes a -c override able
+// to close it. Each test below follows the same three-beat shape: CONTROL
+// (zero hardening -- the attack must succeed, or the test proves nothing),
+// FIXED (hardeningFlags, via hardenedIn -- the attack must fail), MUTATION
+// (drop exactly the one flag under test -- the attack must succeed again,
+// or some OTHER flag is silently doing its job and the test is not actually
+// pinning what it claims to). These tests are about hardeningFlags' and
+// GIT_ALLOW_PROTOCOL's own contents, not about which repository
+// sandbox-agent's git runs on, which internal/sandboxagent/gitdir's tests
+// cover.
 
 // gitIgnoringExitCode runs git with args in dir, under a fixed identity,
 // and does NOT fail the test on a non-zero exit: every attack below makes
@@ -267,21 +243,19 @@ func gitIgnoringExitCode(t *testing.T, dir string, args ...string) {
 	_ = cmd.Run()
 }
 
-// argsWithout builds Args(repo, rest...)'s exact output EXCEPT every
-// "-c <k>" pair whose value is named in drop is removed -- used to
-// mutation-verify one flag's own necessity in isolation.
-func argsWithout(repo Repo, drop []string, rest ...string) []string {
+// argsWithout is hardenedIn's output less every "-c <k>" pair whose value
+// is named in drop -- used to mutation-verify one flag's own necessity in
+// isolation.
+func argsWithout(dir string, drop []string, rest ...string) []string {
+	args := []string{"-C", dir, "--git-dir=" + filepath.Join(dir, ".git"), "--work-tree=" + dir}
 	full := hardeningFlags()
-	kept := make([]string, 0, len(full))
 	for i := 0; i < len(full); i++ {
 		if full[i] == "-c" && i+1 < len(full) && slices.Contains(drop, full[i+1]) {
 			i++
 			continue
 		}
-		kept = append(kept, full[i])
+		args = append(args, full[i])
 	}
-	args := []string{"-C", repo.WorkTree, "--git-dir=" + repo.GitDir, "--work-tree=" + repo.WorkTree}
-	args = append(args, kept...)
 	return append(args, rest...)
 }
 
@@ -304,13 +278,12 @@ func TestTransportClass_ExtRewriteBlocked(t *testing.T) {
 		t.Fatalf("remove marker between control and fixed runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-	gitIgnoringExitCode(t, repoDir, Args(repo, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, hardenedIn(repoDir, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("ext:: transport ran even with hardeningFlags in place")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.ext.allow=never"}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.ext.allow=never"}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("mutation: removing protocol.ext.allow=never alone did not re-open the attack (marker absent) -- some OTHER flag is silently doing this one's job")
 	}
@@ -338,13 +311,12 @@ func TestTransportClass_InsteadOfRewriteToExtBlocked(t *testing.T) {
 		t.Fatalf("remove marker between control and fixed runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-	gitIgnoringExitCode(t, repoDir, Args(repo, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, hardenedIn(repoDir, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("insteadOf rewrite to ext:: ran even with hardeningFlags in place -- protocol restriction was not applied to the rewritten URL")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.ext.allow=never"}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.ext.allow=never"}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("mutation: removing protocol.ext.allow=never alone did not re-open the attack (marker absent)")
 	}
@@ -371,13 +343,12 @@ func TestTransportClass_GitProxyBlocked(t *testing.T) {
 		t.Fatalf("remove marker between control and fixed runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-	gitIgnoringExitCode(t, repoDir, Args(repo, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, hardenedIn(repoDir, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("core.gitProxy ran even with hardeningFlags in place")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.git.allow=never"}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.git.allow=never"}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("mutation: removing protocol.git.allow=never alone (keeping core.gitProxy=none) did not re-open the attack -- core.gitProxy=none was NOT expected to be independently sufficient")
 	}
@@ -404,23 +375,22 @@ func TestTransportClass_SSHBlocked(t *testing.T) {
 		t.Fatalf("remove marker between control and fixed runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-	gitIgnoringExitCode(t, repoDir, Args(repo, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, hardenedIn(repoDir, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("ssh transport ran even with hardeningFlags in place")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.ssh.allow=never"}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.ssh.allow=never"}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("removing protocol.ssh.allow=never alone re-opened the attack -- core.sshCommand= (a pre-existing reset, still present) was expected to still cover this by itself")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"core.sshCommand="}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"core.sshCommand="}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("removing core.sshCommand= alone re-opened the attack -- protocol.ssh.allow=never was expected to still cover this by itself")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.ssh.allow=never", "core.sshCommand="}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.ssh.allow=never", "core.sshCommand="}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("mutation: removing BOTH protocol.ssh.allow=never and core.sshCommand= did not re-open the attack (marker absent) -- some OTHER flag is silently doing this job")
 	}
@@ -430,7 +400,7 @@ func TestTransportClass_SSHBlocked(t *testing.T) {
 // own executable proof: an ARBITRARY "<name>::" remote helper, whose name
 // the attacker chooses, has no fixed protocol.<name>.allow key for
 // hardeningFlags' own -c enumeration to reset in advance -- so the -c
-// flags alone (Args, with no GIT_ALLOW_PROTOCOL in the child's own
+// flags alone (with no GIT_ALLOW_PROTOCOL in the child's own
 // environment) do NOT stop it, and GIT_ALLOW_PROTOCOL=https (Env) is what
 // actually does.
 func TestTransportClass_ArbitraryRemoteHelperBlockedByAllowProtocol(t *testing.T) {
@@ -451,13 +421,11 @@ func TestTransportClass_ArbitraryRemoteHelperBlockedByAllowProtocol(t *testing.T
 		t.Fatalf("remove marker between control and args-only runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-
 	// ARGS-ONLY: hardeningFlags' own -c enumeration, with NO
 	// GIT_ALLOW_PROTOCOL in the environment -- "foo" has no
 	// protocol.foo.allow=never entry (and could not: the name is the
 	// attacker's own choice), so this must STILL execute.
-	argsOnly := exec.Command("git", Args(repo, "fetch", "origin")...)
+	argsOnly := exec.Command("git", hardenedIn(repoDir, "fetch", "origin")...)
 	argsOnly.Dir = repoDir
 	argsOnly.Env = gitEnv()
 	_ = argsOnly.Run()
@@ -468,19 +436,19 @@ func TestTransportClass_ArbitraryRemoteHelperBlockedByAllowProtocol(t *testing.T
 		t.Fatalf("remove marker between args-only and fixed runs: %v", err)
 	}
 
-	// FIXED: Args() plus Env(gitEnv()) -- GIT_ALLOW_PROTOCOL=https now in
+	// FIXED: the same flags plus Env(gitEnv()) -- GIT_ALLOW_PROTOCOL=https now in
 	// the child's own environment. Must block it.
-	fixed := exec.Command("git", Args(repo, "fetch", "origin")...)
+	fixed := exec.Command("git", hardenedIn(repoDir, "fetch", "origin")...)
 	fixed.Dir = repoDir
 	fixed.Env = Env(gitEnv())
 	_ = fixed.Run()
 	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("the foo:: alias ran even with Args()+Env() (GIT_ALLOW_PROTOCOL=https) in place")
+		t.Fatal("the foo:: alias ran even with hardeningFlags and Env() (GIT_ALLOW_PROTOCOL=https) in place")
 	}
 
 	// MUTATION: removing GIT_ALLOW_PROTOCOL from the environment (keeping
 	// every -c flag) re-opens the attack.
-	mutated := exec.Command("git", Args(repo, "fetch", "origin")...)
+	mutated := exec.Command("git", hardenedIn(repoDir, "fetch", "origin")...)
 	mutated.Dir = repoDir
 	mutated.Env = gitEnv()
 	_ = mutated.Run()
@@ -502,11 +470,10 @@ func TestTransportClass_FTPBlockedByAllowProtocol(t *testing.T) {
 	gitInRepo(t, repoDir, "remote", "add", "origin", "ftp://nonexistent-host-xyz-abc.invalid/repo.git")
 	gitInRepo(t, repoDir, "config", "protocol.ftp.allow", "always")
 
-	repo := soloRepo(repoDir)
 	// argsNoFTPPolicy simulates the ORIGINAL PR's own -c enumeration --
 	// hardeningFlags MINUS this Step's own protocol.ftp.allow=never/
 	// protocol.ftps.allow=never additions.
-	argsNoFTPPolicy := argsWithout(repo, []string{"protocol.ftp.allow=never", "protocol.ftps.allow=never"}, "fetch", "origin")
+	argsNoFTPPolicy := argsWithout(repoDir, []string{"protocol.ftp.allow=never", "protocol.ftps.allow=never"}, "fetch", "origin")
 
 	argsOnly := exec.Command("git", argsNoFTPPolicy...)
 	argsOnly.Dir = repoDir
@@ -574,13 +541,12 @@ func TestTransportClass_FileUploadPackNoLongerExecutes(t *testing.T) {
 		t.Fatalf("remove marker between control and fixed runs: %v", err)
 	}
 
-	repo := soloRepo(repoDir)
-	gitIgnoringExitCode(t, repoDir, Args(repo, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, hardenedIn(repoDir, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("armed uploadpack ran even with hardeningFlags in place -- if this now passes, it means file-transport denial stopped closing this class; investigate before touching this test")
 	}
 
-	gitIgnoringExitCode(t, repoDir, argsWithout(repo, []string{"protocol.file.allow=never"}, "fetch", "origin")...)
+	gitIgnoringExitCode(t, repoDir, argsWithout(repoDir, []string{"protocol.file.allow=never"}, "fetch", "origin")...)
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("mutation: removing protocol.file.allow=never alone (repo's own protocol.file.allow=always still armed) did not re-open the attack (marker absent) -- protocol.allow=never's general fallback was NOT expected to be independently sufficient once a specific per-protocol policy is set")
 	}
@@ -614,29 +580,28 @@ func TestTransportClass_HTTPProxyNeutralised(t *testing.T) {
 		t.Fatalf("control: fetch through the broken proxy SUCCEEDED (want failure) -- this test proves nothing\n%s", out)
 	}
 
-	repo := soloRepo(repoDir)
-	fixedCmd := exec.Command("git", Args(repo, "fetch", "origin")...)
+	fixedCmd := exec.Command("git", hardenedIn(repoDir, "fetch", "origin")...)
 	fixedCmd.Dir = repoDir
 	fixedCmd.Env = gitEnv()
 	if out, err := fixedCmd.CombinedOutput(); err != nil {
 		t.Fatalf("fetch with hardeningFlags in place still went through the repository's own proxy: %v\n%s", err, out)
 	}
 
-	mutated1Cmd := exec.Command("git", argsWithout(repo, []string{"http.proxy="}, "fetch", "origin")...)
+	mutated1Cmd := exec.Command("git", argsWithout(repoDir, []string{"http.proxy="}, "fetch", "origin")...)
 	mutated1Cmd.Dir = repoDir
 	mutated1Cmd.Env = gitEnv()
 	if out, err := mutated1Cmd.CombinedOutput(); err != nil {
 		t.Fatalf("removing http.proxy= alone (remote.origin.proxy= still present) re-opened the attack (fetch failed) -- remote.origin.proxy= was expected to still cover this by itself: %v\n%s", err, out)
 	}
 
-	mutated2Cmd := exec.Command("git", argsWithout(repo, []string{"remote.origin.proxy="}, "fetch", "origin")...)
+	mutated2Cmd := exec.Command("git", argsWithout(repoDir, []string{"remote.origin.proxy="}, "fetch", "origin")...)
 	mutated2Cmd.Dir = repoDir
 	mutated2Cmd.Env = gitEnv()
 	if out, err := mutated2Cmd.CombinedOutput(); err != nil {
 		t.Fatalf("removing remote.origin.proxy= alone (http.proxy= still present) re-opened the attack (fetch failed) -- http.proxy= was expected to still cover this by itself: %v\n%s", err, out)
 	}
 
-	mutated3Cmd := exec.Command("git", argsWithout(repo, []string{"http.proxy=", "remote.origin.proxy="}, "fetch", "origin")...)
+	mutated3Cmd := exec.Command("git", argsWithout(repoDir, []string{"http.proxy=", "remote.origin.proxy="}, "fetch", "origin")...)
 	mutated3Cmd.Dir = repoDir
 	mutated3Cmd.Env = gitEnv()
 	if out, err := mutated3Cmd.CombinedOutput(); err == nil {
@@ -714,9 +679,8 @@ func TestTransportClass_RemoteOriginProxyClosesRewrittenURL(t *testing.T) {
 		t.Fatal("control: fetch never dialed the planted proxy at all (want a CONNECT) -- this test proves nothing")
 	}
 
-	repo := soloRepo(repoDir)
 	fixedConnected := armProxy()
-	fixedCmd := exec.Command("git", Args(repo, "fetch", "origin")...)
+	fixedCmd := exec.Command("git", hardenedIn(repoDir, "fetch", "origin")...)
 	fixedCmd.Dir = repoDir
 	fixedCmd.Env = gitEnv()
 	if out, err := fixedCmd.CombinedOutput(); err != nil {
@@ -731,7 +695,7 @@ func TestTransportClass_RemoteOriginProxyClosesRewrittenURL(t *testing.T) {
 	}
 
 	mutatedConnected := armProxy()
-	mutatedCmd := exec.Command("git", argsWithout(repo, []string{"remote.origin.proxy="}, "fetch", "origin")...)
+	mutatedCmd := exec.Command("git", argsWithout(repoDir, []string{"remote.origin.proxy="}, "fetch", "origin")...)
 	mutatedCmd.Dir = repoDir
 	mutatedCmd.Env = gitEnv()
 	_ = mutatedCmd.Run()
@@ -820,7 +784,7 @@ func startLocalHTTPSGitServer(t *testing.T, reposParent string) *httptest.Server
 
 // TestArgs_RealHTTPSCloneAndFetchStillWork is the "do not break legitimate
 // operation" half of this Step: a normal https clone (via ArgsForClone)
-// and fetch (via Args, soloRepo) of a real repository must still succeed
+// and fetch (via hardenedIn) of a real repository must still succeed
 // -- proving the transport allowlist permits exactly the one transport
 // this codebase actually uses. It ALSO proves remote.<name>.uploadpack is
 // genuinely inert for a smart-HTTP transport.
@@ -856,7 +820,7 @@ func TestArgs_RealHTTPSCloneAndFetchStillWork(t *testing.T) {
 	gitInRepo(t, srcDir, "add", "-A")
 	gitInRepo(t, srcDir, "commit", "-qm", "second")
 
-	fetchCmd := exec.Command("git", Args(soloRepo(cloneDir), "fetch", "origin")...)
+	fetchCmd := exec.Command("git", hardenedIn(cloneDir, "fetch", "origin")...)
 	fetchCmd.Env = gitEnv()
 	if out, err := fetchCmd.CombinedOutput(); err != nil {
 		t.Fatalf("real https fetch failed through hardeningFlags: %v\n%s", err, out)
@@ -866,12 +830,12 @@ func TestArgs_RealHTTPSCloneAndFetchStillWork(t *testing.T) {
 	}
 }
 
-// TestArgs_FetchNeverRecursesIntoSubmodules: a fetch through Args never
+// TestArgs_FetchNeverRecursesIntoSubmodules: a hardened fetch never
 // runs git in a submodule of its work tree, not even in one the fetched
 // commits move and whose .gitmodules entry asks to be fetched
 // recursively. The three beats of the transport tests above: git's own
-// default fetches the submodule (CONTROL), Args does not (FIXED), and
-// Args without its two recursion keys does again (MUTATION). A
+// default fetches the submodule (CONTROL), the hardened one does not
+// (FIXED), and without its two recursion keys it does again (MUTATION). A
 // submodule fetch shows in the submodule repository's FETCH_HEAD.
 func TestArgs_FetchNeverRecursesIntoSubmodules(t *testing.T) {
 	reposParent := t.TempDir()
@@ -921,11 +885,11 @@ func TestArgs_FetchNeverRecursesIntoSubmodules(t *testing.T) {
 	if !fetchedSub(control, []string{"-C", control, "fetch", "origin"}) {
 		t.Fatal("control: git's own fetch did not fetch the submodule, so this test proves nothing")
 	}
-	if fetchedSub(fixed, Args(soloRepo(fixed), "fetch", "origin")) {
-		t.Error("a fetch through Args fetched a submodule of its work tree")
+	if fetchedSub(fixed, hardenedIn(fixed, "fetch", "origin")) {
+		t.Error("a hardened fetch fetched a submodule of its work tree")
 	}
 	recursion := []string{"fetch.recurseSubmodules=false", "submodule.recurse=false"}
-	if !fetchedSub(mutated, argsWithout(soloRepo(mutated), recursion, "fetch", "origin")) {
-		t.Error("mutation: without its recursion keys a fetch through Args still did not fetch the submodule, so another flag is doing their job")
+	if !fetchedSub(mutated, argsWithout(mutated, recursion, "fetch", "origin")) {
+		t.Error("mutation: without its recursion keys a hardened fetch still did not fetch the submodule, so another flag is doing their job")
 	}
 }

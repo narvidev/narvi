@@ -22,9 +22,9 @@ import (
 // The opened providers' three migrations: the credential table's enum, the
 // CHECKs of the models added in Settings, and the gen that reads them.
 const (
-	openedProvidersMigration   = 222
-	openedAddedModelsMigration = 223
-	modelsFileOpenedMigration  = 224
+	openedProvidersMigration   = 224
+	openedAddedModelsMigration = 225
+	modelsFileOpenedMigration  = 226
 )
 
 // migrationRefusal is what Postgres answered to the migration err reports,
@@ -237,7 +237,7 @@ func TestMigrationOpenedAddedModels_UpAndDown(t *testing.T) {
 	if err := insert("openai", "some-maker/large-1"); err == nil {
 		t.Error("after the down an id with a slash is still added")
 	}
-	for _, name := range []string{"000223_added_models_opened_providers.down.sql", "000223_added_models_opened_providers.up.sql", "000223_added_models_opened_providers.up.sql"} {
+	for _, name := range []string{"000225_added_models_opened_providers.down.sql", "000225_added_models_opened_providers.up.sql", "000225_added_models_opened_providers.up.sql"} {
 		script, err := fs.ReadFile(migrations.FS, name)
 		if err != nil {
 			t.Fatal(err)

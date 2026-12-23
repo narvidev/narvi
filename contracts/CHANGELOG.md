@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.73.0]
+## [1.74.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -49,6 +49,63 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   predates it refuses to boot on such a default, as it does on any its own
   generated catalogue does not list: update the sandbox image before setting
   one.
+
+## [1.73.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): five optional properties of
+  `ReviewReadoutFinding`. `defectClass` is what fails, as the finding's
+  latest publication named it. `repairScope` is how wide its fix must be, as
+  the server answers it: `rethink` when the server asks for one,
+  `reportedRepairScope`, the reviewer's own, otherwise. `repairLocator` is a
+  `pattern`'s search. `rethinkAfter` (`FindingRethinkAfter`) is the earlier
+  finding whose class came back after its fix, and the head that fix
+  reached. Each is absent when there is nothing to say.
+- Changed: `ReviewReadoutFinding.couldNotRead`'s `reference` is served as
+  the reviewer wrote it, `<` and `>` no longer entity-escaped, as
+  `repairLocator` is. A consumer renders both as text.
+
+### manifest.json
+
+- Added: `ReviewReadoutFinding`'s `defectClass`, `repairScope` and
+  `reportedRepairScope` join `openEnums`.
+
+## [1.72.0]
+
+### sandbox-ws/v1/commands.schema.json
+
+- Added (technical plan §52.4): `Prompt.requestStore`, optional, sent only
+  as `true` on a turn that stores its steps' exact provider requests:
+  every repository of its session has the request store on and the
+  deployment has a trace key, decided when the control plane sends the
+  prompt. Absent on every other turn, whose prompt is byte for byte what
+  it was, and when the frame with it would be longer than the agent
+  reads. A property added, not required: MINOR (row 2).
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §52.4): `RequestSegment`, the `request_segment`
+  event, a new member of the root `oneOf`: one chunk (at most 524288 bytes
+  of data, base64) of one segment of a step's request, named by the
+  segment's sha256, its chunk and chunk count, and the `promptMessageId`
+  of the turn it belongs to. Sent only on a turn whose prompt set
+  `requestStore`, and only on a connection whose handshake response
+  carries `X-Request-Segments: 1` (`platform.RequestSegmentsHeader`),
+  which a control plane that consumes the event sends; the control plane
+  consumes it into the request store and never stores it in the session's
+  events. Not critical: no `ackId`.
+  A new `$defs` entry (row 32) and a new member of a discriminated union
+  (row 28) grade MINOR. Its upper bounds (512 KiB of data, 129 chunks) are
+  held by the control plane, which checks them before it decodes the data:
+  the compatibility checker grades no maximum.
+- Added: `StepManifest.requestParts`, optional, with its item `RequestPart`
+  (`sha256`, `bytes`, `kind`, `ref`): the step's request laid out in parts,
+  each a segment by its sha256 and length, on a turn that stores. Every
+  string is bound by a pattern, so the manifest still carries no text but
+  paths. A property added, not required, and a new `$defs` entry: MINOR
+  (rows 2 and 32). The layout's bounds (10240 parts, 64 MiB announced) are
+  the domain's (`decisiontrace.RequestLayout.Validate`).
 
 ## [1.71.0]
 

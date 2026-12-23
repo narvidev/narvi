@@ -1975,6 +1975,103 @@ func TestDiffTruncation_CutsAtALineBoundary(t *testing.T) {
 	}
 }
 
+// TestDiffIsStorableText proves both diff reads return text Postgres can
+// store, whatever bytes the pull request's files hold, and still at most
+// the 4 MiB cap once converted: a converted byte takes three, so a diff
+// that fits as sent can stop fitting, and is then cut on a line and
+// reported truncated.
+func TestDiffIsStorableText(t *testing.T) {
+	t.Parallel()
+
+	const capBytes = 4 << 20
+	const head = "diff --git a/menu.txt b/menu.txt\n--- a/menu.txt\n+++ b/menu.txt\n@@ -0,0 +1 @@\n"
+	// 1 KiB lines, each with one Latin-1 byte: 2 bytes longer once
+	// converted.
+	latin1Line := "+" + strings.Repeat("x", 1021) + "\xe9\n"
+	fits := head + strings.Repeat(latin1Line, 1000)
+	grows := head + strings.Repeat(latin1Line, (capBytes-len(head))/len(latin1Line))
+	convertedLine := strings.Replace(latin1Line, "\xe9", "\uFFFD", 1)
+	tests := []struct {
+		name          string
+		body          string
+		want          string
+		wantTruncated bool
+	}{
+		{"a Latin-1 file", head + "+caf\xe9\n", head + "+caf\uFFFD\n", false},
+		{"a NUL", head + "+a\x00b\n", head + "+a\uFFFDb\n", false},
+		{"both, side by side", head + "+\xe9\x00\xe8\n", head + "+\uFFFD\n", false},
+		{"conversion that stays under the cap", fits, head + strings.Repeat(convertedLine, 1000), false},
+		{"conversion that passes the cap", grows, head + strings.Repeat(convertedLine, (capBytes-len(head))/len(convertedLine)), true},
+		{"a body past the cap that the conversion brings back under it", head + strings.Repeat("+\x00\x00\x00\x00\x00\x00\n", capBytes/8), head + strings.Repeat("+\uFFFD\n", (capBytes-len(head))/8), true},
+	}
+	reads := []struct {
+		name string
+		read func(a *githubapi.Adapter) (string, bool, error)
+	}{
+		{"GetCompareDiff", func(a *githubapi.Adapter) (string, bool, error) {
+			return a.GetCompareDiff(context.Background(), "acme", "widgets", "main", "sha", "gho_bottoken")
+		}},
+		{"GetPullRequestDiff", func(a *githubapi.Adapter) (string, bool, error) {
+			return a.GetPullRequestDiff(context.Background(), "acme", "widgets", 42, "gho_bottoken")
+		}},
+	}
+	for _, tt := range tests {
+		for _, read := range reads {
+			t.Run(tt.name+"/"+read.name, func(t *testing.T) {
+				t.Parallel()
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = w.Write([]byte(tt.body))
+				}))
+				defer server.Close()
+
+				diff, truncated, err := read.read(githubapi.New(server.Client(), server.URL))
+				if err != nil {
+					t.Fatalf("error = %v, want nil", err)
+				}
+				if truncated != tt.wantTruncated {
+					t.Errorf("truncated = %v, want %v", truncated, tt.wantTruncated)
+				}
+				if diff != tt.want {
+					t.Errorf("diff is %d bytes ending %q, want %d ending %q", len(diff), lastBytes(diff), len(tt.want), lastBytes(tt.want))
+				}
+				if len(diff) > capBytes {
+					t.Errorf("diff is %d bytes, past the %d cap", len(diff), capBytes)
+				}
+			})
+		}
+	}
+}
+
+// TestGetPullRequest_TextIsStorable proves a pull request's own text comes
+// back with the NULs a JSON string can carry, and invalid UTF-8, replaced:
+// every one of these fields reaches the turn or its context.
+func TestGetPullRequest_TextIsStorable(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"title":"fix\u0000 it","body":"caf` + "\xe9" + `\u0000 \\u0000",` +
+			`"head":{"ref":"feature\u0000-x","sha":"h1","repo":{"full_name":"acme/widgets"}},` +
+			`"base":{"ref":"main\u0000"},"labels":[{"name":"a\u0000b"}]}`))
+	}))
+	defer server.Close()
+
+	pr, err := githubapi.New(server.Client(), server.URL).GetPullRequest(context.Background(), "acme", "widgets", 42, "gho_bottoken")
+	if err != nil {
+		t.Fatalf("GetPullRequest() error = %v, want nil", err)
+	}
+	for _, f := range []struct{ name, got, want string }{
+		{"Title", pr.Title, "fix\uFFFD it"},
+		{"Body", pr.Body, "caf\uFFFD\uFFFD \\u0000"},
+		{"HeadRef", pr.HeadRef, "feature\uFFFD-x"},
+		{"BaseRef", pr.BaseRef, "main\uFFFD"},
+		{"Labels", strings.Join(pr.Labels, ","), "a\uFFFDb"},
+	} {
+		if f.got != f.want {
+			t.Errorf("%s = %q, want %q", f.name, f.got, f.want)
+		}
+	}
+}
+
 // lastBytes is s's last 40 bytes, for a readable failure message.
 func lastBytes(s string) string {
 	if len(s) > 40 {
