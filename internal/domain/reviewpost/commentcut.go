@@ -41,7 +41,7 @@ var cutFindingBytes = []int{4000, 2000, 1000, 500}
 // remains, shortened first, then left out: those that do not count, then the
 // least severe.
 //
-// Every method is a no-op on a nil commentCut, which is how a review that
+// Every method cuts nothing on a nil commentCut, which is how a review that
 // fits renders whole.
 type commentCut struct {
 	texts      int  // texts cut short, findings' descriptions included
@@ -110,15 +110,15 @@ func (c *commentCut) notice() string {
 		strings.Join(missing, "; ") + ".\n\n"
 }
 
-// text cuts one of the review's texts. rendered returns what the comment
-// holds from the start of a block to the end of the text it is given, which
-// says whether the cut falls inside a code block; nil for a text that
-// starts its own paragraph.
+// text cuts one of the review's texts, and closes the code block it leaves
+// open, cut or whole. rendered returns what the comment holds from the start
+// of a block to the end of the text it is given, which says whether that end
+// falls inside a code block; nil for a text that starts its own paragraph.
 func (c *commentCut) text(s string, rendered func(kept string) string) string {
-	if c == nil {
-		return s
+	if c != nil {
+		s = c.count(cutText(s, maxCutTextBytes, rendered))
 	}
-	return c.count(cutText(s, maxCutTextBytes, rendered))
+	return closeCodeBlock(s, rendered, 0)
 }
 
 // after is text's rendered for a text that follows before.
@@ -159,14 +159,14 @@ func (c *commentCut) archDecisions(decisions []ArchDecision) []string {
 	for i, ad := range decisions {
 		texts := 0
 		line := renderArchDecision(ad, func(before, field string) string {
-			if c == nil {
-				return field
+			if c != nil {
+				var wasCut bool
+				if field, wasCut = cutText(field, maxCutArchFieldBytes, after(before)); wasCut {
+					texts++
+				}
 			}
-			field, wasCut := cutText(field, maxCutArchFieldBytes, after(before))
-			if wasCut {
-				texts++
-			}
-			return field
+			// The next field goes on with the decision's item.
+			return closeCodeBlock(field, after(before), 2)
 		})
 		if c != nil {
 			if room -= len(line); room < 0 {
@@ -328,14 +328,7 @@ func cutText(s string, limit int, rendered func(kept string) string) (text strin
 	if mark == "" {
 		return s, false
 	}
-	before := kept
-	if rendered != nil {
-		before = rendered(kept)
-	}
-	if fence := openCodeFence(before); fence != "" {
-		kept += "\n" + fence
-	}
-	return kept + "\n\n" + mark, true
+	return closeCodeBlock(kept, rendered, 0) + "\n\n" + mark, true
 }
 
 // cutLineText is cutText for a text rendered on one line, after a label,
