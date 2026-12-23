@@ -112,9 +112,14 @@ func ValidateParameters(p Parameters, facts map[string]CandidateFacts, raterProv
 }
 
 func validateRater(r Rater, raterProviders []string) error {
-	provider, _, err := splitModel("parameters.rater.model", r.Model)
+	provider, id, err := splitModel("parameters.rater.model", r.Model)
 	if err != nil {
 		return err
+	}
+	// No provider the control plane's model port runs names a maker in an
+	// id.
+	if strings.Contains(id, "/") {
+		return &FieldError{"parameters.rater.model", `must be "provider/model"`}
 	}
 	if !slices.Contains(raterProviders, provider) {
 		return &FieldError{"parameters.rater.model", fmt.Sprintf("the control plane's model port does not run provider %q: it runs %s", provider, strings.Join(raterProviders, ", "))}
@@ -227,11 +232,12 @@ func candidate(field, model string, facts map[string]CandidateFacts) (CandidateF
 }
 
 // splitModel reads "provider/model": both parts present, no space or
-// control character, at most MaxModelChars.
+// control character, at most MaxModelChars. The provider ends at the first
+// "/": an id may hold others, as an aggregator names a maker's model.
 func splitModel(field, model string) (provider, id string, err error) {
 	provider, id, ok := strings.Cut(model, "/")
 	switch {
-	case !ok || provider == "" || id == "" || strings.Contains(id, "/"):
+	case !ok || provider == "" || id == "":
 		return "", "", &FieldError{field, `must be "provider/model"`}
 	case utf8.RuneCountInString(model) > MaxModelChars:
 		return "", "", &FieldError{field, fmt.Sprintf("must be at most %d characters", MaxModelChars)}

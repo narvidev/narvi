@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.74.0]
+## [1.75.0]
 
 ### rest/v1/dtos.schema.json
 
@@ -19,13 +19,54 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   may name: every model a level or a fallback may name, with the efforts it
   serves, the providers the rater may run on, and the default instruction.
 - Changed: `ModelRouter`'s description no longer says the trigger cannot be
-  set to `enforcing`, which it can since 1.67.0. No shape changes: PATCH (row 35).
+  set to `enforcing`, which it can since 1.67.0. No shape changes: PATCH
+  (row 35).
 - Two `$defs` entries added, reached by no request: MINOR (row 32).
 
 ### controlplane/testdata/routes.golden
 
 - Added: `GET /api/model-router/choices`. One route added: MINOR
   (row 41).
+
+## [1.74.0]
+
+### rest/v1/dtos.schema.json
+
+- Changed: `ProviderCredential.provider`,
+  `CreateProviderCredentialRequest.provider` and `AddedModel.provider` gain
+  the fifteen providers opened to pi: `baseten`, `cerebras`, `deepseek`,
+  `fireworks`, `groq`, `huggingface`, `minimax`, `minimax-cn`, `mistral`,
+  `moonshotai`, `openrouter`, `together`, `vercel-ai-gateway`, `xai` and
+  `xiaomi` (MINOR, row 11, open enums).
+- Changed: `AddedModel.modelId` accepts slashes and capitals (MINOR, row 22,
+  an open pattern).
+- Changed, descriptions only (PATCH, row 35): `CreateAddedModelRequest` says
+  which providers and ids the server takes, and that an id differing from a
+  generated one only in its capitals is refused 409;
+  `CreateProviderCredentialRequest.value` and
+  `UpdateProviderCredentialRequest.value` say that a line break is refused
+  400, as a NUL byte is.
+
+### sandbox-ws/v1/commands.schema.json
+
+- Changed: `ModelsFileEntry.provider` gains the same fifteen providers
+  (MINOR, row 11, an open enum) and `ModelsFileEntry.id` accepts slashes and
+  capitals (MINOR, row 22, an open pattern). An agent that predates them
+  drops the whole prompt that carries such an entry, so the control plane
+  sends one only to a gen whose `ready` advertised
+  `capabilities.modelsFileOpened`.
+
+### sandbox-ws/v1/events.schema.json
+
+- Added: optional `Ready.capabilities.modelsFileOpened` (MINOR, row 2).
+
+### session-config/v1/session-config.schema.json
+
+- Changed: `agentRuntime.defaultModel` accepts a slash in the model's id, and
+  an id starting with `~` (MINOR, row 22, an open pattern). An agent that
+  predates it refuses to boot on such a default, as it does on any its own
+  generated catalogue does not list: update the sandbox image before setting
+  one.
 
 ## [1.73.0]
 

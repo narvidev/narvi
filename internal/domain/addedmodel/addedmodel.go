@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 )
 
@@ -29,10 +30,18 @@ import (
 // CHECK).
 const Runtime = "pi"
 
-// providers are the providers a row may name: the three pi's generated
-// catalogue covers and Narvi delivers a key for (added_models.provider's
-// CHECK).
-var providers = []string{"anthropic", "google", "openai"}
+// providers are the providers a row may name, sorted: every one Narvi
+// delivers an API key for (added_models.provider's CHECK), each in pi's
+// generated catalogue. Validate still refuses one the catalogue serves
+// through more than one API.
+var providers = func() []string {
+	out := make([]string, 0, len(providercredential.AllProviders))
+	for _, p := range providercredential.AllProviders {
+		out = append(out, string(p))
+	}
+	slices.Sort(out)
+	return out
+}()
 
 // Providers returns the providers a row may name, sorted.
 func Providers() []string { return slices.Clone(providers) }
@@ -55,9 +64,26 @@ const (
 	MaxPrice Micros = 999_999_999_999
 )
 
-// modelIDPattern is the id a row may name (added_models.model_id's CHECK):
-// lower case, no "/", at most 128 characters.
-var modelIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,127}$`)
+// MaxModelIDChars bounds a row's id.
+const MaxModelIDChars = 128
+
+// modelIDPattern is the id a row may name (added_models.model_id's CHECK),
+// with MaxModelIDChars: segments split by "/", as an aggregator names a
+// maker's model, each starting with a letter or a digit, so no segment is
+// empty, "." or "..".
+var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*(/[A-Za-z0-9][A-Za-z0-9._:-]*)*$`)
+
+// firstModelsFile matches the models, "<provider>/<model id>", that the
+// first agent to declare models to pi reads (contracts 1.44.0's
+// ModelsFileEntry): the three providers a row could name then, an id in
+// lower case with no "/". It never changes: it is what those agents were
+// built with.
+var firstModelsFile = regexp.MustCompile(`^(anthropic|google|openai)/[a-z0-9][a-z0-9._:-]{0,127}$`)
+
+// InFirstModelsFile reports whether every agent that declares models to pi
+// reads an entry for model. An older one refuses any other with the whole
+// prompt that carries it.
+func InFirstModelsFile(model string) bool { return firstModelsFile.MatchString(model) }
 
 // Micros is a price in micro-dollars per million tokens: the exact value of
 // a NUMERIC(12,6) USD price, so the band compares prices with no rounding.
@@ -132,10 +158,12 @@ func (e *FieldError) Error() string { return e.Field + ": " + e.Problem }
 var ErrListed = errors.New("the generated catalogue already lists this model: it serves as generated, and is never added")
 
 // CatalogueModel is one model of the running binary's generated catalogue
-// as this package reads it. Prices is nil for a model the catalogue leaves
-// unpriced.
+// as this package reads it. API is the one API pi serves every chat model
+// of its provider through, "" when they use two or more. Prices is nil for
+// a model the catalogue leaves unpriced.
 type CatalogueModel struct {
 	Provider string
+	API      string
 	ID       string
 	Prices   *Prices
 }
@@ -148,18 +176,40 @@ func (c Catalogue) Lists(provider, id string) bool {
 	return slices.ContainsFunc(c, func(m CatalogueModel) bool { return m.Provider == provider && m.ID == id })
 }
 
+// listedAs is the id under which the catalogue lists provider/id, whatever
+// the capitals of either; false when it lists neither.
+func (c Catalogue) listedAs(provider, id string) (string, bool) {
+	i := slices.IndexFunc(c, func(m CatalogueModel) bool { return m.Provider == provider && strings.EqualFold(m.ID, id) })
+	if i < 0 {
+		return "", false
+	}
+	return c[i].ID, true
+}
+
+// oneAPI reports whether pi serves every chat model of provider through one
+// API, the one a models-file entry names for a model added to it. False for
+// a provider the catalogue does not hold.
+func (c Catalogue) oneAPI(provider string) bool {
+	return slices.ContainsFunc(c, func(m CatalogueModel) bool { return m.Provider == provider && m.API != "" })
+}
+
 // Validate returns the first field d breaks as a *FieldError, in the
-// request body's order, then ErrListed when generated lists the model, and
-// nil otherwise. The efforts must be pi's levels, unique, in pi's order;
-// the default one of them; the prices of input and output above 0, the
-// cache prices 0 or more, each within NUMERIC(12,6); the probe repository
-// an https clone URL.
+// request body's order, then ErrListed when generated lists the model, be it
+// under other capitals, which would offer one model twice at two prices, and
+// nil otherwise. The provider must be one generated serves through one API:
+// which API an added model speaks would be a guess otherwise. The efforts
+// must be pi's levels, unique, in pi's order; the default one of them; the
+// prices of input and output above 0, the cache prices 0 or more, each
+// within NUMERIC(12,6); the probe repository an https clone URL.
 func Validate(d Draft, generated Catalogue) error {
 	if !slices.Contains(providers, d.Provider) {
 		return &FieldError{"provider", fmt.Sprintf("must be one of %s", strings.Join(providers, ", "))}
 	}
-	if !modelIDPattern.MatchString(d.ModelID) {
-		return &FieldError{"modelId", "must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit"}
+	if !generated.oneAPI(d.Provider) {
+		return &FieldError{"provider", fmt.Sprintf("no model can be added to %s: its models use more than one API, and which one this model speaks is not known; its models in the generated catalogue run as they are", d.Provider)}
+	}
+	if len(d.ModelID) > MaxModelIDChars || !modelIDPattern.MatchString(d.ModelID) {
+		return &FieldError{"modelId", "must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit"}
 	}
 	if err := validateName(d.Name); err != nil {
 		return err
@@ -181,6 +231,9 @@ func Validate(d Draft, generated Catalogue) error {
 	}
 	if generated.Lists(d.Provider, d.ModelID) {
 		return ErrListed
+	}
+	if id, ok := generated.listedAs(d.Provider, d.ModelID); ok {
+		return fmt.Errorf("%w (as %s: the two ids differ only in their capitals)", ErrListed, id)
 	}
 	return nil
 }

@@ -3109,7 +3109,25 @@ export interface ProviderCredential {
   /**
    * Matches Postgres provider_credential_provider exactly. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
-  provider: 'google' | 'anthropic' | 'openai';
+  provider:
+    | 'google'
+    | 'anthropic'
+    | 'openai'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
    * A FIXED, non-secret placeholder (never a partial reveal of the real value, never derived from it) proving a credential is configured for this (scope, scopeTarget, provider) -- the real value is write-only from this API's own perspective and is never returned by any route, ever.
    */
@@ -3124,9 +3142,27 @@ export interface ProviderCredential {
  * via the `definition` "CreateProviderCredentialRequest".
  */
 export interface CreateProviderCredentialRequest {
-  provider: 'google' | 'anthropic' | 'openai';
+  provider:
+    | 'google'
+    | 'anthropic'
+    | 'openai'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
-   * The plaintext credential value -- encrypted at rest (platform.EncryptToken, AES-256-GCM) immediately server-side, never logged, never echoed back in any response. Must not contain a NUL byte (U+0000) -- an embedded NUL later breaks os/exec when the resolved value is written into a spawned sandbox's cmd.Env (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv); the httpapi handler enforces this same rule server-side regardless of this pattern.
+   * The plaintext credential value -- encrypted at rest (platform.EncryptToken, AES-256-GCM) immediately server-side, never logged, never echoed back in any response. Must not contain a NUL byte (U+0000) -- an embedded NUL later breaks os/exec when the resolved value is written into a spawned sandbox's cmd.Env (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv); the httpapi handler enforces this same rule server-side regardless of this pattern, and refuses a line break too (400), which no provider's authentication header can hold.
    */
   value: string;
 }
@@ -3138,7 +3174,7 @@ export interface CreateProviderCredentialRequest {
  */
 export interface UpdateProviderCredentialRequest {
   /**
-   * The new plaintext credential value, replacing the old one -- same encrypt-immediately, never-logged, never-echoed handling as CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) exclusion -- see CreateProviderCredentialRequest.value's own description for why.
+   * The new plaintext credential value, replacing the old one -- same encrypt-immediately, never-logged, never-echoed handling as CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) and line-break exclusion -- see CreateProviderCredentialRequest.value's own description for why.
    */
   value: string;
 }
@@ -3857,9 +3893,27 @@ export interface AddedModel {
   /**
    * The provider pi reaches the model through, with the deployment's key for it. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
-  provider: 'anthropic' | 'google' | 'openai';
+  provider:
+    | 'anthropic'
+    | 'baseten'
+    | 'cerebras'
+    | 'deepseek'
+    | 'fireworks'
+    | 'google'
+    | 'groq'
+    | 'huggingface'
+    | 'minimax'
+    | 'minimax-cn'
+    | 'mistral'
+    | 'moonshotai'
+    | 'openai'
+    | 'openrouter'
+    | 'together'
+    | 'vercel-ai-gateway'
+    | 'xai'
+    | 'xiaomi';
   /**
-   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>". An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, so a consumer MUST tolerate a value this pattern refuses.
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>", whose provider ends at the first slash. An id may hold slashes itself, as an aggregator names a maker's model ("<maker>/<model>"): the platform refuses one with a segment that is empty or does not start with a letter or a digit. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, so a consumer MUST tolerate a value this pattern refuses.
    */
   modelId: string;
   /**
@@ -4057,18 +4111,18 @@ export interface AddedModelList {
   models: AddedModel[];
 }
 /**
- * POST /api/models/added's request body: adds a model to pi beside its generated catalogue, at revision 1, its prices set by the caller (admin only, authz.ActionManageAddedModels). A field it breaks is refused 422 naming the field ("declaredEfforts: ..."); an id the generated catalogue lists, or one already added under this provider, is refused 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a price is outside the band, probe_pending otherwise.
+ * POST /api/models/added's request body: adds a model to pi beside its generated catalogue, at revision 1, its prices set by the caller (admin only, authz.ActionManageAddedModels). A field it breaks is refused 422 naming the field ("declaredEfforts: ..."); an id the generated catalogue lists, whatever the capitals of either, or one already added under this provider, is refused 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a price is outside the band, probe_pending otherwise.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "CreateAddedModelRequest".
  */
 export interface CreateAddedModelRequest {
   /**
-   * anthropic, google or openai.
+   * A provider of AddedModel.provider whose models pi serves through one API, so neither fireworks nor openrouter: refused 422 otherwise, the refusal saying why.
    */
   provider: string;
   /**
-   * The provider's id of the model: 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit; no provider prefix.
+   * The provider's id of the model, with no provider prefix: 1 to 128 characters, letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or a digit.
    */
   modelId: string;
   /**
