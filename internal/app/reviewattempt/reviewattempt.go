@@ -44,10 +44,17 @@ type Composer struct {
 	Timeouts  platform.Timeouts
 }
 
+// TriggerMention is the trigger of a review a person's mention asks for,
+// whose turn records none (turns.request_trigger).
+const TriggerMention = "mention"
+
 // Request is one review asked for.
 type Request struct {
 	RepoFullName string
 	PRNumber     int32
+	// Trigger is what asked: TriggerMention, or the lane's own mark
+	// (turn.RequestTriggerAuto, Label or Button).
+	Trigger string
 	// Text is what the prompt opens with after the context blocks: the
 	// mention as written, or the lane's fixed sentence.
 	Text string

@@ -201,7 +201,7 @@ func TestFetch_Success_DiffPinnedToExactlyWhatWasResolved(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFetcher{
-		pr:               githubapi.PullRequest{HeadRef: "feature-x", HeadSHA: "resolved-head-sha", BaseRef: "main", Title: "Fix the retry loop", Body: "Retries now back off exponentially."},
+		pr:               githubapi.PullRequest{HeadRef: "feature-x", HeadSHA: "resolved-head-sha", BaseRef: "main", DefaultBranch: "trunk", Title: "Fix the retry loop", Body: "Retries now back off exponentially."},
 		diff:             "diff --git a/x b/x\n",
 		resolveBranchSHA: "resolved-base-sha",
 	}
@@ -216,6 +216,9 @@ func TestFetch_Success_DiffPinnedToExactlyWhatWasResolved(t *testing.T) {
 	}
 	if got.Stack != nil {
 		t.Errorf("Stack = %+v, want nil (PR reported no stack)", got.Stack)
+	}
+	if got.DefaultBranch != "trunk" {
+		t.Errorf("DefaultBranch = %q, want %q", got.DefaultBranch, "trunk")
 	}
 	if got.HeadSHA != "resolved-head-sha" {
 		t.Errorf("HeadSHA = %q, want %q", got.HeadSHA, "resolved-head-sha")

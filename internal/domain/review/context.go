@@ -211,6 +211,11 @@ type PreFetchedContext struct {
 	BaseSHA       string
 	AncestorChain []AncestorLink
 	PolicyVersion int
+	// DefaultBranch is the repository's default branch, from the same
+	// GetPullRequest call: where its conventions files are read
+	// (internal/app/reviewattempt), never rendered. "" when the pull request
+	// could not be read.
+	DefaultBranch string
 	// Title/Body (adversarial-review fix, §26.2's own follow-up)
 	// are the PR's own CURRENT title/body, fetched server-side by the SAME
 	// GetPullRequest call this struct's one real producer

@@ -335,3 +335,19 @@ func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
 		t.Errorf("the finding is not listed by its %d-character id:\n%s", reviewpost.FindingOutcomeIDLen, got)
 	}
 }
+
+// TestMarkRetired_LeavesItsArgument pins that marking is a copy: a caller's
+// findings keep what they said, and a mark is settled anew each time.
+func TestMarkRetired_LeavesItsArgument(t *testing.T) {
+	findings := []reviewpost.ReconciledFinding{{FilePath: "gone.go"}, {FilePath: "live.go", Retired: true}}
+	got := reviewpost.MarkRetired(findings, []string{"live.go"}, false)
+	if !got[0].Retired || got[1].Retired {
+		t.Errorf("marked %v and %v, want the finding whose file left the diff alone", got[0].Retired, got[1].Retired)
+	}
+	if findings[0].Retired || !findings[1].Retired {
+		t.Error("MarkRetired changed the findings it was given")
+	}
+	if got := reviewpost.MarkRetired(findings, nil, false); got[0].Retired || got[1].Retired {
+		t.Error("with no list of changed paths, a finding is marked retired")
+	}
+}

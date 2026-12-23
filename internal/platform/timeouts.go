@@ -2641,6 +2641,14 @@ type Timeouts struct {
 	// reason to fail the review session's own turn creation.
 	GitHubPRDiffTimeout time.Duration
 
+	// GitHubConventionsTimeout bounds reading a repository's conventions
+	// files for a review (internal/app/reviewattempt.ReadConventions): the
+	// default branch's commit when it is not already known, then the files,
+	// at once. Standalone. Not specified in the plan; 10s, GitHubGetPRTimeout's
+	// figure for a lightweight GET: the reads are small and, past it, the
+	// review runs without its bundle, never late.
+	GitHubConventionsTimeout time.Duration
+
 	// --- §15 standalone addition ("release PR review", §15.2): no
 	// ordering relationship with either invariant chain above (or with any
 	// prior standalone addition), so -- per those additions' own precedent
@@ -5228,6 +5236,8 @@ func DefaultTimeouts() Timeouts {
 		OTelShutdownTimeout: 10 * time.Second, // audit-remediation batch B7; not specified, chosen -- matches ShutdownGracePeriod/ProcessStopGracePeriod's own precedent
 
 		GitHubActorNoticeTTL: 24 * time.Hour, // batch fix/deny-unlinked-github-actors; not specified, chosen -- see field doc comment for why this is a DISTINCT constant from IdentityLinkPromptTTL despite sharing its value
+
+		GitHubConventionsTimeout: 10 * time.Second, // §26.4, not specified; chosen, see its doc comment
 
 		GitHubPRDiffTimeout: 20 * time.Second, // not specified (this value postdates the plan); chosen, double GitHubGetPRTimeout's own 10s -- generous for a real, possibly-large diff transfer
 
