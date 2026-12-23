@@ -1,0 +1,346 @@
+// Package modelrelay is the model relay's ledger (technical plan §45.5):
+// what a review attempt may call, the token each of its passes calls under,
+// and what every call was reserved and has cost.
+//
+// A caller issues an attempt's tokens (IssueAttempt) and hands them to the
+// host. For a call, the relay reads the presented token (Authenticate),
+// holds the request to its provider's rules with the attempt's models
+// (internal/domain/modelrelay), reserves its maximum cost (Reserve), calls
+// the provider, and records how it ended (Settle) before the host sees it
+// end. ReadAttempt gives what the ingest of a run record reads, and
+// RevokeAttempt ends the attempt.
+//
+// It knows no HTTP and makes no provider call. Nothing calls it yet: the
+// relay's routes and the hosts that issue tokens come with later parts of
+// the relay.
+package modelrelay
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/modelrelay"
+	"github.com/narvidev/narvi/internal/domain/reviewengine"
+	"github.com/narvidev/narvi/internal/platform"
+)
+
+var (
+	// ErrAttemptRevoked is returned when tokens are asked for an attempt
+	// that was revoked: its calls ended for good.
+	ErrAttemptRevoked = errors.New("modelrelay: the attempt is revoked")
+	// ErrCallEnded is returned when a call is settled a second time. The
+	// first settlement stands.
+	ErrCallEnded = errors.New("modelrelay: the call has already ended")
+)
+
+// Denial is a call the ledger refuses, or a token that opens none.
+type Denial struct {
+	Reason modelrelay.Reason
+	// Charged, Ceiling and Reservation are set for ReasonCeiling: what the
+	// attempt is charged, its ceiling, and what the call would have added.
+	Charged, Ceiling, Reservation modelrelay.MicroUSD
+}
+
+func (d *Denial) Error() string {
+	if d.Reason == modelrelay.ReasonCeiling {
+		return fmt.Sprintf("modelrelay: %s: %d charged and %d asked for, of %d micro-dollars", d.Reason, d.Charged, d.Reservation, d.Ceiling)
+	}
+	return "modelrelay: " + string(d.Reason)
+}
+
+// Service is the ledger. Each write runs in a short transaction of its own
+// that takes the attempt's row lock first and no lock of a session or a
+// turn but the one IssueAttempt's foreign key takes. No connection is held
+// between a call's reservation and its settlement.
+//
+// IssueAttempt waits for a lock its caller holds on the turn's row, which
+// the database cannot see as a deadlock: never call it inside a transaction
+// that locked the turn FOR UPDATE.
+type Service struct {
+	pool        *pgxpool.Pool
+	store       *postgres.ModelRelayStore
+	now         func() time.Time
+	tokenTTL    time.Duration
+	callTimeout time.Duration
+}
+
+// New builds the Service. An attempt's tokens last as long as its turn may.
+func New(pool *pgxpool.Pool, store *postgres.ModelRelayStore, timeouts platform.Timeouts, now func() time.Time) *Service {
+	return &Service{pool: pool, store: store, now: now, tokenTTL: timeouts.TurnDeadline, callTimeout: timeouts.ModelRelayCallTimeout}
+}
+
+// Attempt is what an attempt's tokens are issued for.
+type Attempt struct {
+	TurnID pgtype.UUID
+	// Models are the models its calls may name, each "provider/model".
+	Models []string
+	// Ceiling is the most its calls may cost, over every issuance.
+	Ceiling modelrelay.MicroUSD
+}
+
+// IssueAttempt issues one token per engine pass for a, and returns them,
+// this once: only their hashes are kept. An attempt issued before is issued
+// again: its earlier tokens stop, its earlier calls no longer count for a
+// pass, and what they cost stays charged. ErrAttemptRevoked for a revoked
+// one.
+func (s *Service) IssueAttempt(ctx context.Context, a Attempt) (map[reviewengine.Pass]string, error) {
+	if len(a.Models) == 0 || a.Ceiling <= 0 {
+		return nil, errors.New("modelrelay: an attempt needs a model and a ceiling")
+	}
+	for _, m := range a.Models {
+		if provider, id, ok := strings.Cut(m, "/"); !ok || provider == "" || id == "" {
+			return nil, errors.New("modelrelay: an attempt's model is not a provider/model name")
+		}
+	}
+	tokens := make(map[reviewengine.Pass]string)
+	err := s.inTx(ctx, func(store *postgres.ModelRelayStore) error {
+		scope, err := store.IssueScope(ctx, sqlcgen.IssueModelRelayScopeParams{
+			TurnID: a.TurnID, Models: a.Models, CeilingMicros: int64(a.Ceiling), ExpiresAt: timestamp(s.now().Add(s.tokenTTL)),
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAttemptRevoked
+		}
+		if err != nil {
+			return fmt.Errorf("modelrelay: issue the attempt: %w", err)
+		}
+		for _, pass := range reviewengine.Passes() {
+			token, err := platform.GenerateToken()
+			if err != nil {
+				return fmt.Errorf("modelrelay: generate a token: %w", err)
+			}
+			if err := store.InsertToken(ctx, sqlcgen.InsertModelRelayTokenParams{
+				TokenHash: platform.HashToken(token), ScopeID: scope.ID, Issuance: scope.Issuance, Pass: string(pass),
+			}); err != nil {
+				return fmt.Errorf("modelrelay: record a token: %w", err)
+			}
+			tokens[pass] = token
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return tokens, nil
+}
+
+// RevokeAttempt ends the calls of turnID's attempt for good: its tokens open
+// none from now on and none can be issued again. A call in flight still
+// settles. A turn no token was issued for has nothing to end.
+func (s *Service) RevokeAttempt(ctx context.Context, turnID pgtype.UUID) error {
+	if _, err := s.store.RevokeScope(ctx, turnID, timestamp(s.now())); err != nil {
+		return fmt.Errorf("modelrelay: revoke the attempt: %w", err)
+	}
+	return nil
+}
+
+// Grant is what a valid token opens.
+type Grant struct {
+	Pass reviewengine.Pass
+	// Models are the models a call may name, each "provider/model".
+	Models []string
+}
+
+// Authenticate reads a presented token, a *Denial when it opens no call.
+// Reserve reads it again under the attempt's lock: this one lets the relay
+// refuse a request before it reads its body.
+func (s *Service) Authenticate(ctx context.Context, token string) (Grant, error) {
+	row, err := s.store.GetToken(ctx, platform.HashToken(token))
+	if err != nil {
+		return Grant{}, tokenError(err)
+	}
+	at := modelrelay.Attempt{Issuance: row.Issuance, TokenIssuance: row.TokenIssuance, ExpiresAt: row.ExpiresAt.Time, Revoked: row.RevokedAt.Valid}
+	if r := at.CheckToken(s.now()); r != "" {
+		return Grant{}, &Denial{Reason: r}
+	}
+	return Grant{Pass: reviewengine.Pass(row.Pass), Models: row.Models}, nil
+}
+
+// Call is a call the ledger let through, to settle once.
+type Call struct {
+	id, scopeID pgtype.UUID
+	model       modelrelay.Model
+}
+
+// Reserve records a call of admitted, a request to provider, under token,
+// and charges its attempt the reservation: from then on the call may be
+// made. It is recorded for the token's pass. A *Denial refuses it and
+// charges nothing; the first bound that refuses a call for good is kept on
+// the attempt.
+func (s *Service) Reserve(ctx context.Context, token, provider string, admitted modelrelay.Admitted) (Call, error) {
+	if admitted.Reservation <= 0 {
+		return Call{}, errors.New("modelrelay: a call needs a reservation")
+	}
+	name := provider + "/" + admitted.Model.ID
+	var (
+		call   Call
+		denial *Denial
+	)
+	err := s.inTx(ctx, func(store *postgres.ModelRelayStore) error {
+		row, err := store.LockToken(ctx, platform.HashToken(token))
+		if err != nil {
+			return tokenError(err)
+		}
+		now := s.now()
+		calls, err := store.CountCalls(ctx, row.ScopeID, timestamp(now.Add(-s.callTimeout)))
+		if err != nil {
+			return fmt.Errorf("modelrelay: count the attempt's calls: %w", err)
+		}
+		at := modelrelay.Attempt{
+			Issuance: row.Issuance, TokenIssuance: row.TokenIssuance, ExpiresAt: row.ExpiresAt.Time, Revoked: row.RevokedAt.Valid,
+			Models: row.Models, Ceiling: modelrelay.MicroUSD(row.CeilingMicros), Charged: modelrelay.MicroUSD(row.ChargedMicros),
+			Calls: calls.Calls, InFlight: calls.InFlight,
+		}
+		if r := at.CheckCall(now, name, admitted.Reservation); r != "" {
+			denial = &Denial{Reason: r}
+			if r == modelrelay.ReasonCeiling {
+				denial.Charged, denial.Ceiling, denial.Reservation = at.Charged, at.Ceiling, admitted.Reservation
+			}
+			if !r.EndsAttempt() {
+				return nil
+			}
+			if err := store.RecordRefusal(ctx, row.ScopeID, string(r)); err != nil {
+				return fmt.Errorf("modelrelay: record the refusal: %w", err)
+			}
+			return nil
+		}
+		if err := store.Charge(ctx, row.ScopeID, int64(admitted.Reservation)); err != nil {
+			return fmt.Errorf("modelrelay: charge the reservation: %w", err)
+		}
+		id, err := store.InsertCall(ctx, sqlcgen.InsertModelRelayCallParams{
+			ScopeID: row.ScopeID, Issuance: row.Issuance, Pass: row.Pass, Model: name,
+			ReservedMicros: int64(admitted.Reservation), StartedAt: timestamp(now),
+		})
+		if err != nil {
+			return fmt.Errorf("modelrelay: record the call: %w", err)
+		}
+		call = Call{id: id, scopeID: row.ScopeID, model: admitted.Model}
+		return nil
+	})
+	if err != nil {
+		return Call{}, err
+	}
+	if denial != nil {
+		return Call{}, denial
+	}
+	return call, nil
+}
+
+// Settle records how call ended and corrects its attempt's charge from the
+// reservation to what the call cost, which it returns. It holds whatever
+// became of the attempt meanwhile. On an error the host must be told that the
+// call failed: its reservation stays charged and it counts for no pass,
+// unless the commit went through and its answer alone was lost.
+func (s *Service) Settle(ctx context.Context, call Call, e modelrelay.Ending) (modelrelay.MicroUSD, error) {
+	var cost modelrelay.MicroUSD
+	err := s.inTx(ctx, func(store *postgres.ModelRelayStore) error {
+		// The attempt's lock first, as Reserve takes it: every write of a
+		// call is made under it.
+		if err := store.LockScope(ctx, call.scopeID); err != nil {
+			return fmt.Errorf("modelrelay: lock the attempt: %w", err)
+		}
+		row, err := store.GetCall(ctx, call.scopeID, call.id)
+		if err != nil {
+			return fmt.Errorf("modelrelay: read the call: %w", err)
+		}
+		reserved := modelrelay.MicroUSD(row.ReservedMicros)
+		state, c := call.model.Settle(reserved, e)
+		if !modelrelay.CallState(row.State).CanBecome(state) {
+			return ErrCallEnded
+		}
+		cost = c
+		end := sqlcgen.EndModelRelayCallParams{ID: call.id, State: string(state), CostMicros: int64(cost), EndedAt: timestamp(s.now())}
+		if e.HTTPStatus != 0 {
+			status := int32(e.HTTPStatus)
+			end.HttpStatus = &status
+		}
+		if u := e.Usage; u != nil {
+			model := platform.StorableText([]byte(u.Model))
+			end.AnsweredModel = &model
+			end.InputTokens, end.CacheReadTokens, end.CacheWriteTokens = &u.InputTokens, &u.CacheReadTokens, &u.CacheWriteTokens
+			end.CacheWrite1hTokens, end.OutputTokens = &u.CacheWrite1hTokens, &u.OutputTokens
+		}
+		if err := store.EndCall(ctx, end); err != nil {
+			return fmt.Errorf("modelrelay: record the call's end: %w", err)
+		}
+		if err := store.Charge(ctx, call.scopeID, int64(cost-reserved)); err != nil {
+			return fmt.Errorf("modelrelay: charge the call's cost: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return cost, nil
+}
+
+// AttemptRecord is what the ledger holds of an attempt.
+type AttemptRecord struct {
+	// Ledger counts, by pass, the calls of the current issuance that the
+	// provider answered; a call still open is not one of them. It is
+	// unread when the ledger could not be read whole.
+	Ledger reviewengine.RelayLedger
+	// Charged is what the attempt's calls cost under every issuance, a call
+	// still open counting its reservation.
+	Charged, Ceiling modelrelay.MicroUSD
+	// Refusal is the first bound that refused a call of the current
+	// issuance for good, "" when none did.
+	Refusal modelrelay.Reason
+}
+
+// ReadAttempt reads turnID's record in one snapshot. On an error the
+// record's ledger is unread. A turn no token was issued for reads whole,
+// with no call: none could be made.
+func (s *Service) ReadAttempt(ctx context.Context, turnID pgtype.UUID) (AttemptRecord, error) {
+	rows, err := s.store.ReadAttempt(ctx, turnID)
+	if err != nil {
+		return AttemptRecord{}, fmt.Errorf("modelrelay: read the attempt: %w", err)
+	}
+	rec := AttemptRecord{Ledger: reviewengine.RelayLedger{Read: true, Calls: map[reviewengine.Pass]int{}}}
+	for _, r := range rows {
+		rec.Charged, rec.Ceiling = modelrelay.MicroUSD(r.ChargedMicros), modelrelay.MicroUSD(r.CeilingMicros)
+		if r.Refusal != nil {
+			rec.Refusal = modelrelay.Reason(*r.Refusal)
+		}
+		if r.Pass != nil {
+			rec.Ledger.Calls[reviewengine.Pass(*r.Pass)] = int(r.Answered)
+		}
+	}
+	return rec, nil
+}
+
+// inTx runs fn on the ledger in one transaction.
+func (s *Service) inTx(ctx context.Context, fn func(*postgres.ModelRelayStore) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("modelrelay: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(s.store.WithTx(tx)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("modelrelay: commit: %w", err)
+	}
+	return nil
+}
+
+// tokenError is a *Denial for a token the ledger does not hold.
+func tokenError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &Denial{Reason: modelrelay.ReasonTokenUnknown}
+	}
+	return fmt.Errorf("modelrelay: read the token: %w", err)
+}
+
+func timestamp(t time.Time) pgtype.Timestamptz {
+	return pgtype.Timestamptz{Time: t, Valid: true}
+}
