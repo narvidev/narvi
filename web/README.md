@@ -98,6 +98,10 @@ How it works, without forking the app:
   until that model is active. One simplification: the demo has no
   fan-out, so an automation reads held as soon as its model is inactive,
   where a deployment holds it only when one of its invocations launches.
+- `src/demo/router.ts` holds the model router's trigger, its version and
+  what it decided for two sessions, one in shadow and one whose last turn
+  named its own model, for the Session view's chip. The demo rates no
+  session started in it.
 - Every other screen is answered from its own file, each holding its
   tables and the server's rules for them: `review.ts` (the code review
   readout with every panel it draws, finding rebuttals and applied

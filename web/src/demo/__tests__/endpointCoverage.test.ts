@@ -68,6 +68,8 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   probeAddedModel: async () => endpoints.probeAddedModel((await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'probe_failed')?.id ?? ''),
   retireAddedModel: async () => endpoints.retireAddedModel((await endpoints.listAddedModels()).models.find((m) => m.status === 'active')?.id ?? ''),
   restoreAddedModel: async () => endpoints.restoreAddedModel((await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'retired')?.id ?? ''),
+  getModelRouter: () => endpoints.getModelRouter(),
+  labelModelRouterSession: () => endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'S' }),
   createSession: () =>
     endpoints.createSession({ spawnSource: 'web', title: 'Tidy the README', prompt: 'Tidy the README', repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], modelId: null, effort: null, planMode: false }),
   getSessionActivity: () => endpoints.getSessionActivity(SESSION_IDS.workflow),

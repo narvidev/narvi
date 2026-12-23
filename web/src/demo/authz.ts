@@ -56,6 +56,7 @@ export const DEMO_AUTHZ_MATRIX = {
   manage_autonomy_freeze: { allow: ['admin'], allowIfOwned: [] },
   manage_platform_switches: { allow: ['admin'], allowIfOwned: [] },
   manage_added_models: { allow: ['admin'], allowIfOwned: [] },
+  manage_model_router: { allow: ['admin'], allowIfOwned: [] },
 } as const satisfies Record<string, MatrixRow>
 
 export type DemoAction = keyof typeof DEMO_AUTHZ_MATRIX
