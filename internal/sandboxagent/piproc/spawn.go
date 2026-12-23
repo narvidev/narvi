@@ -152,6 +152,7 @@ type Process struct {
 	timeouts Timeouts
 	mode     piruntime.Mode
 	slot     piruntime.Slot
+	spool    spool
 	// models are the models its models file declares.
 	models []piruntime.ModelEntry
 
@@ -230,6 +231,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 		return nil, err
 	}
 	p.slot = slot
+	p.spool.dir, p.spool.own = slot.Spool(), own
 	p.models = slices.Clone(cfg.Models)
 	readyCtx, cancel := context.WithTimeout(ctx, cfg.Timeouts.Readiness)
 	defer cancel()
@@ -568,6 +570,9 @@ func (p *Process) Stop(ctx context.Context) error {
 		_ = p.status.Close()
 		p.stopErr = errors.Join(err, wait.Wait())
 		if p.release != nil {
+			// Before the slot is another process's. One that cannot be
+			// removed is, with the whole slot, at its next spawn.
+			_ = p.spool.close(true)
 			p.release()
 		}
 	})
