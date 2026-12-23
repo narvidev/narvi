@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.75.1]
+## [1.75.2]
 
 ### rest/v1/dtos.schema.json
 
@@ -18,6 +18,16 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `ReviewEngineModels.counterReviewer` is also null on the deep path when no
   known model wrote the pull request, or when the session's credentials could
   not be read: the counter-review then runs on the primary model.
+
+## [1.75.1]
+
+### session-config/v1/session-config.schema.json
+
+- Changed, description only (PATCH, row 35): `skipRepoHooks` is true for
+  every pull request's review session, one whose head is a branch of its
+  base repository included. The field, its default and what an agent does
+  with it are unchanged; only which sessions the control plane sets it for
+  is.
 
 ## [1.75.0]
 
