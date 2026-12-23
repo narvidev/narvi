@@ -108,8 +108,9 @@ func (s *ReviewVerdictStore) IsNewestAttempt(ctx context.Context, repoFullName s
 // here); see GetLatestReviewVerdict's own generated doc comment for the
 // actual ordering -- the PRODUCING ATTEMPT's own creation time, tie-
 // broken deterministically (round-10 finding D, round-11 finding B),
-// never post time alone. pgx.ErrNoRows (unwrapped) means no verdict has
-// ever been posted for this PR -- callers (the auto-approval eligibility
+// never post time alone. Whole verdicts alone (§21.1b), as every read here
+// that lists or picks verdicts. pgx.ErrNoRows (unwrapped) means no whole
+// verdict has ever been posted for this PR -- callers (the auto-approval eligibility
 // engine, the decision inbox's own classification) treat that
 // identically to an ineligible/needs-review PR, never as an error.
 func (s *ReviewVerdictStore) GetLatest(ctx context.Context, repoFullName string, prNumber int32) (sqlcgen.ReviewVerdict, error) {

@@ -42,6 +42,7 @@ SELECT EXISTS(
     SELECT 1 FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+      AND (rv.kind IS NULL OR rv.kind = 'whole')
       AND (COALESCE(t.created_at, rv.created_at), rv.created_at) >= ($3::timestamptz, now())
 ) AS ranks_above
 `
@@ -55,7 +56,7 @@ type ExistsReviewVerdictRankingAtOrAboveParams struct {
 // Technical plan §22.1.2: whether a verdict already recorded for the pull
 // request ranks at or above the one this transaction is about to insert,
 // for an attempt created at attempt_created_at, under
-// GetLatestReviewVerdict's ordering: the producing attempt's creation time
+// GetLatestReviewVerdict's ordering, whole verdicts alone: the producing attempt's creation time
 // (COALESCE(t.created_at, rv.created_at)), then the post time, which for
 // the row about to be inserted is this transaction's now() (the column's
 // default). False means that row is the one GetLatestReviewVerdict will
@@ -78,6 +79,7 @@ const getLatestFloorReviewPath = `-- name: GetLatestFloorReviewPath :one
 SELECT rv.review_path FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND COALESCE(t.review_depth_decision->>'reason', '') <> ALL($3::text[])
 ORDER BY COALESCE(t.created_at, rv.created_at) DESC, rv.created_at DESC, rv.id DESC
 LIMIT 1
@@ -116,6 +118,7 @@ const getLatestNonShadowReviewVerdict = `-- name: GetLatestNonShadowReviewVerdic
 SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind, rv.fact_check_corroborated FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND NOT rv.suppressed_in_shadow
     AND rv.created_at > COALESCE(
         (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -207,6 +210,7 @@ const getLatestReviewVerdict = `-- name: GetLatestReviewVerdict :one
 SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind, rv.fact_check_corroborated FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
 ORDER BY COALESCE(t.created_at, rv.created_at) DESC, rv.created_at DESC, rv.id DESC
 LIMIT 1
 `
@@ -223,7 +227,7 @@ type GetLatestReviewVerdictParams struct {
 // paths -- actually needs), so this is a plain indexed lookup LIMIT 1,
 // not a multi-row DISTINCT ON scan -- see ListLatestAutoApprovedInRepo
 // below for the multi-PR, per-repo shape that DOES need real DISTINCT
-// ON. pgx.ErrNoRows means no verdict has ever been posted for this PR.
+// ON. pgx.ErrNoRows means no whole verdict has ever been posted for this PR.
 //
 // Ordered by the PRODUCING ATTEMPT's own creation time (turns.created_at,
 // joined via attempt_id) -- NEVER by review_verdicts.created_at alone
@@ -414,6 +418,19 @@ type InsertReviewVerdictParams struct {
 // Queries backing ReviewVerdictStore (§21.1) -- see
 // migrations/000067_review_verdicts.up.sql's own doc comment for the
 // table's full append-only design.
+//
+// # Only a whole verdict is read for the pull request
+//
+// Every query here that reads verdicts for a pull request or a repository
+// keeps `kind IS NULL OR kind = 'whole'` (technical plan §21.1b): a
+// narrowed verdict answered a question about the pull request, or part of
+// it, and a delta one only records, so neither ever stands for it, however
+// recent. NULL is a verdict recorded before the column (migrations/000207),
+// which reads as whole; `unknown` is one whose turn did not say, which does
+// not. The predicate sits beside each FROM, inside any DISTINCT ON or LIMIT,
+// so a newer narrowed verdict never hides the whole one before it.
+// TestVerdictReadersKeepWholeVerdicts fails on a query that reads
+// review_verdicts without it.
 // The ONE write this table ever accepts -- always an INSERT, never an
 // UPDATE (see the table's own doc comment for why). Called from
 // httpapi.PostReviewVerdict (reviewverdict.go), inside the SAME
@@ -624,6 +641,7 @@ const listGatedArchDecisions = `-- name: ListGatedArchDecisions :many
 SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind, rv.fact_check_corroborated FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND rv.digest_arch_decisions IS NOT NULL
     AND jsonb_array_length(rv.digest_arch_decisions) > 0
     AND NOT rv.suppressed_in_shadow
@@ -785,6 +803,7 @@ SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radiu
     FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = $1 AND rv.created_at > $2
+        AND (rv.kind IS NULL OR rv.kind = 'whole')
         AND NOT rv.suppressed_in_shadow
         AND rv.created_at > COALESCE(
             (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -929,6 +948,7 @@ func (q *Queries) ListLatestAutoApprovedInRepo(ctx context.Context, arg ListLate
 const listNonShadowReviewVerdictsInWindow = `-- name: ListNonShadowReviewVerdictsInWindow :many
 SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind, rv.fact_check_corroborated FROM review_verdicts rv
 WHERE rv.repo_full_name = $1 AND rv.created_at > $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND NOT rv.suppressed_in_shadow
     AND rv.created_at > COALESCE(
         (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -1027,6 +1047,7 @@ const listRecentArchDecisions = `-- name: ListRecentArchDecisions :many
 SELECT rv.id, rv.repo_full_name, rv.pr_number, rv.head_sha, rv.risk_level, rv.premise, rv.blast_radius, rv.files_changed, rv.tests_coverage, rv.docs_drift, rv.proposed_shippable, rv.shippable, rv.session_id, rv.created_at, rv.digest_summary, rv.digest_arch_decisions, rv.digest_stack_risks, rv.digest_unverified_limits, rv.digest_description_adequacy, rv.digest_adequacy_explanation, rv.digest_proposed_body, rv.review_path, rv.counter_review, rv.fact_check, rv.fact_check_killed, rv.digest_contested_points, rv.suppressed_in_shadow, rv.arch_decision_tags, rv.arch_decision_roots, rv.knowledge_mode, rv.knowledge_influenced, rv.base_ref, rv.base_sha, rv.ancestor_chain, rv.policy_version, rv.attempt_id, rv.additions_fact_check, rv.additions_fact_check_killed, rv.additions_check, rv.reported_risk_level, rv.counter_review_pin, rv.counter_reviewer_model, rv.why_line, rv.shippable_blockers, rv.kind, rv.fact_check_corroborated FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND rv.digest_arch_decisions IS NOT NULL
     AND jsonb_array_length(rv.digest_arch_decisions) > 0
     AND NOT rv.suppressed_in_shadow
@@ -1138,6 +1159,7 @@ func (q *Queries) ListRecentArchDecisions(ctx context.Context, arg ListRecentArc
 const listReviewVerdictsForPR = `-- name: ListReviewVerdictsForPR :many
 SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind, fact_check_corroborated FROM review_verdicts
 WHERE repo_full_name = $1 AND pr_number = $2
+    AND (kind IS NULL OR kind = 'whole')
 ORDER BY created_at DESC
 LIMIT $3
 `
@@ -1224,6 +1246,7 @@ func (q *Queries) ListReviewVerdictsForPR(ctx context.Context, arg ListReviewVer
 const listReviewVerdictsInWindow = `-- name: ListReviewVerdictsInWindow :many
 SELECT id, repo_full_name, pr_number, head_sha, risk_level, premise, blast_radius, files_changed, tests_coverage, docs_drift, proposed_shippable, shippable, session_id, created_at, digest_summary, digest_arch_decisions, digest_stack_risks, digest_unverified_limits, digest_description_adequacy, digest_adequacy_explanation, digest_proposed_body, review_path, counter_review, fact_check, fact_check_killed, digest_contested_points, suppressed_in_shadow, arch_decision_tags, arch_decision_roots, knowledge_mode, knowledge_influenced, base_ref, base_sha, ancestor_chain, policy_version, attempt_id, additions_fact_check, additions_fact_check_killed, additions_check, reported_risk_level, counter_review_pin, counter_reviewer_model, why_line, shippable_blockers, kind, fact_check_corroborated FROM review_verdicts
 WHERE repo_full_name = $1 AND created_at > $2
+    AND (kind IS NULL OR kind = 'whole')
 ORDER BY created_at ASC
 LIMIT $3
 `

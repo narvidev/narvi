@@ -147,7 +147,7 @@ func TestPostReviewVerdict_GitHubOutboundOff_FindingsUnanchored(t *testing.T) {
 
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-outbound-off", 62)
 	headSHA := "outbound-off-head-sha"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}

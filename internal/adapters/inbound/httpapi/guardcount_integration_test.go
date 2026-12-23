@@ -132,7 +132,7 @@ func floorRows(counterReview bool, refused map[guard.Key]guard.Reason) map[strin
 // to.
 func seedTurnAtHead(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, headSHA, messageID string) sqlcgen.Turn {
 	t.Helper()
-	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn: %v", err)
 	}

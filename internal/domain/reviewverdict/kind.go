@@ -8,6 +8,10 @@ package reviewverdict
 // re-derives it.
 type Kind string
 
+// Every read of a pull request's or a repository's verdicts keeps the whole
+// ones alone, and those recorded before the column
+// (postgres/queries/reviewverdicts.sql).
+
 // The four Kind values.
 const (
 	// KindWhole is a verdict on the whole pull request: its turn was a

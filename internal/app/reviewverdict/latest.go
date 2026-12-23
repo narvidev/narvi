@@ -18,8 +18,9 @@ import (
 // deterministically, round-11 finding B), never by post time alone --
 // an older attempt's own post reaching the table after a newer attempt's
 // must not win merely because its own INSERT committed later in
-// wall-clock time. ok=false (never an error) means no verdict has ever
-// been posted for this PR -- a legitimate, common outcome (e.g. a
+// wall-clock time. Whole verdicts alone (§21.1b): a question answered after
+// a review never replaces its verdict. ok=false (never an error) means no
+// whole verdict has ever been posted for this PR -- a legitimate, common outcome (e.g. a
 // brand-new PR no review has run on yet) every real caller (the
 // auto-approval eligibility engine's own callers, the decision inbox's
 // classification) must treat as "not eligible" rather than propagating a

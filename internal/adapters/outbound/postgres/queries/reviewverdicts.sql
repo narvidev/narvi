@@ -1,6 +1,19 @@
 -- Queries backing ReviewVerdictStore (§21.1) -- see
 -- migrations/000067_review_verdicts.up.sql's own doc comment for the
 -- table's full append-only design.
+--
+-- # Only a whole verdict is read for the pull request
+--
+-- Every query here that reads verdicts for a pull request or a repository
+-- keeps `kind IS NULL OR kind = 'whole'` (technical plan §21.1b): a
+-- narrowed verdict answered a question about the pull request, or part of
+-- it, and a delta one only records, so neither ever stands for it, however
+-- recent. NULL is a verdict recorded before the column (migrations/000207),
+-- which reads as whole; `unknown` is one whose turn did not say, which does
+-- not. The predicate sits beside each FROM, inside any DISTINCT ON or LIMIT,
+-- so a newer narrowed verdict never hides the whole one before it.
+-- TestVerdictReadersKeepWholeVerdicts fails on a query that reads
+-- review_verdicts without it.
 
 -- name: InsertReviewVerdict :one
 -- The ONE write this table ever accepts -- always an INSERT, never an
@@ -160,7 +173,7 @@ SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(repo_full_name)::text), sqlc.arg(
 -- paths -- actually needs), so this is a plain indexed lookup LIMIT 1,
 -- not a multi-row DISTINCT ON scan -- see ListLatestAutoApprovedInRepo
 -- below for the multi-PR, per-repo shape that DOES need real DISTINCT
--- ON. pgx.ErrNoRows means no verdict has ever been posted for this PR.
+-- ON. pgx.ErrNoRows means no whole verdict has ever been posted for this PR.
 --
 -- Ordered by the PRODUCING ATTEMPT's own creation time (turns.created_at,
 -- joined via attempt_id) -- NEVER by review_verdicts.created_at alone
@@ -221,6 +234,7 @@ SELECT pg_advisory_xact_lock(hashtext(sqlc.arg(repo_full_name)::text), sqlc.arg(
 SELECT rv.* FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
 ORDER BY COALESCE(t.created_at, rv.created_at) DESC, rv.created_at DESC, rv.id DESC
 LIMIT 1;
 
@@ -244,6 +258,7 @@ LIMIT 1;
 SELECT rv.review_path FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = sqlc.arg(repo_full_name) AND rv.pr_number = sqlc.arg(pr_number)
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND COALESCE(t.review_depth_decision->>'reason', '') <> ALL(sqlc.arg(non_floor_reasons)::text[])
 ORDER BY COALESCE(t.created_at, rv.created_at) DESC, rv.created_at DESC, rv.id DESC
 LIMIT 1;
@@ -272,6 +287,7 @@ LIMIT 1;
 SELECT rv.* FROM review_verdicts rv
 LEFT JOIN turns t ON t.id = rv.attempt_id
 WHERE rv.repo_full_name = $1 AND rv.pr_number = $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND NOT rv.suppressed_in_shadow
     AND rv.created_at > COALESCE(
         (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -342,6 +358,7 @@ SELECT * FROM (
     FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = $1 AND rv.created_at > $2
+        AND (rv.kind IS NULL OR rv.kind = 'whole')
         AND NOT rv.suppressed_in_shadow
         AND rv.created_at > COALESCE(
             (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -361,6 +378,7 @@ LIMIT $3;
 -- existing caller needed before now).
 SELECT * FROM review_verdicts
 WHERE repo_full_name = $1 AND pr_number = $2
+    AND (kind IS NULL OR kind = 'whole')
 ORDER BY created_at DESC
 LIMIT $3;
 
@@ -375,6 +393,7 @@ LIMIT $3;
 -- its own bespoke aggregate SQL query.
 SELECT * FROM review_verdicts
 WHERE repo_full_name = $1 AND created_at > $2
+    AND (kind IS NULL OR kind = 'whole')
 ORDER BY created_at ASC
 LIMIT $3;
 
@@ -394,6 +413,7 @@ LIMIT $3;
 -- doc comment for why both checks are independent.
 SELECT rv.* FROM review_verdicts rv
 WHERE rv.repo_full_name = $1 AND rv.created_at > $2
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND NOT rv.suppressed_in_shadow
     AND rv.created_at > COALESCE(
         (SELECT rs.live_egress_promoted_at FROM repo_settings rs WHERE rs.repo_full_name = $1),
@@ -465,6 +485,7 @@ LIMIT $3;
 SELECT rv.* FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> sqlc.arg(exclude_pr)
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND rv.digest_arch_decisions IS NOT NULL
     AND jsonb_array_length(rv.digest_arch_decisions) > 0
     AND NOT rv.suppressed_in_shadow
@@ -504,6 +525,7 @@ LIMIT sqlc.arg(result_limit);
 SELECT rv.* FROM review_verdicts rv
 WHERE rv.repo_full_name = $1
     AND rv.pr_number <> sqlc.arg(exclude_pr)
+    AND (rv.kind IS NULL OR rv.kind = 'whole')
     AND rv.digest_arch_decisions IS NOT NULL
     AND jsonb_array_length(rv.digest_arch_decisions) > 0
     AND NOT rv.suppressed_in_shadow
@@ -538,7 +560,7 @@ SELECT EXISTS(
 -- Technical plan §22.1.2: whether a verdict already recorded for the pull
 -- request ranks at or above the one this transaction is about to insert,
 -- for an attempt created at attempt_created_at, under
--- GetLatestReviewVerdict's ordering: the producing attempt's creation time
+-- GetLatestReviewVerdict's ordering, whole verdicts alone: the producing attempt's creation time
 -- (COALESCE(t.created_at, rv.created_at)), then the post time, which for
 -- the row about to be inserted is this transaction's now() (the column's
 -- default). False means that row is the one GetLatestReviewVerdict will
@@ -554,5 +576,6 @@ SELECT EXISTS(
     SELECT 1 FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = sqlc.arg(repo_full_name) AND rv.pr_number = sqlc.arg(pr_number)
+      AND (rv.kind IS NULL OR rv.kind = 'whole')
       AND (COALESCE(t.created_at, rv.created_at), rv.created_at) >= (sqlc.arg(attempt_created_at)::timestamptz, now())
 ) AS ranks_above;

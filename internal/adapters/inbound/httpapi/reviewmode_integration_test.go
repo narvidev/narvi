@@ -9,7 +9,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
+	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
@@ -66,6 +70,43 @@ func TestPostReviewVerdict_KindIsItsTurnsMode(t *testing.T) {
 				t.Errorf("the verdicts are %+v, want one of kind %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestReviewReadout_FollowsTheWholeReview: once a pull request has a whole
+// review, a question answered after it, by a verdict of the opposite class,
+// changes neither the review's readout nor its history, nor the verdict the
+// inbox, the merge and the acceptance read. The question's finding stays
+// open all the same.
+func TestReviewReadout_FollowsTheWholeReview(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const repo, pr = "acme/whole-then-asked", int32(2320)
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repo, pr)
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	post := func(head, messageID string, whole bool, findings string) {
+		t.Helper()
+		seedRefoundTurn(ctx, t, rig, session.ID, head, messageID, whole)
+		if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", messageID, openFindingsVerdictJSON("low", findings, "")); status != http.StatusCreated {
+			t.Fatalf("post at %s: status %d", head, status)
+		}
+	}
+	post("sha-reviewed", "reviewed", true, "")
+	post("sha-asked", "asked", false, "["+findingJSON("high", "internal/pay/transfer.go", "Transfers twice on a retry.")+"]")
+
+	var readout restdtos.ReviewReadout
+	if status := rig.doJSON(t, http.MethodGet, "/api/sessions/"+session.ID.String()+"/review", nil, &readout, token); status != http.StatusOK {
+		t.Fatalf("readout: status %d", status)
+	}
+	if v := readout.LatestVerdict; v == nil || v.HeadSha != "sha-reviewed" || len(readout.History) != 1 {
+		t.Errorf("the readout shows %+v with %d verdicts of history, want the whole review alone", v, len(readout.History))
+	}
+	latest, ok, err := appreviewverdict.GetLatest(ctx, appreviewverdict.Deps{ReviewVerdicts: narvipg.NewReviewVerdictStore(rig.pool)}, repo, pr)
+	if err != nil || !ok || latest.HeadSHA != "sha-reviewed" || latest.Verdict.Shippable != review.ShippableAuto {
+		t.Errorf("the latest verdict is %s's, %s (%v), want the whole review's, auto", latest.HeadSHA, latest.Verdict.Shippable, err)
+	}
+	if tally, err := appreviewverdict.CountOpenFindings(ctx, narvipg.NewReviewFindingStore(rig.pool), repo, pr); err != nil || tally.Blocking() != 1 {
+		t.Errorf("%d findings hold the pull request (%v), want the question's", tally.Blocking(), err)
 	}
 }
 

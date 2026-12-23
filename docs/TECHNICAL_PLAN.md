@@ -1513,7 +1513,10 @@ session whose pull request could not be read is narrowed, there being no head to
 reader that orders verdicts or attempts (the check publisher's supersession, the latest-verdict
 reads, and through them MCP's result, acceptance applicability and auto-merge discovery, the
 automatic lane's comparison, a train's gate, the lifting of a block) reads whole verdicts only, since
-supersession by time alone would let a narrowed verdict replace a whole review. The endpoint's effects
+supersession by time alone would let a narrowed verdict replace a whole review. In the store the rule
+is one predicate beside each read of `review_verdicts`, `kind IS NULL OR kind = 'whole'`, before any
+pick, kept by a test over the queries; `unknown`, a verdict whose turn did not say, is not whole. The
+endpoint's effects
 follow the kind from one table: a whole verdict does everything; a narrowed one records its findings
 (still open for eligibility) and posts a formal review that is only ever a comment, and emits no check,
 syncs no label and runs no autofix; a delta one is only recorded (§24.8). A follow-up mention is a
