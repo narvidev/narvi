@@ -1249,6 +1249,13 @@
 .finding.high {
   border-left-color: var(--crit);
 }
+/* a finding carries up to five chips: its header line wraps from 1200px down,
+   where the other cards' wraps from 980px */
+@media (max-width: 1200px) {
+  .finding .who {
+    flex-wrap: wrap;
+  }
+}
 .finding .loc {
   font-family: var(--mono);
   font-size: var(--text-label);

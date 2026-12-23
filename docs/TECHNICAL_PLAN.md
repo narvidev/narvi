@@ -89,7 +89,7 @@ recovery: stopped|stale + snapshot        → restore (new gen)
 ```
 
 Hard rules:
-- **Spawn generation (fencing)**: every spawn/restore increments `sandbox.gen` (monotonic, per session). Sandbox WS connections, provider callbacks, and status writes carry `gen`; stale-gen inputs are rejected **and logged** (they must never be able to wedge the session). DB enforces one sandbox row per session (`UNIQUE(session_id)`); history goes to `sandbox_history`.
+- **Spawn generation (fencing)**: every spawn/restore increments `sandbox.gen` (monotonic, per session). Sandbox WS connections, provider callbacks, and status writes carry `gen`; stale-gen inputs are rejected **and logged** (they must never be able to wedge the session). DB enforces one sandbox row per session (`UNIQUE(session_id)`); history goes to `sandbox_history`, one row per superseded gen, written by the statement that supersedes it with its last status, when it began, its last sign of life and what replaced it (§51.5).
 - **Liveness = max of all signals**. `last_seen_at` is updated by: heartbeat, boot-progress report, any agent event (tool_call, token, step), any WS frame. Every watchdog measures from `last_seen_at` and re-arms on it.
 - **Two liveness budgets**: `first_connect_budget` (default **240s**, covers provider cold start + boot) distinct from `steady_heartbeat_budget` (default **90s**; heartbeats every **30s**). Boot-progress reports during long boots re-arm the connecting deadline.
 - **`booting → ready` needs evidence that boot ran, never the absence of a phase**. The edge fires on a `heartbeat` whose `last_boot_phase` is null — the contract's "boot has completed" (§6.1) — and only once the same `gen` has shown that its boot actually ran: a `boot_progress`, a heartbeat with a non-null `last_boot_phase`, or a `boot_timing` `boot_duration` with `failed: false`. The evidence is stored on the sandbox row against its `gen` (`boot_evidence_gen`), so it survives a control-plane restart or an actor handover and stops counting when a respawn bumps `gen`; it is recorded on a replayed event as on a first delivery, and never from an event of another `gen`. Before it, a null phase is absence of information and the sandbox stays `booting`, its heartbeats still keeping it alive. The sandbox-agent keeps its half of the contract: its heartbeats carry a non-null phase from the moment it dials — `starting`, before any service has reported one — and it clears the phase only once its whole boot has succeeded, its final pass re-owning the workspace for the agent runtime included. It sends a heartbeat at once both as its boot starts and as it completes: the first is its evidence; the second makes `ready` follow boot completion rather than the next 30s tick. Every connection it makes carries the boot's start phase ahead of its first null phase — right after `ready` when the boot has already completed — and not only the first: nothing acknowledges a heartbeat, a connection can drop with frames it wrote successfully still in flight, and only the order within one connection is certain. So the evidence reaches the control plane before the null even when the boot completes before the first connection is up, or a connection is lost with both in flight, and it never depends on `boot_timing` — telemetry whose loss must never fail a boot (§33.3). The repeat is harmless: evidence is recorded once per `gen`, and a non-null phase moves no sandbox. Its `boot_duration` goes out only after that final pass, so it too says the whole boot succeeded. *Defect found and fixed 2026-09-28:* the agent's phase used to start null and stay null through the clone, the git-dir sync and the repo hooks, none of which report a phase, while the agent dials before it clones; its first heartbeat, 30s after connect, therefore marked the sandbox `ready` mid-boot — for a repo with no service, at 30s whatever the boot's state — and dispatch sent a turn to a workspace that was not there yet. The agent is baked into the sandbox image, so every snapshot and repo image taken before the fix keeps running that agent against a fixed control plane — and so does every later snapshot of a sandbox restored from one (§35.2: a restored sandbox runs whatever `sandbox-agent` its snapshot baked in), so a session carries its first agent for as long as its lineage is restored. For those agents the rule narrows the early window without always closing it. One built since `boot_timing` exists (2026-08-20), booting a repo with no service and no Docker, shows evidence only with the `boot_duration` it sends once its boot sequence has returned, and is read as complete at its first null heartbeat after it — or, when its boot is still running as the fallback's bound passes, by the fallback below, mid-boot; one built from 2026-08-28 up to the fix sends that `boot_duration` just before its final re-own pass, so its window also covers that pass, which nothing on its wire marks the end of. One built before `boot_timing` existed, booting a repo with no service and no Docker, never shows evidence at all. For it the rule has a **bounded fallback**: once its `gen` has been `booting`, heartbeats still arriving, for longer than `BootEvidenceFallback` — measured on the database's clock from its `connecting → booting` edge (`booting_since`) — its null phase is accepted as boot completion, logged at WARN with the sandbox, `gen` and elapsed time, and counted (`sandbox_boot_evidence_fallback_total`). The bound is 60 min; `Validate` keeps it above that agent's longest one-repo boot with every step at its timeout (54m12s) and keeps it, after `FirstConnectBudget`, inside `ProviderHardCap`. Its costs are stated, not hidden: every restore of such a lineage holds its first turn for the whole bound, and a multi-repo boot of that agent whose steps together run past the bound is still read as complete before it is — after an hour, where it used to be at 30s. A bound scaled by repo count would pass `ProviderHardCap` from the third repo, never fire, and bring back the unbounded hold, restore after restore of the same snapshot. The fallback cannot see which agent is on the other end, so it catches the later agent too. The bound does not count the steps of an agent built from 2026-08-20 up to the fix, which has another way out of `booting`, at the end of its boot; such an agent, booting with no service and no Docker, whose boot outlasts the bound is read as complete mid-boot as well. Several long repos can do it, and so can a single repo with every step at its timeout for an agent built from 2026-09-24 (b0bab4a added `gitdir.Seed`'s steps to every sync): at least 60m12s. Who reaches the fallback is therefore exactly this: an agent built before the fix, booting with no service and no Docker — one older than `boot_timing` at every such boot, and one built since whenever its boot is still running at the bound. A fixed agent never reaches it, since every connection it makes shows evidence before any null phase — short of a control plane that failed to record every one of those start phases, by which point its boot has completed — and a fixed agent against a control plane built before the rule is correct as it stands, since it never sends a null phase early.
@@ -681,7 +681,7 @@ whether a skill, an instruction or an ADR weighed on one recorded decision, besi
 
 ## 12. Web UI (phase 7)
 
-Design mockups of twenty-two views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of twenty-four views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models, model router and repository scopes, analytics, the units in a model's context, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -1056,6 +1056,9 @@ A pure decision function (same style as the domain decision functions, §3.2/§9
 - Any constituent PR's merge required manually resolving a conflict.
 
 When triggered, run one review pass over the full diff `baseRef..headRef` — not per constituent PR — with a prompt **distinct from the standard risk-map verdict**: explicitly framed around composition ("do these already-individually-correct changes conflict, duplicate, or invalidate each other's assumptions"), never re-litigating logic already approved per PR. Reuses the same LLM/review pipeline (§4.3, §8.2) with a separate, versioned prompt template (same mechanism as §8.3/§12.2 item 5).
+
+The pass runs on either agent runtime, on the release pull request's own review session: it needs no
+review capability of its runtime (§45.3's amendment of 2026-12-23).
 
 ### 15.4 Premise/shippable enrichment: a later extension, not now
 Neither the manifest check (§15.2) nor the aggregate diff review (§15.3) computes or consumes the per-PR `Shippable`/`PremiseState` structured verdict (§8.2/Step 45, §21) — both stay exactly the mechanical/compositional passes specified above, with no release-level premise or shippable score. Enriching either pass with that structured type later — e.g., rolling the constituent PRs' `Shippable` states into an aggregate read on the release cut itself — is a possible later extension if experience with the manifest/aggregate-diff passes shows it's needed. It is explicitly not part of this design and not scheduled.
@@ -3151,8 +3154,18 @@ live delivery when no live verdict reported it, §30.8), the head, how many more
 the class there were, and the scope the review had said. It is left out once a verdict that judges
 would end it: the finding dismissed, low, or no longer one the rule judges, or the earlier one open
 again, fixed again at another head, or of another class. Like the class and the scope, it changes
-nothing that decides. A last part of the Step shows the class, the scope and the escalation in the
-Code review view. The decisions are recorded in `docs/DECISIONS.md`.
+nothing that decides.
+
+The Code review view shows the class, the scope and the escalation (mockups decision 83, contracts
+1.73.0). The review readout serves each finding's `defectClass`, its `repairScope` as the server
+answers it (`rethink` when it asks for one, the reviewer's own, also served as
+`reportedRepairScope`, otherwise), a pattern's `repairLocator` as the reviewer wrote it, and
+`rethinkAfter`, the earlier finding and the head its fix reached, under the same condition the
+comment's note is shown (`reviewpost.RethinkCauses`). The card names the class beside the location;
+a `pattern` adds the search that finds every place, and a `rethink` a chip and the comment's
+sentence, the earlier finding's file read from the same readout. A `local` scope adds nothing, and a
+finding resolved or dismissed keeps its class alone. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
@@ -4071,7 +4084,8 @@ user-configurable value into `BuildImage` — rule (a), boot-time injection only
 ### 27.1 Repo/environment/global secrets
 
 **A second table, deliberately — not an extension of `provider_credentials`.** Step 53's table is
-narrow by design: its identity column is a closed Postgres ENUM of three provider names, each
+narrow by design: its identity column is a closed Postgres ENUM of three provider names (eighteen
+since Step 272's pull request 7f, the ENUM still closed), each
 mapped to fixed env-var name(s) by domain code (`providercredential.EnvVarNames`), consumed by
 exactly one process (the `opencode serve` env, `spawn.go`). A general secret inverts both
 properties: its identity IS a user-chosen env-var name, and its consumers are the whole supervised
@@ -4105,7 +4119,12 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   pi exports `PI_*` variables to the commands it runs and reads `PI_*` switches itself); the exact names `providercredential.EnvVarNames` covers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the three Google names) rejected too, so every env-var
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
-  unrepresentable.
+  unrepresentable. **(Amended 2026-12-22, Step 272's pull request 7f: the table holds the providers
+  opened to pi, so their key variables, `HF_TOKEN` and `GROQ_API_KEY` among them, are rejected too.
+  A secret stored under one before is dropped at injection, by the rule below; `AGENTS.md`'s boot
+  notes name it, never its value, with the provider the name is reserved for, as they name an
+  automation's variable or a generic cloud identity binding's dropped the same way; and
+  `control-plane runtime-references` names it with who may edit it.)**
 - **The same validation runs again at the injection boundary**, not only at save time:
   sandbox-agent re-runs it over the map the delivery endpoint returns and drops what fails,
   per-entry, warn-and-continue. Save-time validation alone would make the reservation a rule
@@ -4277,7 +4296,10 @@ change, Step 272's PR 9):
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
-  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  write refuses a name no sandbox secret could have, never one not created yet; a document stored
+  before its name was reserved (a provider's key variable, §27.1) is still read
+  (`agentconfig.ParseStored`), and that secret is one no session has, which the warning below says,
+  naming the provider; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
@@ -13039,8 +13061,8 @@ no migration.
 catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
 (Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
 administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
-alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
-never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+alone, a provider among the three Narvi delivers keys for (amended below by Step 272's pull request
+7f), the provider's model id (no prefix, and never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
 subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
 10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
 more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
@@ -13053,7 +13075,10 @@ kind among the provider's priced models in the running binary's generated catalo
 of 0 always in band. A price outside it is never probed until an administrator other than the one
 who set this revision's prices confirms them, a confirmation bound to the revision and voided by any
 later price edit; on a deployment with one administrator, such a model cannot be activated while
-that administrator is the one who set its prices, and the Settings screen tells them so. **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
+that administrator is the one who set its prices, and the Settings screen tells them so. A cache
+price of 0 makes those tokens cost nothing, so the form fills none in and asks for both, and, beside
+a paid input, a row warns of a cache read of 0, and of a cache write of 0 for Anthropic, whose every
+generated model prices it (mockups decision 88). **Activeness is derived, never stored**: `addedmodel.Status` reads the row, the
 probes of its current revision recorded at this binary's pin and the band, in this precedence:
 `retired`, `superseded` (the generated catalogue now lists the id, which then serves as generated),
 `unpriced`, `awaiting_confirmation`, `probe_pending`, `probe_running`, `runtime_changed` (a probe
@@ -13099,7 +13124,8 @@ automation's Health and its decision-inbox row name the model and why. **Not che
 provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
 1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
 field for it, so the probe records none; comparing it with the computed cost is filed for the day
-such a provider is added.
+such a provider is added (`openrouter`, since Step 272's pull request 7f, takes no added model, so no
+probe runs on it; docs/DECISIONS.md).
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
@@ -13194,9 +13220,81 @@ declaration is unchanged: an admitted provider's model is refused `provider_not_
 `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
 pi declares them (pull request 7f).
 
+**Amendment (2026-12-22, Step 272's pull request 7f, docs/DECISIONS.md): Narvi's credential table
+holds the opened providers, and pi runs their models.** The fifteen join
+`provider_credential_provider` and `providercredential.AllProviders`, from which pi's declaration
+and the reserved names derive: a key is stored for one in Settings at the three scopes, as for
+`anthropic`, and its generated models pass `CheckModel` and may be `NARVI_PI_DEFAULT_MODEL`. Their
+key variables are reserved (§27.1), so every variable of `piruntime`'s key table is unset in the
+commands pi runs after the session's entries, and a sandbox secret or an automation variable stored
+under one before reaches no session: the sandbox agent drops it, says so in `AGENTS.md`, and
+`control-plane runtime-references` names each, never its value, with the provider whose credential
+replaces it, and each MCP server, generic cloud identity binding and static cluster binding that
+names such a variable. A key holding a line break or a NUL is refused at the write (400), for every
+provider; one stored before leaves its own provider out of pi's environment, logged by the
+provider's name, where it stopped every pi turn. A model may be added in Settings under any of the
+eighteen that pi serves through one API (not `fireworks` or `openrouter`), its id at most 128
+characters of segments split by `/`, in either case, and not one of the generated catalogue's in
+other capitals (409). **An agent built before this reads none of these entries, and drops the whole
+prompt that carries one**, so the control plane sends an entry of an opened provider, or whose id
+holds a slash or a capital, only to a gen whose `ready` advertised `capabilities.modelsFileOpened`;
+any other gen's turn on such a model is refused before it starts, or failed forward when re-sent,
+naming that the session's next sandbox can run it. `SESSION_CONFIG.agentRuntime.defaultModel` admits
+a slash in the id too, and is written before any agent has spoken: a sandbox image whose agent
+predates it does not boot on such a default, as it does not on any its own catalogue does not list,
+so the image is updated before the variable is set.
+
+**Amendment (2026-12-23, Step 272's pull request 7h, docs/DECISIONS.md): the release composition pass
+runs on pi.** A review session's turn needs `verdict_tool`, `review_sub_agents` and `sub_tasks`, so
+pi, which declares neither of the first two, refuses it at dispatch. The release
+composition pass (§15.3) is a turn of that session and needs none of the three: it posts its findings
+to its own tool with a command. `agentruntime.Needs` asks no review capability for it
+(`TurnFacts.CompositionPass`), and the dispatch gate recognizes it with `turn.IsCompositionPass`: a
+turn of a pull request's review session with a head recorded, no review attempt, no recorded trigger
+and no reminder, whose stored prompt names the composition findings tool and not the verdict tool. The
+verdict tool's block follows the text of every review request, and a release's diff is stripped of
+every placeholder, so neither a person's text nor a pull request's content makes one read as the
+other. A follow-up mention on a review session (`turn.IsNarrowedRequest`) stays refused on pi until
+Step 212, which comes before Step 272's flip.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
+
+### 45.5 The model relay's rules (Step 283)
+
+The model relay is the control plane's route between an engine run and a model's provider: the run
+holds a token, never the provider's key. This section is what a relayed call may ask and what it
+costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
+pull requests. The defaults, and the page each fact about a provider comes from, are in
+docs/DECISIONS.md.
+
+The relay speaks the provider's own protocol, so pi keeps its own client and only the address
+changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
+first.
+
+- **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
+  those the pinned pi sends. Anything else is refused, by its path and never its value, before
+  anything is spent. Two readers must never see two requests in one body, so a key given twice, a
+  key in another case and a byte that is not UTF-8 are refused too. What a tool takes and was given
+  (`input_schema`, `input`) is data: it is forwarded unread, a key given twice included. The body
+  leaves as it came, value for value, but for `max_tokens`, held to the relay's cap and the model's
+  own limit, and `fallbacks`, removed. The relay names no geography, so the workspace of the
+  deployment's key needs a default one: without it the provider refuses the call
+  (`inference_geo_required`, https://platform.claude.com/docs/en/api/messages/create).
+- **Reservation.** Before the call, the most it can cost: its bytes as tokens, its images apart, at
+  the dearest price a request of its size can reach, with its whole output limit. A cache price of 0
+  is read as the provider's own, here and in the call's cost. The ledger adds it
+  to what the attempt has spent, and the ceiling is held against the sum, so parallel calls cannot
+  pass it together.
+- **Settlement.** After it, what it has cost: its usage at the model's prices, once the provider has
+  finished its message and only then. What is not certain costs the reservation: a stream cut short,
+  an answer from another model, an error the provider does not say it leaves unbilled. The answer's
+  last event is held back until the cost is recorded, so a host that has seen a call finish finds it
+  in the ledger.
+
+A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
+and the attempt's next call is the one refused.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -14547,7 +14645,7 @@ Words used in this section:
   without changing this one.
 - Nothing else gates enforcing: no live run, no measured purpose, no measured skill set. A live run
   of the bench stamped with the active version (§50.2), once a run environment exists to make one, is
-  information to show beside the trigger, never a gate; until then the Settings card says the version
+  information to show beside the trigger, never a gate; until then the Settings page says the version
   was not measured by a live run and names its stamp value, so a run made elsewhere can be matched to
   it.
 
@@ -14738,21 +14836,24 @@ Words used in this section:
   requires, a model is picked only when a credential that is not a person's own is served for its
   provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
   no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
-  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  content and the suggested calibration: the Settings page needs no route of its own. Nothing a
   session runs reads the label or the readout (contracts 1.70.0).
 
 ### 50.7 What a person sees
 
-- Settings, Models, gains a model router card: the three-state trigger, with a reason and a
-  confirmation for enforcing; the active version, its stamp value, its author and note, and "not
-  measured by a live run"; the versions, each with an Activate action; a form for a new version,
-  prefilled from the active one, offering for each level the active priced models and the efforts
-  each serves; and the readout, with a version to compare and the suggested factors.
+- Settings, Models, gains a second page, Model router, beside the added models: the three-state
+  trigger, with a reason, and a confirmation for enforcing; the active version, its stamp value, its
+  author and note, and "not measured by a live run"; the versions, each with an Activate action; a
+  form for a new version, prefilled from the active one, offering for each level the active priced
+  models and the efforts each serves; and the readout, with a version to compare and the suggested
+  factors.
 - The Session view's header carries a chip, for everyone: in enforcing "Routed · M · `<model>`
   `<effort>`", in shadow "Router (shadow) · M · would run `<model>` `<effort>`", and none for a
-  session the router did not consider. Its popover gives the reason, the version and the calibrated
-  distribution and, to an administrator, the label select. The chip is drawn in the mockups first,
-  under the next free decision number.
+  session the router did not consider or did not route. In enforcing, when the last turn did not run
+  the pick (its `router.applied` is false), "not turn N" takes the model's place, so the chip never
+  names a model that did not run. Its popover gives the reason, the version and the calibrated
+  distribution and, to an administrator, the label select.
+- The mockups draw both: the page under decisions 84 to 86, the chip under decision 87.
 
 ### 50.8 What the shipped code does not give, and what this does not do
 
@@ -14780,6 +14881,10 @@ Words used in this section:
   measure of difficulty.
 - **Decided by the owner on 2026-12-18: everyone sees the decision's chip**, in shadow and in
   enforcing. **Rejected: the chip in shadow for administrators only.**
+- **Decided by the owner on 2026-12-23, on the mockups: the router is a page of its own under Models,
+  and the chip says "not turn N" when the last turn did not run the pick** (§50.7). **Rejected: a card
+  under the added models**, which the readout's length would bury; **the chip's two plain texts
+  alone**, which would name the pick over a turn that ran another model.
 - Accepted with the design on 2026-12-18, each recorded in docs/DECISIONS.md by the pull request
   that builds it: three states, `shadow` the default; one trigger per deployment; immutable versions
   named by their content's hash, none shipped; every candidate checked when saved and again when
@@ -14792,7 +14897,7 @@ Words used in this section:
 
 Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
 amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
-shadow record; enforcing; the readout and the labels; the Settings card and the chip.
+shadow record; enforcing; the readout and the labels; the Settings page and the chip.
 
 ## 51. Telemetry completeness: what an operator can see (new capability)
 
@@ -15064,6 +15169,37 @@ on the `security` and `turns-and-delivery` dashboards.
 - **Scenario 20's cap half.** Step 148 shipped the cap; `test/resilience/` holds the freeze half
   alone, and its README says the cap half waits on Step 148. It is written, and the README corrected.
 
+As shipped (Step 320's fifth pull request). **History:** `UpsertSandboxForSpawn`, the one statement
+every spawn, restore and resume runs, archives the gen it supersedes itself, so no path can replace a
+gen and leave no row. Migration 000223 adds `replaced_by` (`internal/domain/sandbox.Replacement`:
+`spawn`, `fresh_lineage`, `force_respawn`, `restore`, `resume`, `rotation`) and `last_seen_at`, without
+which a gen's life would count the hours a stopped sandbox waited to be needed; `created_at` is when
+the gen began, NULL when the release before replaced its predecessor. Never the token's hash.
+**Gauges:** one read of both, under `StallReadTimeout`, registered once the migrations have run; every
+replica reports the same age, so the alerts take the maximum. A turn's age counts from
+`dispatched_at`, as its deadline does; a timer's from the pump's own predicate, so what ages is a timer
+nobody claimed. `TurnProcessingStuck` fires past `TurnDeadline` plus ten `TimerClaimDuration`,
+`TimerPumpBehind` past twelve `TimerPumpInterval`, each held 5 minutes. **Loops:** nineteen, the
+automation engine's four and the image builder's two counted apart, with the lock probe, the
+expired-credential cleanup and the request store's sweep beside the ones named above
+(`internal/platform/workerticks.go`). `ok` or `error`, a tick counted when it ends, so a loop that
+hangs counts nothing; a zero recorded as each loop starts, so one that never ticks has a series.
+`WorkerStalled` reads each worker on each replica over a window of its own, a multiple of its interval,
+longer than the batch where a tick is a batch of slow outside calls, once the replica is older than
+the window and while it still exports: one a deploy replaced is not a stalled loop. A composed
+module's workers are the module's to count. `internal/ops` fails a function of the control plane that
+opens a ticker and counts no tick, and an alert whose numbers are not the shipped timeouts'.
+**Replicas:** each process exports under a `service.instance.id` of its own, drawn at its start unless
+the operator sets one, where every replica used to write the same series. So every alert says how it
+combines them, and a check fails one that does not: counters and histograms are added, a gauge that
+every replica reads from the same rows keeps its largest value, and a limit or a loop of a replica's
+own is read on each. A gauge panel says the same in its `replicas` field.
+**Review latency:** the query also counts the attempts that ended with no verdict, are still open, or
+were kept unposted by shadow mode, since the times are the answered ones' alone, and those whose pull
+request moved before they ran: their request is asked again as another turn (§24.9), timed from that
+second ask, since nothing ties the two for certain. **Scenario 20:** its cap half runs on the
+freeze half's rig, a cap set and raised through the admin route.
+
 ### 51.6 The router's ratings, once it enforces
 
 §50.6 records each rating, and its readout shows the late, failed and invalid ones; nothing alerts,
@@ -15072,6 +15208,18 @@ without a sound. `model_router_ratings_total{outcome, mode}` (`ok`, `late`, `fai
 `shadow`, `enforcing`) is added at each rating's answer or deadline, and
 `ModelRouterRatingFailureShareHigh` reads the share not `ok` where the mode is `enforcing`, with a
 minimum count. After Step 274's rating and enforcing pull requests.
+
+As shipped (Step 320's sixth pull request): a session counts once, `ok` (`rated`, and `uncalibrated`,
+where the rater answered and the version has no factors), `late`, `failed` (no rater configured among
+them) or `invalid` (`modelrouter.OutcomeOf`), under the trigger it was considered under
+(`session_routing.mode`), not the one in force since. The count is owed by the one write that decides a
+session, once its transaction has committed. The decision made with no rater to ask is made inside the
+consideration's savepoint, rolled back alone while the round around it commits, so its count travels
+with the consideration instead (`internal/app/sessionactor/routerratings.go`). With the trigger off
+nothing is written, so nothing is counted. Every series starts at a recorded zero. The alert fires past
+half of the ratings over an hour, at least 5: a rater that is down takes the share to one, and a slow
+drift is the readout's to show. A call that fails logs its code, the rater's model and the session,
+never the prompt nor the answer.
 
 ### 51.7 Invariants, and what this does not do
 

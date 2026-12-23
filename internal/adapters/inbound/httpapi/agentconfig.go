@@ -155,7 +155,7 @@ func getAgentConfig(deps AgentConfigDeps, scopeOf agentConfigScopeOf) http.Handl
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		doc, err := agentconfig.Parse(row.Document)
+		doc, err := agentconfig.ParseStored(row.Document)
 		if err != nil {
 			logger.Error("httpapi: get agent config: the stored document does not parse", "error", err, "agent_config_id", row.ID.String())
 			writeError(w, http.StatusInternalServerError, "internal error")
@@ -249,7 +249,7 @@ func deleteAgentConfig(deps AgentConfigDeps, scopeOf agentConfigScopeOf) http.Ha
 		}
 		// What was removed, as far as the stored document still reads; a
 		// document that does not is deleted all the same.
-		doc, err := agentconfig.Parse(row.Document)
+		doc, err := agentconfig.ParseStored(row.Document)
 		if err != nil {
 			logger.Warn("httpapi: delete agent config: the stored document does not parse", "error", err, "agent_config_id", row.ID.String())
 			doc = agentconfig.Document{}

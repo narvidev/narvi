@@ -92,7 +92,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # As the checks job does before make eval-triage: a case's commits
+      # As CI's fast-checks job does before make eval-triage: a case's commits
       # only on a pull request's branch are reached through its ref (the
       # repository is public: no credential needed).
       - name: Fetch every case's commits

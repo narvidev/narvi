@@ -15,7 +15,7 @@ const cancelSandboxPendingPush = `-- name: CancelSandboxPendingPush :one
 UPDATE sandboxes
 SET pending_push_cancelled = true, updated_at = now()
 WHERE session_id = $1 AND pending_push_suppressed_in_shadow IS NOT NULL
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 // §30.4's own "demotion ... must cancel in-flight push signals" -- sets
@@ -94,6 +94,7 @@ func (q *Queries) CancelSandboxPendingPush(ctx context.Context, sessionID pgtype
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -148,7 +149,7 @@ const clearSandboxDemotionTerminationRequested = `-- name: ClearSandboxDemotionT
 UPDATE sandboxes
 SET demotion_terminate_requested_at = NULL, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 // Consumes a sandbox's own demotion-termination request once
@@ -223,6 +224,7 @@ func (q *Queries) ClearSandboxDemotionTerminationRequested(ctx context.Context, 
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -273,7 +275,7 @@ const clearSandboxPendingPush = `-- name: ClearSandboxPendingPush :one
 UPDATE sandboxes
 SET pending_push_suppressed_in_shadow = NULL, pending_push_cancelled = false, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 // Consumes this sandbox's own persisted push/PR decision -- called by
@@ -350,6 +352,7 @@ func (q *Queries) ClearSandboxPendingPush(ctx context.Context, sessionID pgtype.
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -454,7 +457,7 @@ const createSandbox = `-- name: CreateSandbox :one
 
 INSERT INTO sandboxes (session_id)
 VALUES ($1)
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 // Queries backing SandboxStore (§4.3). Just enough to prove the pipeline
@@ -527,6 +530,7 @@ func (q *Queries) CreateSandbox(ctx context.Context, sessionID pgtype.UUID) (San
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -547,7 +551,7 @@ func (q *Queries) EndSandboxPRDelivery(ctx context.Context, sessionID pgtype.UUI
 }
 
 const getSandbox = `-- name: GetSandbox :one
-SELECT id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen FROM sandboxes
+SELECT id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen FROM sandboxes
 WHERE session_id = $1
 `
 
@@ -618,6 +622,7 @@ func (q *Queries) GetSandbox(ctx context.Context, sessionID pgtype.UUID) (Sandbo
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -938,7 +943,7 @@ func (q *Queries) ListLiveSandboxesWithSessionRepos(ctx context.Context) ([]List
 }
 
 const listSandboxesPendingDemotionTermination = `-- name: ListSandboxesPendingDemotionTermination :many
-SELECT id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen FROM sandboxes WHERE demotion_terminate_requested_at IS NOT NULL
+SELECT id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen FROM sandboxes WHERE demotion_terminate_requested_at IS NOT NULL
 `
 
 // app/reconciler.Reconciler's own new demotion-sweep tick reads every
@@ -1020,6 +1025,7 @@ func (q *Queries) ListSandboxesPendingDemotionTermination(ctx context.Context) (
 			&i.CounterReviewerModel,
 			&i.CounterReviewPinGen,
 			&i.ModelsFileGen,
+			&i.ModelsFileOpenedGen,
 		); err != nil {
 			return nil, err
 		}
@@ -1087,7 +1093,7 @@ const markSandboxDemotionTerminationRequested = `-- name: MarkSandboxDemotionTer
 UPDATE sandboxes
 SET demotion_terminate_requested_at = now(), updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 // §30.4's own "demotion ... must terminate (or respawn) every sandbox of
@@ -1162,6 +1168,7 @@ func (q *Queries) MarkSandboxDemotionTerminationRequested(ctx context.Context, s
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -1194,6 +1201,33 @@ type MarkSandboxFreshLineageParams struct {
 func (q *Queries) MarkSandboxFreshLineage(ctx context.Context, arg MarkSandboxFreshLineageParams) error {
 	_, err := q.db.Exec(ctx, markSandboxFreshLineage, arg.Cause, arg.SessionID, arg.Gen)
 	return err
+}
+
+const markSandboxReplacedByFreshLineage = `-- name: MarkSandboxReplacedByFreshLineage :execrows
+UPDATE sandbox_history
+SET replaced_by = 'fresh_lineage'
+WHERE session_id = $1
+  AND gen = $2::integer
+  AND replaced_by = 'spawn'
+`
+
+type MarkSandboxReplacedByFreshLineageParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	Gen       int32       `json:"gen"`
+}
+
+// Technical plan §51.5, §35.5: the spawn that replaced gen started a fresh
+// lineage -- the agent's context and the work it had not pushed are gone --
+// which the claim knows only after its upsert (sessionactor's
+// decideFreshLineage, in the claim's transaction). Only a gen recorded as
+// replaced by a plain spawn: a rotation or a sandbox given up on as stuck
+// says more about why the gen went, and both are kept.
+func (q *Queries) MarkSandboxReplacedByFreshLineage(ctx context.Context, arg MarkSandboxReplacedByFreshLineageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSandboxReplacedByFreshLineage, arg.SessionID, arg.Gen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const recordReadyRuntimeName = `-- name: RecordReadyRuntimeName :execrows
@@ -1336,14 +1370,16 @@ func (q *Queries) RecordSandboxReady(ctx context.Context, arg RecordSandboxReady
 
 const recordSandboxReadyModelsFile = `-- name: RecordSandboxReadyModelsFile :exec
 UPDATE sandboxes
-SET models_file_gen = CASE WHEN $1::boolean THEN gen ELSE NULL END
-WHERE session_id = $2 AND gen = $3::integer
+SET models_file_gen = CASE WHEN $1::boolean THEN gen ELSE NULL END,
+    models_file_opened_gen = CASE WHEN $2::boolean THEN gen ELSE NULL END
+WHERE session_id = $3 AND gen = $4::integer
 `
 
 type RecordSandboxReadyModelsFileParams struct {
-	ModelsFile bool        `json:"models_file"`
-	SessionID  pgtype.UUID `json:"session_id"`
-	Gen        int32       `json:"gen"`
+	ModelsFile       bool        `json:"models_file"`
+	ModelsFileOpened bool        `json:"models_file_opened"`
+	SessionID        pgtype.UUID `json:"session_id"`
+	Gen              int32       `json:"gen"`
 }
 
 // Records whether gen's ready advertised capabilities.modelsFile
@@ -1353,9 +1389,16 @@ type RecordSandboxReadyModelsFileParams struct {
 // (sandboxevent.go) calls it beside RecordSandboxReady, in the transaction
 // that stores the ready. A probe turn of a model added in Settings carries
 // the model's models-file entry, and is sent only to a gen that
-// advertised it. Guarded on gen: a ready of any other gen records nothing.
+// advertised it. capabilities.modelsFileOpened is recorded the same way, in
+// models_file_opened_gen (migrations/000226). Guarded on gen: a ready of
+// any other gen records nothing.
 func (q *Queries) RecordSandboxReadyModelsFile(ctx context.Context, arg RecordSandboxReadyModelsFileParams) error {
-	_, err := q.db.Exec(ctx, recordSandboxReadyModelsFile, arg.ModelsFile, arg.SessionID, arg.Gen)
+	_, err := q.db.Exec(ctx, recordSandboxReadyModelsFile,
+		arg.ModelsFile,
+		arg.ModelsFileOpened,
+		arg.SessionID,
+		arg.Gen,
+	)
 	return err
 }
 
@@ -1389,7 +1432,7 @@ SET status = $2,
     last_seen_at = $3,
     updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type RecoverSandboxFromSuspectParams struct {
@@ -1483,6 +1526,7 @@ func (q *Queries) RecoverSandboxFromSuspect(ctx context.Context, arg RecoverSand
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -1491,7 +1535,7 @@ const setSandboxPendingPush = `-- name: SetSandboxPendingPush :one
 UPDATE sandboxes
 SET pending_push_suppressed_in_shadow = $2, pending_push_cancelled = false, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type SetSandboxPendingPushParams struct {
@@ -1576,6 +1620,7 @@ func (q *Queries) SetSandboxPendingPush(ctx context.Context, arg SetSandboxPendi
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -1740,7 +1785,7 @@ const updateSandboxCircuitBreaker = `-- name: UpdateSandboxCircuitBreaker :one
 UPDATE sandboxes
 SET spawn_failure_count = $2, last_spawn_failure_at = $3, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxCircuitBreakerParams struct {
@@ -1824,6 +1869,7 @@ func (q *Queries) UpdateSandboxCircuitBreaker(ctx context.Context, arg UpdateSan
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -1832,7 +1878,7 @@ const updateSandboxImageDecision = `-- name: UpdateSandboxImageDecision :one
 UPDATE sandboxes
 SET image_decision_reason = $2, image_decision_fingerprint = $3, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxImageDecisionParams struct {
@@ -1922,6 +1968,7 @@ func (q *Queries) UpdateSandboxImageDecision(ctx context.Context, arg UpdateSand
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -1933,7 +1980,7 @@ SET pending_snapshot_message_id = $1::text,
     snapshot_start_message_id = $1::text,
     updated_at = now()
 WHERE session_id = $2
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxPendingSnapshotMessageIDParams struct {
@@ -2032,6 +2079,7 @@ func (q *Queries) UpdateSandboxPendingSnapshotMessageID(ctx context.Context, arg
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -2040,7 +2088,7 @@ const updateSandboxProviderID = `-- name: UpdateSandboxProviderID :one
 UPDATE sandboxes
 SET provider_id = $2, updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxProviderIDParams struct {
@@ -2120,6 +2168,7 @@ func (q *Queries) UpdateSandboxProviderID(ctx context.Context, arg UpdateSandbox
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -2143,7 +2192,7 @@ SET snapshot_id = $1,
     snapshot_minted_at = now(),
     updated_at = now()
 WHERE session_id = $6
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxSnapshotIDParams struct {
@@ -2315,6 +2364,7 @@ func (q *Queries) UpdateSandboxSnapshotID(ctx context.Context, arg UpdateSandbox
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -2327,7 +2377,7 @@ SET status = $2,
     image_digest = COALESCE($5, image_digest),
     updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxStatusParams struct {
@@ -2424,6 +2474,7 @@ func (q *Queries) UpdateSandboxStatus(ctx context.Context, arg UpdateSandboxStat
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
@@ -2434,7 +2485,7 @@ SET status = 'suspect',
     pre_suspect_status = $2,
     updated_at = now()
 WHERE session_id = $1
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpdateSandboxStatusToSuspectParams struct {
@@ -2522,11 +2573,24 @@ func (q *Queries) UpdateSandboxStatusToSuspect(ctx context.Context, arg UpdateSa
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }
 
 const upsertSandboxForSpawn = `-- name: UpsertSandboxForSpawn :one
+WITH superseded AS (
+    INSERT INTO sandbox_history (session_id, gen, status, created_at, last_seen_at,
+                                 snapshot_id, snapshot_suppressed_in_shadow, replaced_by)
+    SELECT s.session_id, s.gen, s.status,
+           COALESCE((SELECT max(h.archived_at) FROM sandbox_history AS h
+                     WHERE h.session_id = s.session_id AND h.gen = s.gen - 1),
+                    CASE WHEN s.gen = 1 THEN s.created_at END),
+           s.last_seen_at, s.snapshot_id, s.snapshot_suppressed_in_shadow,
+           $4::text
+    FROM sandboxes AS s
+    WHERE s.session_id = $1
+)
 INSERT INTO sandboxes (session_id, gen, status, token_hash,
                        lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen)
 VALUES ($1, 1, 'spawning', $2,
@@ -2566,13 +2630,14 @@ SET gen = sandboxes.gen + 1,
           OR sandboxes.lifetime_deadline_gen = sandboxes.gen THEN sandboxes.gen + 1
     END,
     updated_at = now()
-RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen
+RETURNING id, session_id, gen, status, last_seen_at, created_at, updated_at, token_hash, provider_id, spawn_failure_count, last_spawn_failure_at, snapshot_id, pending_snapshot_message_id, pre_suspect_status, snapshot_suppressed_in_shadow, pending_push_suppressed_in_shadow, pending_push_cancelled, demotion_terminate_requested_at, agent_version, image_digest, image_decision_reason, image_decision_fingerprint, pr_delivery_started_at, boot_evidence_gen, booting_since, booting_since_gen, stop_retire_gen, prompt_receipt_gen, ready_seq, agent_max_frame_bytes, agent_max_frame_bytes_gen, lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen, review_checkout_gen, snapshot_provenance_id, snapshot_agent_protocol, snapshot_runtime_version, snapshot_minted_at, rotation_gen, rotation_message_id, rotation_started_at, snapshot_started_at, snapshot_start_message_id, heartbeat_ready_seq, heartbeats_since_ready, skip_repo_hooks_gen, skip_repo_hooks_told_gen, snapshot_skipped_repo_hooks_id, snapshot_conversation_id, snapshot_conversation_recorded_id, fresh_lineage_gen, snapshot_recap_owed_id, fresh_lineage_cause, control_plane_push_gen, snapshot_runtime_name, snapshot_runtime_name_recorded_id, ready_runtime_name, ready_runtime_name_gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen, models_file_gen, models_file_opened_gen
 `
 
 type UpsertSandboxForSpawnParams struct {
 	SessionID       pgtype.UUID `json:"session_id"`
 	TokenHash       *string     `json:"token_hash"`
 	LifetimeSeconds *int32      `json:"lifetime_seconds"`
+	ReplacedBy      *string     `json:"replaced_by"`
 }
 
 // §9.3 ("e2e happy path"), design decision 3a: creates the sandbox row
@@ -2684,8 +2749,26 @@ type UpsertSandboxForSpawnParams struct {
 // was not -- a gen the previous binary created reads "deadline unknown"
 // (the migration's rolling-deploy section). Named arguments only: sqlc
 // does not mix them with $n.
+//
+// superseded (technical plan §3.2, §51.5, migrations/000223): the gen this
+// claim replaces, archived in sandbox_history by the same statement, so no
+// claim can replace a gen and leave no row, nor leave a row for a gen a
+// rolled-back claim did not replace. It reads the row as it was before the
+// update below, as every part of one statement does; the claim's
+// transaction holds the session's row lock, so no other claim is between
+// the two. A session's first claim finds no row and archives nothing.
+// created_at is when that gen began: when the one before it was archived,
+// or for gen 1 the row's own creation, and NULL when neither is known.
+// replaced_by is what replaces it (internal/domain/sandbox.Replacement),
+// which MarkSandboxReplacedByFreshLineage may make more precise. The token
+// hash is never copied.
 func (q *Queries) UpsertSandboxForSpawn(ctx context.Context, arg UpsertSandboxForSpawnParams) (Sandbox, error) {
-	row := q.db.QueryRow(ctx, upsertSandboxForSpawn, arg.SessionID, arg.TokenHash, arg.LifetimeSeconds)
+	row := q.db.QueryRow(ctx, upsertSandboxForSpawn,
+		arg.SessionID,
+		arg.TokenHash,
+		arg.LifetimeSeconds,
+		arg.ReplacedBy,
+	)
 	var i Sandbox
 	err := row.Scan(
 		&i.ID,
@@ -2751,6 +2834,7 @@ func (q *Queries) UpsertSandboxForSpawn(ctx context.Context, arg UpsertSandboxFo
 		&i.CounterReviewerModel,
 		&i.CounterReviewPinGen,
 		&i.ModelsFileGen,
+		&i.ModelsFileOpenedGen,
 	)
 	return i, err
 }

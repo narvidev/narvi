@@ -142,6 +142,14 @@ describe('buildCostRollup -- the rows one message leaves once stored', () => {
     const rollup = buildCostRollup(rows())
     expect([rollup.sessionUsd, rollup.sessionInputTokens, rollup.sessionOutputTokens]).toEqual([0.42, 1200, 80])
   })
+
+  it("on pi, every message's step_finish counts once: the calls', the sub-agent's and the answer's", () => {
+    const onPi = JSON.parse(readFileSync(new URL('./fixtures/toolEventsOfOneMessageOnPi.json', import.meta.url), 'utf8')) as EventEnvelope[]
+    expect(onPi.filter((e) => e.type === 'step_finish')).toHaveLength(3)
+    const rollup = buildCostRollup(onPi)
+    expect([rollup.sessionInputTokens, rollup.sessionOutputTokens]).toEqual([1220, 90])
+    expect(rollup.sessionUsd).toBeCloseTo(0.0017, 10)
+  })
 })
 
 describe('classifyStepCost: the control plane\'s one rule for a step\'s cost (turn.ClassifyStepCost, §25.15)', () => {

@@ -42,9 +42,10 @@ tool wrote for each.
 ## 2. CI is green on the exact commit being deployed
 
 Not "CI passed at some point on `main`" — the specific commit SHA this
-deployment is built from. Confirm on GitHub: the `checks` job (`go vet`,
-`golangci-lint`, `narvichecks`, `go test -race ./...`, `make
-contracts-check`), the `test-integration` job (all four matrix groups)
+deployment is built from. Confirm on GitHub: the `fast-checks` job (`go
+build`, `go vet`, `golangci-lint`, `narvichecks`, `make
+contracts-check`), the `checks` job (`go test -race ./...`), the
+`test-integration` job (all four matrix groups)
 and the `test-integration-postgres-floor` job (item 13) all green for that
 SHA. `go test -race ./...` is where
 `internal/ops`'s own `TestNoMetricDrift`, `TestEveryInstrumentIsRead` and
@@ -119,7 +120,16 @@ correctly derived (see [`docs/SLOS.md`](SLOS.md) and each rule's own
 alerting backend's job, never this codebase's (§33.5 keeps §1's refusal
 to pin a vendor).
 
-**Check.** Two things, not one: (1) `NARVI_OTLP_ENDPOINT` actually points
+Every control-plane process exports its own series, told apart by the
+resource attribute `service.instance.id`, which it draws at each start and
+logs as `service_instance_id` (technical plan §51.5). To read a pod's name
+there instead, set `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=<pod name>`
+from the pod's own metadata: never one value for the whole deployment. The
+conditions are written for that: `sum(...)` adds the replicas, `max(...)`
+keeps the largest of a value each of them reads from the same rows, and "each
+replica" means one evaluation a process.
+
+**Check.** Four things, not one: (1) `NARVI_OTLP_ENDPOINT` actually points
 this deployment's control plane at a real, reachable collector — an unset
 value here silently leaves this whole item unmet, exactly as before Step
 108, just no longer for lack of a code path; (2) the alerting backend
@@ -127,7 +137,15 @@ that collector feeds lists every alert of every file in
 `deploy/observability/alerts/` (each file's `alerts[].name`; this item
 names the directory rather than a count, which drifted), each pointed at
 the correct routed on-call schedule (see [`docs/ONCALL.md`](ONCALL.md))
-and its own `runbook`.
+and its own `runbook`; (3) `service.instance.id` reaches that backend as a
+label (a Prometheus-style one calls it `instance`) and holds as many values as
+there are replicas: a collector that drops it merges the replicas' counters
+into one that seems to restart at every export, and `WorkerStalled` can no
+longer see a loop stopped on one of them; (4) the backend counts a series'
+first point from the start time the export carries, not from that point: most
+counters appear with their first event, and an alert on a single one
+(`OutboxDeadLetterAny`, `TurnFalseFailureAny`) misses the first after each
+start otherwise.
 
 ## 6. Uploads are either fully configured or deliberately out of launch scope
 

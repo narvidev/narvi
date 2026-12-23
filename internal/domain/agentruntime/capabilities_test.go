@@ -12,6 +12,16 @@ import (
 func TestDeclared(t *testing.T) {
 	t.Parallel()
 	api := []providercredential.Kind{providercredential.KindAPIKey}
+	// table is every provider of the credential table on an API key, with
+	// the rows a runtime adds or changes.
+	table := func(changed map[providercredential.Provider][]providercredential.Kind) map[providercredential.Provider][]providercredential.Kind {
+		out := map[providercredential.Provider][]providercredential.Kind{}
+		for _, p := range providercredential.AllProviders {
+			out[p] = api
+		}
+		maps.Copy(out, changed)
+		return out
+	}
 	tests := []struct {
 		name            Name
 		ok              bool
@@ -25,11 +35,9 @@ func TestDeclared(t *testing.T) {
 			name:  OpenCode,
 			ok:    true,
 			allow: []Capability{Compaction, CostPerStep, PlanMode, Resume, ReviewSubAgents, SentinelFixRestriction, SubTasks, VerdictTool},
-			providers: map[providercredential.Provider][]providercredential.Kind{
-				providercredential.ProviderAnthropic: api,
-				providercredential.ProviderGoogle:    api,
-				providercredential.ProviderOpenAI:    {providercredential.KindAPIKey, providercredential.KindOAuth},
-			},
+			providers: table(map[providercredential.Provider][]providercredential.Kind{
+				providercredential.ProviderOpenAI: {providercredential.KindAPIKey, providercredential.KindOAuth},
+			}),
 			// OpenCode runs a provider outside the table on a key from
 			// sandbox secrets, and any model of a provider it runs.
 			openProviders: true,
@@ -38,14 +46,11 @@ func TestDeclared(t *testing.T) {
 			name:  Pi,
 			ok:    true,
 			allow: []Capability{Compaction, CostPerStep, DecisionTrace, PlanMode, Resume, SentinelFixRestriction, SubTasks},
-			providers: map[providercredential.Provider][]providercredential.Kind{
-				providercredential.ProviderAnthropic: api,
-				providercredential.ProviderGoogle:    api,
-				providercredential.ProviderOpenAI:    api,
+			providers: table(map[providercredential.Provider][]providercredential.Kind{
 				// A linked ChatGPT account's models, on the ChatGPT link
 				// alone.
 				ProviderOpenAICodex: {providercredential.KindOAuth},
-			},
+			}),
 			// openai-codex reads the session's openai credential.
 			credentialOf: map[providercredential.Provider]providercredential.Provider{ProviderOpenAICodex: providercredential.ProviderOpenAI},
 			// pi's set_model refuses a model its catalogue does not list.
@@ -128,7 +133,9 @@ func TestAccepts(t *testing.T) {
 		{OpenCode, providercredential.ProviderAnthropic, providercredential.KindOAuth, false},
 		{Pi, providercredential.ProviderOpenAI, providercredential.KindOAuth, false},
 		{Pi, providercredential.ProviderAnthropic, providercredential.KindAPIKey, true},
-		{Pi, "mistral", providercredential.KindAPIKey, false},
+		{Pi, providercredential.ProviderMistral, providercredential.KindAPIKey, true},
+		{Pi, providercredential.ProviderMistral, providercredential.KindOAuth, false},
+		{Pi, "zai", providercredential.KindAPIKey, false},
 		{Pi, ProviderOpenAICodex, providercredential.KindOAuth, true},
 		{Pi, ProviderOpenAICodex, providercredential.KindAPIKey, false},
 		{OpenCode, ProviderOpenAICodex, providercredential.KindOAuth, false},
@@ -153,6 +160,7 @@ func TestNeeds(t *testing.T) {
 		{"a plan-mode turn", TurnFacts{PlanMode: true}, with(PlanMode)},
 		{"a sentinel fix", TurnFacts{SentinelFix: true}, with(SentinelFixRestriction)},
 		{"a review", TurnFacts{Review: true}, with(VerdictTool, ReviewSubAgents, SubTasks)},
+		{"the release composition pass", TurnFacts{Review: true, CompositionPass: true}, base},
 		{"a session with skills", TurnFacts{Skills: true}, with(Skills)},
 		{"a plan-mode sentinel fix", TurnFacts{PlanMode: true, SentinelFix: true}, with(PlanMode, SentinelFixRestriction)},
 		{"everything", TurnFacts{PlanMode: true, SentinelFix: true, Review: true, Skills: true}, slices.DeleteFunc(slices.Clone(AllCapabilities), func(c Capability) bool { return c == DecisionTrace })},
@@ -177,8 +185,8 @@ func TestNeeds_NeverAsksForDecisionTrace(t *testing.T) {
 	if openCode.Allows(DecisionTrace) {
 		t.Fatal("OpenCode declares decision_trace; only pi's adapter records a step's manifest")
 	}
-	for mask := range 16 {
-		facts := TurnFacts{PlanMode: mask&1 != 0, SentinelFix: mask&2 != 0, Review: mask&4 != 0, Skills: mask&8 != 0}
+	for mask := range 32 {
+		facts := TurnFacts{PlanMode: mask&1 != 0, SentinelFix: mask&2 != 0, Review: mask&4 != 0, Skills: mask&8 != 0, CompositionPass: mask&16 != 0}
 		if need := Needs(facts); slices.Contains(need, DecisionTrace) {
 			t.Errorf("Needs(%+v) = %v asks for decision_trace", facts, need)
 		}
@@ -204,6 +212,8 @@ func TestMissing(t *testing.T) {
 		{"a sentinel fix's plan-mode turn on pi", TurnFacts{PlanMode: true, SentinelFix: true}, pi, nil, ""},
 		{"a review on pi", TurnFacts{Review: true}, pi, []Capability{ReviewSubAgents, VerdictTool}, "this session's runtime `pi` does not declare `review_sub_agents`"},
 		{"a review on OpenCode", TurnFacts{Review: true}, openCode, nil, ""},
+		{"the release composition pass on pi", TurnFacts{Review: true, CompositionPass: true}, pi, nil, ""},
+		{"the release composition pass on OpenCode", TurnFacts{Review: true, CompositionPass: true}, openCode, nil, ""},
 		{"skills on OpenCode", TurnFacts{Skills: true}, openCode, []Capability{Skills}, "this session's runtime `opencode` does not declare `skills`"},
 	}
 	for _, tc := range tests {

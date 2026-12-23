@@ -20,14 +20,13 @@ func TestCommandEnv_Golden(t *testing.T) {
 	want := `# Written by the sandbox agent before pi starts; every bash pi runs reads it through BASH_ENV.
 if [ -z "${NARVI_PI_COMMAND_ENV:-}" ]; then
 export NARVI_PI_COMMAND_ENV=1
-unset AI_GATEWAY_API_KEY BASETEN_API_KEY CEREBRAS_API_KEY DEEPSEEK_API_KEY FIREWORKS_API_KEY GROQ_API_KEY HF_TOKEN MINIMAX_API_KEY MINIMAX_CN_API_KEY MISTRAL_API_KEY MOONSHOT_API_KEY OPENROUTER_API_KEY TOGETHER_API_KEY XAI_API_KEY XIAOMI_API_KEY
 export API_TOKEN='s3cr'\''et'
 export https_proxy='http://proxy:3128'
 export MULTI='a
 b'
 export HOME='/home/run'\''time'
 unset TMPDIR
-unset ANTHROPIC_API_KEY GEMINI_API_KEY OPENAI_API_KEY
+unset AI_GATEWAY_API_KEY ANTHROPIC_API_KEY BASETEN_API_KEY CEREBRAS_API_KEY DEEPSEEK_API_KEY FIREWORKS_API_KEY GEMINI_API_KEY GROQ_API_KEY HF_TOKEN MINIMAX_API_KEY MINIMAX_CN_API_KEY MISTRAL_API_KEY MOONSHOT_API_KEY OPENAI_API_KEY OPENROUTER_API_KEY TOGETHER_API_KEY XAI_API_KEY XIAOMI_API_KEY
 fi
 `
 	if string(got) != want {
@@ -67,11 +66,9 @@ func TestCommandEnv_Refuses(t *testing.T) {
 
 // TestCommandEnv_BashReadsIt runs the file the way pi's commands do, a bash
 // started with BASH_ENV naming it: every value arrives byte for byte, pi's
-// own provider keys are gone, each provider's in pi's generated catalogue;
-// an entry under a variable the credential table reserves is gone too,
-// while one under an admitted provider's (HF_TOKEN, from a sandbox
-// secret) reaches the command until the credential table reserves it;
-// and a nested bash keeps what a script changed.
+// own provider keys are gone, each provider's in pi's generated catalogue,
+// and so is an entry under one of their variables, whatever wrote it; and a
+// nested bash keeps what a script changed.
 func TestCommandEnv_BashReadsIt(t *testing.T) {
 	bash, err := exec.LookPath("/bin/bash")
 	if err != nil {
@@ -99,7 +96,6 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 		t.Fatalf("only %d providers with a key variable in pi's catalogue", len(keyNames))
 	}
 	entries = append(entries, "HF_TOKEN=a-sandbox-secret", "ANTHROPIC_API_KEY=an-entry")
-	entered := map[string]string{"HF_TOKEN": "a-sandbox-secret"}
 	path := filepath.Join(t.TempDir(), "command-env.sh")
 	if err := WriteCommandEnv(path, "/home/runtime", entries, testOwnership()); err != nil {
 		t.Fatal(err)
@@ -131,12 +127,8 @@ func TestCommandEnv_BashReadsIt(t *testing.T) {
 		}
 	}
 	for _, name := range keyNames {
-		want, ok := entered[name]
-		if !ok {
-			want = "unset"
-		}
-		if got := run(`printf %s "${` + name + `-unset}"`); got != want {
-			t.Errorf("a command's %s = %q, want %q", name, got, want)
+		if got := run(`printf %s "${` + name + `-unset}"`); got != "unset" {
+			t.Errorf("a command sees %s: %q", name, got)
 		}
 		if got := runWith(bare, `printf %s "${`+name+`-unset}"`); got != "unset" {
 			t.Errorf("with no entry, a command sees pi's key %s: %q", name, got)

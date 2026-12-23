@@ -283,6 +283,58 @@ func TestSetupOTel_TheLastMetricsSurviveASilentTracesRoute(t *testing.T) {
 	t.Errorf("the collector got %d metrics exports, none with the last count", len(exports()))
 }
 
+// TestSetupOTel_EachProcessExportsUnderItsOwnIdentity: two processes of one
+// service, two replicas or one after its restart, export the same counter as
+// two series, told apart by the resource's service.instance.id, and an
+// operator's own id for the process is kept.
+func TestSetupOTel_EachProcessExportsUnderItsOwnIdentity(t *testing.T) {
+	ctx := t.Context()
+	identity := func() string {
+		t.Helper()
+		url, exports := otlpReceiver(t, func(http.ResponseWriter, *http.Request) {})
+		shutdown, err := platform.SetupOTel(ctx, "narvi-test-identity", url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		counter, err := otel.Meter("test-identity").Int64Counter("narvi_test_identity_total")
+		if err != nil {
+			t.Fatal(err)
+		}
+		counter.Add(ctx, 1)
+		if err := shutdown(ctx); err != nil {
+			t.Fatal(err)
+		}
+		id := ""
+		for _, export := range exports() {
+			for _, rm := range export.GetResourceMetrics() {
+				for _, kv := range rm.GetResource().GetAttributes() {
+					switch value := kv.GetValue().GetStringValue(); kv.GetKey() {
+					case "service.name":
+						if value != "narvi-test-identity" {
+							t.Errorf("service.name = %q", value)
+						}
+					case "service.instance.id":
+						if id != "" && id != value {
+							t.Errorf("one process exports as %q and as %q", id, value)
+						}
+						id = value
+					}
+				}
+			}
+		}
+		return id
+	}
+
+	first, second := identity(), identity()
+	if first == "" || second == "" || first == second {
+		t.Errorf("two processes export as %q and %q, want an id each", first, second)
+	}
+	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "service.instance.id=control-plane-0")
+	if got := identity(); got != "control-plane-0" {
+		t.Errorf("the operator named the process control-plane-0 and it exports as %q", got)
+	}
+}
+
 // TestSetupOTel_NoRequestSeriesIsFolded: the provider the process runs on
 // holds more routes and statuses than the SDK's own limit of 2000 series,
 // so an outage's first 500 on a route still keeps its route and its status.

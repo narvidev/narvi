@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
@@ -124,7 +125,11 @@ func piOwnership(cfg boot.Config) piproc.Ownership {
 // The delivery carries no refresh token (§29.6), so none can reach pi. Any
 // other OAuth credential, or one without its token or a positive expiry,
 // which piruntime.AuthFile would refuse and so fail every pi turn of the
-// sandbox, its key-only ones included, is only logged.
+// sandbox, its key-only ones included, is only logged. So is an API key
+// holding a NUL or a line break (providercredential.ValidateKey), stored
+// before the control plane refused one: piruntime.Env would refuse pi's
+// whole environment for it, and a turn on another provider's model fails
+// with it.
 func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credentials {
 	providers := make([]string, 0, len(resolved))
 	for provider := range resolved {
@@ -135,6 +140,8 @@ func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credenti
 	for _, provider := range providers {
 		value := resolved[provider]
 		switch {
+		case value.Type == "api" && value.Key != nil && providercredential.ValidateKey(*value.Key) != nil:
+			slog.Warn("sandbox-agent: a provider's key holds a NUL or a line break and is not given to pi: save it again", "provider", provider)
 		case value.Type == "api" && value.Key != nil && *value.Key != "" && isPiKeyProvider(provider):
 			creds.APIKeys = append(creds.APIKeys, piruntime.APIKey{Provider: provider, Key: *value.Key})
 		case value.Type == "oauth" && provider == piruntime.ProviderOpenAI && value.Access != nil && *value.Access != "" && value.Expires != nil && *value.Expires > 0:
@@ -165,19 +172,19 @@ func fetchPiCredentials(ctx context.Context, cfg boot.Config, timeouts platform.
 	return piCredentials(resolved), nil
 }
 
-// piRuntimeConfig is a pi session's adapter config, in the image's layout.
-func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, pin piruntime.Pinned, defaultModel string) pi.Config {
+// piRuntimeConfig is a pi session's adapter config, over install.
+func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, install piInstall, defaultModel string) pi.Config {
 	home := boot.RuntimeHomePath(cfg.WorkspaceDir)
 	return pi.Config{
 		Supervisor:           sup,
-		Layout:               piruntime.ImageLayout(),
-		Pin:                  pin,
-		Slots:                piproc.NewSlots(piruntime.ProcDir),
-		ToolsDir:             piruntime.ToolsDir,
+		Layout:               install.Layout,
+		Pin:                  install.Pin,
+		Slots:                piproc.NewSlots(install.ProcDir),
+		ToolsDir:             install.ToolsDir,
 		WorkDir:              cfg.WorkspaceDir,
 		SessionDir:           filepath.Join(home, "pi-sessions"),
-		InstructionsPath:     piruntime.InstructionsPath,
-		CommandEnvPath:       piruntime.CommandEnvPath,
+		InstructionsPath:     install.InstructionsPath,
+		CommandEnvPath:       install.CommandEnvPath,
 		Ownership:            piOwnership(cfg),
 		Credential:           cred,
 		Timeouts:             piproc.TimeoutsFrom(timeouts),
@@ -192,48 +199,44 @@ func piRuntimeConfig(sup *supervisor.Supervisor, cfg boot.Config, timeouts platf
 }
 
 // startPiRuntime prepares a pi session at boot (technical plan §45.3,
-// docs/DECISIONS.md) and returns its adapter: the default model checked against pi's
+// docs/DECISIONS.md) from install and returns its adapter: the default model checked against pi's
 // catalogue; the command environment file written with the same entries
 // OpenCode's commands got (automation env vars, sandbox secrets, cloud
 // identity, kubeconfig); the instructions written, Narvi's header and the
 // agent configuration's instructions until the manifest is rendered; the
 // agent configuration's MCP servers and warnings given to the adapter; and
 // the preflight run. pi itself starts at the first prompt.
-func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, commandEnv []string, agentCfg piAgentConfig) (*pi.Adapter, error) {
+func startPiRuntime(ctx context.Context, sup *supervisor.Supervisor, cfg boot.Config, timeouts platform.Timeouts, cred *syscall.Credential, install piInstall, commandEnv []string, agentCfg piAgentConfig) (*pi.Adapter, error) {
 	defaultModel, err := piDefaultModel(cfg.SessionConfig)
 	if err != nil {
 		return nil, err
 	}
-	pin, err := piruntime.Pin()
-	if err != nil {
-		return nil, fmt.Errorf("read pi's pin: %w", err)
-	}
 	own := piOwnership(cfg)
-	if err := piproc.WriteCommandEnv(piruntime.CommandEnvPath, boot.RuntimeHomePath(cfg.WorkspaceDir), commandEnv, own); err != nil {
+	if err := piproc.WriteCommandEnv(install.CommandEnvPath, boot.RuntimeHomePath(cfg.WorkspaceDir), commandEnv, own); err != nil {
 		return nil, fmt.Errorf("write pi's command environment: %w", err)
 	}
-	if err := piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions("", agentCfg.Instructions), own); err != nil {
+	if err := piproc.WriteInstructions(install.InstructionsPath, piInstructions("", agentCfg.Instructions), own); err != nil {
 		return nil, fmt.Errorf("write pi's instructions: %w", err)
 	}
-	rc := piRuntimeConfig(sup, cfg, timeouts, cred, pin, defaultModel)
+	rc := piRuntimeConfig(sup, cfg, timeouts, cred, install, defaultModel)
 	rc.MCP, rc.MCPWarnings = agentCfg.MCP, agentCfg.Warnings
 	if err := piproc.Preflight(ctx, sup, piproc.Config{
 		Profile:     piruntime.Profile{Layout: rc.Layout, InstructionsPath: rc.InstructionsPath},
 		Environment: piruntime.Environment{CommandEnvPath: rc.CommandEnvPath},
-		Pin:         pin,
+		Pin:         install.Pin,
 		Ownership:   own,
 		Credential:  cred,
 		Timeouts:    rc.Timeouts,
 	}); err != nil {
 		return nil, fmt.Errorf("pi's preflight: %w", err)
 	}
-	slog.Info("sandbox-agent: pi is ready to start at the first prompt", "pi_version", pin.PiVersion, "default_model", defaultModel)
+	slog.Info("sandbox-agent: pi is ready to start at the first prompt", "pi_version", install.Pin.PiVersion, "default_model", defaultModel)
 	return pi.New(rc), nil
 }
 
 // writePiManifest rewrites pi's instructions with the generated manifest,
 // once the boot sequence has rendered it, configured still following it; a
 // process already running keeps what it read, and the next one reads this.
-func writePiManifest(cfg boot.Config, manifest string, configured []string) error {
-	return piproc.WriteInstructions(piruntime.InstructionsPath, piInstructions(manifest, configured), piOwnership(cfg))
+func writePiManifest(cfg boot.Config, install piInstall, manifest string, configured []string) error {
+	return piproc.WriteInstructions(install.InstructionsPath, piInstructions(manifest, configured), piOwnership(cfg))
 }

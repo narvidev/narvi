@@ -163,13 +163,13 @@ type SessionConfig struct {
 // it and runs OpenCode, which is why the control plane reads the runtime each gen
 // actually built from its ready (Ready.runtimeName), never from this document.
 type SessionConfigAgentRuntime struct {
-	// The "provider/model" a turn runs on when it names no model, for a runtime that
-	// has no default of its own to fall back on: required for pi, whose agent refuses
-	// to boot without one or with one pi's generated catalogue does not list, and
-	// absent for OpenCode. A turn that names no effort runs at the catalogue's
-	// default level for its model. An OPEN pattern (manifest.json's openPatterns): a
-	// later version may accept more, never less, and an agent that predates it
-	// refuses to boot on such a value.
+	// The "provider/model" a turn runs on when it names no model, its provider ending
+	// at the first slash, for a runtime that has no default of its own to fall back
+	// on: required for pi, whose agent refuses to boot without one or with one pi's
+	// generated catalogue does not list, and absent for OpenCode. A turn that names
+	// no effort runs at the catalogue's default level for its model. An OPEN pattern
+	// (manifest.json's openPatterns): a later version may accept more, never less,
+	// and an agent that predates it refuses to boot on such a value.
 	DefaultModel *string `json:"defaultModel,omitempty,omitzero" yaml:"defaultModel,omitempty" mapstructure:"defaultModel,omitempty"`
 
 	// The runtime's name, as its adapter names it. Closed: an agent that does not
@@ -222,8 +222,8 @@ func (j *SessionConfigAgentRuntime) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	if plain.DefaultModel != nil {
-		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$`, string(*plain.DefaultModel)); !matched {
-			return fmt.Errorf("field %s pattern match: must match %s", "DefaultModel", `^[a-z][a-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+		if matched, _ := regexp.MatchString(`^[a-z][a-z0-9-]*/[~A-Za-z0-9][A-Za-z0-9._:/-]*$`, string(*plain.DefaultModel)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "DefaultModel", `^[a-z][a-z0-9-]*/[~A-Za-z0-9][A-Za-z0-9._:/-]*$`)
 		}
 	}
 	*j = SessionConfigAgentRuntime(plain)
