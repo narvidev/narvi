@@ -66,6 +66,7 @@ type testRig struct {
 	users       *narvipg.UserStore
 	identities  *narvipg.IdentityStore
 	linkNotices *narvipg.GitHubActorLinkNoticeStore
+	coalescer   *githubingress.SessionCoalescer
 	server      *httptest.Server
 }
 
@@ -131,6 +132,7 @@ func newTestRig(t *testing.T, mutate ...func(*githubingress.Config)) testRig {
 		Users:        rig.users,
 		Participants: narvipg.NewParticipantStore(pool),
 	}
+	rig.coalescer = coalescer
 	deliveries := narvipg.NewWebhookDeliveryStore(pool)
 
 	cfg := githubingress.Config{

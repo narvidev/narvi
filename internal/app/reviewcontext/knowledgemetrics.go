@@ -19,12 +19,9 @@ import (
 // package (the impure fetch layer both blocks are already assembled in)
 // rather than internal/domain/review.RenderTurnPrompt, the actual "render
 // site" prose: that function is pure per CLAUDE.md/§11 and must never
-// carry an OTel side effect. Every one of this Step's three review-turn
-// producers already has both block strings in hand at the exact point it
-// is about to call RenderTurnPrompt -- see RecordKnowledgeBlockTokens'
-// own call sites (internal/adapters/inbound/github/handler.go,
-// internal/adapters/inbound/httpapi/reviewretrigger.go,
-// internal/app/sessionactor/reviewretrigger.go).
+// carry an OTel side effect. The one composition every review lane calls
+// (internal/app/reviewattempt) has both block strings in hand right before
+// it renders, and records them there.
 
 // knowledgeMetricsMeterName mirrors this codebase's own "narvi/<package>"
 // OTel meter-name convention (e.g. sessionactor's "narvi/sessionactor",
