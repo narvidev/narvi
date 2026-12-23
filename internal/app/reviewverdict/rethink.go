@@ -10,46 +10,69 @@ import (
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
-// ApplyRepairEscalations raises to rethink the repair scope of every finding
-// a whole verdict reported whose defect class came back after a fix
-// (technical plan §26.1, reviewpost.EscalateRepairScopes), and records why
-// on its row. The verdict endpoint calls it in the verdict's transaction,
-// after ApplyFindingStatuses, on stored, the pull request's findings as
-// read after those changes, and before it builds the comment's view and the
-// history. head is the verdict's, the one its publications recorded.
+// RethinkResult is what ApplyRepairEscalations did.
+type RethinkResult struct {
+	// Stored is the pull request's findings with each reported one's
+	// escalation as it now stands.
+	Stored []reviewpost.StoredFinding
+	// Escalations is those the verdict made or kept.
+	Escalations []reviewpost.RepairEscalation
+	// Judged is whether the verdict judged the findings it reported
+	// (reviewpost.RethinkInput.Judges).
+	Judged bool
+}
+
+// ApplyRepairEscalations decides which findings a verdict reported ask for
+// a rethink because their defect class came back after a fix (technical plan
+// §26.1, reviewpost.EscalateRepairScopes), and records on each row the
+// finding it came back after, or nothing when it asks for none any more. The
+// verdict endpoint calls it in the verdict's transaction, under its
+// per-pull-request lock, after ApplyFindingStatuses, with in.Stored read
+// after those changes, and before it builds the comment's view and the
+// history. attempt is the turn that produced the verdict; in's Newest and
+// AttemptCreatedAt are read from it here, and only for a whole verdict that
+// reports something. A verdict that does not judge writes nothing.
 //
-// It returns stored with each escalation set on its row, and the
-// escalations written. It writes nothing else: no status, no severity, not
-// the reviewer's own scope. A store error is returned as is: the caller
-// fails the verdict, as it does on every store error in its transaction.
-func ApplyRepairEscalations(ctx context.Context, findings *postgres.ReviewFindingStore, repoFullName string, prNumber int32, head string, whole bool, reported []reviewpost.Finding, stored []reviewpost.StoredFinding) ([]reviewpost.StoredFinding, []reviewpost.RepairEscalation, error) {
-	var written []reviewpost.RepairEscalation
-	out := stored
-	for _, e := range reviewpost.EscalateRepairScopes(whole, reported, stored) {
-		after := e.AfterIdentityHash
-		moved, err := findings.SetRethink(ctx, sqlcgen.SetReviewFindingRethinkParams{
-			RepoFullName:         repoFullName,
-			PrNumber:             prNumber,
-			IdentityHash:         e.IdentityHash,
-			RethinkAfterIdentity: &after,
-			RethinkAfterHeadSha:  nonEmptyStringPtr(e.AfterHeadSHA),
-			LastSeenHeadSha:      nonEmptyStringPtr(head),
-		})
-		if err != nil {
-			return nil, nil, fmt.Errorf("reviewverdict: record that finding %s asks for a rethink: %w", e.IdentityHash, err)
-		}
-		if !moved {
+// It writes nothing else: no status, no severity, not the reviewer's own
+// scope. A store error is returned as is: the caller fails the verdict, as
+// it does on every store error in its transaction.
+func ApplyRepairEscalations(ctx context.Context, findings *postgres.ReviewFindingStore, verdicts *postgres.ReviewVerdictStore, repoFullName string, prNumber int32, attempt sqlcgen.Turn, in reviewpost.RethinkInput) (RethinkResult, error) {
+	if !in.Whole || len(in.Reported) == 0 {
+		return RethinkResult{Stored: in.Stored}, nil
+	}
+	newest, err := verdicts.IsNewestAttempt(ctx, repoFullName, prNumber, attempt.CreatedAt)
+	if err != nil {
+		return RethinkResult{}, fmt.Errorf("reviewverdict: read whether the verdict is the newest: %w", err)
+	}
+	in.Newest, in.AttemptCreatedAt = newest, attempt.CreatedAt.Time
+	if !in.Judges() {
+		return RethinkResult{Stored: in.Stored}, nil
+	}
+	escalations := reviewpost.EscalateRepairScopes(in)
+	standing := make(map[string]reviewpost.RepairEscalation, len(in.Reported))
+	for _, f := range in.Reported {
+		standing[f.IdentityHash] = reviewpost.RepairEscalation{}
+	}
+	for _, e := range escalations {
+		standing[e.IdentityHash] = e
+	}
+	out := slices.Clone(in.Stored)
+	for i := range out {
+		row := &out[i]
+		e, reported := standing[row.IdentityHash]
+		if !reported || (row.RethinkAfterIdentity == e.AfterIdentityHash && row.RethinkAfterHeadSHA == e.AfterHeadSHA) {
 			continue
 		}
-		if len(written) == 0 {
-			out = slices.Clone(stored)
+		if err := findings.SetRethink(ctx, sqlcgen.SetReviewFindingRethinkParams{
+			RepoFullName:         repoFullName,
+			PrNumber:             prNumber,
+			IdentityHash:         row.IdentityHash,
+			RethinkAfterIdentity: nonEmptyStringPtr(e.AfterIdentityHash),
+			RethinkAfterHeadSha:  nonEmptyStringPtr(e.AfterHeadSHA),
+		}); err != nil {
+			return RethinkResult{}, fmt.Errorf("reviewverdict: record whether finding %s asks for a rethink: %w", row.IdentityHash, err)
 		}
-		written = append(written, e)
-		for i := range out {
-			if out[i].IdentityHash == e.IdentityHash {
-				out[i].RethinkAfterIdentity, out[i].RethinkAfterHeadSHA = e.AfterIdentityHash, e.AfterHeadSHA
-			}
-		}
+		row.RethinkAfterIdentity, row.RethinkAfterHeadSHA = e.AfterIdentityHash, e.AfterHeadSHA
 	}
-	return out, written, nil
+	return RethinkResult{Stored: out, Escalations: escalations, Judged: true}, nil
 }

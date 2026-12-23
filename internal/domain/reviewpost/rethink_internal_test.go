@@ -44,10 +44,11 @@ func TestEscalateRepairScopes_AcrossListVersions(t *testing.T) {
 		{"both under the first version, split since", "split", 1, "split", 1, false},
 		{"one string naming two classes", "reused", 1, "reused", 2, false},
 	} {
-		earlier := StoredFinding{Finding: Finding{IdentityHash: "a", DefectClass: tc.fixed, DefectClassVersion: tc.fixedUnder}, Status: FindingStatusFixed, FirstSeenAt: raised, LastSeenAt: raised}
+		earlier := StoredFinding{Finding: Finding{IdentityHash: "a", DefectClass: tc.fixed, DefectClassVersion: tc.fixedUnder}, Status: FindingStatusFixed, FixedAt: raised, FirstSeenAt: raised}
 		reported := Finding{IdentityHash: "b", Severity: review.RiskLevelMedium, DefectClass: tc.reported, DefectClassVersion: tc.reportedUnder}
-		stored := []StoredFinding{earlier, {Finding: reported, Status: FindingStatusOpen, FirstSeenAt: raised.Add(time.Hour), LastSeenAt: raised.Add(time.Hour)}}
-		if got := escalateRepairScopes(true, []Finding{reported}, stored, canonical); (len(got) == 1) != tc.want {
+		in := RethinkInput{Whole: true, Newest: true, AttemptCreatedAt: raised.Add(time.Hour), Reported: []Finding{reported}, New: map[string]bool{"b": true},
+			Stored: []StoredFinding{earlier, {Finding: reported, Status: FindingStatusOpen}}}
+		if got := escalateRepairScopes(in, canonical); (len(got) == 1) != tc.want {
 			t.Errorf("%s: escalations = %+v, want escalated %v", tc.name, got, tc.want)
 		}
 	}

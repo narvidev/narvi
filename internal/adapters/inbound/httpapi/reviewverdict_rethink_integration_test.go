@@ -252,42 +252,153 @@ func TestPostReviewVerdict_NoRethinkWhenNothingCameBack(t *testing.T) {
 	}
 }
 
-// TestPostReviewVerdict_RethinkFollowsEachPublication proves an escalation
-// is decided again at every publication of its finding and kept between
-// them (§26.1): a verdict that does not report B carries its note over,
-// without judging it; one that restates B after A's fix escalates it again;
-// and one that also restates A, whose fix therefore did not hold, clears it.
-func TestPostReviewVerdict_RethinkFollowsEachPublication(t *testing.T) {
+// TestPostReviewVerdict_RethinkAcrossVerdicts proves what becomes of an
+// escalation after the verdict that made it (§26.1): a verdict that does not
+// report B carries its note over, and one that is not whole and restates B
+// judges nothing, so neither changes it; a whole verdict that restates B
+// keeps it while A's fix holds. Once a verdict restates A, whose fix
+// therefore did not hold, the comment no longer says B came back after it,
+// and the next whole verdict that restates B ends the escalation.
+func TestPostReviewVerdict_RethinkAcrossVerdicts(t *testing.T) {
 	ctx := context.Background()
 	a, b := rethinkFinding(rethinkPathA, rethinkTextA, "error_path"), rethinkFinding(rethinkPathB, rethinkTextB, "error_path")
 	s := newRethinkScene(ctx, t, "acme/rethink-rounds", a)
 	s.applyA(ctx, t)
-	const note = "came back after finding `"
+	escalated := [2]string{rethinkHashA, "new-commit-sha"}
 	for _, round := range []struct {
 		head, id   string
+		whole      bool
 		body       string
 		want       [2]string
 		wantRecord string
 		wantNote   bool
 	}{
-		{"sha-2", "v2", reporting(b), [2]string{rethinkHashA, "new-commit-sha"}, "true", true},
-		{"sha-3", "v3", validVerdictRequestJSON(), [2]string{rethinkHashA, "new-commit-sha"}, "<nil>", true},
-		{"sha-4", "v4", reporting(b), [2]string{rethinkHashA, "new-commit-sha"}, "true", true},
-		{"sha-5", "v5", reporting(a, b), notEscalated, "false", false},
+		{"sha-2", "v2", true, reporting(b), escalated, "true", true},
+		{"sha-3", "v3", true, validVerdictRequestJSON(), escalated, "<nil>", true},
+		{"sha-4", "v4", false, reporting(b), escalated, "<nil>", true},
+		{"sha-5", "v5", true, reporting(b), escalated, "true", true},
+		{"sha-6", "v6", true, reporting(a), escalated, "<nil>", false},
+		{"sha-7", "v7", true, reporting(b), notEscalated, "false", false},
 	} {
-		s.post(ctx, t, round.head, round.id, true, nil, round.body)
-		if after := s.rethinkOf(ctx, t, rethinkHashB); after != round.want {
-			t.Errorf("%s: B's rethink names %v, want %v", round.id, after, round.want)
-		}
-		if in := s.escalatedIn(ctx, t, rethinkHashB); in != round.wantRecord {
-			t.Errorf("%s: the history records %s for B, want %s", round.id, in, round.wantRecord)
-		}
-		if comment := s.lastComment(ctx, t); strings.Contains(comment, note) != round.wantNote {
-			t.Errorf("%s: the comment names an earlier finding = %v, want %v:\n%s", round.id, !round.wantNote, round.wantNote, comment)
-		}
+		s.post(ctx, t, round.head, round.id, round.whole, nil, round.body)
+		s.expectRethink(ctx, t, round.id, round.want, round.wantRecord, round.wantNote)
 	}
 	if row := readFixedRow(ctx, t, s.rig, s.repo, s.pr, rethinkHashA); row != (fixedRow{"open", "<nil>"}) {
 		t.Errorf("A, restated, = %+v, want open with no head", row)
+	}
+}
+
+// expectRethink checks what the newest verdict left of B: the earlier
+// finding and head on its row, what the history records, and whether the
+// comment says its class came back.
+func (s fixScene) expectRethink(ctx context.Context, t *testing.T, after string, want [2]string, wantRecord string, wantNote bool) {
+	t.Helper()
+	if got := s.rethinkOf(ctx, t, rethinkHashB); got != want {
+		t.Errorf("%s: B's rethink names %v, want %v", after, got, want)
+	}
+	if got := s.escalatedIn(ctx, t, rethinkHashB); got != wantRecord {
+		t.Errorf("%s: the history records %q for B, want %q", after, got, wantRecord)
+	}
+	if comment := s.lastComment(ctx, t); strings.Contains(comment, "came back after finding") != wantNote {
+		t.Errorf("%s: the comment says B's class came back = %v, want %v:\n%s", after, !wantNote, wantNote, comment)
+	}
+}
+
+// postSeeded posts body as the verdict of the turn already seeded under
+// messageID: a review that was running while something else happened.
+func (s fixScene) postSeeded(t *testing.T, messageID, body string) {
+	t.Helper()
+	if status, _ := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", messageID, body); status != http.StatusCreated {
+		t.Fatalf("post %s: status %d", messageID, status)
+	}
+}
+
+// TestPostReviewVerdict_NoRethinkFromAReviewThatPredatesTheFix proves a
+// review already running when a suggestion is applied raises nothing that
+// came back (§26.1): it read a head without the fix. Nor does the next
+// review turn what it raised into a class that came back by restating it,
+// while a finding that next review raises, the fix before it, did.
+func TestPostReviewVerdict_NoRethinkFromAReviewThatPredatesTheFix(t *testing.T) {
+	ctx := context.Background()
+	b := rethinkFinding(rethinkPathB, rethinkTextB, "error_path")
+	s := newRethinkScene(ctx, t, "acme/rethink-in-flight", rethinkFinding(rethinkPathA, rethinkTextA, "error_path"))
+	seedRefoundTurn(ctx, t, s.rig, s.session, "sha-2", "v2", true)
+	s.applyA(ctx, t)
+	s.postSeeded(t, "v2", reporting(b))
+	s.expectRethink(ctx, t, "the review that predates the fix", notEscalated, "false", false)
+
+	s.post(ctx, t, "new-commit-sha", "v3", true, nil, reporting(b, rethinkFinding(rethinkPathC, rethinkTextC, "error_path")))
+	s.expectRethink(ctx, t, "the review of the fix, restating B", notEscalated, "false", true)
+	if got := s.rethinkOf(ctx, t, rethinkHashC); got != [2]string{rethinkHashA, "new-commit-sha"} {
+		t.Errorf("C, raised by the review of the fix, names %v, want A at new-commit-sha", got)
+	}
+}
+
+// TestPostReviewVerdict_LateOlderVerdictJudgesNoRethink proves an older
+// attempt's verdict, posted after a newer one's, judges no finding (§26.1),
+// as it moves no status (§22.1.2): it escalates none it raises, though A's
+// fix holds at the newer head, and it ends no escalation it restates.
+func TestPostReviewVerdict_LateOlderVerdictJudgesNoRethink(t *testing.T) {
+	a, b := rethinkFinding(rethinkPathA, rethinkTextA, "error_path"), rethinkFinding(rethinkPathB, rethinkTextB, "error_path")
+	for i, tc := range []struct {
+		name     string
+		newer    string
+		want     [2]string
+		wantNote bool
+	}{
+		{"the older verdict raises B", validVerdictRequestJSON(), notEscalated, false},
+		{"the older verdict restates B", reporting(b), [2]string{rethinkHashA, "new-commit-sha"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			s := newRethinkScene(ctx, t, "acme/rethink-late-"+string(rune('a'+i)), a)
+			s.applyA(ctx, t)
+			seedRefoundTurn(ctx, t, s.rig, s.session, "sha-1", "v2", true)
+			s.post(ctx, t, "sha-2", "v3", true, nil, tc.newer)
+			s.postSeeded(t, "v2", reporting(b))
+			if got := s.rethinkOf(ctx, t, rethinkHashB); got != tc.want {
+				t.Errorf("B's rethink names %v, want %v", got, tc.want)
+			}
+			if comment := s.lastComment(ctx, t); strings.Contains(comment, "came back after finding") != tc.wantNote {
+				t.Errorf("the comment says B's class came back = %v, want %v:\n%s", !tc.wantNote, tc.wantNote, comment)
+			}
+			var judged int
+			if err := s.rig.pool.QueryRow(ctx, `SELECT count(*) FROM review_verdict_findings f JOIN review_verdicts v ON v.id = f.verdict_id
+				WHERE v.repo_full_name = $1 AND v.head_sha = 'sha-1' AND f.identity_hash = $2 AND f.rethink_escalated IS NOT NULL`, s.repo, rethinkHashB).Scan(&judged); err != nil {
+				t.Fatalf("read the older verdict's history: %v", err)
+			}
+			if judged != 0 {
+				t.Error("the history says the older verdict judged B")
+			}
+			if row := readFixedRow(ctx, t, s.rig, s.repo, s.pr, rethinkHashA); row != (fixedRow{"fix_applied", "new-commit-sha"}) {
+				t.Errorf("A = %+v, want its applied fix kept", row)
+			}
+		})
+	}
+}
+
+// TestPostReviewVerdict_DismissedFindingAsksForNoRethink proves a finding a
+// person dismissed asks the author for nothing (§26.1): its escalation is not
+// shown once it is dismissed, by a verdict that does not judge it, and the
+// next whole verdict that restates it ends it.
+func TestPostReviewVerdict_DismissedFindingAsksForNoRethink(t *testing.T) {
+	ctx := context.Background()
+	b := reporting(rethinkFinding(rethinkPathB, rethinkTextB, "error_path"))
+	s := newRethinkScene(ctx, t, "acme/rethink-dismissed", rethinkFinding(rethinkPathA, rethinkTextA, "error_path"))
+	s.applyA(ctx, t)
+	escalated := [2]string{rethinkHashA, "new-commit-sha"}
+	s.post(ctx, t, "sha-2", "v2", true, nil, b)
+	s.expectRethink(ctx, t, "raised", escalated, "true", true)
+	if _, err := s.rig.pool.Exec(ctx, `UPDATE review_findings SET status = 'rebutted', rebuttal_text = 'intended', rebutted_at = now(), rebutted_head_sha = 'sha-2'
+		WHERE repo_full_name = $1 AND identity_hash = $2`, s.repo, rethinkHashB); err != nil {
+		t.Fatalf("dismiss B: %v", err)
+	}
+	s.post(ctx, t, "sha-3", "v3", false, nil, b)
+	s.expectRethink(ctx, t, "restated by a verdict that is not whole", escalated, "<nil>", false)
+	s.post(ctx, t, "sha-4", "v4", true, nil, b)
+	s.expectRethink(ctx, t, "restated by a whole verdict", notEscalated, "false", false)
+	if comment := s.lastComment(ctx, t); !strings.Contains(comment, "rebutted earlier") {
+		t.Errorf("the comment does not say B was rebutted:\n%s", comment)
 	}
 }
 

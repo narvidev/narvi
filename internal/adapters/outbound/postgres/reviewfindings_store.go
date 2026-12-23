@@ -164,13 +164,11 @@ func (s *ReviewFindingStore) MarkFixApplied(ctx context.Context, repoFullName st
 	})
 }
 
-// SetRethink records that the server asks for a rethink of a finding the
-// verdict just published, and the earlier finding whose fix its defect
-// class came back after (§26.1). It reports whether a row was written: none
-// is when the finding's latest publication is not at params' head.
-func (s *ReviewFindingStore) SetRethink(ctx context.Context, params sqlcgen.SetReviewFindingRethinkParams) (bool, error) {
-	n, err := s.q.SetReviewFindingRethink(ctx, params)
-	return n > 0, err
+// SetRethink records whether the server asks for a rethink of a finding the
+// verdict just published: the earlier finding whose fix its defect class
+// came back after and the head that fix reached (§26.1), or neither.
+func (s *ReviewFindingStore) SetRethink(ctx context.Context, params sqlcgen.SetReviewFindingRethinkParams) error {
+	return s.q.SetReviewFindingRethink(ctx, params)
 }
 
 // MarkFixRecorded records that the manual apply-suggestion endpoint

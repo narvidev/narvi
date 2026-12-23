@@ -48,20 +48,23 @@ type StoredFinding struct {
 	// apply-suggestion made (FindingStatusFixApplied). "" for any other
 	// status, and for a fix applied before its commit was recorded.
 	FixedHeadSHA string
-	// FirstSeenAt and LastSeenAt are when the finding was first and last
-	// published (review_findings.first_seen_at, last_seen_at): what tells a
-	// class that came back after a fix from two findings raised together
-	// (EscalateRepairScopes).
+	// FixedAt is when that fix was recorded (review_findings.fixed_at), by
+	// the database's clock as a turn's creation is: what tells a review that
+	// had the fix before it from one already running when it landed
+	// (RethinkInput). Zero for any other status, and for a fix recorded
+	// before the column was.
+	FixedAt time.Time
+	// FirstSeenAt is when the finding was first published
+	// (review_findings.first_seen_at).
 	FirstSeenAt time.Time
-	LastSeenAt  time.Time
 	// RethinkAfterIdentity and RethinkAfterHeadSHA are the server's own
 	// word on the finding's repair scope (review_findings.
 	// rethink_after_identity, rethink_after_head_sha, §26.1): the earlier
 	// finding whose fix its class came back after, and the head that fix
-	// reached ("" when none was recorded). Set by the whole verdict that
-	// published the finding last, "" when it escalated nothing. The
-	// reviewer's own scope stays in Finding.RepairScope. Display only:
-	// Standing reads neither.
+	// reached ("" when none was recorded). Set by the last verdict that
+	// judged the finding (RethinkInput.Judges), "" when it escalated
+	// nothing. The reviewer's own scope stays in Finding.RepairScope.
+	// Display only: Standing reads neither.
 	RethinkAfterIdentity string
 	RethinkAfterHeadSHA  string
 }

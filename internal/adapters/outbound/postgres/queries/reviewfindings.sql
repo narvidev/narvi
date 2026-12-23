@@ -34,7 +34,8 @@
 -- A finding a later whole review confirmed fixed (status 'fixed',
 -- §22.1.2, migrations/000216) is reopened the same way: a verdict restating
 -- it says the defect is back, and the reopen clears fixed_head_sha, which
--- is set only while the status is 'fixed' or 'fix_applied'.
+-- is set only while the status is 'fixed' or 'fix_applied', and fixed_at,
+-- when that fix or a merged one was recorded (§26.1, migrations/000221).
 -- A late write for the fix that preceded the reopen leaves the reopened
 -- row as is: MarkReviewFindingFixOpen and
 -- MarkReviewFindingsFixMergedByFixSession are guarded on the status they
@@ -91,8 +92,9 @@
 -- Nothing that decides a standing, a count, a class or a merge reads them.
 --
 -- rethink_after_identity and rethink_after_head_sha (§26.1, migrations/
--- 000221) are cleared by every publication: the verdict that makes it
--- decides again, right after its upserts (SetReviewFindingRethink).
+-- 000221) are always PRESERVED: a verdict that judges the finding for a
+-- rethink writes its answer right after its upserts
+-- (SetReviewFindingRethink), and one that does not judge leaves them.
 --
 -- inserted (§21.5, migrations/000207) is true exactly when this call created
 -- the row, the "(xmax = 0) AS inserted" idiom of
@@ -118,6 +120,7 @@ ON CONFLICT (repo_full_name, pr_number, identity_hash)
 DO UPDATE SET last_seen_at = now(),
     status = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN 'open' ELSE review_findings.status END,
     fixed_head_sha = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN NULL ELSE review_findings.fixed_head_sha END,
+    fixed_at = CASE WHEN review_findings.status IN ('fix_applied', 'fix_merged', 'fixed') THEN NULL ELSE review_findings.fixed_at END,
     last_seen_head_sha = EXCLUDED.last_seen_head_sha,
     severity = EXCLUDED.severity,
     reported_source = EXCLUDED.reported_source,
@@ -130,9 +133,7 @@ DO UPDATE SET last_seen_at = now(),
     defect_class = EXCLUDED.defect_class,
     defect_class_version = EXCLUDED.defect_class_version,
     repair_scope = EXCLUDED.repair_scope,
-    repair_locator = EXCLUDED.repair_locator,
-    rethink_after_identity = NULL,
-    rethink_after_head_sha = NULL
+    repair_locator = EXCLUDED.repair_locator
 RETURNING sqlc.embed(review_findings), (xmax = 0)::bool AS inserted;
 
 -- name: GetReviewFinding :one
@@ -203,10 +204,10 @@ ORDER BY f.first_seen_at ASC;
 -- rebuttal of a finding confirmed fixed makes it rebutted again (§22.1.2:
 -- a confirmation older than a person's answer says nothing about it) and
 -- clears fixed_head_sha, set only while the status is 'fixed' or
--- 'fix_applied'.
+-- 'fix_applied', and fixed_at.
 UPDATE review_findings
 SET status = 'rebutted', rebuttal_text = $4, rebutted_by = $5, rebutted_at = now(),
-    rebutted_head_sha = sqlc.narg('rebutted_head_sha'), fixed_head_sha = NULL
+    rebutted_head_sha = sqlc.narg('rebutted_head_sha'), fixed_head_sha = NULL, fixed_at = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -249,9 +250,11 @@ RETURNING *;
 -- committed a finding's own SuggestedFix directly (§12.2 item 2) -- the
 -- OTHER of the two mutually-exclusive remediation paths. fixed_head_sha is
 -- the commit it made, the head the finding's fix reached (§26.1: a comment
--- naming the finding names it), NULL when the caller knows none.
+-- naming the finding names it), NULL when the caller knows none; fixed_at is
+-- now, once the commit landed (§26.1: a review already running did not see
+-- it).
 UPDATE review_findings
-SET status = 'fix_applied', fixed_head_sha = sqlc.narg('fixed_head_sha')
+SET status = 'fix_applied', fixed_head_sha = sqlc.narg('fixed_head_sha'), fixed_at = now()
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -269,7 +272,7 @@ RETURNING *;
 -- for why this status is included in re-review reconciliation while
 -- 'fix_applied' is not.
 UPDATE review_findings
-SET status = 'fix_recorded', fixed_head_sha = NULL
+SET status = 'fix_recorded', fixed_head_sha = NULL, fixed_at = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 RETURNING *;
 
@@ -292,9 +295,10 @@ LIMIT $3;
 -- name: MarkReviewFindingsFixMergedByFixSession :many
 -- Merge-gating's own terminal write (§17.4, once all four checks pass and
 -- the fix PR actually merges) -- every finding this ONE fix session was
--- addressing transitions to 'fix_merged' together.
+-- addressing transitions to 'fix_merged' together, dated now (fixed_at,
+-- §26.1).
 UPDATE review_findings
-SET status = 'fix_merged'
+SET status = 'fix_merged', fixed_at = now()
 WHERE fix_child_session_id = $1 AND status IN ('fix_pending', 'fix_open')
 RETURNING *;
 
@@ -308,9 +312,9 @@ RETURNING *;
 -- and, for a rebutted finding, the head the rebuttal recorded), so a
 -- rebuttal or a publication that landed since the decision's read makes
 -- it match no row and change nothing. fixed_head_sha is the confirming
--- verdict's head.
+-- verdict's head, and fixed_at its transaction's time.
 UPDATE review_findings
-SET status = 'fixed', fixed_head_sha = sqlc.arg('fixed_head_sha')
+SET status = 'fixed', fixed_head_sha = sqlc.arg('fixed_head_sha'), fixed_at = now()
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
   AND status = sqlc.arg('from_status')
   AND last_seen_head_sha IS NOT DISTINCT FROM sqlc.narg('last_seen_head_sha')
@@ -323,22 +327,22 @@ WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
 -- a verdict reported it (reviewpost.DecideFindingStatuses' rule (a)): the
 -- code is back to where the finding was stated. The verdict endpoint's
 -- write, in the verdict's transaction, guarded on the status it moves
--- from; it clears fixed_head_sha.
+-- from; it clears fixed_head_sha and fixed_at.
 UPDATE review_findings
-SET status = 'open', fixed_head_sha = NULL
+SET status = 'open', fixed_head_sha = NULL, fixed_at = NULL
 WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
   AND status = sqlc.arg('from_status');
 
--- name: SetReviewFindingRethink :execrows
--- Technical plan §26.1: the server raises a reported finding's repair scope
--- to rethink, its defect class having come back after another finding's fix
--- (reviewpost.EscalateRepairScopes decided it) -- the verdict endpoint's
--- write, in the verdict's transaction, after its status decisions. Guarded
--- on the head this verdict's publication recorded, so only that publication
--- is marked. It writes these two columns and no other: the reviewer's own
--- scope, the severity and the status stay.
+-- name: SetReviewFindingRethink :exec
+-- Technical plan §26.1: whether the server asks for a rethink of a reported
+-- finding, its defect class having come back after another finding's fix
+-- (reviewpost.EscalateRepairScopes decided it): that finding and the head
+-- its fix reached, or both NULL when it asks for none any more. The verdict
+-- endpoint's write, in the verdict's transaction, after its status
+-- decisions, on a row that transaction's own upsert holds locked. It writes
+-- these two columns and no other: the reviewer's own scope, the severity and
+-- the status stay.
 UPDATE review_findings
-SET rethink_after_identity = sqlc.arg('rethink_after_identity'),
+SET rethink_after_identity = sqlc.narg('rethink_after_identity'),
     rethink_after_head_sha = sqlc.narg('rethink_after_head_sha')
-WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3
-  AND last_seen_head_sha IS NOT DISTINCT FROM sqlc.narg('last_seen_head_sha');
+WHERE repo_full_name = $1 AND pr_number = $2 AND identity_hash = $3;

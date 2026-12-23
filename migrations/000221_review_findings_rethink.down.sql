@@ -1,6 +1,6 @@
 -- Reverses the review_findings_rethink up. With the columns go the record
 -- of which findings the server asked to rethink, and why, on the findings
--- and in each verdict's history; the rows, their statuses, severities,
+-- and in each verdict's history, and when each fix was recorded; the rows, their statuses, severities,
 -- standings and the reviewer's own scopes stay, and nothing that decides a
 -- standing, a count, a verdict's class or a merge ever read them. The head
 -- apply-suggestion recorded in fixed_head_sha stays on its `fix_applied`
@@ -18,5 +18,6 @@ ALTER TABLE review_verdict_findings DROP CONSTRAINT IF EXISTS review_verdict_fin
 ALTER TABLE review_verdict_findings DROP COLUMN IF EXISTS rethink_escalated;
 
 ALTER TABLE review_findings DROP CONSTRAINT IF EXISTS review_findings_rethink_head;
+ALTER TABLE review_findings DROP COLUMN IF EXISTS fixed_at;
 ALTER TABLE review_findings DROP COLUMN IF EXISTS rethink_after_head_sha;
 ALTER TABLE review_findings DROP COLUMN IF EXISTS rethink_after_identity;

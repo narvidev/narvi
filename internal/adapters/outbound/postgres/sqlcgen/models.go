@@ -2398,6 +2398,7 @@ type ReviewFinding struct {
 	RepairLocator         *string            `json:"repair_locator"`
 	RethinkAfterIdentity  *string            `json:"rethink_after_identity"`
 	RethinkAfterHeadSha   *string            `json:"rethink_after_head_sha"`
+	FixedAt               pgtype.Timestamptz `json:"fixed_at"`
 }
 
 type ReviewVerdict struct {

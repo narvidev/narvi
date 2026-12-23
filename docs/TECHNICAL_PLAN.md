@@ -1741,8 +1741,8 @@ block, that it stated an outcome for and neither reported nor carried over, gets
 presence, `answered` (§22.1.2). Every verdict with a row records both, shadow, reminder and
 counter-review additions included, each marked by its row or its source; a verdict whose turn
 recorded no head gets no row and records neither. A row also records the finding's defect class and
-repair scope (§26.1) and, on a finding a whole verdict reported, whether the server asked for a
-rethink of it (`rethink_escalated`, migration `000221`), NULL on every row the rule did not judge.
+repair scope (§26.1) and, on a finding reported by a verdict that judges it for one, whether the
+server asked for a rethink of it (`rethink_escalated`, migration `000221`), NULL on every other row.
 Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
@@ -3105,26 +3105,35 @@ finding. Nothing that decides reads a class or a scope: no severity, standing, c
 eligibility criterion or auto-merge decision changes with them.
 
 **A defect class that comes back after a fix asks for a rethink (amendment, Step 269).** When a whole
-verdict reports a medium or high finding naming a class, and another finding of the same pull request
-names the same class (as the current list names both, `review.CanonicalDefectClass`), has a fix that
-reached the head (`fixed`, `fix_applied` or `fix_merged`) and was last raised before the reported one
-was first raised, the server asks for a rethink of the reported finding, whatever scope the reviewer
-wrote (`reviewpost.EscalateRepairScopes`, pure). A finding resting on what the reviewer could not
-read, or added by the counter-review and not checked, is not judged, and two findings raised together,
-one of them fixed since, are not a class that came back. The rule is decided in the verdict's
-transaction, right after §22.1.2's status decisions, so a fix this verdict confirms counts and one it
-ends does not; every publication of the finding decides again, and a verdict that does not report it
-leaves it as it was. It is recorded beside the reviewer's scope, never over it: the earlier finding
-and the head its fix reached on the finding (`review_findings.rethink_after_identity` and
-`rethink_after_head_sha`, migration `000221`), and whether this verdict asked for it on the verdict's
-history row (§21.5). The head is `review_findings.fixed_head_sha`: the confirming verdict's for a
-confirmed fix, and the commit apply-suggestion made for an applied one, which it now records; the
-comment says "head not recorded" for one applied before, or merged by the sentinel. The comment's note
-names the class, the earlier finding by its short id and its file (its id alone on a live delivery
-when no live verdict reported it, §30.8), the head, how many more fixed findings of the class there
-were, and the scope the review had said. Like the class and the scope, it changes nothing that
-decides. A last part of the Step shows the class, the scope and the escalation in the Code review
-view. The decisions are recorded in `docs/DECISIONS.md`.
+verdict raises a medium or high finding naming a class for the first time, and another finding of the
+same pull request names the same class (as the current list names both, `review.CanonicalDefectClass`)
+and has a fix that reached the head (`fixed`, `fix_applied` or `fix_merged`) before the review, the
+server asks for a rethink of the reported finding, whatever scope the reviewer wrote
+(`reviewpost.EscalateRepairScopes`, pure). Before the review means recorded
+(`review_findings.fixed_at`, on the database's clock) before the verdict's attempt was created, or at
+the very head the verdict reviewed, as a fix it confirms is: a review already running when a
+suggestion is applied read code without it. A finding a person dismissed, resting on what the reviewer
+could not read, or added by the counter-review and not checked does not escalate, and a class the
+finding's kind implies (`docs_drift`, `coverage`) counts on neither side.
+
+Only a whole verdict of the pull request's newest attempt judges, §22.1.2's rule for a status: any
+other neither escalates a finding nor ends an escalation. The rule is decided in the verdict's
+transaction, right after §22.1.2's status decisions, so a fix this verdict confirms counts and one
+it ends does not. A verdict that judges and restates a finding keeps the escalation it has while the
+earlier finding is still fixed and of its class, ends it otherwise, and starts none: two findings
+raised together, one of them fixed since, are not a class that came back. It is recorded beside the
+reviewer's scope, never over it: the earlier finding and the head its fix reached on the finding
+(`review_findings.rethink_after_identity` and `rethink_after_head_sha`, migration `000221`), and
+whether this verdict asked for it on the verdict's history row (§21.5). The head is
+`review_findings.fixed_head_sha`: the confirming verdict's for a confirmed fix, and the commit
+apply-suggestion made for an applied one, which it now records; the comment says "head not recorded"
+for one applied before, or merged by the sentinel. The comment's note names the class, the earlier
+finding by its short id and its file (the end of a path over 160 characters, and its id alone on a
+live delivery when no live verdict reported it, §30.8), the head, how many more fixed findings of
+the class there were, and the scope the review had said. It is left out once it no longer reads
+true: the finding dismissed, or the earlier one open again or no longer of its class. Like the class
+and the scope, it changes nothing that decides. A last part of the Step shows the class, the scope
+and the escalation in the Code review view. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

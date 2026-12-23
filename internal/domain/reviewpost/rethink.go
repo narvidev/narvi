@@ -2,18 +2,57 @@ package reviewpost
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/narvidev/narvi/internal/domain/review"
 )
 
 // This file decides when a defect class that comes back after a fix asks
-// for a rethink (technical plan §26.1): a whole verdict reports a finding
-// of the class of another finding of the same pull request whose fix
-// already reached the head, so fixing one more place is not what the author
-// is asked for. It is pure: the verdict endpoint reads the stored rows and
+// for a rethink (technical plan §26.1): a whole verdict raises a finding of
+// the class of another finding of the same pull request whose fix the
+// review had before it, so fixing one more place is not what the author is
+// asked for. It is pure: the verdict endpoint reads the stored rows and
 // writes each escalation beside the reviewer's own scope, which stays as
 // reported. Nothing here, and nothing that reads its result, decides a
 // severity, a standing, a count, the verdict's class or a merge.
+
+// RethinkInput is what EscalateRepairScopes reads of one verdict post.
+type RethinkInput struct {
+	// Whole is true when the verdict is whole (§21.1b's one rule), and
+	// Newest when its attempt is the pull request's newest, as
+	// FindingStatusInput.Newest reads it. Only a verdict that is both
+	// judges its findings; any other neither escalates one nor ends an
+	// escalation.
+	Whole  bool
+	Newest bool
+	// AttemptCreatedAt is when the verdict's attempt was created. Its head
+	// is read just before.
+	AttemptCreatedAt time.Time
+	// Head is the verdict's head, "" when its turn recorded none.
+	Head string
+	// Reported is the verdict's own findings, and New the identities of
+	// those no earlier verdict had published.
+	Reported []Finding
+	New      map[string]bool
+	// Stored is every finding of the pull request as stored after the
+	// verdict's upserts and its status decisions (DecideFindingStatuses),
+	// so a fix this verdict confirms counts and one it ends does not.
+	Stored []StoredFinding
+}
+
+// Judges reports whether the verdict judges its findings for a rethink.
+func (in RethinkInput) Judges() bool { return in.Whole && in.Newest }
+
+// hadFix reports whether the reviewed code held s's fix: the fix reached
+// the very head reviewed (this verdict's own confirmation included), or was
+// recorded before the attempt was created. A fix with no date, recorded by
+// a binary that kept none, is not known to have been there.
+func (in RethinkInput) hadFix(s StoredFinding) bool {
+	if in.Head != "" && s.FixedHeadSHA == in.Head {
+		return true
+	}
+	return !s.FixedAt.IsZero() && s.FixedAt.Before(in.AttemptCreatedAt)
+}
 
 // RepairEscalation is one reported finding whose repair scope the server
 // raises to rethink, and why.
@@ -26,59 +65,65 @@ type RepairEscalation struct {
 	// AfterHeadSHA is the head that finding's fix reached
 	// (StoredFinding.FixedHeadSHA), "" when none is recorded.
 	AfterHeadSHA string
-	// OthersMatched is how many more fixed findings matched.
+	// OthersMatched is how many more fixed findings matched; 0 for an
+	// escalation a restatement keeps.
 	OthersMatched int
 }
 
-// EscalateRepairScopes returns the escalations of one verdict, in
-// reported's order. whole is whether the verdict is whole (§21.1b's one
-// rule); any other verdict escalates nothing. reported is the verdict's own
-// findings; stored is every finding of the pull request as stored after the
-// verdict's upserts and its status decisions (DecideFindingStatuses), so a
-// fix this verdict confirms counts and one it ends does not.
+// EscalateRepairScopes returns the escalations that stand after one
+// verdict on the findings it reported, in their order. A verdict that does
+// not judge (RethinkInput.Judges) returns none, and its caller leaves the
+// stored ones as they are.
 //
-// A reported finding escalates when it is medium or high, names a class,
-// does not rest on what the reviewer could not read and is not an
-// unverified counter-review addition, and another stored finding
+// A reported finding can escalate when it is medium or high, was not
+// dismissed by a person, does not rest on what the reviewer could not read
+// and is not an unverified counter-review addition. One the verdict raises
+// for the first time escalates when another stored finding
 //
-//   - has a fix that reached the head (fixReachedHead),
-//   - names the same class, compared as the current list names both
-//     (review.CanonicalDefectClass), and
-//   - was last raised before the reported one was first raised: two
-//     findings raised together, one of them fixed since, are not a class
-//     that came back.
-func EscalateRepairScopes(whole bool, reported []Finding, stored []StoredFinding) []RepairEscalation {
-	return escalateRepairScopes(whole, reported, stored, review.CanonicalDefectClass)
+//   - has a fix that reached the head (fixReachedHead), which the reviewed
+//     code held (RethinkInput.hadFix), and
+//   - names the same class (sameReturningClass).
+//
+// One an earlier verdict had already published did not come back now: it
+// keeps the escalation it has while the finding that names is still fixed
+// and of its class, and gains none. So neither two findings raised
+// together, one of them fixed since, nor one a review raised before it
+// could see the fix, ever read as a class that came back.
+func EscalateRepairScopes(in RethinkInput) []RepairEscalation {
+	return escalateRepairScopes(in, review.CanonicalDefectClass)
 }
+
+// canonicalClass reads a class of a list version under the current list
+// (review.CanonicalDefectClass).
+type canonicalClass func(int, review.DefectClass) (review.DefectClass, bool)
 
 // escalateRepairScopes is EscalateRepairScopes over a given reading of a
 // class under the current list, so a test can describe a list version this
 // build does not render.
-func escalateRepairScopes(whole bool, reported []Finding, stored []StoredFinding, canonical func(int, review.DefectClass) (review.DefectClass, bool)) []RepairEscalation {
-	if !whole {
+func escalateRepairScopes(in RethinkInput, canonical canonicalClass) []RepairEscalation {
+	if !in.Judges() {
 		return nil
 	}
-	byHash := make(map[string]StoredFinding, len(stored))
-	for _, s := range stored {
+	byHash := make(map[string]StoredFinding, len(in.Stored))
+	for _, s := range in.Stored {
 		byHash[s.IdentityHash] = s
 	}
 	var out []RepairEscalation
-	for _, f := range reported {
-		if !mediumOrHigh(f.Severity) || f.CouldNotRead != nil || f.UnverifiedAddition() {
+	for _, f := range in.Reported {
+		row := byHash[f.IdentityHash]
+		if !mediumOrHigh(f.Severity) || row.Status == FindingStatusRebutted || f.CouldNotRead != nil || f.UnverifiedAddition() {
 			continue
 		}
-		class, ok := canonical(f.DefectClassVersion, f.DefectClass)
-		if !ok {
+		if !in.New[f.IdentityHash] {
+			if earlier := byHash[row.RethinkAfterIdentity]; fixReachedHead(earlier.Status) && sameReturningClass(f, earlier.Finding, canonical) {
+				out = append(out, RepairEscalation{IdentityHash: f.IdentityHash, AfterIdentityHash: row.RethinkAfterIdentity, AfterHeadSHA: row.RethinkAfterHeadSHA})
+			}
 			continue
 		}
-		raised := byHash[f.IdentityHash].FirstSeenAt
 		var first StoredFinding
 		matched := 0
-		for _, s := range stored {
-			if s.IdentityHash == f.IdentityHash || !fixReachedHead(s.Status) || !s.LastSeenAt.Before(raised) {
-				continue
-			}
-			if c, ok := canonical(s.DefectClassVersion, s.DefectClass); !ok || c != class {
+		for _, s := range in.Stored {
+			if s.IdentityHash == f.IdentityHash || !fixReachedHead(s.Status) || !in.hadFix(s) || !sameReturningClass(f, s.Finding, canonical) {
 				continue
 			}
 			if matched == 0 || raisedBefore(s, first) {
@@ -97,6 +142,25 @@ func escalateRepairScopes(whole bool, reported []Finding, stored []StoredFinding
 		})
 	}
 	return out
+}
+
+// sameReturningClass reports whether a and b name one defect class, as
+// canonical reads both under the current list. A finding whose kind implies
+// its class (review.ImpliedDefectClass: a sentinel's) matches nothing: the
+// reviewer never chose that class, so two of them say what kind of finding
+// each is, not that one cause came back.
+func sameReturningClass(a, b Finding, canonical canonicalClass) bool {
+	for _, f := range []Finding{a, b} {
+		if f.SentinelKind == nil {
+			continue
+		}
+		if _, implied := review.ImpliedDefectClass(string(*f.SentinelKind)); implied {
+			return false
+		}
+	}
+	classA, okA := canonical(a.DefectClassVersion, a.DefectClass)
+	classB, okB := canonical(b.DefectClassVersion, b.DefectClass)
+	return okA && okB && classA == classB
 }
 
 // raisedBefore orders two findings by when each was first raised, then by
@@ -128,9 +192,13 @@ type RethinkCause struct {
 	OthersMatched int
 }
 
-// RethinkCauses is the cause of every escalation stored holds, by the
-// escalated finding's identity hash; nil when it holds none. made is this
-// verdict's own escalations, whose counts the store does not keep.
+// RethinkCauses is the cause of every escalation stored holds that still
+// reads true, by the escalated finding's identity hash; nil when there is
+// none. A finding's escalation outlives what happens between the verdicts
+// that judge it, so the comment leaves out one whose finding a person
+// dismissed, or whose earlier finding is open again or no longer of its
+// class. made is this verdict's own escalations, whose counts the store does
+// not keep.
 func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]RethinkCause {
 	byHash := make(map[string]StoredFinding, len(stored))
 	for _, s := range stored {
@@ -142,13 +210,16 @@ func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]R
 	}
 	var causes map[string]RethinkCause
 	for _, s := range stored {
-		if s.RethinkAfterIdentity == "" {
+		if s.RethinkAfterIdentity == "" || s.Status == FindingStatusRebutted {
+			continue
+		}
+		earlier := byHash[s.RethinkAfterIdentity]
+		if !fixReachedHead(earlier.Status) || !sameReturningClass(s.Finding, earlier.Finding, review.CanonicalDefectClass) {
 			continue
 		}
 		if causes == nil {
 			causes = make(map[string]RethinkCause)
 		}
-		earlier := byHash[s.RethinkAfterIdentity]
 		causes[s.IdentityHash] = RethinkCause{
 			IdentityHash:  s.RethinkAfterIdentity,
 			HeadSHA:       s.RethinkAfterHeadSHA,
@@ -160,6 +231,20 @@ func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]R
 	return causes
 }
 
+// maxNotePathRunes bounds the earlier finding's path in a note: every
+// escalated finding repeats it, and no payload bounds a path's length.
+const maxNotePathRunes = 160
+
+// endOfPath is path when it fits a note, and its end after an ellipsis when
+// it does not: the end names the file.
+func endOfPath(path string) string {
+	runes := []rune(path)
+	if len(runes) <= maxNotePathRunes {
+		return path
+	}
+	return "…" + string(runes[len(runes)-maxNotePathRunes:])
+}
+
 // rethinkNote is the comment's note on an escalated finding: that the
 // approach is what to reconsider, the class that came back, the earlier
 // finding and the head its fix reached, and what the review itself said.
@@ -168,7 +253,7 @@ func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]R
 func rethinkNote(f Finding, c RethinkCause) string {
 	earlier := "finding `" + escapeFilePathForCodeSpan(shortIdentity(c.IdentityHash)) + "`"
 	if c.FilePath != "" {
-		earlier += " (`" + escapeFilePathForCodeSpan(c.FilePath) + "`)"
+		earlier += " (`" + escapeFilePathForCodeSpan(endOfPath(c.FilePath)) + "`)"
 	}
 	fixed := "was fixed (head not recorded)"
 	if c.HeadSHA != "" {
