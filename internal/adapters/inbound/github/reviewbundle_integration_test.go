@@ -146,7 +146,7 @@ func TestGitHubIntegration_ConventionsAreAnAttemptsAlone(t *testing.T) {
 	}{
 		{name: "a stranger's mention", pr: 941, sender: stranger},
 		{name: "a first mention", pr: 941, sender: member, read: true, turns: 1},
-		{name: "a follow-up", pr: 941, sender: member, turns: 2, refused: "-"},
+		{name: "a follow-up, by somebody who may ask for a review", pr: 941, sender: maintainer, turns: 2, refused: "-"},
 		{name: "a label by a member", pr: 941, label: true, sender: member, turns: 2, refused: "-"},
 		{name: "a label by a maintainer", pr: 941, label: true, sender: maintainer, read: true, turns: 3},
 		{name: "a first mention, the host silent", pr: 942, sender: member, silent: true, read: true, turns: 4, refused: "conventions_unreadable"},
