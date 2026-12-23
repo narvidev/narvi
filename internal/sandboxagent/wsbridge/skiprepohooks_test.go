@@ -3,11 +3,14 @@ package wsbridge_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/coder/websocket"
 
+	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/sandboxagent/wsbridge"
 )
 
@@ -127,10 +130,30 @@ func TestReady_AdvertisesControlPlanePushOnlyWhenTold(t *testing.T) {
 	}
 }
 
+// TestModelsFileOpened_ReadsEveryProvider: what capabilities.
+// modelsFileOpened advertises is true of this build: it decodes a prompt
+// declaring a model of every provider a row may name, under an id with a
+// slash and a capital.
+func TestModelsFileOpened_ReadsEveryProvider(t *testing.T) {
+	t.Parallel()
+	for _, provider := range addedmodel.Providers() {
+		raw := fmt.Sprintf(`{"type":"prompt","messageId":"m","sessionId":"7b6d0a53-0000-4000-8000-000000000001","gen":1,"text":"t","model":null,"effort":null,"scmName":"n","scmEmail":"n@example.com",
+			"models":[{"provider":%q,"id":"some-maker/Large-1","name":"Large","efforts":["low"],"defaultLevel":"low","contextWindow":200000,"cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0}}]}`, provider)
+		var p sandboxws.Prompt
+		if err := json.Unmarshal([]byte(raw), &p); err != nil {
+			t.Errorf("a prompt declaring a model of %s does not decode: %v", provider, err)
+			continue
+		}
+		if len(p.Models) != 1 || string(p.Models[0].Provider) != provider || p.Models[0].Id != "some-maker/Large-1" {
+			t.Errorf("prompt declares %+v, want %s's model", p.Models, provider)
+		}
+	}
+}
+
 // TestReady_AdvertisesModelsFile: a Bridge told its agent declares a
-// prompt's models to pi advertises capabilities.modelsFile on its ready
-// (technical plan §45.3); one never told omits the key, as an
-// agent that predates it, or runs OpenCode, does.
+// prompt's models to pi advertises capabilities.modelsFile and
+// modelsFileOpened on its ready (technical plan §45.3); one never told
+// omits both keys, as an agent that predates them, or runs OpenCode, does.
 func TestReady_AdvertisesModelsFile(t *testing.T) {
 	t.Parallel()
 	for _, advertise := range []bool{true, false} {
@@ -159,18 +182,20 @@ func TestReady_AdvertisesModelsFile(t *testing.T) {
 
 			var r struct {
 				Capabilities struct {
-					ModelsFile *bool `json:"modelsFile"`
+					ModelsFile       *bool `json:"modelsFile"`
+					ModelsFileOpened *bool `json:"modelsFileOpened"`
 				} `json:"capabilities"`
 			}
 			if err := json.Unmarshal(waitChan(t, ready, testWait), &r); err != nil {
 				t.Fatalf("decode ready: %v", err)
 			}
-			got := r.Capabilities.ModelsFile
-			switch {
-			case advertise && (got == nil || !*got):
-				t.Errorf("ready capabilities.modelsFile = %v, want true", got)
-			case !advertise && got != nil:
-				t.Errorf("ready capabilities.modelsFile = %v, want it absent", *got)
+			for key, got := range map[string]*bool{"modelsFile": r.Capabilities.ModelsFile, "modelsFileOpened": r.Capabilities.ModelsFileOpened} {
+				switch {
+				case advertise && (got == nil || !*got):
+					t.Errorf("ready capabilities.%s = %v, want true", key, got)
+				case !advertise && got != nil:
+					t.Errorf("ready capabilities.%s = %v, want it absent", key, *got)
+				}
 			}
 			cancel()
 			if err := wait(); err != nil {

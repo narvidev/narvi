@@ -129,7 +129,10 @@ type AddedModel struct {
 	LastProbe *AddedModelProbe `json:"lastProbe,omitempty,omitzero" yaml:"lastProbe,omitempty" mapstructure:"lastProbe,omitempty"`
 
 	// The provider's id of the model, with no provider prefix: a turn names it
-	// "<provider>/<modelId>". An OPEN pattern (manifest.json's openPatterns): a later
+	// "<provider>/<modelId>", whose provider ends at the first slash. An id may hold
+	// slashes itself, as an aggregator names a maker's model ("<maker>/<model>"): the
+	// platform refuses one with a segment that is empty or does not start with a
+	// letter or a digit. An OPEN pattern (manifest.json's openPatterns): a later
 	// version may accept more, never less, so a consumer MUST tolerate a value this
 	// pattern refuses.
 	ModelId string `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
@@ -671,13 +674,43 @@ func (j *AddedModelProbe) UnmarshalJSON(value []byte) error {
 type AddedModelProvider string
 
 const AddedModelProviderAnthropic AddedModelProvider = "anthropic"
+const AddedModelProviderBaseten AddedModelProvider = "baseten"
+const AddedModelProviderCerebras AddedModelProvider = "cerebras"
+const AddedModelProviderDeepseek AddedModelProvider = "deepseek"
+const AddedModelProviderFireworks AddedModelProvider = "fireworks"
 const AddedModelProviderGoogle AddedModelProvider = "google"
+const AddedModelProviderGroq AddedModelProvider = "groq"
+const AddedModelProviderHuggingface AddedModelProvider = "huggingface"
+const AddedModelProviderMinimax AddedModelProvider = "minimax"
+const AddedModelProviderMinimaxCn AddedModelProvider = "minimax-cn"
+const AddedModelProviderMistral AddedModelProvider = "mistral"
+const AddedModelProviderMoonshotai AddedModelProvider = "moonshotai"
 const AddedModelProviderOpenai AddedModelProvider = "openai"
+const AddedModelProviderOpenrouter AddedModelProvider = "openrouter"
+const AddedModelProviderTogether AddedModelProvider = "together"
+const AddedModelProviderVercelAiGateway AddedModelProvider = "vercel-ai-gateway"
+const AddedModelProviderXai AddedModelProvider = "xai"
+const AddedModelProviderXiaomi AddedModelProvider = "xiaomi"
 
 var enumValues_AddedModelProvider = []interface{}{
 	"anthropic",
+	"baseten",
+	"cerebras",
+	"deepseek",
+	"fireworks",
 	"google",
+	"groq",
+	"huggingface",
+	"minimax",
+	"minimax-cn",
+	"mistral",
+	"moonshotai",
 	"openai",
+	"openrouter",
+	"together",
+	"vercel-ai-gateway",
+	"xai",
+	"xiaomi",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -804,8 +837,8 @@ func (j *AddedModel) UnmarshalJSON(value []byte) error {
 	if plain.DeclaredEfforts != nil && len(plain.DeclaredEfforts) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "declaredEfforts", 1)
 	}
-	if matched, _ := regexp.MatchString(`^[a-z0-9][a-z0-9._:-]{0,127}$`, string(plain.ModelId)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "ModelId", `^[a-z0-9][a-z0-9._:-]{0,127}$`)
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`, string(plain.ModelId)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ModelId", `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 	}
 	if 1 > plain.Revision {
 		return fmt.Errorf("field %s: must be >= %v", "revision", 1)
@@ -3583,10 +3616,10 @@ func (j *ConfirmUploadResponse) UnmarshalJSON(value []byte) error {
 // POST /api/models/added's request body: adds a model to pi beside its generated
 // catalogue, at revision 1, its prices set by the caller (admin only,
 // authz.ActionManageAddedModels). A field it breaks is refused 422 naming the
-// field ("declaredEfforts: ..."); an id the generated catalogue lists, or one
-// already added under this provider, is refused 409. Answers 201 with the
-// AddedModel, inactive: awaiting_confirmation when a price is outside the band,
-// probe_pending otherwise.
+// field ("declaredEfforts: ..."); an id the generated catalogue lists, whatever
+// the capitals of either, or one already added under this provider, is refused
+// 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a
+// price is outside the band, probe_pending otherwise.
 type CreateAddedModelRequest struct {
 	// From 1,024 to 10,000,000 tokens.
 	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
@@ -3598,8 +3631,9 @@ type CreateAddedModelRequest struct {
 	// One of declaredEfforts.
 	DefaultEffort string `json:"defaultEffort" yaml:"defaultEffort" mapstructure:"defaultEffort"`
 
-	// The provider's id of the model: 1 to 128 characters of a-z, 0-9, '.', '_', ':'
-	// or '-', starting with a letter or digit; no provider prefix.
+	// The provider's id of the model, with no provider prefix: 1 to 128 characters,
+	// letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting
+	// with a letter or a digit.
 	ModelId string `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// An optional display name: at most 200 characters, no leading or trailing space,
@@ -3612,7 +3646,9 @@ type CreateAddedModelRequest struct {
 	// The https clone URL of the repository the probe session runs in.
 	ProbeRepoUrl string `json:"probeRepoUrl" yaml:"probeRepoUrl" mapstructure:"probeRepoUrl"`
 
-	// anthropic, google or openai.
+	// A provider of AddedModel.provider whose models pi serves through one API, so
+	// neither fireworks nor openrouter: refused 422 otherwise, the refusal saying
+	// why.
 	Provider string `json:"provider" yaml:"provider" mapstructure:"provider"`
 }
 
@@ -4037,20 +4073,52 @@ type CreateProviderCredentialRequest struct {
 	// response. Must not contain a NUL byte (U+0000) -- an embedded NUL later breaks
 	// os/exec when the resolved value is written into a spawned sandbox's cmd.Env
 	// (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv); the httpapi
-	// handler enforces this same rule server-side regardless of this pattern.
+	// handler enforces this same rule server-side regardless of this pattern, and
+	// refuses a line break too (400), which no provider's authentication header can
+	// hold.
 	Value string `json:"value" yaml:"value" mapstructure:"value"`
 }
 
 type CreateProviderCredentialRequestProvider string
 
 const CreateProviderCredentialRequestProviderAnthropic CreateProviderCredentialRequestProvider = "anthropic"
+const CreateProviderCredentialRequestProviderBaseten CreateProviderCredentialRequestProvider = "baseten"
+const CreateProviderCredentialRequestProviderCerebras CreateProviderCredentialRequestProvider = "cerebras"
+const CreateProviderCredentialRequestProviderDeepseek CreateProviderCredentialRequestProvider = "deepseek"
+const CreateProviderCredentialRequestProviderFireworks CreateProviderCredentialRequestProvider = "fireworks"
 const CreateProviderCredentialRequestProviderGoogle CreateProviderCredentialRequestProvider = "google"
+const CreateProviderCredentialRequestProviderGroq CreateProviderCredentialRequestProvider = "groq"
+const CreateProviderCredentialRequestProviderHuggingface CreateProviderCredentialRequestProvider = "huggingface"
+const CreateProviderCredentialRequestProviderMinimax CreateProviderCredentialRequestProvider = "minimax"
+const CreateProviderCredentialRequestProviderMinimaxCn CreateProviderCredentialRequestProvider = "minimax-cn"
+const CreateProviderCredentialRequestProviderMistral CreateProviderCredentialRequestProvider = "mistral"
+const CreateProviderCredentialRequestProviderMoonshotai CreateProviderCredentialRequestProvider = "moonshotai"
 const CreateProviderCredentialRequestProviderOpenai CreateProviderCredentialRequestProvider = "openai"
+const CreateProviderCredentialRequestProviderOpenrouter CreateProviderCredentialRequestProvider = "openrouter"
+const CreateProviderCredentialRequestProviderTogether CreateProviderCredentialRequestProvider = "together"
+const CreateProviderCredentialRequestProviderVercelAiGateway CreateProviderCredentialRequestProvider = "vercel-ai-gateway"
+const CreateProviderCredentialRequestProviderXai CreateProviderCredentialRequestProvider = "xai"
+const CreateProviderCredentialRequestProviderXiaomi CreateProviderCredentialRequestProvider = "xiaomi"
 
 var enumValues_CreateProviderCredentialRequestProvider = []interface{}{
 	"google",
 	"anthropic",
 	"openai",
+	"baseten",
+	"cerebras",
+	"deepseek",
+	"fireworks",
+	"groq",
+	"huggingface",
+	"minimax",
+	"minimax-cn",
+	"mistral",
+	"moonshotai",
+	"openrouter",
+	"together",
+	"vercel-ai-gateway",
+	"xai",
+	"xiaomi",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -13853,13 +13921,43 @@ type ProviderCredential struct {
 type ProviderCredentialProvider string
 
 const ProviderCredentialProviderAnthropic ProviderCredentialProvider = "anthropic"
+const ProviderCredentialProviderBaseten ProviderCredentialProvider = "baseten"
+const ProviderCredentialProviderCerebras ProviderCredentialProvider = "cerebras"
+const ProviderCredentialProviderDeepseek ProviderCredentialProvider = "deepseek"
+const ProviderCredentialProviderFireworks ProviderCredentialProvider = "fireworks"
 const ProviderCredentialProviderGoogle ProviderCredentialProvider = "google"
+const ProviderCredentialProviderGroq ProviderCredentialProvider = "groq"
+const ProviderCredentialProviderHuggingface ProviderCredentialProvider = "huggingface"
+const ProviderCredentialProviderMinimax ProviderCredentialProvider = "minimax"
+const ProviderCredentialProviderMinimaxCn ProviderCredentialProvider = "minimax-cn"
+const ProviderCredentialProviderMistral ProviderCredentialProvider = "mistral"
+const ProviderCredentialProviderMoonshotai ProviderCredentialProvider = "moonshotai"
 const ProviderCredentialProviderOpenai ProviderCredentialProvider = "openai"
+const ProviderCredentialProviderOpenrouter ProviderCredentialProvider = "openrouter"
+const ProviderCredentialProviderTogether ProviderCredentialProvider = "together"
+const ProviderCredentialProviderVercelAiGateway ProviderCredentialProvider = "vercel-ai-gateway"
+const ProviderCredentialProviderXai ProviderCredentialProvider = "xai"
+const ProviderCredentialProviderXiaomi ProviderCredentialProvider = "xiaomi"
 
 var enumValues_ProviderCredentialProvider = []interface{}{
 	"google",
 	"anthropic",
 	"openai",
+	"baseten",
+	"cerebras",
+	"deepseek",
+	"fireworks",
+	"groq",
+	"huggingface",
+	"minimax",
+	"minimax-cn",
+	"mistral",
+	"moonshotai",
+	"openrouter",
+	"together",
+	"vercel-ai-gateway",
+	"xai",
+	"xiaomi",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -24967,8 +25065,9 @@ func (j *UpdatePreviewConfigRequest) UnmarshalJSON(value []byte) error {
 type UpdateProviderCredentialRequest struct {
 	// The new plaintext credential value, replacing the old one -- same
 	// encrypt-immediately, never-logged, never-echoed handling as
-	// CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) exclusion
-	// -- see CreateProviderCredentialRequest.value's own description for why.
+	// CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) and
+	// line-break exclusion -- see CreateProviderCredentialRequest.value's own
+	// description for why.
 	Value string `json:"value" yaml:"value" mapstructure:"value"`
 }
 
@@ -26525,18 +26624,115 @@ type WorkflowStepRun struct {
 // from the same wire signal.
 type WorkflowStepRunCostUsd *float64
 
-type ReviewEngineBundleStack_0 = ReviewEngineStack
+// The user who decided this attempt's HITL verdict. Null until decided, or for a
+// decision attributed to no direct human user -- mirrors Plan.decidedBy.
+type WorkflowStepRunDecidedBy *string
 
+type WorkflowStepRunDecision struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunDecision {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
+	}
+	*j = WorkflowStepRunDecision(v)
+	return nil
+}
+
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+	}
+	*j = WorkflowStepRunOutcomeStatus(v)
+	return nil
+}
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+
+type ReviewEngineBundleDiff_0 = ReviewEngineDiff
+
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -26595,76 +26791,6 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunDecision {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
-	}
-	*j = WorkflowStepRunDecision(v)
-	return nil
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
-	nil,
-}
-
-type WorkflowStepRunDecision struct {
-	Value interface{}
-}
-
-// The user who decided this attempt's HITL verdict. Null until decided, or for a
-// decision attributed to no direct human user -- mirrors Plan.decidedBy.
-type WorkflowStepRunDecidedBy *string
-
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
-
-type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
-
-type ReviewEngineModelsCounterReviewer_0 = ReviewEngineCounterReviewer
-
-type ReviewEngineBundleDiff_0 = ReviewEngineDiff
-
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
-
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
 	var v string
@@ -26693,58 +26819,30 @@ var enumValues_WorkflowStepRunStatus = []interface{}{
 	"cancelled",
 }
 
-type WorkflowStepRunStatus string
-
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
-	}
-	*j = WorkflowStepRunOutcomeStatus(v)
-	return nil
-}
-
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
-
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
-	nil,
-}
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
 type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
+
+type SessionRouting_0 = SessionRoutingDecision
 
 type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-type SessionRouting_0 = SessionRoutingDecision
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
+type ReviewEngineModelsCounterReviewer_0 = ReviewEngineCounterReviewer
+
+type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
+
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
+
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
+type ReviewEngineBundleStack_0 = ReviewEngineStack
+
+type SessionTurnRouter_0 = TurnRouterRecord

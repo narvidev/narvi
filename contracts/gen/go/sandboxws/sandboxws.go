@@ -1271,11 +1271,13 @@ type ModelsFileEntry struct {
 	// declares a model without reasoning.
 	Efforts []ModelsFileEntryEffortsElem `json:"efforts" yaml:"efforts" mapstructure:"efforts"`
 
-	// The model's id at the provider, the one a turn names after 'provider/'. One the
-	// agent's generated catalogue lists for the provider leaves the entry out, the
-	// catalogue's model serving instead. An OPEN pattern (manifest.json's
-	// openPatterns): a later version may accept more, never less, and an agent that
-	// predates it refuses such a value with the whole command.
+	// The model's id at the provider, the one a turn names after 'provider/', slashes
+	// included where the provider names a maker's model ('<maker>/<model>'): the
+	// agent refuses one with a segment that is empty or does not start with a letter
+	// or a digit. One the agent's generated catalogue lists for the provider leaves
+	// the entry out, the catalogue's model serving instead. An OPEN pattern
+	// (manifest.json's openPatterns): a later version may accept more, never less,
+	// and an agent that predates it refuses such a value with the whole command.
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
 	// The model's display name. Empty: the agent declares its id as its name.
@@ -1426,13 +1428,43 @@ func (j *ModelsFileEntryEffortsElem) UnmarshalJSON(value []byte) error {
 type ModelsFileEntryProvider string
 
 const ModelsFileEntryProviderAnthropic ModelsFileEntryProvider = "anthropic"
+const ModelsFileEntryProviderBaseten ModelsFileEntryProvider = "baseten"
+const ModelsFileEntryProviderCerebras ModelsFileEntryProvider = "cerebras"
+const ModelsFileEntryProviderDeepseek ModelsFileEntryProvider = "deepseek"
+const ModelsFileEntryProviderFireworks ModelsFileEntryProvider = "fireworks"
 const ModelsFileEntryProviderGoogle ModelsFileEntryProvider = "google"
+const ModelsFileEntryProviderGroq ModelsFileEntryProvider = "groq"
+const ModelsFileEntryProviderHuggingface ModelsFileEntryProvider = "huggingface"
+const ModelsFileEntryProviderMinimax ModelsFileEntryProvider = "minimax"
+const ModelsFileEntryProviderMinimaxCn ModelsFileEntryProvider = "minimax-cn"
+const ModelsFileEntryProviderMistral ModelsFileEntryProvider = "mistral"
+const ModelsFileEntryProviderMoonshotai ModelsFileEntryProvider = "moonshotai"
 const ModelsFileEntryProviderOpenai ModelsFileEntryProvider = "openai"
+const ModelsFileEntryProviderOpenrouter ModelsFileEntryProvider = "openrouter"
+const ModelsFileEntryProviderTogether ModelsFileEntryProvider = "together"
+const ModelsFileEntryProviderVercelAiGateway ModelsFileEntryProvider = "vercel-ai-gateway"
+const ModelsFileEntryProviderXai ModelsFileEntryProvider = "xai"
+const ModelsFileEntryProviderXiaomi ModelsFileEntryProvider = "xiaomi"
 
 var enumValues_ModelsFileEntryProvider = []interface{}{
 	"anthropic",
+	"baseten",
+	"cerebras",
+	"deepseek",
+	"fireworks",
 	"google",
+	"groq",
+	"huggingface",
+	"minimax",
+	"minimax-cn",
+	"mistral",
+	"moonshotai",
 	"openai",
+	"openrouter",
+	"together",
+	"vercel-ai-gateway",
+	"xai",
+	"xiaomi",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -1493,8 +1525,8 @@ func (j *ModelsFileEntry) UnmarshalJSON(value []byte) error {
 	if plain.Efforts != nil && len(plain.Efforts) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "efforts", 1)
 	}
-	if matched, _ := regexp.MatchString(`^[a-z0-9][a-z0-9._:-]{0,127}$`, string(plain.Id)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[a-z0-9][a-z0-9._:-]{0,127}$`)
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`, string(plain.Id)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 	}
 	*j = ModelsFileEntry(plain)
 	return nil
@@ -2045,6 +2077,13 @@ type ReadyCapabilities struct {
 	// or runs another runtime, and a prompt's models would be ignored, so the control
 	// plane sends this gen none.
 	ModelsFile *bool `json:"modelsFile,omitempty,omitzero" yaml:"modelsFile,omitempty" mapstructure:"modelsFile,omitempty"`
+
+	// True when the agent, advertising modelsFile, also reads a prompt's models entry
+	// whose provider is one opened after anthropic, google and openai, or whose id
+	// holds a slash or a capital. Absent: the agent predates them and would drop the
+	// whole prompt, so the control plane sends this gen no such entry, and refuses
+	// the turn naming why (technical plan §45.3).
+	ModelsFileOpened *bool `json:"modelsFileOpened,omitempty,omitzero" yaml:"modelsFileOpened,omitempty" mapstructure:"modelsFileOpened,omitempty"`
 
 	// True when the agent answers every prompt that sets receiptRequested with a
 	// prompt_received event, a duplicate included, and runs a prompt messageId at

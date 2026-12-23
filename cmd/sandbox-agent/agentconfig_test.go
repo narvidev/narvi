@@ -46,6 +46,15 @@ func TestBuildPiAgentConfig(t *testing.T) {
 			wantWarnings: []string{`"docs"`},
 		},
 		{
+			// MISTRAL_API_KEY became Mistral's key variable after the
+			// document was stored: no session holds a secret of that name.
+			name: "a secret name reserved since leaves its server out, not its document", fetchOK: true,
+			global:           `{"mcpServers":{"docs":{"url":"https://g.test","secretHeaders":{"Authorization":{"secret":"MISTRAL_API_KEY"}}},"gh":{"command":"gh-mcp"}},"instructions":["kept"]}`,
+			wantServers:      []string{"gh"},
+			wantInstructions: []string{"kept"},
+			wantWarnings:     []string{"names the sandbox secret MISTRAL_API_KEY, which no session is given: the name is reserved for the key of provider mistral"},
+		},
+		{
 			name: "a document this agent cannot read", fetchOK: true,
 			global:           `{"mcpServers":{"docs":{"url":"https://g.test","oauth":{}}},"instructions":["dropped with its document"]}`,
 			env:              `{"instructions":["kept"]}`,

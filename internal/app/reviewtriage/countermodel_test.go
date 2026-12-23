@@ -2,6 +2,7 @@ package reviewtriage_test
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -74,6 +75,59 @@ func TestResolveCounterReviewerModel(t *testing.T) {
 				t.Errorf("ResolveCounterReviewerModel(%q) = %q, provider must NEVER match the authoring family %q", tt.authoringModel, got, tt.wantNotProvider)
 			}
 		})
+	}
+}
+
+// TestResolveCounterReviewerModel_MakerOfAServedModel: a model another
+// provider serves under its maker's name is of that maker's family, so the
+// maker's own models never count as opposed to it, and with no other key
+// the review says it ran in the same family.
+func TestResolveCounterReviewerModel_MakerOfAServedModel(t *testing.T) {
+	for _, tc := range []struct {
+		authoring string
+		maker     providercredential.Provider // "" when the id names none of the three
+	}{
+		{"openrouter/anthropic/claude-fable-5", providercredential.ProviderAnthropic},
+		{"openrouter/~anthropic/claude-sonnet-latest", providercredential.ProviderAnthropic},
+		{"vercel-ai-gateway/openai/gpt-4.1", providercredential.ProviderOpenAI},
+		{"huggingface/Google/gemma-3-12b-it", providercredential.ProviderGoogle},
+		{"openai-codex/gpt-5.4", providercredential.ProviderOpenAI},
+		{"openrouter/some-maker/openai", ""},
+		{"cerebras/gpt-oss-120b", ""},
+		{"mistral/large-1", ""},
+	} {
+		for _, provider := range []providercredential.Provider{providercredential.ProviderAnthropic, providercredential.ProviderOpenAI, providercredential.ProviderGoogle} {
+			got, pin := reviewtriage.ResolveCounterReviewerModel(tc.authoring, candidatesOn(t, agentruntime.Pi, apiKeys(provider)))
+			if provider == tc.maker {
+				if got != "" || pin != review.CounterReviewPinSameFamily {
+					t.Errorf("%s, a key for %s alone: (%q, %q), want no pin, same family", tc.authoring, provider, got, pin)
+				}
+				continue
+			}
+			if !strings.HasPrefix(got, string(provider)+"/") || pin != review.CounterReviewPinOpposed {
+				t.Errorf("%s, a key for %s alone: (%q, %q), want one of its models, opposed", tc.authoring, provider, got, pin)
+			}
+		}
+	}
+}
+
+// TestResolveCounterReviewerModel_OpenedProviderNeverPinned: a provider
+// opened to pi since the three mostly serves several makers' models, so
+// its own are never pinned as opposed, even with its key alone.
+func TestResolveCounterReviewerModel_OpenedProviderNeverPinned(t *testing.T) {
+	for _, provider := range providercredential.AllProviders {
+		switch provider {
+		case providercredential.ProviderAnthropic, providercredential.ProviderOpenAI, providercredential.ProviderGoogle:
+			continue
+		}
+		candidates := candidatesOn(t, agentruntime.Pi, apiKeys(provider))
+		if len(candidates[provider]) == 0 {
+			t.Errorf("%s: no candidate on pi, so this proves nothing", provider)
+		}
+		got, pin := reviewtriage.ResolveCounterReviewerModel("anthropic/claude-opus-4-5", candidates)
+		if got != "" || pin != review.CounterReviewPinSameFamily {
+			t.Errorf("a key for %s alone: (%q, %q), want no pin, same family", provider, got, pin)
+		}
 	}
 }
 
@@ -350,16 +404,23 @@ func legacyOpenCodePin(authoringModel string, credentialedProviders map[string]b
 // kinds only: an OAuth winner for anthropic or google, which the table
 // refuses, is no candidate any more
 // (TestResolveCounterReviewerModel_RuntimeFilter's opencode/oauth cases).
+// The sets are those of the three providers the resolver before it knew,
+// each with none of the providers opened since and with all of them, which
+// must change nothing.
 func TestResolveCounterReviewerModel_OpenCodeUnchanged(t *testing.T) {
 	authoring := []string{"", "bogus-no-slash", "/no-provider", "anthropic/claude-opus-4-5", "openai/gpt-5.4", "google/gemini-2.5-flash", "Anthropic/claude-opus-4-5", " openai /gpt-5.4", "unknown-provider/some-model"}
-	providers := providercredential.AllProviders
+	known := []providercredential.Provider{providercredential.ProviderAnthropic, providercredential.ProviderOpenAI, providercredential.ProviderGoogle}
 	checked := 0
-	for mask := 0; mask < 1<<len(providers); mask++ {
+	for mask := range 1 << (len(known) + 1) { // the last bit: the opened providers
 		for _, openAIKind := range providercredential.AllKinds {
 			resolved := map[providercredential.Provider]providercredential.Kind{}
 			legacy := map[string]bool{}
-			for i, p := range providers {
-				if mask&(1<<i) == 0 {
+			for _, p := range providercredential.AllProviders {
+				bit := slices.Index(known, p)
+				if bit < 0 {
+					bit = len(known)
+				}
+				if mask&(1<<bit) == 0 {
 					continue
 				}
 				resolved[p] = providercredential.KindAPIKey
@@ -390,7 +451,7 @@ func TestResolveCounterReviewerModel_OpenCodeUnchanged(t *testing.T) {
 			}
 		}
 	}
-	if checked != len(authoring)*(1<<len(providers))*len(providercredential.AllKinds) {
+	if checked != len(authoring)*(1<<(len(known)+1))*len(providercredential.AllKinds) {
 		t.Fatalf("checked %d cases", checked)
 	}
 }

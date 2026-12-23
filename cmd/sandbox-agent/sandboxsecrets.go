@@ -131,14 +131,17 @@ import (
 // callers must not conflate the two; that is exactly why this returns a
 // separate bool rather than overloading a nil map to mean "failed".
 //
+// dropped is one note for AGENTS.md per secret delivered under a name no
+// session is given (droppednames.go).
+//
 // Never logs any resolved secret VALUE, at any point -- only names (never
 // secret material) for observability, matching
 // fetchProviderCredentials' own identical discipline.
-func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, fetchOK bool) {
+func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, dropped []string, fetchOK bool) {
 	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.SandboxSecretFetchTimeout)
 	if err != nil {
 		slog.Warn("sandbox-agent: build sandbox-secrets CP client failed, booting with no resolved sandbox secret", "error", err)
-		return nil, false
+		return nil, nil, false
 	}
 
 	retryErr := platform.Retry(ctx, timeouts.SandboxSecretFetchMaxAttempts, timeouts.SandboxSecretFetchRetryBaseDelay, timeouts.SandboxSecretFetchRetryMaxDelay, func() error {
@@ -154,7 +157,7 @@ func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform
 	})
 	if retryErr != nil {
 		slog.Warn("sandbox-agent: fetch sandbox secrets exhausted every retry attempt, booting with no resolved sandbox secret", "error", retryErr)
-		return nil, false
+		return nil, nil, false
 	}
 
 	// Defense in depth: re-validate every DELIVERED name against the same
@@ -173,11 +176,9 @@ func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform
 	// behaviour in Go: an entry deleted before it is reached is simply not
 	// produced. Drops the offending entry and continues, never fails the
 	// boot -- this feature's own degrade policy throughout.
-	for name := range resolved {
-		if err := sandboxsecret.ValidateName(name); err != nil {
-			slog.Warn("sandbox-agent: dropping delivered sandbox secret whose name is not injectable", "name", name, "error", err)
-			delete(resolved, name)
-		}
+	dropped = dropRefusedNames(droppedSandboxSecret, resolved, sandboxsecret.ValidateName)
+	for _, note := range dropped {
+		slog.Warn("sandbox-agent: dropping a delivered sandbox secret whose name is not injectable", "note", note)
 	}
 
 	if len(resolved) > 0 {
@@ -188,7 +189,7 @@ func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform
 		sort.Strings(names)
 		slog.Info("sandbox-agent: resolved sandbox secrets", "names", names)
 	}
-	return resolved, true
+	return resolved, dropped, true
 }
 
 // sandboxSecretSpawnEnv maps every entry in secrets onto its own

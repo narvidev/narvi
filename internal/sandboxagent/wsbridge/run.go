@@ -253,8 +253,8 @@ func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, terms 
 // CheckoutHandler, the one way a checkout command is ever run, and
 // capabilities.skipRepoHooks once AdvertiseSkipRepoHooks was called, and
 // capabilities.controlPlanePush once AdvertiseControlPlanePush was, and
-// capabilities.modelsFile once AdvertiseModelsFile was. It states
-// runtimeName once AdvertiseRuntimeName was called.
+// capabilities.modelsFile and modelsFileOpened once AdvertiseModelsFile
+// was. It states runtimeName once AdvertiseRuntimeName was called.
 //
 // It carries lifetimeRemainingSeconds when the provider stated a deadline
 // (SetLifetimeDeadline), counted at the ready's own timestamp, and
@@ -293,6 +293,7 @@ func (b *Bridge) sendReady(ctx context.Context, conn *websocket.Conn) error {
 	if b.modelsFile {
 		modelsFile := true
 		msg.Capabilities.ModelsFile = &modelsFile
+		msg.Capabilities.ModelsFileOpened = &modelsFile
 	}
 	if b.runtimeName != "" {
 		runtimeName := b.runtimeName

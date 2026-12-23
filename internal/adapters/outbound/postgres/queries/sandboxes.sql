@@ -1054,7 +1054,10 @@ WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
 -- (sandboxevent.go) calls it beside RecordSandboxReady, in the transaction
 -- that stores the ready. A probe turn of a model added in Settings carries
 -- the model's models-file entry, and is sent only to a gen that
--- advertised it. Guarded on gen: a ready of any other gen records nothing.
+-- advertised it. capabilities.modelsFileOpened is recorded the same way, in
+-- models_file_opened_gen (migrations/000226). Guarded on gen: a ready of
+-- any other gen records nothing.
 UPDATE sandboxes
-SET models_file_gen = CASE WHEN sqlc.arg('models_file')::boolean THEN gen ELSE NULL END
+SET models_file_gen = CASE WHEN sqlc.arg('models_file')::boolean THEN gen ELSE NULL END,
+    models_file_opened_gen = CASE WHEN sqlc.arg('models_file_opened')::boolean THEN gen ELSE NULL END
 WHERE session_id = sqlc.arg('session_id') AND gen = sqlc.arg('gen')::integer;
