@@ -425,6 +425,10 @@ func TestOwedReviewRequest_ReRunsForTheNewHeadOnThePersonsPath(t *testing.T) {
 	if len(rerun.ReviewVerdictContext) == 0 {
 		t.Fatal("the re-run recorded no context: its own move could not be checked")
 	}
+	var decided domainreviewtriage.DecisionRecord
+	if err := json.Unmarshal(rerun.ReviewDepthDecision, &decided); err != nil || rerun.ReviewDepth == nil || *rerun.ReviewDepth != string(decided.Depth) || decided.Depth == "" {
+		t.Fatalf("the re-run records depth %v beside the decision %s (%v), want the decision's", rerun.ReviewDepth, rerun.ReviewDepthDecision, err)
+	}
 	asked := auth.requests()
 	if len(asked) != 1 || asked[0].RequestedBy != requester.String() || asked[0].Trigger != turn.RequestTriggerButton ||
 		asked[0].RepoFullName != f.repoFullName || asked[0].SessionID != f.sessionID.String() {

@@ -24,6 +24,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
+	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -414,6 +415,10 @@ func TestReviewRetriggerDebounceTimer_Enqueue_CreatesReviewTurn(t *testing.T) {
 	}
 	if got.Prompt == nil || *got.Prompt == "" {
 		t.Error("Prompt is empty, want the rendered auto-retrigger prompt + diff context")
+	}
+	var recorded reviewverdict.Context
+	if err := json.Unmarshal(got.ReviewVerdictContext, &recorded); err != nil || recorded.BaseRef != "main" {
+		t.Errorf("ReviewVerdictContext = %s (%v), want the context of the pull request read, on main", got.ReviewVerdictContext, err)
 	}
 
 	row := f.getPRSession(ctx, t)
