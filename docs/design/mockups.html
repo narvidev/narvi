@@ -3548,15 +3548,15 @@
             </div>
             <dl class="ikv">
               <dt>expected</dt><dd><span class="num">$6.44</span><span class="why">the baseline, the mask removing every candidate, then two masks per level of halving</span></dd>
-              <dt>ceiling</dt><dd><span class="num">$10.11</span><span class="why">every mask, 2n − 2 for 7 candidates: the measure stops there</span></dd>
-              <dt>sends</dt><dd>the stored request is sent to the provider <span class="num">144</span> times as expected, <span class="num">224</span> at most<span class="why">32 for the baseline, 16 per mask; no tool is ever run</span></dd>
+              <dt>ceiling</dt><dd><span class="num">$10.84</span><span class="why">every mask, 2n − 1 for 7 candidates: the measure stops there</span></dd>
+              <dt>sends</dt><dd>the stored request is sent to the provider <span class="num">144</span> times as expected, <span class="num">240</span> at most<span class="why">32 for the baseline, 16 per mask; no tool is ever run</span></dd>
               <dt>model</dt><dd>anthropic/claude-sonnet-5 at medium<span class="why">the model and the effort that answered this step</span></dd>
               <dt>credential</dt><dd>the model provider's key of repository acme/narvi<span class="why">the deployment credential that served this step, by its scope</span></dd>
               <dt>paid by</dt><dd>the measure<span class="why">recorded on it, never in this session's spend</span></dd>
             </dl>
             <div class="ctx-note warn"><span class="overline warn"><span class="smark" aria-hidden="true">!</span>Lower bounds</span>
               <span>Five candidates entered more than 3 steps before this one: the two skill listings and Narvi's instructions (7 steps), <code>AGENTS.md</code> (5) and the ADR (4). Each may already have shaped the decisions this step's history holds, and every replay keeps that history: their scores are lower bounds of their role in the session.</span></div>
-            <div class="btnrow"><button class="btn primary">Measure, at most $10.11</button><button class="btn">Cancel</button></div>
+            <div class="btnrow"><button class="btn primary">Measure, at most $10.84</button><button class="btn">Cancel</button></div>
             <p class="ctx-facts">from this step's recorded tokens and the model's checked prices · one measure runs at a time on this deployment</p>
           </div>
         </div>
@@ -3599,7 +3599,7 @@
           </section>
           <section class="ctx" aria-label="A measure running">
             <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">measuring since 10:42, by an administrator</span></h5>
-              <p class="ctx-facts">mask 3 of 7 expected · <b>64</b> of 144 sends · <b>$2.78</b> of the $10.11 ceiling</p>
+              <p class="ctx-facts">mask 3 of 7 expected · <b>64</b> of 144 sends · <b>$2.78</b> of the $10.84 ceiling</p>
               <div class="btnrow"><button class="btn danger">Cancel the measure</button><span class="ufl">stops at the next replay</span></div></div>
           </section>
         </div></div>
@@ -3621,7 +3621,7 @@
             </div>
             <div class="ctx-sec">
               <h5 class="lbl">What weighed <span class="n">measured 19 Dec, 10:42 to 10:58, by an administrator</span><span class="mk" title="Decision 82">82</span></h5>
-              <p class="ctx-facts">exact level · base rate <b>0.97</b> exact (31 of 32 replays), <b>1.00</b> class (32 of 32) · 176 sends · <b>$7.91</b> of a $10.11 ceiling, the measure's, never this session's spend</p>
+              <p class="ctx-facts">exact level · base rate <b>0.97</b> exact (31 of 32 replays), <b>1.00</b> class (32 of 32) · 176 sends · <b>$7.91</b> of a $10.84 ceiling, the measure's, never this session's spend</p>
               <p class="ctx-facts">each score: the effect, on this step's decision, of removing that unit from this step's request, everything else held as it was, the history included; a lower bound of its role in the session, never proof that it does not weigh</p>
             </div>
             <div class="ctx-sec">
@@ -3727,7 +3727,7 @@
         <div class="svcol"><div class="frag">
           <section class="ctx" aria-label="A measure that stopped at its first mask">
             <div class="ctx-sec"><h5 class="lbl">What weighed <span class="n">measured 18 Dec, 16:05 to 16:09, by an administrator</span></h5>
-              <p class="ctx-facts">exact level · base rate <b>1.00</b> exact (32 of 32 replays), <b>1.00</b> class · 48 sends · <b>$2.04</b> of a $4.24 ceiling · the mask removing all 3 candidates moved nothing</p></div>
+              <p class="ctx-facts">exact level · base rate <b>1.00</b> exact (32 of 32 replays), <b>1.00</b> class · 48 sends · <b>$2.04</b> of a $4.97 ceiling · the mask removing all 3 candidates moved nothing</p></div>
             <ul class="units">
               <li><span class="uo">go-testing <span class="uk">listed</span></span><span class="uv">4b1e9d0</span><span class="ue">step 1</span><div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.00</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.00, 90% interval −0.10 to 0.09, detectable drop 0.25"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="36.0" y1="1" x2="36.0" y2="11"/><line class="iv" x1="43.2" y1="6" x2="52.3" y2="6"/><circle class="pt" cx="48.0" cy="6" r="2.5"/></svg><span class="irt">with every candidate removed: 90% interval −0.10 to 0.09, no drop of 0.25 or more · 2 steps since it entered</span></div></li>
               <li><span class="uo"><span class="uk">Narvi's</span> instructions</span><span class="uv">8d0e6f1</span><span class="ue">step 1</span><div class="ires"><span class="chip ink"><span class="dot"></span>measured +0.00</span><svg class="istrip" width="96" height="12" viewBox="0 0 96 12" role="img" aria-label="difference +0.00, 90% interval −0.10 to 0.09, detectable drop 0.25"><line class="ax" x1="0" y1="6" x2="96" y2="6"/><line class="zero" x1="48" y1="1" x2="48" y2="11"/><line class="dd" x1="36.0" y1="1" x2="36.0" y2="11"/><line class="iv" x1="43.2" y1="6" x2="52.3" y2="6"/><circle class="pt" cx="48.0" cy="6" r="2.5"/></svg><span class="irt">with every candidate removed: 90% interval −0.10 to 0.09, no drop of 0.25 or more · 2 steps since it entered</span></div></li>
