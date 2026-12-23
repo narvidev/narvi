@@ -19,6 +19,7 @@ import { PLAN_ROUTES } from './plans'
 import { PLATFORM_ROUTES } from './platform'
 import { REPO_ROUTES } from './repos'
 import { REVIEW_ROUTES } from './review'
+import { ROUTER_ROUTES } from './router'
 import { SECRETS_ROUTES } from './secrets'
 import { WORKFLOW_ROUTES } from './workflows'
 import { body, caller, fail, failWith, forbidden, noContent, NOT_FAKED_STATUS, ok, route, type DemoRequest, type DemoRoute, type Reply, type RouteContext } from './routing'
@@ -170,7 +171,8 @@ const CORE_ROUTES: readonly DemoRoute[] = [
     // GET /api/sessions/:id never carries the sandbox status: the session view reads it from the WebSocket (Session.sandboxStatus's own doc comment).
     // It names the creator, as the members table reads them now, and null for a session no person started (technical plan §13.3).
     const member = session.createdBy === null ? null : ctx.backend.access.member(session.createdBy)
-    return ok({ ...session, sandboxStatus: null, creator: member === null ? null : { userId: member.id, displayName: member.displayName } })
+    // Its routing decision is always there, null when the router never considered it (technical plan §50.6).
+    return ok({ ...session, sandboxStatus: null, creator: member === null ? null : { userId: member.id, displayName: member.displayName }, routing: ctx.backend.routing.get(session.id) ?? null })
   }),
   // Gated as the session read is: any signed-in member, 404 for an unknown session.
   route('getSessionResult', 'GET', '/api/sessions/:sessionId/result', (ctx) => {
@@ -426,7 +428,7 @@ const CORE_ROUTES: readonly DemoRoute[] = [
 ]
 
 /** Every route the demo answers: the core ones above, then each other screen's, from its own file. */
-export const DEMO_ROUTES: readonly DemoRoute[] = [...CORE_ROUTES, ...REVIEW_ROUTES, ...PLAN_ROUTES, ...WORKFLOW_ROUTES, ...PLATFORM_ROUTES, ...ACCESS_ROUTES, ...SECRETS_ROUTES, ...REPO_ROUTES, ...ANALYTICS_ROUTES]
+export const DEMO_ROUTES: readonly DemoRoute[] = [...CORE_ROUTES, ...REVIEW_ROUTES, ...PLAN_ROUTES, ...WORKFLOW_ROUTES, ...PLATFORM_ROUTES, ...ACCESS_ROUTES, ...SECRETS_ROUTES, ...REPO_ROUTES, ...ANALYTICS_ROUTES, ...ROUTER_ROUTES]
 
 /** Where the demo's presigned upload URLs point: the bytes are accepted and dropped, never stored. */
 export const DEMO_STORAGE_PREFIX = '/demo-storage/'

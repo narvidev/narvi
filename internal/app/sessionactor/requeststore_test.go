@@ -3,6 +3,7 @@ package sessionactor
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -100,18 +101,23 @@ func TestRequestStoreRepos(t *testing.T) {
 }
 
 // TestRequestSegmentInBounds holds the bounds a request_segment's announced
-// lengths are checked against before anything is decoded or narrowed: its
-// data at most base64 of platform.MaxRequestSegmentChunkBytes, and its
-// place below a count of at most a turn's bound in chunks, plus one.
+// lengths are checked against before anything is decoded or narrowed: at
+// most platform.MaxRequestSegmentEventChunks chunks, their data together at
+// most base64 of platform.MaxRequestSegmentChunkBytes however it is split,
+// and each one's place below a count of at most a turn's bound in chunks,
+// plus one.
 func TestRequestSegmentInBounds(t *testing.T) {
-	maxChars := maxRequestSegmentDataChars
-	if maxChars != 699052 {
-		t.Fatalf("maxRequestSegmentDataChars = %d, want 699052, base64 of 512 KiB", maxChars)
-	}
+	const maxChars = 699052 // base64 of 512 KiB
 	if maxRequestSegmentChunks != platform.MaxTurnRequestStoreBytes/platform.MaxRequestSegmentChunkBytes+1 {
 		t.Fatalf("maxRequestSegmentChunks = %d", maxRequestSegmentChunks)
 	}
-	ok := sandboxws.RequestSegment{Chunk: 0, Chunks: 1, Data: "aGVsbG8="}
+	many := func(n int) func(*sandboxws.RequestSegment) {
+		return func(e *sandboxws.RequestSegment) {
+			for range n - 1 {
+				e.More = append(e.More, sandboxws.RequestSegmentChunk{Chunks: 1, Data: "aGVsbG8="})
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		edit func(*sandboxws.RequestSegment)
@@ -120,20 +126,44 @@ func TestRequestSegmentInBounds(t *testing.T) {
 		{"a chunk", func(*sandboxws.RequestSegment) {}, true},
 		{"the data at its bound", func(e *sandboxws.RequestSegment) { e.Data = strings.Repeat("A", maxChars) }, true},
 		{"the data one character past it", func(e *sandboxws.RequestSegment) { e.Data = strings.Repeat("A", maxChars+1) }, false},
-		{"the last chunk of the most", func(e *sandboxws.RequestSegment) { e.Chunk, e.Chunks = 128, 129 }, true},
+		{"two chunks past it together", func(e *sandboxws.RequestSegment) {
+			e.Data = strings.Repeat("A", maxChars)
+			e.More = []sandboxws.RequestSegmentChunk{{Chunks: 1, Data: "aGVsbG8="}}
+		}, false},
+		{"the most chunks", many(platform.MaxRequestSegmentEventChunks), true},
+		{"one chunk past the most", many(platform.MaxRequestSegmentEventChunks + 1), false},
+		{"the last chunk of the most a segment has", func(e *sandboxws.RequestSegment) { e.Chunk, e.Chunks = 128, 129 }, true},
 		{"one chunk more than a turn holds", func(e *sandboxws.RequestSegment) { e.Chunk, e.Chunks = 0, 130 }, false},
 		{"a place past the count", func(e *sandboxws.RequestSegment) { e.Chunk, e.Chunks = 2, 2 }, false},
+		{"a place past the count, in more", func(e *sandboxws.RequestSegment) {
+			e.More = []sandboxws.RequestSegmentChunk{{Chunk: 1, Chunks: 1, Data: "aGVsbG8="}}
+		}, false},
 		{"a negative place", func(e *sandboxws.RequestSegment) { e.Chunk = -1 }, false},
 		{"no chunk", func(e *sandboxws.RequestSegment) { e.Chunks = 0 }, false},
 		{"a count past an int32", func(e *sandboxws.RequestSegment) { e.Chunk, e.Chunks = 0, 1<<33 }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			evt := ok
+			evt := sandboxws.RequestSegment{Chunk: 0, Chunks: 1, Data: "aGVsbG8="}
 			tc.edit(&evt)
-			if got := requestSegmentInBounds(evt); got != tc.want {
+			if got := requestSegmentInBounds(segmentChunks(evt)); got != tc.want {
 				t.Fatalf("requestSegmentInBounds = %v, want %v", got, tc.want)
 			}
 		})
+	}
+	// However the most data is split, its base64 passes.
+	for _, n := range []int{2, 3, 5, 1000, platform.MaxRequestSegmentEventChunks} {
+		chunks, left := make([]sandboxws.RequestSegmentChunk, n), platform.MaxRequestSegmentChunkBytes
+		for i := range chunks {
+			size := 1
+			if i == n-1 {
+				size = left
+			}
+			left -= size
+			chunks[i] = sandboxws.RequestSegmentChunk{Chunks: 1, Data: strings.Repeat("A", base64.StdEncoding.EncodedLen(size))}
+		}
+		if !requestSegmentInBounds(chunks) {
+			t.Fatalf("512 KiB in %d chunks is refused", n)
+		}
 	}
 }
 

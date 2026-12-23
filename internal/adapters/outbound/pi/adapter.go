@@ -196,7 +196,7 @@ func newAdapter(cfg Config, spawn spawner) *Adapter {
 	}
 	return &Adapter{
 		cfg: cfg, spawn: spawn, log: log, stats: Stats{Resolutions: map[Resolution]int64{}},
-		trace: newTraceEnv(cfg.WorkDir, cfg.Skills),
+		trace: newTraceEnv(cfg.WorkDir, cfg.Skills, log),
 	}
 }
 
@@ -427,6 +427,13 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 	for _, w := range held {
 		ts.warnOpen(w)
 	}
+	if a.storeRequests(ts, l) {
+		defer func() {
+			if err := l.p.CloseSpool(); err != nil {
+				a.log.Warn("pi: the turn's spooled requests could not be removed", "messageId", cmd.MessageId, "error", err)
+			}
+		}()
+	}
 
 	if ts.isStopRequested() {
 		ts.finalize(outcome{result: sandboxws.ExecutionCompleteOutcomeCancelled, reason: reasonStopped})
@@ -483,6 +490,24 @@ func (a *Adapter) StartTurn(ctx context.Context, cmd sandboxws.Prompt, sink port
 		a.shutdownTurn(ctx, ts, l)
 		return id, ctx.Err()
 	}
+}
+
+// storeRequests has each request l sends spooled for ts, the lane it runs,
+// when the turn's prompt asked for its steps' requests (technical plan
+// §52.4); it reports whether it did. A turn whose spool cannot be made runs,
+// and its requests are not stored.
+func (a *Adapter) storeRequests(ts *turnState, l *live) bool {
+	if ts.cmd.RequestStore == nil || !*ts.cmd.RequestStore {
+		return false
+	}
+	if err := l.p.OpenSpool(); err != nil {
+		a.log.Warn("pi: the turn's requests cannot be spooled, and are not stored", "messageId", ts.cmd.MessageId, "error", err)
+		return false
+	}
+	ts.mu.Lock()
+	ts.trace.spool = l.p
+	ts.mu.Unlock()
+	return true
 }
 
 // flush waits until l's consumer has handled every record queued before

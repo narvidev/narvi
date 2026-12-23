@@ -748,9 +748,14 @@ it. A version names the rater's model and instruction, how much of a
 session's first prompt the rater is shown, the calibration factors (or none),
 the thresholds, the level taken without a usable rating, and for each level a
 model, an effort, an effort range and a fallback. It is checked against the
-catalogue when it is saved and again when it is activated. Nothing routes a
-session yet: the trigger and the versions are written and read by these
-routes alone.
+catalogue when it is saved and again when it is activated. No screen changes
+them yet: the trigger and the versions are written through these routes.
+
+In the Session view, a chip closes the header of a session the router
+routed, for every reader: at `enforcing`, `Routed · M` and the model and
+effort its turns run, or `not turn 3` in the model's place when the last
+turn sent did not run the pick; in `shadow`, what it would have run. The
+chip opens why this level, the chance of each, what was picked and what ran.
 
 ```json narvi-command
 {"name": "Read the model router", "route": "GET /api/model-router"}
@@ -773,8 +778,7 @@ from an interactive session: a maintainer, member or viewer gets `403`, and
 so does a request carrying an agent's MCP grant. Reading is open to every
 role that reads the analytics. Setting the trigger needs a reason of 1 to
 500 characters (`400` otherwise); setting the mode it already has answers
-`409`, and so does `enforcing` until the router can enforce. A version naming
-a model that is not active and priced on pi, that pi cannot run, or an effort
+`409`. A version naming a model that is not active and priced on pi, that pi cannot run, or an effort
 the model does not serve answers `422` naming the field, and so does
 activating a version whose checks no longer pass; activating the active
 version answers `409`. Each write is audited (`model_router.mode_changed`,
@@ -796,7 +800,8 @@ a session, a model is picked only when a key that is not a person's own is
 stored for its provider. The picks' estimated cost reads "not measured" until
 a turn's tokens are recorded. It carries no prompt, answer text, instruction
 or session id. An
-administrator labels a rated session with the level its work truly was; the
+administrator labels a rated session with the level its work truly was, from
+the chip's detail in the Session view or through this route; the
 label changes no decision and no turn. To save the suggested factors, save a
 new version from the active one with them as its calibration.
 

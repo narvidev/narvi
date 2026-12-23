@@ -80,13 +80,14 @@ SELECT t.request_store_bytes FROM turns AS t WHERE t.id = sqlc.arg('turn_id') FO
 -- name: AddTurnRequestStoreBytes :exec
 UPDATE turns SET request_store_bytes = request_store_bytes + sqlc.arg('charge')::bigint WHERE id = sqlc.arg('turn_id');
 
--- name: InsertTurnRequestChunk :execrows
--- §52.4: one chunk of one segment of the turn's requests, held once: a
--- replayed chunk conflicts away to nothing. Returns rows inserted.
+-- name: InsertTurnRequestChunks :exec
+-- §52.4: chunks of the turn's requests, in one statement, the arrays one
+-- element per chunk. Run under the turn's row lock with the chunks it does
+-- not hold yet, so none conflicts.
 INSERT INTO turn_request_segments (turn_id, digest, chunk, chunks, key_id, nonce, ciphertext, bytes)
-VALUES (sqlc.arg('turn_id'), sqlc.arg('digest'), sqlc.arg('chunk'), sqlc.arg('chunks'), sqlc.arg('key_id'),
-        sqlc.arg('nonce'), sqlc.arg('ciphertext'), sqlc.arg('bytes'))
-ON CONFLICT (turn_id, digest, chunk) DO NOTHING;
+SELECT sqlc.arg('turn_id'), unnest(sqlc.arg('digests')::text[]), unnest(sqlc.arg('places')::int[]),
+       unnest(sqlc.arg('counts')::int[]), sqlc.arg('key_id'), unnest(sqlc.arg('nonces')::bytea[]),
+       unnest(sqlc.arg('ciphertexts')::bytea[]), unnest(sqlc.arg('sizes')::int[]);
 
 -- name: InsertTurnStepRequest :execrows
 -- §52.4: a step's stored request (its sealed layout) or why it is not
