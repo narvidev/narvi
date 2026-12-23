@@ -142,7 +142,7 @@ semantics.**
      canonical `sessions.spawn_source` surfaces this Step covers.
   2. **Sandbox-agent-to-control-plane bearer-authenticated routes** under
      `/sessions/{sessionID}/...`: `scm-credentials`,
-     `provider-credentials`, `sandbox-secrets`, `opencode-config`,
+     `provider-credentials`, `sandbox-secrets`, `opencode-config`, `agent-config`,
      `cloud-identity-token`, `cloud-identity-config`, `snapshot`,
      `review/verdict`, `workflow/step-outcome`, `turn/epistemic-outcome`,
      `release-manifest/composition-findings`, and the bearer variant of

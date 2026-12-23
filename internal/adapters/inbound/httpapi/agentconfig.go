@@ -335,9 +335,11 @@ func agentConfigDocumentToDTO(doc agentconfig.Document) restdtos.AgentConfigDocu
 		out.McpServers = make(restdtos.AgentConfigDocumentMcpServers, len(doc.MCPServers))
 		for name, server := range doc.MCPServers {
 			s := restdtos.AgentConfigMCPServer{
-				Args:    server.Args,
-				Env:     restdtos.AgentConfigMCPServerEnv(server.Env),
-				Headers: restdtos.AgentConfigMCPServerHeaders(server.Headers),
+				Args:          server.Args,
+				Env:           restdtos.AgentConfigMCPServerEnv(server.Env),
+				SecretEnv:     restdtos.AgentConfigMCPServerSecretEnv(secretRefsToDTO(server.SecretEnv)),
+				Headers:       restdtos.AgentConfigMCPServerHeaders(server.Headers),
+				SecretHeaders: restdtos.AgentConfigMCPServerSecretHeaders(secretRefsToDTO(server.SecretHeaders)),
 			}
 			if server.Command != "" {
 				s.Command = &server.Command
@@ -347,6 +349,24 @@ func agentConfigDocumentToDTO(doc agentconfig.Document) restdtos.AgentConfigDocu
 			}
 			out.McpServers[name] = s
 		}
+	}
+	return out
+}
+
+// secretRefsToDTO is refs' REST shape: each secret's name and its prefix,
+// left out when empty; nil for none.
+func secretRefsToDTO(refs map[string]agentconfig.SecretRef) map[string]restdtos.AgentConfigSecretReference {
+	if len(refs) == 0 {
+		return nil
+	}
+	out := make(map[string]restdtos.AgentConfigSecretReference, len(refs))
+	for name, ref := range refs {
+		r := restdtos.AgentConfigSecretReference{Secret: ref.Secret}
+		if ref.Prefix != "" {
+			prefix := ref.Prefix
+			r.Prefix = &prefix
+		}
+		out[name] = r
 	}
 	return out
 }

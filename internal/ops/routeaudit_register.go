@@ -31,6 +31,7 @@ var RouteAudits = []RouteAudit{
 	{Route: "POST /sessions/{sessionID}/provider-credentials", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/sandbox-secrets", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/opencode-config", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
+	{Route: "POST /sessions/{sessionID}/agent-config", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/automation-env-vars", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/cloud-identity-token", Exempt: ExemptSandbox, Reason: "the session's sandbox asks for a short-lived cloud token with its own session token; each mint is counted by cloud_identity_mint_total, and the binding it follows is audited where a person writes it"},
 	{Route: "POST /sessions/{sessionID}/cloud-identity-config", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
@@ -95,6 +96,7 @@ var RouteAudits = []RouteAudit{
 	{Route: "PUT /api/model-router/mode", Actions: []string{"model_router.mode_changed"}},
 	{Route: "POST /api/model-router/parameters", Actions: []string{"model_router.parameters_created"}},
 	{Route: "POST /api/model-router/parameters/{versionID}/activate", Actions: []string{"model_router.parameters_activated"}},
+	{Route: "PUT /api/model-router/sessions/{sessionID}/label", Actions: []string{"model_router.session_labelled"}},
 
 	// The decision inbox.
 	{Route: "POST /api/decision-inbox/merge", Actions: []string{"merge_pr", "shadow.would_have_merged"}},

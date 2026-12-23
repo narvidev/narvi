@@ -1068,7 +1068,7 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 	}
 }
 
-// TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget
+// TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget
 // is an adversarial-review MEDIUM fix's timing-budget proof,
 // mirroring TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget's
 // own shape exactly (a standalone test, not a new Validate() invariant --
@@ -1087,8 +1087,10 @@ func TestDefaultTimeouts_IdentityEmailFetchWorstCaseTimingBudget(t *testing.T) {
 // fetches, shares; this test proves the combined worst case leaves
 // meaningful headroom for every OTHER boot-time activity (git clone,
 // hooks, opencode serve's own readiness wait) that shares the same
-// ceiling.
-func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudget(t *testing.T) {
+// ceiling. A pi session fetches the agent configuration in place of
+// OpenCode's configuration and provider credentials, so the larger of the
+// two boots' fetches is summed.
+func TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget(t *testing.T) {
 	t.Parallel()
 
 	to := platform.DefaultTimeouts()
@@ -1106,17 +1108,21 @@ func TestDefaultTimeouts_SandboxSecretAndOpenCodeConfigFetchWorstCaseTimingBudge
 	openCodeConfigWorstCase := time.Duration(to.OpenCodeConfigFetchMaxAttempts)*to.OpenCodeConfigFetchTimeout +
 		time.Duration(to.OpenCodeConfigFetchMaxAttempts-1)*to.OpenCodeConfigFetchRetryMaxDelay
 	// The provider credentials are fetched, retried the same way, before
-	// `opencode serve` spawns, inside the same budget (§52.4).
+	// `opencode serve` spawns, inside the same budget (§52.4). A pi
+	// session fetches neither at boot, the agent configuration in their
+	// place, so the larger of the two boots' fetches is summed.
 	providerCredentialWorstCase := time.Duration(to.ProviderCredentialFetchMaxAttempts)*to.ProviderCredentialFetchTimeout +
 		time.Duration(to.ProviderCredentialFetchMaxAttempts-1)*to.ProviderCredentialFetchRetryMaxDelay
-	combinedWorstCase := sandboxSecretWorstCase + openCodeConfigWorstCase + providerCredentialWorstCase
+	agentConfigWorstCase := time.Duration(to.AgentConfigFetchMaxAttempts)*to.AgentConfigFetchTimeout +
+		time.Duration(to.AgentConfigFetchMaxAttempts-1)*to.AgentConfigFetchRetryMaxDelay
+	combinedWorstCase := sandboxSecretWorstCase + max(openCodeConfigWorstCase+providerCredentialWorstCase, agentConfigWorstCase)
 
 	if combinedWorstCase >= to.FirstConnectBudget {
-		t.Fatalf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v), want < FirstConnectBudget (%v)",
-			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, to.FirstConnectBudget)
+		t.Fatalf("boot fetches' combined worst case = %v (sandbox-secret %v + opencode-config %v + provider-credential %v, or agent-config %v in their place), want < FirstConnectBudget (%v)",
+			combinedWorstCase, sandboxSecretWorstCase, openCodeConfigWorstCase, providerCredentialWorstCase, agentConfigWorstCase, to.FirstConnectBudget)
 	}
 	if headroom := to.FirstConnectBudget - combinedWorstCase; headroom < minHeadroom {
-		t.Errorf("sandbox-secret + opencode-config + provider-credential combined fetch worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
+		t.Errorf("boot fetches' combined worst case = %v, headroom under FirstConnectBudget (%v) = %v, want >= %v for every other boot-time activity",
 			combinedWorstCase, to.FirstConnectBudget, headroom, minHeadroom)
 	}
 }
@@ -5023,6 +5029,25 @@ func TestValidate_ModelRouterRating(t *testing.T) {
 	defaults := platform.DefaultTimeouts()
 	if defaults.ModelRouterRatingTimeout != 10*time.Second || defaults.ModelRouterRatingGrace != 600*time.Millisecond {
 		t.Fatalf("defaults %v, %v; want 10s, 600ms", defaults.ModelRouterRatingTimeout, defaults.ModelRouterRatingGrace)
+	}
+}
+
+// TestValidate_ModelRouterReadoutWindow pins the model router's readout
+// window (technical plan §50.6): positive, 30 days by default, as every
+// other platform-wide analytics read.
+func TestValidate_ModelRouterReadoutWindow(t *testing.T) {
+	t.Parallel()
+	defaults := platform.DefaultTimeouts()
+	if defaults.ModelRouterReadoutWindow != 30*24*time.Hour || defaults.ModelRouterReadoutWindow != defaults.PlatformAnalyticsWindow {
+		t.Fatalf("ModelRouterReadoutWindow = %v, want 30 days, PlatformAnalyticsWindow's", defaults.ModelRouterReadoutWindow)
+	}
+	for _, window := range []time.Duration{0, -time.Hour} {
+		to := platform.DefaultTimeouts()
+		to.ModelRouterReadoutWindow = window
+		var pos *platform.TimeoutMustBePositiveError
+		if err := to.Validate(); !errors.As(err, &pos) || pos.Field != "ModelRouterReadoutWindow" {
+			t.Fatalf("Validate() with a window of %v = %v, want ModelRouterReadoutWindow refused as non-positive", window, err)
+		}
 	}
 }
 

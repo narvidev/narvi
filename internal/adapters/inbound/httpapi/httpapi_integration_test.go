@@ -977,8 +977,9 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Post("/{addedModelID}/retire", httpapi.RetireAddedModel(deps))
 		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(deps))
 	})
-	// /api/model-router[/mode|/parameters[/{versionID}/activate]] (§50.1,
-	// §50.2) -- mounted behind auth.Middleware, exactly like
+	// /api/model-router[/mode|/parameters[/{versionID}/activate]|/readout|
+	// /sessions/{sessionID}/label] (§50.1, §50.2, §50.6) -- mounted behind
+	// auth.Middleware, exactly like
 	// controlplane/serve.go's own wiring (see modelrouter.go's own doc
 	// comment).
 	router.Route("/api/model-router", func(r chi.Router) {
@@ -988,6 +989,8 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Put("/mode", httpapi.PutModelRouterMode(deps))
 		r.Post("/parameters", httpapi.CreateModelRouterVersion(deps))
 		r.Post("/parameters/{versionID}/activate", httpapi.ActivateModelRouterVersion(deps))
+		r.Get("/readout", httpapi.GetModelRouterReadout(deps))
+		r.Put("/sessions/{sessionID}/label", httpapi.LabelModelRouterSession(deps))
 	})
 	// /api/repos/{owner}/{repo}/false-positive-patterns (§22.4) --
 	// mounted behind auth.Middleware, exactly like cmd/control-plane/
@@ -1216,6 +1219,8 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		r.Put("/", httpapi.PutGlobalAgentConfig(rig.agentConfigDeps()))
 		r.Delete("/", httpapi.DeleteGlobalAgentConfig(rig.agentConfigDeps()))
 	})
+	router.Post("/sessions/{sessionID}/agent-config",
+		httpapi.AgentConfigDelivery(rig.sessions, rig.sandboxes, rig.prSessions, rig.agentConfigs))
 	// /api/automations ("automations: triggers & extras", §8.4) --
 	// mounted exactly like cmd/control-plane/main.go's own wiring (see
 	// automations.go's own doc comment).

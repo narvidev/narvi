@@ -67,11 +67,11 @@ export interface Prompt {
  */
 export interface ModelsFileEntry {
   /**
-   * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication.
+   * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication. An OPEN enum (manifest.json's openEnums): a later version may add a provider, which an agent that predates it refuses with the whole command.
    */
   provider: 'anthropic' | 'google' | 'openai';
   /**
-   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
+   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, and an agent that predates it refuses such a value with the whole command.
    */
   id: string;
   /**

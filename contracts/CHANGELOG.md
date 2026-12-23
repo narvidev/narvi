@@ -46,6 +46,145 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   (rows 2 and 32). The layout's bounds (10240 parts, 64 MiB announced) are
   the domain's (`decisiontrace.RequestLayout.Validate`).
 
+## [1.71.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §27.2, docs/DECISIONS.md "Where an MCP server's
+  credential comes from"): `AgentConfigMCPServer.secretEnv` (a command
+  server's) and `AgentConfigMCPServer.secretHeaders` (a url server's), by
+  name, each value an `AgentConfigSecretReference`: the name of the
+  sandbox secret the value is read from at delivery, and an optional
+  literal `prefix` before it (`Bearer ` for an `Authorization` header whose
+  secret holds the token alone). The document holds the secret's name and
+  never its value. A name is in `env` or in `secretEnv`, a header in
+  `headers` or in `secretHeaders` whatever its case, never both: a `400`
+  naming where. The server refuses a secret's name that a sandbox secret
+  could not have, as it refuses any other mistake in the document; whether
+  the secret exists is read at delivery, where one the session does not
+  have leaves its server out of that session, which is warned of it.
+- Added: `AgentConfigSecretReference`, `{ secret, prefix? }`.
+- Described: `AgentConfigMCPServer.command` and each of its `args` does
+  not start with `~`, which a runtime would read as a home directory (pi
+  reads it as its own, not the server's), and a server with
+  `secretHeaders` has an `https` url, or an `http` one to loopback
+  (`localhost`, 127.0.0.0/8, `::1`), so a secret never crosses the network
+  in clear. The server refuses either with a `400` naming where; the
+  sandbox agent leaves a stored document holding one out, with a warning.
+  A description changed: PATCH (row 35).
+- Two optional properties added to a definition a request and a response
+  both reach, and one `$defs` entry added: MINOR (rows 2 and 32). Every
+  other document stored before reads unchanged.
+
+### controlplane/testdata/routes.golden
+
+- Added: `POST /sessions/{sessionID}/agent-config`, the sandbox agent's
+  delivery route of the agent configuration documents (the global one and
+  the session's environment's, authenticated as every delivery route is,
+  neither for a pull request's review session). One route added: MINOR
+  (row 41).
+
+No MCP tool's schema changed.
+
+## [1.70.1]
+
+### manifest.json
+
+- Added: `openPatterns`, the patterns a later version may widen, read from
+  the merge-base manifest as `openEnums` is ("Relaxations"): a changed
+  pattern it lists is MINOR when the new pattern accepts every string the
+  old one did, which the checker proves over the two patterns, and MAJOR
+  otherwise (row 22). It lists `AddedModel.modelId`, `ModelsFileEntry.id`
+  and `SessionConfig.agentRuntime.defaultModel`.
+- Changed: `ProviderCredential.provider` and `ModelsFileEntry.provider`
+  join `openEnums`. No value is added and no pattern widened here: opening
+  one and using the opening are two different changes, and no row of the
+  rule table grades an entry, so the bump is a PATCH.
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ProviderCredential.provider`
+  is an open enum and `AddedModel.modelId` an open pattern.
+
+### sandbox-ws/v1/commands.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ModelsFileEntry.provider` is
+  an open enum and `ModelsFileEntry.id` an open pattern; an agent that
+  predates a later value refuses it with the whole command.
+
+### session-config/v1/session-config.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `agentRuntime.defaultModel` is
+  an open pattern; an agent that predates a later value refuses to boot on
+  it.
+
+## [1.70.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.6): `ModelRouterReadout`, the body `GET
+  /api/model-router/readout` answers: for one version, the sessions the
+  model router considered by reason, the rated ones by level, the rating
+  calls' outcomes, cost and latency, the picks, the turns that ran their
+  session's pick, the labels against the levels, the calibration factors
+  suggested from the labelled sessions of the version's rater, another
+  version replayed over the same sessions (or why it cannot be), and the
+  picks' estimated cost, `not_measured` until a turn's tokens are
+  recorded. It is bounded: `since` is the instant it counts from, never
+  further back than `windowDays` (30 by default), and it counts at most
+  the version's newest 10,000 sessions and reads the newest 10,000
+  labels, `truncated` and `suggestion.truncated` saying when more were
+  left out. A replay picks a model only when a credential that is not a
+  person's own is served for its provider. It carries no content. Its
+  parts are
+  `ModelRouterReadoutVersion`, `ModelRouterReadoutSessions`,
+  `ModelRouterReadoutReasonCount`, `ModelRouterLevelCounts`,
+  `ModelRouterReadoutRatings`, `ModelRouterReadoutPickCount`,
+  `ModelRouterReadoutTurns`, `ModelRouterReadoutLabels`,
+  `ModelRouterReadoutLabelCell`, `ModelRouterReadoutSuggestion`,
+  `ModelRouterReadoutReplay` and `ModelRouterReadoutCost`. `$defs`
+  entries added, referenced by no existing schema: MINOR (row 32).
+  `ModelRouterReadoutReasonCount.reason`,
+  `ModelRouterReadoutPickCount.source`,
+  `ModelRouterReadoutReplay.notComparable` and
+  `ModelRouterReadoutCost.status` are open enums, listed in
+  `manifest.json`'s `openEnums`.
+- Added (technical plan §50.6): `LabelModelRouterSessionRequest`, the body
+  of `PUT /api/model-router/sessions/{sessionID}/label`, an
+  administrator's calibration label on a rated session (`level`, XS to
+  XL). A `$defs` entry added: MINOR (row 32).
+- Added (technical plan §50.6): `SessionRoutingDecision.rated`, whether
+  the session's rater stated a distribution the router can read, so it
+  can be labelled, and `SessionRoutingDecision.label`, the administrator's
+  label, null while unlabelled. Two properties added to a response, always
+  present: MINOR (row 3, platform to client). The MCP twin of get session
+  carries them (`tools.golden.json` regenerated).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/readout` and `PUT
+  /api/model-router/sessions/{sessionID}/label`. Routes added: MINOR
+  (row 41).
+
+## [1.69.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): the review engine bundle's
+  descriptions name every bound the platform checks in Go
+  (`verdictwire.ValidateBundle`), and what is never cut to meet one.
+  `ReviewEngineBundle`: the whole bundle at 32 MiB once encoded, every text
+  valid UTF-8 and cut on a character boundary. `ReviewEngineBase.ref`,
+  `ReviewEngineBranch.ref` and `ReviewEngineStack.ultimateBaseRef`: 255
+  bytes, never cut. `ReviewEngineModel.model` and `effort` and
+  `ReviewEngineCounterReviewer.model`: 200 bytes, never cut, a model
+  printable text. `ReviewEngineArchDecision`'s three texts: 8000 bytes, was
+  2000, the size a decision a verdict may post can take once stored.
+- Changed, description only (PATCH, row 35): `ReviewRunPass.model` is
+  printable text of at most 200 bytes, was 128, so any model a bundle names
+  can be stated back. No type, enum, pattern or bound of the schema
+  changed.
+
 ## [1.69.0]
 
 ### rest/v1/dtos.schema.json

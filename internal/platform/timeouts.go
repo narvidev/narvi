@@ -3062,6 +3062,19 @@ type Timeouts struct {
 	// the rating runs while the sandbox boots, and a warm sandbox waits at
 	// most this long. Validate keeps it positive.
 	ModelRouterRatingGrace time.Duration
+	// ModelRouterReadoutWindow bounds the model router's readout (GET
+	// /api/model-router/readout, technical plan §50.6): it counts the
+	// sessions considered, and the labelled sessions it suggests factors
+	// from, within this window back from the request, a since further back
+	// read as the window's start -- the "explicit active/recent window,
+	// never an unbounded scan" discipline PlatformAnalyticsWindow applies to
+	// every other platform-wide analytics read, at the same 30 days ("a
+	// month of history is long enough for a stable rollup, bounded"). A
+	// distinct field: it bounds the router's record, session_routing, not
+	// the sessions' and turns' rollups. platform.MaxModelRouterReadoutSessions
+	// and platform.MaxModelRouterReadoutLabels bound how many rows a request
+	// reads within it. Validate keeps it positive.
+	ModelRouterReadoutWindow time.Duration
 
 	// EvalLiveRunDeadline bounds a live run of the review bench
 	// (technical plan §21.5, internal/evalbench's RunLive): past it, no
@@ -3961,6 +3974,22 @@ type Timeouts struct {
 	OpenCodeConfigFetchMaxAttempts    int
 	OpenCodeConfigFetchRetryBaseDelay time.Duration
 	OpenCodeConfigFetchRetryMaxDelay  time.Duration
+
+	// AgentConfigFetchTimeout (§27.2) bounds one attempt at the control
+	// plane's /sessions/{id}/agent-config delivery route
+	// (credentials.CPClient.FetchAgentConfig), tried up to
+	// AgentConfigFetchMaxAttempts times at a pi session's boot, after the
+	// sandbox secrets and in place of the OpenCode configuration, which a
+	// pi session never fetches; AgentConfigFetchRetryBaseDelay and
+	// AgentConfigFetchRetryMaxDelay space the attempts. Not specified;
+	// chosen as OpenCodeConfigFetch*'s values, for a call of the same size
+	// (two documents of at most 256 KiB), so a boot's worst case is
+	// unchanged whichever runtime it runs
+	// (TestDefaultTimeouts_SandboxSecretAndConfigFetchWorstCaseTimingBudget).
+	AgentConfigFetchTimeout        time.Duration
+	AgentConfigFetchMaxAttempts    int
+	AgentConfigFetchRetryBaseDelay time.Duration
+	AgentConfigFetchRetryMaxDelay  time.Duration
 
 	// AutomationEnvVarFetchTimeout (§8 item 4, "automation env vars
 	// reach the process, not just the prompt") bounds a SINGLE ATTEMPT at
@@ -5243,6 +5272,7 @@ func DefaultTimeouts() Timeouts {
 		AddedModelProbeMaxInconclusive:     3,                      // §45.3; chosen
 		ModelRouterRatingTimeout:           10 * time.Second,       // §50.4; chosen, as IntentClassifierLLMTimeout
 		ModelRouterRatingGrace:             600 * time.Millisecond, // §50.4; the owner's design's figure
+		ModelRouterReadoutWindow:           30 * 24 * time.Hour,    // §50.6; not specified, mirrors PlatformAnalyticsWindow's own "a month, bounded" reasoning
 
 		EvalLiveRunDeadline: 320 * time.Minute, // §21.5; chosen: five TurnDeadlines and a margin, under the live workflow's job timeout -- see field doc comment
 		EvalLiveStopDrain:   30 * time.Second,  // §21.5; chosen: the bound the adapter gives one request, the abort's included -- see field doc comment
@@ -5317,6 +5347,10 @@ func DefaultTimeouts() Timeouts {
 		OpenCodeConfigFetchMaxAttempts:    3,                      // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchMaxAttempts
 		OpenCodeConfigFetchRetryBaseDelay: 500 * time.Millisecond, // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryBaseDelay
 		OpenCodeConfigFetchRetryMaxDelay:  2 * time.Second,        // adversarial-review MEDIUM fix; mirrors SandboxSecretFetchRetryMaxDelay
+		AgentConfigFetchTimeout:           10 * time.Second,       // §27.2; not specified, chosen as OpenCodeConfigFetchTimeout
+		AgentConfigFetchMaxAttempts:       3,                      // §27.2; chosen as OpenCodeConfigFetchMaxAttempts
+		AgentConfigFetchRetryBaseDelay:    500 * time.Millisecond, // §27.2; chosen as OpenCodeConfigFetchRetryBaseDelay
+		AgentConfigFetchRetryMaxDelay:     2 * time.Second,        // §27.2; chosen as OpenCodeConfigFetchRetryMaxDelay
 
 		AutomationEnvVarFetchTimeout:        10 * time.Second,       // §8 item 4; not specified, chosen, matches SandboxSecretFetchTimeout's own reasoning
 		AutomationEnvVarFetchMaxAttempts:    3,                      // mirrors SandboxSecretFetchMaxAttempts
@@ -5828,6 +5862,9 @@ func (t Timeouts) Validate() error {
 	// and a fraction of one, not the minutes MinTimeoutMargin separates.
 	mustBePositive("ModelRouterRatingTimeout", t.ModelRouterRatingTimeout)
 	mustBePositive("ModelRouterRatingGrace", t.ModelRouterRatingGrace)
+	// §50.6, the readout's window: positive, or the readout would count
+	// nothing at all.
+	mustBePositive("ModelRouterReadoutWindow", t.ModelRouterReadoutWindow)
 	if t.ModelRouterRatingGrace > 0 && t.ModelRouterRatingTimeout > 0 && t.ModelRouterRatingGrace >= t.ModelRouterRatingTimeout {
 		errs = append(errs, &TimeoutInvariantError{
 			Chain:       "ModelRouterRatingTimeout > ModelRouterRatingGrace",

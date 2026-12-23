@@ -734,18 +734,21 @@ const (
 	ActionManageAddedModels Action = "manage_added_models"
 
 	// ActionManageModelRouter gates every write of the model router
-	// (technical plan §50.1, §50.2): setting its trigger (PUT
+	// (technical plan §50.1, §50.2, §50.6): setting its trigger (PUT
 	// /api/model-router/mode), saving a version of its parameters (POST
-	// /api/model-router/parameters) and activating one (POST
-	// /api/model-router/parameters/{versionID}/activate). One action for
-	// one lifecycle, on ActionManageAddedModels' precedent. Admin only: the
+	// /api/model-router/parameters), activating one (POST
+	// /api/model-router/parameters/{versionID}/activate) and labelling a
+	// rated session for calibration (PUT
+	// /api/model-router/sessions/{sessionID}/label), labels becoming a
+	// version's factors once saved. One action for one lifecycle, on
+	// ActionManageAddedModels' precedent. Admin only: the
 	// trigger and the active version decide which model every routed
 	// session of the deployment runs on, as a model's prices feed every
 	// session's spend. Each write is refused with an MCP grant on the
 	// request, as a platform switch's is: an agent-held credential never
 	// moves the deployment's spend. Reading the router is NOT this action:
-	// GET /api/model-router is gated by ActionViewAnalytics, as GET
-	// /api/models is.
+	// GET /api/model-router and its readout, GET /api/model-router/readout,
+	// are gated by ActionViewAnalytics, as GET /api/models is.
 	ActionManageModelRouter Action = "manage_model_router"
 	// ActionConfigureRequestStore turns a repository's request store on
 	// and off (technical plan §52.4: the exact provider request of each

@@ -9,12 +9,14 @@ import (
 
 // diffCtx carries everything a single def-pair comparison needs beyond the
 // two schema nodes themselves: each side's own $defs (for $ref
-// resolution) and the MERGE-BASE manifest's openEnums set (§6.3 design
-// spec §3: "relaxations are read from the MERGE-BASE manifest only").
+// resolution) and the MERGE-BASE manifest's openEnums and openPatterns sets
+// (§6.3 design spec §3: "relaxations are read from the MERGE-BASE manifest
+// only").
 type diffCtx struct {
-	baseR     resolver
-	headR     resolver
-	openEnums map[string]bool
+	baseR        resolver
+	headR        resolver
+	openEnums    map[string]bool
+	openPatterns map[string]bool
 	// visited is the self-reference recursion guard (D17/D22): once
 	// diffNode has dereferenced a given (base $ref target, head $ref
 	// target, Direction) triple once within this ctx's own diff, a later
@@ -174,10 +176,16 @@ func intoDef(l loc, baseTermName, headTermName string) loc {
 // that down makes the root-level diff (rootdiff.go) able to reuse the
 // exact same machinery instead of duplicating it).
 func DiffDef(baseDefs, headDefs map[string]any, name string, dir Direction, openEnums map[string]bool) ([]Finding, error) {
+	return diffDef(baseDefs, headDefs, name, dir, openEnums, nil)
+}
+
+// diffDef is DiffDef for a surface that opens patterns too.
+func diffDef(baseDefs, headDefs map[string]any, name string, dir Direction, openEnums, openPatterns map[string]bool) ([]Finding, error) {
 	ctx := &diffCtx{
-		baseR:     resolver{defs: baseDefs},
-		headR:     resolver{defs: headDefs},
-		openEnums: openEnums,
+		baseR:        resolver{defs: baseDefs},
+		headR:        resolver{defs: headDefs},
+		openEnums:    openEnums,
+		openPatterns: openPatterns,
 	}
 	// Pre-seed the recursion guard (D17/D22) with this def's own identity.
 	// diffNode's own visitOnce call only fires when it encounters a LIVE
@@ -535,7 +543,7 @@ func (c *diffCtx) diffResolved(bObj, hObj map[string]any, dir Direction, l loc) 
 	mark("const")
 	findings = append(findings, diffFormat(bObj, hObj, dir, l.ptr)...)
 	mark("format")
-	findings = append(findings, diffPattern(bObj, hObj, dir, l.ptr)...)
+	findings = append(findings, c.diffPattern(bObj, hObj, dir, l)...)
 	mark("pattern")
 	findings = append(findings, diffNumericFloor(bObj, hObj, dir, l.ptr, "minimum")...)
 	mark("minimum")
@@ -922,16 +930,29 @@ func diffFormat(base, head map[string]any, dir Direction, ptr string) []Finding 
 
 // --- pattern (rows 20, 21, 22) ---
 
-func diffPattern(base, head map[string]any, dir Direction, ptr string) []Finding {
+// diffPattern grades a changed pattern MAJOR in both directions, unless the
+// MERGE-BASE manifest's openPatterns lists it, under its defining pointer on
+// both sides as openEnums is read (diffEnum), AND the new pattern accepts
+// every string the old one did (patternRefusal): an opening lets a pattern
+// widen, never narrow or move.
+func (c *diffCtx) diffPattern(base, head map[string]any, dir Direction, l loc) []Finding {
 	b, bHas := base["pattern"].(string)
 	h, hHas := head["pattern"].(string)
 	switch {
 	case !bHas && hHas:
-		return []Finding{ruleFinding("20", dir, severityPair{SeverityMinor, SeverityMajor}, ptr+"/pattern", "pattern added: "+h)}
+		return []Finding{ruleFinding("20", dir, severityPair{SeverityMinor, SeverityMajor}, l.ptr+"/pattern", "pattern added: "+h)}
 	case bHas && !hHas:
-		return []Finding{ruleFinding("21", dir, severityPair{SeverityMajor, SeverityMinor}, ptr+"/pattern", "pattern removed: "+b)}
+		return []Finding{ruleFinding("21", dir, severityPair{SeverityMajor, SeverityMinor}, l.ptr+"/pattern", "pattern removed: "+b)}
 	case bHas && hHas && b != h:
-		return []Finding{ruleFinding("22", dir, majorMajor, ptr+"/pattern", fmt.Sprintf("pattern changed: %s -> %s", b, h))}
+		sev, msg := majorMajor, fmt.Sprintf("pattern changed: %s -> %s", b, h)
+		if c.openPatterns[l.defPtr] && c.openPatterns[l.oldDefPtr] {
+			if why := patternRefusal(b, h); why == "" {
+				sev = severityPair{SeverityMinor, SeverityMinor}
+			} else {
+				msg += " (open in openPatterns, but only to a pattern accepting every string the old one does: " + why + ")"
+			}
+		}
+		return []Finding{ruleFinding("22", dir, sev, l.ptr+"/pattern", msg)}
 	default:
 		return nil
 	}

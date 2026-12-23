@@ -780,6 +780,45 @@ version answers `409`. Each write is audited (`model_router.mode_changed`,
 `model_router.parameters_created`, `model_router.parameters_activated`) in
 its own transaction.
 
+**The model router's readout and calibration labels.** The readout (technical
+plan §50.6) counts what the router recorded under one version (the active one
+when none is named) over the last 30 days, or since a later instant when one
+is given: the sessions by reason, the rated ones by level, the rating calls'
+outcomes, cost and latency, the picks, the turns that ran their session's
+pick, the labels against the levels, and calibration factors suggested from
+the labelled sessions of the version's rater. It counts at most the newest
+10,000 sessions and reads the newest 10,000 labels, and says when it left
+older ones out. Naming another version with `compare` replays it over the
+same sessions from what their rater stated, unless the two raters differ (the
+model, the instruction or the input cap), which reads "not comparable"; as in
+a session, a model is picked only when a key that is not a person's own is
+stored for its provider. The picks' estimated cost reads "not measured" until
+a turn's tokens are recorded. It carries no prompt, answer text, instruction
+or session id. An
+administrator labels a rated session with the level its work truly was; the
+label changes no decision and no turn. To save the suggested factors, save a
+new version from the active one with them as its calibration.
+
+```json narvi-command
+{"name": "Read the model router's readout", "route": "GET /api/model-router/readout"}
+```
+
+```json narvi-command
+{"name": "Label a session for the model router's calibration", "route": "PUT /api/model-router/sessions/{sessionID}/label"}
+```
+
+**Negative.** The readout is open to every role that reads the analytics; a
+malformed version id or instant answers `400`, a version that does not exist
+`404`, and so does naming none while none is active. Labelling is
+**admin-only** (`manage_model_router`), from an interactive session: a
+maintainer, member or viewer gets `403`, and so does a request carrying an
+agent's MCP grant. A level other than XS, S, M, L or XL answers `400`, a
+session that does not exist `404`, and one whose rater stated no distribution
+the router can read (never considered, not routed, failed, or not a
+distribution) `409`. Each label is audited (`model_router.session_labelled`,
+the level before and after) in its own transaction; setting the label the
+session already has writes nothing.
+
 ## Members, identities, and audit log
 
 ```json narvi-command
@@ -1494,7 +1533,26 @@ JSON object holding `mcpServers`, `instructions`, or both, each server a
 `command` (with `args` and `env`) or a `url` (with `headers`). Any other
 key, at any level, is refused with a `400` naming where it is. Values are
 literal, and the document is returned in full: it is configuration, never
-a secret. A write is refused to an agent-held credential and audited.
+a secret; a `command` or an argument starting with `~` is refused, so a
+path is written whole. A credential goes in `secretEnv` or `secretHeaders`
+instead, each entry naming a sandbox secret and an optional literal
+prefix, as in `"Authorization": {"secret": "DOCS_TOKEN", "prefix":
+"Bearer "}`: the document holds the secret's name, and the value is read
+when a sandbox boots. A server given `secretHeaders` has an `https` url,
+or an `http` one to loopback. A write is refused to an agent-held
+credential and audited.
+
+A pi session reads both documents when its sandbox boots, never in a pull
+request's review: the environment's server replaces the global one of the
+same name, and the instructions follow the agent's own, global ones first.
+A server whose secret the session does not have is left out of that
+sandbox, and the session's first turn says so, naming the server and the
+secret. A server that fails to start is named in a warning too, with its
+state and a cause Narvi knows (its command was not found, it answered HTTP
+403, it asks for a sign-in), never the text of its error, which may quote
+what the server wrote. A turn's text starting with `/mcp` reaches the
+agent as written. A plan-mode turn calls no MCP server. An edit reaches
+the next sandbox a session boots.
 
 ```json narvi-command
 {"name": "Get the global agent config", "route": "GET /api/agent-config"}

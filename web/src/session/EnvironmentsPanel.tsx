@@ -299,7 +299,7 @@ export function AgentConfigEditor({ scope, canManage }: { scope: AgentConfigScop
   return (
     <div>
       <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
-        A JSON object holding <code>mcpServers</code> (each a <code>command</code> with <code>args</code> and <code>env</code>, or a <code>url</code> with <code>headers</code>) and <code>instructions</code> (texts appended to the agent&apos;s own). Values are literal.
+        A JSON object holding <code>mcpServers</code> (each a <code>command</code> with <code>args</code> and <code>env</code>, or a <code>url</code> with <code>headers</code>) and <code>instructions</code> (texts appended to the agent&apos;s own). Values are literal. A credential goes in <code>secretEnv</code> or <code>secretHeaders</code>, naming a sandbox secret, as in <code>{'{"secret": "DOCS_TOKEN", "prefix": "Bearer "}'}</code>: the document holds its name, never its value.
       </p>
       {notConfigured && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>No document saved for this scope yet.</p>}
       <textarea
