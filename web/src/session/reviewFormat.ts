@@ -171,6 +171,48 @@ export function couldNotReadKindLabel(kind: string): string {
   }
 }
 
+// Technical plan §26.1 (what a finding says of its own repair): the class of
+// what fails, how wide the fix must be, and why the server asks for a
+// rethink. The web shows the server's answer (ReviewReadoutFinding.
+// repairScope) and never derives it from the rest.
+
+/** defectClassLabel names a finding's defect class (ReviewReadoutFinding.defectClass, an open enum) in the posted comment's words (review.DefectClassLabel on the server); a class this build does not know is shown as it arrives. */
+export function defectClassLabel(defectClass: string): string {
+  switch (defectClass) {
+    case 'input_validation':
+      return 'input validation'
+    case 'error_path':
+      return 'error path'
+    case 'concurrency_ordering':
+      return 'concurrency and ordering'
+    case 'authorization_identity':
+      return 'authorization and identity'
+    case 'resource_bounds':
+      return 'resource bounds'
+    case 'data_integrity':
+      return 'data integrity'
+    case 'contract_compatibility':
+      return 'contract and compatibility'
+    case 'test_only':
+      return 'test only'
+    default:
+      return defectClass
+  }
+}
+
+/**
+ * askedRepairScope is the repair scope a finding's card shows: none for a
+ * finding that is resolved or that a person dismissed, which asks for no
+ * repair, and none for `local`, the cited place the card already names. A
+ * server that predates the standing sends none; such a finding counts by its
+ * status.
+ */
+export function askedRepairScope(finding: StandingOf & { repairScope?: string }): string | null {
+  const settled = finding.standing === undefined || finding.standing === null ? finding.status !== 'open' : finding.standing === 'resolved' || finding.standing === 'dismissed'
+  if (settled || !finding.repairScope || finding.repairScope === 'local') return null
+  return finding.repairScope
+}
+
 export function ciConclusionTone(conclusion: string): ChipTone {
   if (conclusion === 'success') return 'ok'
   if (conclusion === 'failure') return 'crit'

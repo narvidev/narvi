@@ -1,5 +1,5 @@
 {
-  "version": "1.70.1",
+  "version": "1.75.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -77,6 +77,9 @@
     "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/standing",
     "rest/v1/dtos.schema.json#/$defs/ReviewFinding/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/status",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/defectClass",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/repairScope",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/reportedRepairScope",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingStatusCount/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingSourceCount/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewEngineBundle/properties/mode",

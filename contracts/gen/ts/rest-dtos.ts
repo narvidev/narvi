@@ -2097,6 +2097,47 @@ export interface ReviewReadoutFinding {
    * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or the pull request's newest verdict posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
    */
   fixedHeadSha?: string | null;
+  /**
+   * Technical plan 26.1: what fails, from the reviewer's closed list, as the finding's latest publication named it. Absent when it named none: a low finding may, and a finding from before the list does. An open enum: a later list adds classes without a MAJOR, so a consumer shows one it does not know as it arrives. Display only: nothing that decides a standing, a count or a merge reads it.
+   */
+  defectClass?:
+    | 'input_validation'
+    | 'error_path'
+    | 'concurrency_ordering'
+    | 'authorization_identity'
+    | 'resource_bounds'
+    | 'data_integrity'
+    | 'contract_compatibility'
+    | 'test_only';
+  /**
+   * Technical plan 26.1: how wide the finding's fix must be: 'local' (the cited place), 'pattern' (every place the same cause shows, which repairLocator finds) or 'rethink' (the approach itself). The server's answer: 'rethink' when it asks for one itself (rethinkAfter), the reviewer's own scope (reportedRepairScope) otherwise. Absent when neither named one. An open enum: a consumer shows a value it does not know as it arrives. Display only, as defectClass is.
+   */
+  repairScope?: 'local' | 'pattern' | 'rethink';
+  /**
+   * The scope the reviewer wrote on the finding's latest publication, whatever the server asks for; absent when it wrote none. An open enum, as repairScope is.
+   */
+  reportedRepairScope?: 'local' | 'pattern' | 'rethink';
+  /**
+   * Present when reportedRepairScope is 'pattern', absent otherwise: the search or the symbol that finds every place the same cause shows, as the reviewer wrote it less placeholder tokens. Reviewer text, at most 512 bytes when posted: a consumer renders it as text.
+   */
+  repairLocator?: string;
+  rethinkAfter?: FindingRethinkAfter;
+}
+/**
+ * Why the server asks for a rethink of a finding (technical plan 26.1): its defect class came back after another finding of the same pull request was fixed. Absent on a finding the server asks for none of, and once it no longer reads true (the finding dismissed, or that fix no longer holding).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "FindingRethinkAfter".
+ */
+export interface FindingRethinkAfter {
+  /**
+   * The earlier finding, another of the same readout's findings.
+   */
+  identityHash: string;
+  /**
+   * The head that finding's fix reached: the head of the review that confirmed it, or the commit that applied its suggestion. Null when none was recorded.
+   */
+  headSha: string | null;
 }
 /**
  * One prior verdict on this PR, summarized for the merge readout's own 'History' rail (§26.1 item 5) -- never the full ReviewReadoutVerdict shape, which only the latest verdict needs in full.

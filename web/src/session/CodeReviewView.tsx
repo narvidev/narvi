@@ -57,7 +57,7 @@ import { applySuggestion, getReviewReadout, listFalsePositivePatterns, rebutRevi
 import { falsePositivePatternQueryKeys, reviewQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
 import { formatRelativeTime } from './relativeTime'
-import { additionCheckReason, additionsRunSummary, blockerNote, couldNotReadKindLabel, descriptionAdequacyTone, findingStandingChip, findingStatusText, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
+import { additionCheckReason, additionsRunSummary, askedRepairScope, blockerNote, couldNotReadKindLabel, defectClassLabel, descriptionAdequacyTone, findingStandingChip, findingStatusText, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 import { LocalDateTime } from './Timestamp'
@@ -283,13 +283,66 @@ export function SuggestedFix({ text }: { text: string }) {
   )
 }
 
+/**
+ * RepairNote says how wide a finding's fix must be, in the posted comment's
+ * words (technical plan §26.1, mockups decision 83): every place the same
+ * cause shows, with the search that finds them, or the approach itself. When
+ * it is the server that asks for a rethink (rethinkAfter), it names the
+ * defect class that came back, the finding it came back after and the head
+ * that finding's fix reached, and what the review had said. The locator, the
+ * path and the identity are shown as text.
+ */
+function RepairNote({ finding, scope, earlier }: { finding: ReviewReadoutFinding; scope: string; earlier?: ReviewReadoutFinding }) {
+  const locator = finding.repairLocator ? <code>{truncateForDisplay(finding.repairLocator, 512)}</code> : null
+  const after = finding.rethinkAfter
+  const said = finding.reportedRepairScope
+  return (
+    <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
+      {scope === 'pattern' && (
+        <>
+          Repair every place the same cause shows
+          {locator ? <>: {locator}</> : '.'}
+        </>
+      )}
+      {scope === 'rethink' && 'Repair: rethink the approach, not this place.'}
+      {scope !== 'pattern' && scope !== 'rethink' && (
+        <>
+          Repair: <T text={scope} />.
+        </>
+      )}
+      {scope === 'rethink' && after && (
+        <>
+          {' '}
+          Its class{finding.defectClass && <>, {<T text={defectClassLabel(finding.defectClass)} />},</>} came back after finding <code>{after.identityHash.slice(0, 12)}</code>
+          {earlier && (
+            <>
+              {' '}
+              (<code>{truncateForDisplay(earlier.filePath, 512)}</code>)
+            </>
+          )}{' '}
+          was fixed{after.headSha ? <> at <code>{after.headSha.slice(0, 7)}</code></> : ' (head not recorded)'}
+          {said && (
+            <>
+              ; the review said <T text={said} />
+            </>
+          )}
+          {said === 'pattern' && locator ? <>: {locator}</> : '.'}
+        </>
+      )}
+    </p>
+  )
+}
+
 export function FindingCard({
   finding,
+  earlier,
   canAct,
   sessionId,
   lead = false,
 }: {
   finding: ReviewReadoutFinding
+  /** earlier is the finding rethinkAfter names, from the same readout. */
+  earlier?: ReviewReadoutFinding
   canAct: boolean
   sessionId: string
   /** lead is the list's first open finding: the only one whose action is the filled primary button (mockups decision 65: one filled button per area). */
@@ -323,6 +376,8 @@ export function FindingCard({
   // not read; a person, not the author, decides it.
   const standingChip = findingStandingChip(finding)
   const couldNotRead = finding.standing === 'could_not_read' ? (finding.couldNotRead ?? null) : null
+  // §26.1: how wide the fix must be (mockups decision 83).
+  const repairScope = askedRepairScope(finding)
   const locLine = finding.startLine > 0 ? `${finding.startLine}${finding.endLine > finding.startLine ? `-${finding.endLine}` : ''}` : finding.line !== null && finding.line !== undefined ? String(finding.line) : null
 
   return (
@@ -351,11 +406,23 @@ export function FindingCard({
             {unverified ? 'unverified addition' : 'counter-review addition, checked'}
           </span>
         )}
+        {repairScope === 'rethink' && (
+          <span className="chip warn" style={{ marginLeft: 6 }}>
+            <span className="dot" />
+            rethink
+          </span>
+        )}
       </div>
       <span className="loc">
         <T text={finding.filePath} />
         {locLine ? `:${locLine}` : ''}
         {finding.startLine === 0 && ' · position unresolved'}
+        {finding.defectClass && (
+          <>
+            {' · '}
+            <T text={defectClassLabel(finding.defectClass)} />
+          </>
+        )}
       </span>
       <p>
         <T text={finding.description} />
@@ -366,6 +433,7 @@ export function FindingCard({
         </p>
       )}
       {unverified && <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>Added by the counter-review and not fact-checked: {additionCheckReason(finding.additionCheck)}.</p>}
+      {repairScope && <RepairNote finding={finding} scope={repairScope} earlier={earlier} />}
       {finding.suggestedFix && <SuggestedFix text={truncateForDisplay(finding.suggestedFix, 8000)} />}
       {finding.status === 'rebutted' && finding.rebuttalText && (
         <p style={{ color: 'var(--muted)', fontSize: 'var(--text-label)' }}>
@@ -430,6 +498,7 @@ export function FindingsAppendix({ findings, canAct, sessionId, defaultOpen = fa
   const blockingCount = listed.filter(holdsForAuthor).length
   const forPersonCount = listed.filter((f) => f.standing === 'could_not_read').length
   const leadHash = listed.find((f) => f.status === 'open')?.identityHash
+  const earlierOf = (f: ReviewReadoutFinding) => (f.rethinkAfter ? findings.find((e) => e.identityHash === f.rethinkAfter?.identityHash) : undefined)
   return (
     <div className="turn-block">
       <button type="button" className="appendix-toggle" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
@@ -438,13 +507,13 @@ export function FindingsAppendix({ findings, canAct, sessionId, defaultOpen = fa
       {open && (
         <div className="timeline" style={{ padding: 0, marginTop: 10 }}>
           {listed.map((f) => (
-            <FindingCard key={f.identityHash} finding={f} canAct={canAct} sessionId={sessionId} lead={f.identityHash === leadHash} />
+            <FindingCard key={f.identityHash} finding={f} earlier={earlierOf(f)} canAct={canAct} sessionId={sessionId} lead={f.identityHash === leadHash} />
           ))}
           {unverified.length > 0 && (
             <>
               <h3>Unverified -- added by the counter-review and not fact-checked ({unverified.length})</h3>
               {unverified.map((f) => (
-                <FindingCard key={f.identityHash} finding={f} canAct={canAct} sessionId={sessionId} />
+                <FindingCard key={f.identityHash} finding={f} earlier={earlierOf(f)} canAct={canAct} sessionId={sessionId} />
               ))}
             </>
           )}

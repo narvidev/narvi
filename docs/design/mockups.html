@@ -4362,16 +4362,18 @@
             </div>
           </div>
 
-          <button class="appendix" aria-expanded="true">▾ Findings (4 total, 2 blocking, 1 for a person)</button>
+          <button class="appendix" aria-expanded="true">▾ Findings (5 total, 2 blocking, 1 for a person)</button>
 
           <div class="card finding high">
             <div class="who"><b>== on the HMAC digest leaks timing. Failure scenario: an attacker measures response…</b>
               <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="mk" title="Decision 9">9</span></div>
-            <span class="loc">internal/webhooks/verify.go:41</span>
+            <span class="loc">internal/webhooks/verify.go:41 · authorization and identity</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair every place the same cause shows:
+            <code>rg -n 'sig ==' internal/webhooks</code> <span class="mk" title="Decision 83">83</span></p>
             <pre class="snippet diff"><span class="dl del"><b>-</b>	if sig == expected {</span>
 <span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
             <div class="btnrow">
@@ -4383,9 +4385,14 @@
           <div class="card finding">
             <div class="who"><b>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of…</b>
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
-              <span class="chip crit"><span class="dot"></span>open</span></div>
-            <span class="loc">internal/webhooks/verify.go:58</span>
+              <span class="chip crit"><span class="dot"></span>open</span>
+              <span class="chip warn"><span class="dot"></span>rethink</span>
+              <span class="mk" title="Decision 83">83</span></div>
+            <span class="loc">internal/webhooks/verify.go:58 · input validation</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair: rethink the approach, not this place. Its class,
+            input validation, came back after finding <code>a2f6c8e0d317</code> (<code>internal/webhooks/routes.go</code>) was
+            fixed at <code>7c41e9a</code>; the review said local.</p>
             <pre class="snippet diff"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span>
 <span class="dl add"><b>+</b>		return errStaleTimestamp</span>
 <span class="dl add"><b>+</b>	}</span></pre>
@@ -4401,7 +4408,7 @@
               <span class="chip neutral"><span class="dot"></span>rebutted</span>
               <span class="chip warn"><span class="dot"></span>dismissed: holds auto-merge</span>
               <span class="mk" title="Decision 80">80</span></div>
-            <span class="loc">docs/webhooks.md:12</span>
+            <span class="loc">docs/webhooks.md:12 · contract and compatibility</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
@@ -4412,7 +4419,7 @@
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
               <span class="chip ok"><span class="dot"></span>fixed at 7c41e9a</span>
               <span class="mk" title="Decision 81">81</span></div>
-            <span class="loc">internal/webhooks/routes.go:44</span>
+            <span class="loc">internal/webhooks/routes.go:44 · input validation</span>
             <p>A delivery with no signature header is treated as unsigned instead of refused.</p>
           </div>
 
@@ -4422,7 +4429,7 @@
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="chip warn"><span class="dot"></span>a person decides</span>
               <span class="mk" title="Decision 72">72</span></div>
-            <span class="loc">internal/webhooks/verify.go:22</span>
+            <span class="loc">internal/webhooks/verify.go:22 · authorization and identity</span>
             <p>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no
             secret set accepts any signature.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">Rests on <code>github.com/acme/signing v3.2.0, hmac.go</code>
@@ -6416,6 +6423,16 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the calm tone of a fix that landed, and the posted comment lists it under "Confirmed fixed by this review". The
         confirmation lapses: the next review checks it again and a restatement makes it open, a head back where it was
         stated makes it open, and a rebuttal makes it rebutted. Silence never confirms anything.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">83</span><b>A finding says how wide its fix must be, and why</b></div>
+        <p>Decided by the owner on 2026-12-21 (Step 269). A finding's location is followed by its defect class, one of the
+        reviewer's closed list (<code>ReviewReadoutFinding.defectClass</code>); a class this build does not know shows as it
+        arrives. How wide the fix must be is the server's answer (<code>repairScope</code>), never derived: a
+        <code>pattern</code> adds a line with the search that finds every place the same cause shows, a
+        <code>rethink</code> a chip and a line, a <code>local</code> one nothing. When it is the server that asks for the
+        rethink, the defect class having come back after another finding was fixed, the line says so in the posted comment's
+        words: the class, the earlier finding by its short id and its file, the short head its fix reached, and what the review
+        had said. A finding that is fixed, being fixed or dismissed keeps its class and loses the rest: it asks for nothing.
+        Display only: a scope changes no severity, count or merge.</p></div>
     </div>
 
     <h2>Session</h2>
