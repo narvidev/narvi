@@ -450,7 +450,10 @@ func TestDo_AHostThatStopsReading(t *testing.T) {
 			r := newRelayRig(t, 1e7, streams(func(ctx context.Context, w io.Writer) {
 				_, _ = io.WriteString(w, tc.events)
 				<-ctx.Done()
-			}), nil)
+			}), func(to *platform.Timeouts, _ *modelrelay.Keys) {
+				// The refused write itself ends the call, not the next one.
+				to.ModelRelayKeepAliveInterval = time.Hour
+			})
 			h := &host{onWrite: func(string) error { return errors.New("i/o timeout") }}
 			r.Do(context.Background(), incoming(r.token), h)
 			if h.events() != "" {
