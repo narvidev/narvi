@@ -757,8 +757,12 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// and the final count reflects both regardless of that order.
 		// See IncrementMentionCount's own doc comment (postgres/
 		// githubprsession_store.go) for the full "why".
+		//
+		// A failure is logged, never returned: the turn exists, and an error
+		// would release the delivery's claim, so a redelivery would create a
+		// second one.
 		if _, err := c.PRSessions.IncrementMentionCount(ctx, repoFullName, prNumber); err != nil {
-			return sqlcgen.Session{}, sqlcgen.Turn{}, false, fmt.Errorf("github: increment mention count: %w", err)
+			logger.Error("github: increment mention count failed", "error", err, "repo", repoFullName, "pr_number", prNumber, "turn_id", createdTurn.ID)
 		}
 
 		logger.Info("github: coalesced mention onto existing review session",

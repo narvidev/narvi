@@ -1586,6 +1586,15 @@ type Timeouts struct {
 	// Slack's own commonly recommended replay window.
 	WebhookTimestampFreshnessWindow time.Duration
 
+	// WebhookClaimReleaseTimeout bounds giving back the claim of a webhook
+	// delivery that could not be processed (postgres.WebhookDeliveryStore's
+	// and LinearAgentSessionStore's Release). The release is detached from
+	// the request: a provider that hangs up cancels it, and a claim left
+	// behind would have every redelivery skipped as a duplicate. Standalone.
+	// Not specified in the plan; 5s for one DELETE by primary key, the wait
+	// for a pool connection included.
+	WebhookClaimReleaseTimeout time.Duration
+
 	// --- §8.10 standalone additions ("Linear ingress", §8.10): no
 	// ordering relationship with either invariant chain above (or with any
 	// prior Step's standalone additions), so -- per those additions' own
@@ -5239,6 +5248,7 @@ func DefaultTimeouts() Timeouts {
 		GitSyncStepTimeout: 30 * time.Second, // not specified; chosen, generous for a local-only stash/checkout/pop step without stalling boot
 
 		WebhookTimestampFreshnessWindow: 5 * time.Minute, // not specified; chosen, matches Slack's own commonly recommended replay window
+		WebhookClaimReleaseTimeout:      5 * time.Second, // not specified; chosen, see its doc comment
 
 		LinearWebhookTimestampWindow:  60 * time.Second, // Linear's own docs, explicit ("within a minute")
 		LinearOutboundActivityTimeout: 3 * time.Second,  // not specified; chosen, comfortably below Linear's own 5s webhook-response requirement
@@ -5733,6 +5743,9 @@ func (t Timeouts) Validate() error {
 	// §51.5: a zero bound would fail every read of the stall gauges, and
 	// their alerts would fall silent with nothing else wrong.
 	mustBePositive("StallReadTimeout", t.StallReadTimeout)
+	// A zero one would release no claim: every delivery that failed would be
+	// skipped when it is sent again.
+	mustBePositive("WebhookClaimReleaseTimeout", t.WebhookClaimReleaseTimeout)
 
 	// §21.2's required checks: a zero bound would fail every read of a
 	// base's requirements, and every pull request would read ineligible
