@@ -5977,16 +5977,20 @@ symlink, at any moment. No check makes such a tree safe for root's git, so root'
 - *Objects and refs* cross between the two through git's own protocol over a socket pair
   (`gitdir.Transfer`): `git upload-pack` on the side that sends, `git fetch` on the side that
   receives, each under the uid that owns the repository it opens. What sandbox-agent receives is
-  checked object by object and lands under `refs/narvi/` only.
+  checked object by object and lands under `refs/narvi/` only, once all of it is there: a transfer
+  that is refused, cut or out of disk leaves nothing (`internal/sandboxagent/gitdir/incoming.go`).
 
 A push reads the runtime's branch into the private repository, pushes it from there, never forced,
 and, for `origin`, publishes the moved tracking ref back (`pushFromStore`,
-`cmd/sandbox-agent/push.go`). An object only root can read, which the runtime names in a commit
+`cmd/sandbox-agent/push.go`). Where the read does not take the branch, the private repository fetches
+origin's branches, once, and reads again: the runtime can hold commits of origin's without their
+history or their files. The sha a push reports is the commit it pushed. An object only root can read, which the runtime names in a commit
 through its `objects/info/alternates`, is therefore never sent: the runtime's own `upload-pack`
 cannot read it. What stays: git's own parser runs as root on bytes the runtime chooses, a pack
 `index-pack` checks and refuses when malformed, as it does for any remote; no size bounds that pack,
-and the runtime can fill the sandbox's disk through it as it can through its own tree; and each
-repository's objects are on that disk twice.
+so the runtime can fill the sandbox's disk through it, for the time of the read when it is refused,
+and for good when it is taken, since the private repository runs no gc and the runtime cannot reach
+it; and each repository's objects are on that disk twice.
 
 ### 30.6 The recording model: what a suppressed effect becomes
 

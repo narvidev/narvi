@@ -105,8 +105,8 @@ func TestPushOneRepo_ViaControlPlane_RemoteRefusedBeforeSpawn(t *testing.T) {
 // through the control plane, pushOneRepo pushes to the control plane's
 // push endpoint for the repo, not to the repo's own remote (which, here,
 // names a host that does not exist) -- over https, and over http for a
-// loopback ws:// control plane, the one case git is allowed http. The
-// stand-in endpoint asks for no credential, so this exercises the
+// loopback ws:// control plane, the one case git is allowed http, and past
+// a proxy configured for that url in the private repository. The stand-in endpoint asks for no credential, so this exercises the
 // destination and the transport, not the credential helper (the real
 // binary's tests do).
 func TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint(t *testing.T) {
@@ -155,6 +155,20 @@ func TestPushOneRepo_ViaControlPlane_PushesToTheEndpoint(t *testing.T) {
 			h.cfg.SessionConfig = &sessionconfig.SessionConfig{
 				ControlPlaneWsUrl: wsScheme + "://" + strings.TrimPrefix(strings.TrimPrefix(srv.URL, "https://"), "http://") + "/sessions/s1/ws?type=sandbox",
 				SessionId:         "s1",
+			}
+			// A proxy for the endpoint's exact url, in the private
+			// repository's own configuration, which only sandbox-agent
+			// writes: the push overrides it, and the control shows it works.
+			endpoint, err := controlPlaneGitURL(h.cfg.SessionConfig.ControlPlaneWsUrl, "s1", "widgets")
+			if err != nil {
+				t.Fatalf("controlPlaneGitURL: %v", err)
+			}
+			store := h.layout.Store("widgets").GitDir
+			if out, err := exec.Command("git", "--git-dir="+store, "config", "http."+endpoint+".proxy", "http://127.0.0.1:1").CombinedOutput(); err != nil {
+				t.Fatalf("git config: %v\n%s", err, out)
+			}
+			if out, err := exec.Command("git", "--git-dir="+store, "ls-remote", endpoint).CombinedOutput(); err == nil {
+				t.Fatalf("control: git reached %s past the proxy, so the proxy key proves nothing\n%s", endpoint, out)
 			}
 			wantOut, err := exec.Command("git", "-C", filepath.Join(workspace, "widgets"), "rev-parse", "HEAD").CombinedOutput()
 			if err != nil {

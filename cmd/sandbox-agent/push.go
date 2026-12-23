@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -21,14 +22,15 @@ import (
 
 // pushFromStore pushes the runtime's branch repoSpec names to destination,
 // a remote of the private repository or a url, under the same name, and
-// returns the sha of the runtime's HEAD (technical plan §30.5):
+// returns the commit it pushed (technical plan §30.5):
 //
 //  1. The branch is read into the repo's private repository through
 //     gitdir.Transfer: the runtime's own upload-pack reads the runtime's
 //     tree, sandbox-agent's fetch checks every object it receives. It lands
 //     under refs/narvi/push/<a fresh id>/<branch>, a name no earlier read
 //     wrote: a branch "a" pushed before a branch "a/b" would be in its way.
-//     Each read's ref stays, so the next read moves only what is new.
+//     Each read's ref stays, so the next read moves only what is new. A read
+//     that fails leaves nothing.
 //  2. `git push` runs as sandbox-agent on the private repository, with
 //     gitArgs ahead of it and env as its environment, never forced: the
 //     refspec carries no "+".
@@ -38,12 +40,15 @@ import (
 //     has accepted the push by then: a publish that fails is logged and
 //     does not fail it.
 //
-// The runtime can have built its branch on a commit it fetched without its
-// history (`git fetch --depth=1 origin main`, then a rebase or a merge).
-// The private repository takes no such branch while it lacks that history:
-// the read exits 0 and writes no ref. It then fetches origin's branches,
-// which bring the history when the commit is on one of them, and reads
-// again; a branch it still cannot complete is refused.
+// The runtime can have built its branch on commits of origin's that it
+// holds only in part, or that this read refuses: it fetched them without
+// their history (`git fetch --depth=1 origin main`, then a rebase or a
+// merge), where the read exits 0 and writes no ref; without their files
+// (`--filter=blob:none`), which its upload-pack then cannot send; or one of
+// them fails a check every receive makes. So a read that gives no commit
+// is followed, once, by a fetch of origin's branches into the private
+// repository, after which the runtime has only its own commits to send, and
+// by a second read, whose answer stands.
 //
 // Sandbox-agent opens no path of the runtime's tree at any step. All of
 // them share one deadline, RepoCloneTimeout, the bound of the one `git
@@ -61,37 +66,41 @@ func (h *commandHandler) pushFromStore(repoSpec sandboxws.PushReposElem, destina
 
 	branchRef := "refs/heads/" + repoSpec.Branch
 	readRef := "refs/narvi/push/" + uuid.NewString() + "/" + repoSpec.Branch
-	// read reports whether the private repository now holds readRef.
-	read := func() (bool, error) {
+	// read returns the commit the private repository now holds as readRef,
+	// "" when it did not take the branch.
+	read := func() (string, error) {
 		if err := gitdir.Transfer(h.runCtx, h.sup, gitdir.RuntimeSide(rt, workTree), gitdir.StoreSide(store),
 			[]string{"+" + branchRef + ":" + readRef}, time.Until(deadline), stopGrace); err != nil {
-			return false, fmt.Errorf("git push %s: read branch %s: %w", repoSpec.Name, repoSpec.Branch, err)
+			return "", fmt.Errorf("git push %s: read branch %s: %w", repoSpec.Name, repoSpec.Branch, err)
 		}
-		exit, _, err := h.storeGit(store, githarden.Env(nil), deadline, "rev-parse", "--verify", "--quiet", readRef)
+		sha, err := gitdir.StoreRef(h.runCtx, h.sup, store, readRef, time.Until(deadline), stopGrace)
 		if err != nil {
-			return false, fmt.Errorf("git push %s: read branch %s: %w", repoSpec.Name, repoSpec.Branch, err)
+			return "", fmt.Errorf("git push %s: read branch %s: %w", repoSpec.Name, repoSpec.Branch, err)
 		}
-		return exit == 0, nil
+		return sha, nil
 	}
-	held, err := read()
-	if err != nil {
-		return "", err
-	}
-	if !held {
-		if err := h.fetchOrigin(store, deadline); err != nil {
-			return "", fmt.Errorf("git push %s: complete the shallow history of branch %s: %w", repoSpec.Name, repoSpec.Branch, err)
+	sha, readErr := read()
+	if sha == "" && time.Now().Before(deadline) {
+		if err := h.fetchOrigin(store, time.Until(deadline)); err != nil {
+			return "", fmt.Errorf("git push %s: complete branch %s from origin: %w", repoSpec.Name, repoSpec.Branch, errors.Join(err, readErr))
 		}
-		if held, err = read(); err != nil {
-			return "", err
-		}
+		sha, readErr = read()
 	}
-	if !held {
-		return "", fmt.Errorf("git push %s: the history of branch %s is shallow and origin's branches do not complete it: `git fetch --unshallow` in the repository does", repoSpec.Name, repoSpec.Branch)
+	if readErr != nil {
+		return "", readErr
+	}
+	if sha == "" {
+		remote := originRemote
+		if repoSpec.Remote != nil && *repoSpec.Remote != "" {
+			remote = *repoSpec.Remote
+		}
+		return "", fmt.Errorf("git push %s: the history of branch %s is shallow and origin's branches do not complete it: `git fetch --unshallow %s` in the repository does, or the same naming the remote its shallow commit was fetched from",
+			repoSpec.Name, repoSpec.Branch, remote)
 	}
 
 	// "--" ends option parsing: an already-validated destination or branch
 	// is never positionally ambiguous to git's own argument parser either.
-	exit, reason, err := h.storeGit(store, env, deadline, append(slices.Clone(gitArgs), "push", "--", destination, readRef+":"+branchRef)...)
+	exit, reason, err := h.pushStore(store, env, deadline, append(slices.Clone(gitArgs), "push", "--", destination, readRef+":"+branchRef)...)
 	if err != nil {
 		return "", fmt.Errorf("git push %s: %w", repoSpec.Name, err)
 	}
@@ -108,35 +117,23 @@ func (h *commandHandler) pushFromStore(repoSpec sandboxws.PushReposElem, destina
 				"repo", repoSpec.Name, "branch", repoSpec.Branch, "error", err)
 		}
 	}
-
-	sha, err := h.headSHA(rt, workTree)
-	if err != nil {
-		return "", fmt.Errorf("determine head sha for %s: %w", repoSpec.Name, err)
-	}
 	return sha, nil
 }
 
-// fetchOrigin fetches origin's branches into store, with the credential
-// helper and environment of a boot's fetch.
-func (h *commandHandler) fetchOrigin(store githarden.Store, deadline time.Time) error {
+// fetchOrigin fetches origin's branches into store (gitdir.FetchOrigin),
+// with the credential helper of a boot's fetch.
+func (h *commandHandler) fetchOrigin(store githarden.Store, timeout time.Duration) error {
 	credHelperArg, err := gitclone.CredHelperGitArg()
 	if err != nil {
 		return fmt.Errorf("determine credential helper: %w", err)
 	}
-	exit, reason, err := h.storeGit(store, githarden.Env(nil), deadline, append(gitclone.CredHelperArgs(credHelperArg), "fetch", "--no-tags", originRemote)...)
-	if err != nil {
-		return fmt.Errorf("git fetch: %w", err)
-	}
-	if exit != 0 {
-		return fmt.Errorf("git fetch: exited %d: %s", exit, reason)
-	}
-	return nil
+	return gitdir.FetchOrigin(h.runCtx, h.sup, store, gitclone.CredHelperArgs(credHelperArg), timeout, h.timeouts.ProcessStopGracePeriod)
 }
 
-// storeGit runs git as sandbox-agent on store until deadline, stopping it
-// there, and returns its exit code, which is the caller's to judge, and
-// its trimmed stderr.
-func (h *commandHandler) storeGit(store githarden.Store, env []string, deadline time.Time, args ...string) (int, string, error) {
+// pushStore runs `git push`, args, as sandbox-agent on store until
+// deadline, stopping it there, and returns its exit code and its trimmed
+// stderr, whole: what the remote answered is the caller's to report.
+func (h *commandHandler) pushStore(store githarden.Store, env []string, deadline time.Time, args ...string) (int, string, error) {
 	var stderr bytes.Buffer
 	proc, err := h.sup.Spawn(supervisor.Spec{Path: "git", Args: store.Args(args...), Dir: store.GitDir, Env: env, Stderr: &stderr})
 	if err != nil {

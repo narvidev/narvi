@@ -153,8 +153,9 @@ func TestTransfer_RootReceiveRefusesAMalformedObject(t *testing.T) {
 // TestTransfer_TheStoreTakesLegacyObjectsAndNoOther: the store takes a
 // history holding an object an early git or another tool wrote -- a tree
 // mode padded with a zero, a gitlink at the null object name, a NUL in a
-// commit -- and refuses a tree entry whose name no checkout may write, and
-// an object fsck counts as an error.
+// commit, a date or a time zone git would not write -- and refuses a tree
+// entry whose name no checkout may write, a .gitmodules git would not
+// follow, and an object fsck counts as another error.
 func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 	tests := []struct {
 		name string
@@ -163,6 +164,11 @@ func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 		build   func(t *testing.T, r bridgeRig) string
 		refusal string // what the refusal names; "" when the store takes it
 	}{
+		{name: "a date with no space before it", build: datedCommit("<author@example.invalid>0 +0000")},
+		{name: "a date padded with a zero", build: datedCommit("<author@example.invalid> 01313584730 +0000")},
+		{name: "a date that is no number", build: datedCommit("<author@example.invalid> yesterday +0000")},
+		{name: "a date out of range", build: datedCommit("<author@example.invalid> 99999999999999999999 +0000")},
+		{name: "a time zone of six digits", build: datedCommit("<author@example.invalid> 1313584730 +051800")},
 		{name: "a tree mode padded with a zero",
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "040000 dir\x00"+r.rawName(t, r.emptyTree(t))), "a zero-padded mode\n")
@@ -187,6 +193,16 @@ func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "100644 a/b\x00"+r.rawName(t, r.blob(t))), "a / in a name\n")
 			}},
+		{name: "a .gitmodules that is a symlink", refusal: "gitmodulesSymlink",
+			build: func(t *testing.T, r bridgeRig) string {
+				return r.literalCommit(t, r.literalTree(t, "120000 .gitmodules\x00"+r.rawName(t, r.blob(t))), "a linked .gitmodules\n")
+			}},
+		{name: "a .gitmodules naming a path outside", refusal: "gitmodulesName",
+			build: func(t *testing.T, r bridgeRig) string {
+				modules := r.l.Git(t, r.workTree, "hash-object", "-w", writeTemp(t, r.l, "[submodule \"../../x\"]\n\tpath = x\n\turl = https://example.invalid/x.git\n"))
+				return r.literalCommit(t, r.literalTree(t, "100644 .gitmodules\x00"+r.rawName(t, modules)), "a submodule named ../../x\n")
+			}},
+		{name: "an author with no email", refusal: "missingEmail", build: datedCommit("0 +0000")},
 		{name: "a commit with no author", refusal: "missingAuthor",
 			build: func(t *testing.T, r bridgeRig) string {
 				commit := "tree " + r.emptyTree(t) + "\ncommitter Nobody <nobody@example.invalid> 0 +0000\n\na commit with no author\n"
@@ -208,6 +224,16 @@ func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 				t.Errorf("receive = %v, store ref %q, want a refusal naming %s and no ref", err, got, tc.refusal)
 			}
 		})
+	}
+}
+
+// datedCommit builds a commit whose author and committer lines end with
+// tail after their name.
+func datedCommit(tail string) func(t *testing.T, r bridgeRig) string {
+	return func(t *testing.T, r bridgeRig) string {
+		t.Helper()
+		commit := "tree " + r.emptyTree(t) + "\nauthor A U Thor " + tail + "\ncommitter A U Thor " + tail + "\n\nan old commit\n"
+		return r.l.Git(t, r.workTree, "hash-object", "-t", "commit", "--literally", "-w", writeTemp(t, r.l, commit))
 	}
 }
 

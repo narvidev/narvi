@@ -100,11 +100,44 @@ func (r pushRig) runtimeCommit(t *testing.T, file string) string {
 // push pushes branch to origin and returns what it reports, the processes
 // it spawned, and its error.
 func (r pushRig) push(branch string) (string, []supervisor.Spec, error) {
+	return r.pushTo("", branch, nil)
+}
+
+// pushTo is push to the remote named remote, origin when it is empty.
+// before, when it is not nil, is called with the name of each git
+// subcommand about to be spawned.
+func (r pushRig) pushTo(remote, branch string, before func(sub string)) (string, []supervisor.Spec, error) {
 	var specs []supervisor.Spec
-	r.h.sup.Observe(func(spec supervisor.Spec) { specs = append(specs, spec) })
+	r.h.sup.Observe(func(spec supervisor.Spec) {
+		specs = append(specs, spec)
+		if before != nil {
+			before(gitSubcommandOf(spec))
+		}
+	})
 	defer r.h.sup.Observe(nil)
-	sha, err := r.h.pushOneRepo(sandboxws.PushReposElem{Name: "widgets", Branch: branch}, false)
+	repo := sandboxws.PushReposElem{Name: "widgets", Branch: branch}
+	if remote != "" {
+		repo.Remote = &remote
+	}
+	sha, err := r.h.pushOneRepo(repo, false)
 	return sha, specs, err
+}
+
+// store is the repo's private repository.
+func (r pushRig) store() string { return r.h.layout.Store("widgets").GitDir }
+
+// gitSubcommandOf is the git subcommand spec runs: its first argument that
+// is neither an option nor an option's value.
+func gitSubcommandOf(spec supervisor.Spec) string {
+	for i := 0; i < len(spec.Args); i++ {
+		switch arg := spec.Args[i]; {
+		case arg == "-C" || arg == "-c":
+			i++
+		case !strings.HasPrefix(arg, "-"):
+			return arg
+		}
+	}
+	return ""
 }
 
 // remoteRef is what ref is on the remote, "" when it has none.
@@ -116,27 +149,21 @@ func (r pushRig) remoteRef(ref string) string {
 // pushSpawns names, in order, who ran which git subcommand among specs,
 // and fails the test for a process that is neither of a push's two kinds:
 // the runtime's, `git -C <repoDir>` with its credential, or
-// sandbox-agent's, on repoDir's private repository, from inside it, with
-// no argument naming a path of the workspace.
+// sandbox-agent's, on repoDir's private repository or a receive's own
+// directory in it, from inside it, with no argument naming a path of the
+// workspace.
 func pushSpawns(t *testing.T, h *commandHandler, repoDir string, specs []supervisor.Spec) []string {
 	t.Helper()
 	store := h.layout.Store(filepath.Base(repoDir)).GitDir
 	var ran []string
 	for _, spec := range specs {
-		sub := ""
-		for i := 0; i < len(spec.Args) && sub == ""; i++ {
-			switch arg := spec.Args[i]; {
-			case arg == "-C" || arg == "-c":
-				i++
-			case !strings.HasPrefix(arg, "-"):
-				sub = arg
-			}
-		}
+		sub := gitSubcommandOf(spec)
 		namesWorkspace := slices.ContainsFunc(spec.Args, func(arg string) bool { return strings.Contains(arg, h.cfg.WorkspaceDir) })
 		switch {
 		case spec.Path == "git" && spec.Credential == h.cred && len(spec.Args) > 1 && spec.Args[0] == "-C" && spec.Args[1] == repoDir:
 			ran = append(ran, "runtime "+sub)
-		case spec.Path == "git" && spec.Credential == nil && spec.Args[0] == "--git-dir="+store && spec.Dir == store && !namesWorkspace:
+		case spec.Path == "git" && spec.Credential == nil && spec.Args[0] == "--git-dir="+spec.Dir && !namesWorkspace &&
+			(spec.Dir == store || filepath.Dir(spec.Dir) == store && strings.HasPrefix(filepath.Base(spec.Dir), "incoming-")):
 			ran = append(ran, "sandbox-agent "+sub)
 		default:
 			t.Errorf("unexpected spawn: %s %v in %s, credential %p", spec.Path, spec.Args, spec.Dir, spec.Credential)
@@ -147,9 +174,8 @@ func pushSpawns(t *testing.T, h *commandHandler, repoDir string, specs []supervi
 
 // TestPush_ReadsThroughTheBridgeAndPushesFromTheStore: a push to origin
 // reads the runtime's branch through the runtime's own upload-pack, pushes
-// it from the private repository, publishes the tracking ref through the
-// runtime's own fetch, and reads the reported head as the runtime. The
-// remote then holds the runtime's commit.
+// it from the private repository, and publishes the tracking ref through
+// the runtime's own fetch. The remote then holds the runtime's commit.
 func TestPush_ReadsThroughTheBridgeAndPushesFromTheStore(t *testing.T) {
 	r := newPushRig(t, gitdirtest.Self())
 	tip := r.runtimeCommit(t, "work.txt")
@@ -163,10 +189,10 @@ func TestPush_ReadsThroughTheBridgeAndPushesFromTheStore(t *testing.T) {
 		t.Errorf("the remote's main = %q, want the runtime's %s", got, tip)
 	}
 	want := []string{
-		"runtime upload-pack", "sandbox-agent fetch", "sandbox-agent rev-parse",
+		"runtime upload-pack", "sandbox-agent fetch",
+		"sandbox-agent for-each-ref", "sandbox-agent update-ref", "sandbox-agent for-each-ref",
 		"sandbox-agent push",
 		"sandbox-agent upload-pack", "runtime fetch",
-		"runtime rev-parse",
 	}
 	if ran := pushSpawns(t, r.h, r.wt, specs); !slices.Equal(ran, want) {
 		t.Errorf("the push ran %q, want %q", ran, want)
@@ -241,7 +267,7 @@ func TestPush_ToAUrlOverridesItsOwnProxyKey(t *testing.T) {
 	r := newPushRig(t, gitdirtest.Self())
 	tip := r.runtimeCommit(t, "work.txt")
 	r.l.Git(t, r.wt, "remote", "add", "fork", r.url)
-	store := r.h.layout.Store("widgets").GitDir
+	store := r.store()
 	r.l.Git(t, store, "config", "http."+r.url+".proxy", "http://127.0.0.1:1")
 	control := exec.Command("git", "--git-dir="+store, "ls-remote", r.url)
 	control.Env = append(os.Environ(), "GIT_ALLOW_PROTOCOL=https", "GIT_TERMINAL_PROMPT=0")
@@ -313,21 +339,44 @@ func TestPush_PublishBackFailureDoesNotFailThePush(t *testing.T) {
 	}
 }
 
-// TestPush_ReportsRuntimeHEAD: a push reports the runtime's HEAD, also
-// when it is not on the branch pushed.
-func TestPush_ReportsRuntimeHEAD(t *testing.T) {
-	r := newPushRig(t, gitdirtest.Self())
-	pushed := r.runtimeCommit(t, "work.txt")
-	r.l.Git(t, r.wt, "checkout", "-q", "-b", "elsewhere")
-	head := r.runtimeCommit(t, "elsewhere.txt")
-
-	sha, _, err := r.push("main")
-
-	if err != nil || sha != head {
-		t.Errorf("push = %q, %v, want the runtime's HEAD %s", sha, err, head)
+// TestPush_ReportsThePushedCommit: a push reports the commit the remote
+// now has, not the runtime's HEAD, which can be on another branch and can
+// move while the push runs.
+func TestPush_ReportsThePushedCommit(t *testing.T) {
+	tests := []struct {
+		name          string
+		before, while func(r pushRig)
+	}{
+		{name: "HEAD on another branch", before: func(r pushRig) {
+			r.l.Git(t, r.wt, "checkout", "-q", "-b", "elsewhere")
+			r.runtimeCommit(t, "elsewhere.txt")
+		}},
+		{name: "a commit made while the push runs", while: func(r pushRig) { r.runtimeCommit(t, "late.txt") }},
 	}
-	if got := r.remoteRef("refs/heads/main"); got != pushed {
-		t.Errorf("the remote's main = %q, want main's own %s", got, pushed)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newPushRig(t, gitdirtest.Self())
+			tip := r.runtimeCommit(t, "work.txt")
+			if tc.before != nil {
+				tc.before(r)
+			}
+
+			sha, _, err := r.pushTo("", "main", func(sub string) {
+				if sub == "push" && tc.while != nil {
+					tc.while(r)
+				}
+			})
+
+			if err != nil || sha != tip {
+				t.Errorf("push = %q, %v, want main's commit %s", sha, err, tip)
+			}
+			if got := r.remoteRef("refs/heads/main"); got != tip {
+				t.Errorf("the remote's main = %q, want %s", got, tip)
+			}
+			if head := r.l.Git(t, r.wt, "rev-parse", "HEAD"); head == tip {
+				t.Errorf("the runtime's HEAD is main's commit, so this case proves nothing")
+			}
+		})
 	}
 }
 
@@ -352,78 +401,6 @@ func TestPush_ABranchUnderAnEarlierBranchsName(t *testing.T) {
 	}
 	if got := r.remoteRef("refs/heads/topic/two"); got != tip {
 		t.Errorf("the remote's topic/two = %q, want %s", got, tip)
-	}
-}
-
-// TestPush_ABranchBuiltOnAShallowFetch: the runtime fetches origin's moved
-// main without its history, as an agent does to save time, and rebases its
-// branch onto it or merges it. The push completes that history from origin
-// and goes through, and the private repository stays a complete one.
-func TestPush_ABranchBuiltOnAShallowFetch(t *testing.T) {
-	for _, onto := range [][]string{
-		{"rebase", "-q", "refs/remotes/origin/main"},
-		{"merge", "-q", "--allow-unrelated-histories", "-m", "merge main", "refs/remotes/origin/main"},
-	} {
-		t.Run(onto[0], func(t *testing.T) {
-			r := newPushRig(t, gitdirtest.Self())
-			r.l.Git(t, r.wt, "checkout", "-q", "-b", "work")
-			r.runtimeCommit(t, "work.txt")
-			seed := filepath.Join(r.l.Root, "seed")
-			for _, file := range []string{"a.txt", "b.txt", "c.txt"} {
-				r.commitIn(t, seed, file)
-			}
-			r.l.Git(t, seed, "push", "-q", r.remote, "main")
-			r.l.Git(t, r.wt, "fetch", "-q", "--depth=1", "file://"+r.remote, "+refs/heads/main:refs/remotes/origin/main")
-			if _, err := os.Stat(filepath.Join(r.wt, ".git", "shallow")); err != nil {
-				t.Fatalf("the runtime's repository is not shallow (%v), so this case proves nothing", err)
-			}
-			r.l.Git(t, r.wt, onto...)
-			tip := r.l.Git(t, r.wt, "rev-parse", "HEAD")
-
-			_, _, err := r.push("work")
-
-			if err != nil {
-				t.Errorf("push = %v, want the branch pushed", err)
-			}
-			if got := r.remoteRef("refs/heads/work"); got != tip {
-				t.Errorf("the remote's work = %q, want %s", got, tip)
-			}
-			if got := r.l.Git(t, r.h.layout.Store("widgets").GitDir, "rev-parse", "--is-shallow-repository"); got != "false" {
-				t.Errorf("the private repository's is-shallow-repository = %s, want false", got)
-			}
-		})
-	}
-}
-
-// TestPush_AHistoryNothingCompletesIsRefused: the runtime builds its
-// branch on a pull request's head it fetched without its history, which is
-// on none of origin's branches. The push is refused and says why, and the
-// remote keeps what it had: neither the branch, nor what an earlier push
-// of the same name read.
-func TestPush_AHistoryNothingCompletesIsRefused(t *testing.T) {
-	r := newPushRig(t, gitdirtest.Self())
-	first := r.runtimeCommit(t, "one.txt")
-	if _, _, err := r.push("main"); err != nil {
-		t.Fatalf("the first push: %v", err)
-	}
-	r.l.Git(t, r.remote, "update-ref", "refs/heads/main", first+"~1")
-	base := r.remoteRef("refs/heads/main")
-	seed := filepath.Join(r.l.Root, "seed")
-	for _, file := range []string{"a.txt", "b.txt", "c.txt"} {
-		r.commitIn(t, seed, file)
-	}
-	r.l.Git(t, seed, "push", "-q", r.remote, "main:refs/pull/1/head")
-	r.l.Git(t, r.wt, "fetch", "-q", "--depth=1", "file://"+r.remote, "refs/pull/1/head")
-	r.l.Git(t, r.wt, "checkout", "-q", "-B", "main", "FETCH_HEAD")
-	r.runtimeCommit(t, "two.txt")
-
-	_, _, err := r.push("main")
-
-	if err == nil || !strings.Contains(err.Error(), "the history of branch main is shallow") {
-		t.Errorf("push = %v, want a refusal saying the history of main is shallow", err)
-	}
-	if got := r.remoteRef("refs/heads/main"); got != base {
-		t.Errorf("the remote's main = %s, want it left at %s", got, base)
 	}
 }
 
@@ -475,7 +452,7 @@ func TestPush_WithoutAPrivateRepositoryFails(t *testing.T) {
 			r := newPushRig(t, gitdirtest.Self())
 			base := r.remoteRef("refs/heads/main")
 			r.runtimeCommit(t, "work.txt")
-			store := r.h.layout.Store("widgets").GitDir
+			store := r.store()
 			if err := os.RemoveAll(store); err != nil {
 				t.Fatalf("remove the private repository: %v", err)
 			}

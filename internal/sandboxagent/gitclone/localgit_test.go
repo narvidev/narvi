@@ -97,7 +97,7 @@ func runtimeEnvOf(rt gitdir.Runtime) []string {
 // assertLocalAsTheRuntime checks every spec in specs. sandbox-agent's own
 // git -- spawned with no credential -- runs on a directory of its own
 // outside the workspace, never in a work tree: the private store's upkeep
-// (init, config, rev-parse, for-each-ref, pack-refs), the network commands
+// (init, config, rev-parse, for-each-ref, update-ref, pack-refs), the network commands
 // (ls-remote, fetch) and the store's ends of a transfer (upload-pack,
 // fetch), each on the store. Every other git command runs as the runtime -- rt's
 // credential, `git -C <a work tree of the workspace>`, no git-dir or work
@@ -113,7 +113,7 @@ func assertLocalAsTheRuntime(t *testing.T, rt gitdir.Runtime, specs []supervisor
 	receiverEnv := append(slices.Clone(wantEnv), "GIT_ALLOW_PROTOCOL=https", "GIT_ALLOW_PROTOCOL=fd")
 	sort.Strings(receiverEnv)
 	agentCommands := map[string]bool{"clone": true, "ls-remote": true, "fetch": true, "init": true, "config": true,
-		"rev-parse": true, "for-each-ref": true, "pack-refs": true, "upload-pack": true}
+		"rev-parse": true, "for-each-ref": true, "update-ref": true, "pack-refs": true, "upload-pack": true}
 	inWorkspace := func(path string) bool {
 		rel, err := filepath.Rel(rt.WorkspaceDir, path)
 		return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")

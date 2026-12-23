@@ -37,7 +37,10 @@ func SessionConfigEnvVarForTest() string { return sessionConfigEnvVar }
 // storeFetchRefspec is the store's remote.origin.fetch: what a network
 // fetch of origin writes, and a push to origin moves, origin's branches as
 // remote-tracking refs.
-const storeFetchRefspec = "+refs/heads/*:refs/remotes/origin/*"
+const storeFetchRefspec = "+refs/heads/*:" + originRefs + "*"
+
+// originRefs is where a store keeps origin's branches.
+const originRefs = "refs/remotes/origin/"
 
 // storeConfig is every key a store's config holds, in order; EnsureStore
 // writes them into a fresh file at every boot, so a key from an image, a
@@ -84,6 +87,11 @@ func storeConfig(repoURL string) [][2]string {
 //     objects, refs, logs and packed-refs are symlinks into the runtime's
 //     tree. No git command runs against such a directory: the symlink
 //     check comes first.
+//   - What an earlier receive, cut in the middle, left in a store that is
+//     kept is removed before anything is written there (removeCutReceives),
+//     so a store that filled the disk does not keep it full. A boot,
+//     and a checkout that found no store, run no other git on this one; if
+//     one did, its receive would fail and leave nothing.
 //   - A new store is `git init --bare --template= --shared=0600`, chmod
 //     0700.
 //   - The config is rewritten whole from storeConfig at every call.
@@ -104,7 +112,12 @@ func EnsureStore(ctx context.Context, sup *supervisor.Supervisor, store githarde
 	if err != nil {
 		return false, err
 	}
-	if !keep {
+	if keep {
+		// Before the first write: these are what can have filled the disk.
+		if err := removeCutReceives(store); err != nil {
+			return false, fmt.Errorf("gitdir: ensure store: remove what a cut receive left: %w", err)
+		}
+	} else {
 		if err := os.RemoveAll(store.GitDir); err != nil {
 			return false, fmt.Errorf("gitdir: ensure store: remove %s: %w", store.GitDir, err)
 		}
@@ -207,37 +220,64 @@ func writeStoreConfig(ctx context.Context, sup *supervisor.Supervisor, store git
 	return nil
 }
 
+// StoreRef is the object ref names in store, "" where store has no ref of
+// that name.
+func StoreRef(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, ref string, timeout, stopGrace time.Duration) (string, error) {
+	out, err := storeGit(ctx, sup, store.GitDir, timeout, stopGrace, store.Args("for-each-ref", "--format=%(objectname)", ref)...)
+	if err != nil {
+		return "", fmt.Errorf("gitdir: read %s: %w", ref, err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// FetchOrigin fetches every branch of store's origin into its
+// refs/remotes/origin/, and deletes there the branches origin no longer
+// has. gitArgs come ahead of the subcommand: the credential helper, which
+// reads the session config from this process's environment. A fetch that
+// fails or is cut leaves nothing in store (incoming).
+func FetchOrigin(ctx context.Context, sup *supervisor.Supervisor, store githarden.Store, gitArgs []string, timeout, stopGrace time.Duration) error {
+	return receive(ctx, sup, store, originRefs, timeout, stopGrace, func(in incoming, timeout time.Duration) error {
+		_, err := runGit(ctx, sup, in.fetchSpec("origin", []string{storeFetchRefspec}, gitArgs, githarden.Env(nil)), timeout, stopGrace)
+		return err
+	})
+}
+
 // storeGit runs one local git command as sandbox-agent in dir (the store,
-// or its parent for init), with sandbox-agent's environment less the
-// session config, which no local command needs, and returns its stdout.
-// A non-zero exit is an error carrying the tail of stderr.
+// or its parent for init), with localEnv, and returns its stdout.
 func storeGit(ctx context.Context, sup *supervisor.Supervisor, dir string, timeout, stopGrace time.Duration, args ...string) (string, error) {
+	return runGit(ctx, sup, supervisor.Spec{Args: args, Dir: dir, Env: localEnv()}, timeout, stopGrace)
+}
+
+// localEnv is sandbox-agent's environment for git on a store, less the
+// session config, which no local command needs.
+func localEnv() []string {
+	return githarden.Env(supervisor.EnvWithout(sessionConfigEnvVar))
+}
+
+// runGit runs git as spec says, as sandbox-agent, stopping it at timeout,
+// and returns its stdout. A non-zero exit is an error carrying the tail of
+// stderr.
+func runGit(ctx context.Context, sup *supervisor.Supervisor, spec supervisor.Spec, timeout, stopGrace time.Duration) (string, error) {
 	var stdout bytes.Buffer
 	stderr := newTail(stderrTailBytes)
-	spec := supervisor.Spec{
-		Path:   "git",
-		Args:   args,
-		Dir:    dir,
-		Env:    githarden.Env(supervisor.EnvWithout(sessionConfigEnvVar)),
-		Stdout: &stdout,
-		Stderr: stderr,
-	}
+	spec.Path, spec.Stdout, spec.Stderr = "git", &stdout, stderr
+	name := gitCommandName(spec.Args)
 	proc, err := sup.Spawn(spec)
 	if err != nil {
-		return "", fmt.Errorf("spawn git %s: %w", gitCommandName(args), err)
+		return "", fmt.Errorf("spawn git %s: %w", name, err)
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result, waitErr := proc.Wait(runCtx)
 	if waitErr != nil {
 		_ = proc.Stop(ctx, stopGrace)
-		return "", fmt.Errorf("git %s did not complete within %s: %w", gitCommandName(args), timeout, waitErr)
+		return "", fmt.Errorf("git %s did not complete within %s: %w", name, timeout, waitErr)
 	}
 	if result.Err != nil {
-		return "", fmt.Errorf("git %s: %w", gitCommandName(args), result.Err)
+		return "", fmt.Errorf("git %s: %w", name, result.Err)
 	}
 	if result.ExitCode != 0 {
-		return "", fmt.Errorf("git %s: exited %d: %s", gitCommandName(args), result.ExitCode, stderr.String())
+		return "", fmt.Errorf("git %s: exited %d: %s", name, result.ExitCode, stderr.String())
 	}
 	return stdout.String(), nil
 }

@@ -591,8 +591,8 @@ func (h *commandHandler) HandlePush(_ context.Context, cmd sandboxws.Push) {
 // (gitdir.EnsureStore), from the session config's own url.
 const originRemote = "origin"
 
-// pushOneRepo pushes one repo's branch and returns the sha of the
-// runtime's HEAD, every git command of it through h.sup.
+// pushOneRepo pushes one repo's branch and returns the commit it pushed,
+// every git command of it through h.sup.
 //
 // Every one of repoSpec.Name/Branch/Remote is session-controlled
 // (sandboxws.Push.Repos[], relayed from the control plane) and is
@@ -718,30 +718,6 @@ func readRuntimeRemoteURL(ctx context.Context, sup *supervisor.Supervisor, rt gi
 	}
 	if result.ExitCode != 0 {
 		return "", fmt.Errorf("git config --get remote.%s.url exited %d (remote not configured anywhere this sandbox can see)", remote, result.ExitCode)
-	}
-	return strings.TrimSpace(stdout.String()), nil
-}
-
-// headSHA runs `git rev-parse HEAD` in workTree and returns its trimmed
-// stdout -- a very minor, sub-second local git-plumbing call (matching
-// platform.Timeouts.RepoSHADiscoveryTimeout's own existing "boot
-// fingerprint" precedent exactly, reused rather than duplicated for a
-// materially identical class of operation), as the runtime on its own .git
-// (gitdir.Runtime.Run): HEAD is the runtime's own file, read by the
-// runtime's own git, so it is whatever branch or commit the runtime last
-// left checked out.
-func (h *commandHandler) headSHA(rt gitdir.Runtime, workTree string) (string, error) {
-	var stdout bytes.Buffer
-	result, err := rt.Run(h.runCtx, h.sup, gitdir.LocalGit{WorkTree: workTree, Args: []string{"rev-parse", "HEAD"}, Stdout: &stdout},
-		h.timeouts.RepoSHADiscoveryTimeout, h.timeouts.ProcessStopGracePeriod)
-	if err != nil {
-		return "", fmt.Errorf("spawn git rev-parse HEAD: %w", err)
-	}
-	if result.Err != nil {
-		return "", result.Err
-	}
-	if result.ExitCode != 0 {
-		return "", fmt.Errorf("exited %d", result.ExitCode)
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
