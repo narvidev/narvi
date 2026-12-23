@@ -35,7 +35,7 @@ func (s scriptedRuntime) StartTurn(_ context.Context, _ sandboxws.Prompt, sink p
 // TestHandlePrompt_RequestSegmentsAreNoWireEvent: what an adapter hands over
 // of a step's request (ports.RequestSegments, technical plan §52.4) goes out
 // as request_segment events, between the events around it, and never as an
-// event of its own shape.
+// event of its own shape; and no more of them than the send budget allows.
 func TestHandlePrompt_RequestSegmentsAreNoWireEvent(t *testing.T) {
 	frames := make(chan json.RawMessage, 64)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,6 +76,7 @@ func TestHandlePrompt_RequestSegmentsAreNoWireEvent(t *testing.T) {
 	}
 
 	timeouts := platform.DefaultTimeouts()
+	timeouts.RequestSegmentSendBudget = 0 // one event a step
 	cfg := sessionconfig.SessionConfig{ControlPlaneWsUrl: "ws" + strings.TrimPrefix(srv.URL, "http"), SessionId: "6b1a4b1a-9b1a-4b1c-9e2e-6b1a9b1a4b1a", SandboxToken: "t", Gen: 1}
 	token := func(id string) ports.AgentEvent {
 		return ports.AgentEvent{Payload: sandboxws.Token{Type: "token", MessageId: id, SessionId: cfg.SessionId, Gen: 1, Text: "t"}}
@@ -89,7 +90,7 @@ func TestHandlePrompt_RequestSegmentsAreNoWireEvent(t *testing.T) {
 			t.Errorf("the first frame is %q, want a", id)
 		}
 		sink(token("b"))
-		sink(ports.AgentEvent{Payload: ports.RequestSegments{PromptMessageID: "p1", Segments: []ports.RequestSegment{{SHA256: sha, Data: []byte("the rules")}}}})
+		sink(ports.AgentEvent{Payload: ports.RequestSegments{PromptMessageID: "p1", Segments: []ports.RequestSegment{{SHA256: sha, Data: make([]byte, platform.MaxRequestSegmentChunkBytes+1)}}}})
 		sink(token("c"))
 	}}}
 	h.bridge = wsbridge.New(cfg, "sbx-test", "v", "d", h, timeouts.SandboxWSDialTimeout, timeouts.SandboxWSHeartbeatInterval,

@@ -494,7 +494,7 @@ func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 
 		sink := func(event ports.AgentEvent) {
 			if request, ok := event.Payload.(ports.RequestSegments); ok {
-				h.bridge.SendRequestSegments(h.runCtx, request.PromptMessageID, request.Segments)
+				h.bridge.SendRequestSegments(h.runCtx, request.PromptMessageID, request.Segments, h.timeouts.RequestSegmentSendBudget)
 				return
 			}
 			if event.Critical {

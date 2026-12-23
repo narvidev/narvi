@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,9 @@ var (
 // segmentWait bounds a wait on frames of a chunk's size, slow to encode
 // under the race detector.
 const segmentWait = 20 * time.Second
+
+// noBudget is a send budget no test reaches.
+const noBudget = time.Hour
 
 func testToken(id string) sandboxws.Token {
 	return sandboxws.Token{Type: "token", MessageId: id, SessionId: testSessionID, Gen: testGen, Text: "t"}
@@ -112,7 +116,7 @@ func TestSendRequestSegments_NeverBuffered(t *testing.T) {
 	t.Cleanup(server.Close)
 	bridge := wsbridge.New(testSessionConfig("ws"+strings.TrimPrefix(server.URL, "http")), "sbx-1", "v", "d", noopHandler{},
 		testDialTimeout, testLongHeartbeat, testMinBackoff, testMaxBackoff)
-	send := func(ctx context.Context) { bridge.SendRequestSegments(ctx, "p1", one([]byte("hello"))) }
+	send := func(ctx context.Context) { bridge.SendRequestSegments(ctx, "p1", one([]byte("hello")), noBudget) }
 	token := func(ctx context.Context, id string) {
 		t.Helper()
 		if err := bridge.SendBestEffort(ctx, testToken(id)); err != nil {
@@ -176,7 +180,7 @@ func TestSendRequestSegments_SentUntilAcked(t *testing.T) {
 	segmentTurns(ctx, t, bridge, srv, "live", "", func() {})
 
 	first := len(srv.frames(0))
-	bridge.SendRequestSegments(ctx, "p1", one(data))
+	bridge.SendRequestSegments(ctx, "p1", one(data), noBudget)
 	for deadline := time.Now().Add(segmentWait); len(srv.frames(0)) < first+2; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d frames carry the segment, want 2", len(srv.frames(0))-first)
@@ -204,7 +208,7 @@ func TestSendRequestSegments_SentUntilAcked(t *testing.T) {
 		t.Fatalf("%d chunks carry %d bytes, want 2 carrying the segment's %d", at, len(whole), len(data))
 	}
 	again := func(prompt string) func() {
-		return func() { bridge.SendRequestSegments(ctx, prompt, one(data)) }
+		return func() { bridge.SendRequestSegments(ctx, prompt, one(data), noBudget) }
 	}
 	segmentTurns(ctx, t, bridge, srv, "one-lost", "p1/1 of 2", again("p1"))
 	close(lost)
@@ -222,17 +226,18 @@ func TestSendRequestSegments_OverTheBoundIsNotWritten(t *testing.T) {
 	bridge, ctx := startBoundBridge(t, srv)
 	segmentTurns(ctx, t, bridge, srv, "up", "", func() {})
 	segmentTurns(ctx, t, bridge, srv, "over", "", func() {
-		bridge.SendRequestSegments(ctx, "p1", one(bytes.Repeat([]byte("x"), 40_000)))
+		bridge.SendRequestSegments(ctx, "p1", one(bytes.Repeat([]byte("x"), 40_000)), noBudget)
 	})
 	segmentTurns(ctx, t, bridge, srv, "under", "p1/0 of 1", func() {
-		bridge.SendRequestSegments(ctx, "p1", one([]byte("short")))
+		bridge.SendRequestSegments(ctx, "p1", one([]byte("short")), noBudget)
 	})
 }
 
 // TestSendRequestSegments_GroupedWithinTheBounds: a request's segments
 // travel in as few events as an event's two bounds allow, its data and its
 // chunks' number, every one of them sent once, and an event of short
-// segments at the number's bound is under the frame's.
+// segments at the number's bound is under the frame's; and once each event
+// is acked, none of their chunks is sent again.
 func TestSendRequestSegments_GroupedWithinTheBounds(t *testing.T) {
 	t.Parallel()
 
@@ -259,15 +264,40 @@ func TestSendRequestSegments_GroupedWithinTheBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			srv := &boundServer{fallback: boundStep{header: eventBound, segments: platform.RequestSegmentsHeaderValue}}
+			var acks atomic.Bool
+			srv := &boundServer{fallback: boundStep{header: eventBound, segments: platform.RequestSegmentsHeaderValue,
+				acks: func(frame []byte) bool { return acks.Load() && viewOf(t, frame).Type == "request_segment" }}}
 			bridge, ctx := startBoundBridge(t, srv)
 			segmentTurns(ctx, t, bridge, srv, "up", "", func() {})
-			segmentTurns(ctx, t, bridge, srv, "sent", tc.want, func() { bridge.SendRequestSegments(ctx, "p1", tc.send) })
+			segmentTurns(ctx, t, bridge, srv, "sent", tc.want, func() { bridge.SendRequestSegments(ctx, "p1", tc.send, noBudget) })
 			for _, f := range srv.frames(0) {
 				if len(f.data) > platform.MaxEventFrameBytes {
 					t.Fatalf("a frame is %d bytes, over the event bound", len(f.data))
 				}
 			}
+			// An event's ack holds every chunk it carried.
+			acks.Store(true)
+			segmentTurns(ctx, t, bridge, srv, "acked", "", func() { bridge.SendRequestSegments(ctx, "p1", tc.send, noBudget) })
 		})
+	}
+}
+
+// TestSendRequestSegments_StopsAtItsBudget: a call whose budget has passed
+// writes no further event, but always one, so calls of no budget at all still
+// send a request whole, one event each, once each is acked; the connection
+// goes on.
+func TestSendRequestSegments_StopsAtItsBudget(t *testing.T) {
+	t.Parallel()
+
+	srv := &boundServer{fallback: boundStep{header: eventBound, segments: platform.RequestSegmentsHeaderValue,
+		acks: func(frame []byte) bool { return viewOf(t, frame).Type == "request_segment" }}}
+	bridge, ctx := startBoundBridge(t, srv)
+	segmentTurns(ctx, t, bridge, srv, "up", "", func() {})
+	data := bytes.Repeat([]byte("x"), 2*platform.MaxRequestSegmentChunkBytes+1)
+	for i, want := range []string{"p1/0 of 3", "p1/1 of 3", "p1/2 of 3", ""} {
+		segmentTurns(ctx, t, bridge, srv, fmt.Sprintf("call%d-", i), want, func() { bridge.SendRequestSegments(ctx, "p1", one(data), 0) })
+	}
+	if n := srv.connCount(); n != 1 {
+		t.Fatalf("%d connections, want the first kept", n)
 	}
 }

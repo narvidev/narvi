@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -51,7 +52,13 @@ type segmentAcks struct {
 // nothing and returns. The caller sends a segment again with each step whose
 // request holds it: what an ack answered meanwhile is not written twice, and
 // what a lost connection or the store's own failure left unanswered is.
-func (b *Bridge) SendRequestSegments(ctx context.Context, promptMessageID string, segments []ports.RequestSegment) {
+//
+// It writes no further event once budget has passed, so a slow store never
+// holds the caller for a whole request: each call writes one at least, and
+// what is left goes with the next. The budget is read between two events,
+// never as a deadline on a write: a write given up closes the connection.
+func (b *Bridge) SendRequestSegments(ctx context.Context, promptMessageID string, segments []ports.RequestSegment, budget time.Duration) {
+	start := time.Now()
 	b.connMu.Lock()
 	conn, terms := b.conn, b.connTerms
 	b.connMu.Unlock()
@@ -64,7 +71,8 @@ func (b *Bridge) SendRequestSegments(ctx context.Context, promptMessageID string
 		size  int
 	)
 	// flush writes the event filled so far; false ends the call, the
-	// connection being lost or reading less than an event's bounds.
+	// budget being spent, or the connection lost or reading less than an
+	// event's bounds.
 	flush := func() bool {
 		if len(event) == 0 {
 			return true
@@ -77,7 +85,8 @@ func (b *Bridge) SendRequestSegments(ctx context.Context, promptMessageID string
 			More: event[1:],
 		})
 		event, names, size = nil, nil, 0
-		return err == nil && len(payload) <= terms.bound && conn.Write(ctx, websocket.MessageText, payload) == nil
+		return err == nil && len(payload) <= terms.bound && conn.Write(ctx, websocket.MessageText, payload) == nil &&
+			time.Since(start) < budget
 	}
 	for _, seg := range segments {
 		chunks := (len(seg.Data) + platform.MaxRequestSegmentChunkBytes - 1) / platform.MaxRequestSegmentChunkBytes
