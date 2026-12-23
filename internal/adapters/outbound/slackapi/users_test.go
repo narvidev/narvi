@@ -41,7 +41,7 @@ func newFakeSlackUsers(t *testing.T, user, authTest map[string]any) (*fakeSlackU
 func newSlowFakeSlackUsers(t *testing.T, user, authTest map[string]any, usersInfoDelay, authTestDelay time.Duration) (*fakeSlackUsers, *slackapi.Client) {
 	t.Helper()
 	f := &fakeSlackUsers{user: user, authTest: authTest, usersInfoDelay: usersInfoDelay, authTestDelay: authTestDelay}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := newLookupClient(t, func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.paths = append(f.paths, r.URL.Path)
 		f.auths = append(f.auths, r.Header.Get("Authorization"))
@@ -67,9 +67,26 @@ func newSlowFakeSlackUsers(t *testing.T, user, authTest map[string]any, usersInf
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}))
-	t.Cleanup(server.Close)
-	return f, slackapi.New(server.Client(), server.URL, "xoxb-test-token")
+	})
+	return f, client
+}
+
+// newLookupClient returns a client of a fake Slack Web API served by
+// handler, for a test that may start the client's auth.test lookup. The
+// lookup is detached from the call that starts it (installationteam.go), so
+// it can still be about to connect when the test returns. The cleanup waits
+// for it before it closes the server: closing first frees the port, the
+// next test's fake can be given that same port, and the late lookup would
+// then reach that fake and be counted there.
+func newLookupClient(t *testing.T, handler http.HandlerFunc) *slackapi.Client {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	client := slackapi.New(server.Client(), server.URL, "xoxb-test-token")
+	t.Cleanup(func() {
+		client.WaitForTeamLookup()
+		server.Close()
+	})
+	return client
 }
 
 func (f *fakeSlackUsers) count(path string) int {
@@ -311,13 +328,10 @@ func TestGetUserEmail_NoEmailVisible(t *testing.T) {
 func TestGetUserEmail_UserNotFoundIsPermanent(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client := newLookupClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "user_not_found"})
-	}))
-	defer server.Close()
-
-	client := slackapi.New(server.Client(), server.URL, "xoxb-test-token")
+	})
 
 	_, ok, err := client.GetUserEmail(context.Background(), "U123")
 	if ok {
@@ -331,13 +345,10 @@ func TestGetUserEmail_UserNotFoundIsPermanent(t *testing.T) {
 func TestGetUserEmail_OtherAPIErrorIsRetryable(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client := newLookupClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "ratelimited"})
-	}))
-	defer server.Close()
-
-	client := slackapi.New(server.Client(), server.URL, "xoxb-test-token")
+	})
 
 	_, ok, err := client.GetUserEmail(context.Background(), "U123")
 	if ok {
@@ -354,13 +365,10 @@ func TestGetUserEmail_OtherAPIErrorIsRetryable(t *testing.T) {
 func TestGetUserEmail_HTTPFailure(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	client := newLookupClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		_, _ = w.Write([]byte("boom"))
-	}))
-	defer server.Close()
-
-	client := slackapi.New(server.Client(), server.URL, "xoxb-test-token")
+	})
 
 	_, ok, err := client.GetUserEmail(context.Background(), "U123")
 	if ok {

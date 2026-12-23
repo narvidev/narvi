@@ -49,9 +49,24 @@ func InsertVerdictFindings(ctx context.Context, store *postgres.ReviewVerdictSto
 			// §22.1.2's amendment: what the verdict stated about the
 			// finding, NULL when it stated none.
 			Outcome: nonEmptyStringPtr(string(r.Outcome)),
+			// §26.1: what fails, its list version and the repair scope,
+			// NULL when none was named.
+			DefectClass:        nonEmptyStringPtr(string(r.DefectClass)),
+			DefectClassVersion: positiveInt32Ptr(r.DefectClassVersion),
+			RepairScope:        nonEmptyStringPtr(string(r.RepairScope)),
 		}); err != nil {
 			return fmt.Errorf("reviewverdict: insert finding history: %w", err)
 		}
 	}
 	return nil
+}
+
+// positiveInt32Ptr is v as a nullable integer column, NULL for 0: a class
+// list version is at least 1 whenever a class is recorded.
+func positiveInt32Ptr(v int) *int32 {
+	if v <= 0 {
+		return nil
+	}
+	n := int32(v)
+	return &n
 }

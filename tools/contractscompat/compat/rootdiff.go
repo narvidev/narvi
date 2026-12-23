@@ -31,12 +31,13 @@ import (
 // comes back as a Finding with Severity SeverityFailClosed so the caller
 // can keep comparing the other surfaces and report everything at once.
 func DiffSurface(directive string, baseRaw, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
-	return diffSurfaceDirected(directive, nil, baseRaw, headRaw, openEnums)
+	return diffSurfaceDirected(directive, nil, baseRaw, headRaw, openEnums, nil)
 }
 
 // diffSurfaceDirected is DiffSurface for a by-suffix surface whose defs
-// are graded under direction overrides (effectiveOverrides; nil for none).
-func diffSurfaceDirected(directive string, overrides map[string]Direction, baseRaw, headRaw []byte, openEnums map[string]bool) ([]Finding, error) {
+// are graded under direction overrides (effectiveOverrides; nil for none),
+// and for one that opens patterns.
+func diffSurfaceDirected(directive string, overrides map[string]Direction, baseRaw, headRaw []byte, openEnums, openPatterns map[string]bool) ([]Finding, error) {
 	var baseRoot, headRoot map[string]any
 	if err := json.Unmarshal(baseRaw, &baseRoot); err != nil {
 		return nil, fmt.Errorf("parse base schema: %w", err)
@@ -121,7 +122,7 @@ func diffSurfaceDirected(directive string, overrides map[string]Direction, baseR
 		case !inBase && inHead:
 			findings = append(findings, Finding{RuleID: "32", Severity: SeverityMinor, Pointer: ptr, Message: "$defs entry added"})
 		default:
-			nested, err := DiffDef(baseDefs, headDefs, name, dirs[name], openEnums)
+			nested, err := diffDef(baseDefs, headDefs, name, dirs[name], openEnums, openPatterns)
 			if err != nil {
 				if fc, ok := err.(*FailClosedError); ok {
 					findings = append(findings, fc.Finding)
@@ -142,7 +143,7 @@ func diffSurfaceDirected(directive string, overrides map[string]Direction, baseR
 	if err != nil {
 		return nil, err
 	}
-	ctx := &diffCtx{baseR: resolver{defs: baseDefs}, headR: resolver{defs: headDefs}, openEnums: openEnums}
+	ctx := &diffCtx{baseR: resolver{defs: baseDefs}, headR: resolver{defs: headDefs}, openEnums: openEnums, openPatterns: openPatterns}
 	rootFindings, err := ctx.diffNode(stripAdminKeys(baseRoot), stripAdminKeys(headRoot), rootDir, loc{ptr: "#", defPtr: "#", oldDefPtr: "#"})
 	if err != nil {
 		if fc, ok := err.(*FailClosedError); ok {

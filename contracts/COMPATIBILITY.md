@@ -244,7 +244,7 @@ compatible only if compatible under **both** columns.
 | 19 | `minimum`/`minLength`/`minItems` lowered (or removed, floor lowered to none) | MAJOR | MINOR |
 | 20 | `pattern` added | MINOR | MAJOR |
 | 21 | `pattern` removed | MAJOR | MINOR |
-| 22 | `pattern` changed | MAJOR | MAJOR |
+| 22 | `pattern` changed | MAJOR, unless the pattern is listed in the MERGE-BASE manifest's `openPatterns` AND the new one accepts every string the old one did (then MINOR) | MAJOR, with the same exception |
 | 23 | `additionalProperties` `false`→`true` or `false`→schema | MINOR | MINOR |
 | 24 | `additionalProperties` `true`→`false` or schema→`false` | MAJOR | MAJOR |
 | 25 | `additionalProperties` `true`→schema | MAJOR | MAJOR |
@@ -348,9 +348,9 @@ removed or re-methoded with no VERSION bump and no CHANGELOG entry.
 CHANGELOG entries up to 1.4.1 that call such a route "not graded"
 describe that old behaviour, not this policy.
 
-## Relaxations: `openEnums` and `status: retired`
+## Relaxations: `openEnums`, `openPatterns` and `status: retired`
 
-Both relaxations are read from the **merge-base** copy of
+Every relaxation is read from the **merge-base** copy of
 `contracts/manifest.json`, never from the head (PR) copy:
 
 - **`openEnums`** lists each open string enum's own schema node as
@@ -374,10 +374,44 @@ Both relaxations are read from the **merge-base** copy of
   to `openEnums` is still scored as if the enum were closed (MAJOR) —
   opening an enum and using the opening have to be two different PRs, so
   the second one isn't grading its own homework.
+- **`openPatterns`** lists each open string pattern's own schema node, in
+  `openEnums`' own form and read by the same rules: `"<surface path>#<json
+  pointer>"`, the pointer naming the node that carries `pattern`; an entry
+  opens that one node of that one surface, on both sides of a retargeted
+  `$ref`; an unqualified entry, or one naming a surface not in this
+  manifest, is fail-closed (`fc-openpatterns-scope`); and a PR that both
+  changes a pattern and adds it to the list is graded as if it were closed
+  (MAJOR). An opening lets a pattern **widen**, never narrow or move: a
+  changed pattern on this list is MINOR (row 22) only when the new one
+  accepts every string the old one did, and MAJOR otherwise, the finding
+  naming a string the old pattern accepts and the new one refuses. The
+  checker decides this over the two patterns themselves
+  (`tools/contractscompat/compat/patterns.go`), not over sample values,
+  which would miss any narrowing nobody thought to write down (a bound
+  lowered from 128 characters to 64). It compares only patterns written
+  with what ECMA-262 and Go's `regexp` are known to read alike: printable
+  ASCII, `^`, `$`, `|`, `\d`, `\D`, `\w`, `\W`, an escaped character that
+  has a meaning (`\.`), a class of these and of ranges, a group `(...)` or
+  `(?:...)`, and a repetition of one of them. A pattern holding anything
+  else (`.` outside a class, another escape, a character beyond ASCII, a
+  POSIX or empty class, a `(?` group other than `(?:...)`, a repeated
+  anchor) stays MAJOR, saying so, as does a pair too large to walk. That
+  bound counts steps, not time: a contrived pattern, hundreds of classes
+  repeated a thousand times, can take seconds before it is answered, where
+  the real ones take a millisecond. Adding or removing the `pattern`
+  keyword is still rows 20 and 21.
 - **`status: retired`** on a manifest surface row is what lets that row's
   schema file be deleted without the removal being MAJOR (rule 37) — and
   it, too, has to already say `retired` in the PR's OWN base, meaning the
   retirement itself landed in an earlier PR.
+
+An opening grades a later change; it does not teach a decoder already
+deployed. The generated Go decoders refuse a value outside the enum or the
+pattern they were generated from, and the sandbox agent drops a command it
+cannot decode. So a change that uses an opening on a surface the sandbox
+agent reads (`sandbox-ws/v1/commands`, `session-config/v1`) must say what an
+agent that predates it does with the new value, and keep the control plane
+from sending one that agent would drop.
 
 ### Day-one `openEnums`
 
@@ -401,17 +435,17 @@ system's own two halves, never a third party.
 
 ### Genesis mode: the first PR to add `contracts/manifest.json`
 
-`openEnums` and `status: retired` are read from the merge-base manifest
+`openEnums`, `openPatterns` and `status: retired` are read from the merge-base manifest
 precisely so a PR can never grade its own relaxation — but the very first
 PR to add `contracts/manifest.json` (and any later PR whose merge-base
 still predates that landing on `main`) has no merge-base manifest at all.
 `tools/contractscompat` calls this **genesis mode**: it substitutes
 HEAD's own manifest as a stand-in base so the surface set still lines up,
-but neutralizes `openEnums` and `retired` outright — neither relaxation
-is honored in genesis mode, full stop.
+but neutralizes `openEnums`, `openPatterns` and `retired` outright: no
+relaxation is honored in genesis mode, full stop.
 
 Per-surface **direction** (`by-suffix` / `platform-to-client` /
-`client-to-platform` / `both`) is a different case: unlike the two
+`client-to-platform` / `both`) is a different case: unlike the
 relaxations above, direction has no merge-base fallback to read in
 genesis mode — there is no OLD direction to compare against, and every
 surface still needs one to be classified at all. So in genesis mode,

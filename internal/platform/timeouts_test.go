@@ -5021,6 +5021,25 @@ func TestValidate_ModelRouterRating(t *testing.T) {
 	}
 }
 
+// TestValidate_ModelRouterReadoutWindow pins the model router's readout
+// window (technical plan §50.6): positive, 30 days by default, as every
+// other platform-wide analytics read.
+func TestValidate_ModelRouterReadoutWindow(t *testing.T) {
+	t.Parallel()
+	defaults := platform.DefaultTimeouts()
+	if defaults.ModelRouterReadoutWindow != 30*24*time.Hour || defaults.ModelRouterReadoutWindow != defaults.PlatformAnalyticsWindow {
+		t.Fatalf("ModelRouterReadoutWindow = %v, want 30 days, PlatformAnalyticsWindow's", defaults.ModelRouterReadoutWindow)
+	}
+	for _, window := range []time.Duration{0, -time.Hour} {
+		to := platform.DefaultTimeouts()
+		to.ModelRouterReadoutWindow = window
+		var pos *platform.TimeoutMustBePositiveError
+		if err := to.Validate(); !errors.As(err, &pos) || pos.Field != "ModelRouterReadoutWindow" {
+			t.Fatalf("Validate() with a window of %v = %v, want ModelRouterReadoutWindow refused as non-positive", window, err)
+		}
+	}
+}
+
 // TestValidate_EvalLiveRunDeadline pins the review bench's live-run
 // deadline (technical plan §21.5): at least MinTimeoutMargin above
 // TurnDeadline, which each case runs under, and 320 minutes by default.
