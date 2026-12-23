@@ -233,7 +233,7 @@ INSERT INTO repo_settings (repo_full_name, updated_at)
 VALUES ($1, now())
 ON CONFLICT (repo_full_name)
 DO UPDATE SET updated_at = repo_settings.updated_at
-RETURNING repo_full_name, block_on_high_risk, created_at, updated_at, sentinel_autofix_enabled, rwx_preview_dispatch_key, rwx_preview_endpoint_template, rwx_preview_org_slug, auto_merge_enabled, max_auto_approve_files_changed, sensitive_blast_radius_tags, auto_retrigger_review_enabled, description_autofix_enabled, review_depth_mode, review_depth_deep_paths, review_cost_budget_light_usd, review_cost_budget_deep_usd, sessions_enabled, live_egress_enabled, live_egress_promoted_at, demotion_sweep_pending_at, session_spend_cap_usd
+RETURNING repo_full_name, block_on_high_risk, created_at, updated_at, sentinel_autofix_enabled, rwx_preview_dispatch_key, rwx_preview_endpoint_template, rwx_preview_org_slug, auto_merge_enabled, max_auto_approve_files_changed, sensitive_blast_radius_tags, auto_retrigger_review_enabled, description_autofix_enabled, review_depth_mode, review_depth_deep_paths, review_cost_budget_light_usd, review_cost_budget_deep_usd, sessions_enabled, live_egress_enabled, live_egress_promoted_at, demotion_sweep_pending_at, session_spend_cap_usd, request_store_enabled
 `
 
 // The first statement of a repository settings write audited as
@@ -272,6 +272,7 @@ func (q *Queries) LockRepoSettings(ctx context.Context, repoFullName string) (Re
 		&i.LiveEgressPromotedAt,
 		&i.DemotionSweepPendingAt,
 		&i.SessionSpendCapUsd,
+		&i.RequestStoreEnabled,
 	)
 	return i, err
 }

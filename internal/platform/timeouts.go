@@ -3064,6 +3064,19 @@ type Timeouts struct {
 	// the rating runs while the sandbox boots, and a warm sandbox waits at
 	// most this long. Validate keeps it positive.
 	ModelRouterRatingGrace time.Duration
+	// ModelRouterReadoutWindow bounds the model router's readout (GET
+	// /api/model-router/readout, technical plan §50.6): it counts the
+	// sessions considered, and the labelled sessions it suggests factors
+	// from, within this window back from the request, a since further back
+	// read as the window's start -- the "explicit active/recent window,
+	// never an unbounded scan" discipline PlatformAnalyticsWindow applies to
+	// every other platform-wide analytics read, at the same 30 days ("a
+	// month of history is long enough for a stable rollup, bounded"). A
+	// distinct field: it bounds the router's record, session_routing, not
+	// the sessions' and turns' rollups. platform.MaxModelRouterReadoutSessions
+	// and platform.MaxModelRouterReadoutLabels bound how many rows a request
+	// reads within it. Validate keeps it positive.
+	ModelRouterReadoutWindow time.Duration
 
 	// EvalLiveRunDeadline bounds a live run of the review bench
 	// (technical plan §21.5, internal/evalbench's RunLive): past it, no
@@ -5234,6 +5247,7 @@ func DefaultTimeouts() Timeouts {
 		AddedModelProbeMaxInconclusive:     3,                      // §45.3; chosen
 		ModelRouterRatingTimeout:           10 * time.Second,       // §50.4; chosen, as IntentClassifierLLMTimeout
 		ModelRouterRatingGrace:             600 * time.Millisecond, // §50.4; the owner's design's figure
+		ModelRouterReadoutWindow:           30 * 24 * time.Hour,    // §50.6; not specified, mirrors PlatformAnalyticsWindow's own "a month, bounded" reasoning
 
 		EvalLiveRunDeadline: 320 * time.Minute, // §21.5; chosen: five TurnDeadlines and a margin, under the live workflow's job timeout -- see field doc comment
 		EvalLiveStopDrain:   30 * time.Second,  // §21.5; chosen: the bound the adapter gives one request, the abort's included -- see field doc comment
@@ -5805,6 +5819,9 @@ func (t Timeouts) Validate() error {
 	// and a fraction of one, not the minutes MinTimeoutMargin separates.
 	mustBePositive("ModelRouterRatingTimeout", t.ModelRouterRatingTimeout)
 	mustBePositive("ModelRouterRatingGrace", t.ModelRouterRatingGrace)
+	// §50.6, the readout's window: positive, or the readout would count
+	// nothing at all.
+	mustBePositive("ModelRouterReadoutWindow", t.ModelRouterReadoutWindow)
 	if t.ModelRouterRatingGrace > 0 && t.ModelRouterRatingTimeout > 0 && t.ModelRouterRatingGrace >= t.ModelRouterRatingTimeout {
 		errs = append(errs, &TimeoutInvariantError{
 			Chain:       "ModelRouterRatingTimeout > ModelRouterRatingGrace",

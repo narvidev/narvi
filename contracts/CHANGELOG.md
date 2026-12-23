@@ -10,6 +10,73 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.70.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.6): `ModelRouterReadout`, the body `GET
+  /api/model-router/readout` answers: for one version, the sessions the
+  model router considered by reason, the rated ones by level, the rating
+  calls' outcomes, cost and latency, the picks, the turns that ran their
+  session's pick, the labels against the levels, the calibration factors
+  suggested from the labelled sessions of the version's rater, another
+  version replayed over the same sessions (or why it cannot be), and the
+  picks' estimated cost, `not_measured` until a turn's tokens are
+  recorded. It is bounded: `since` is the instant it counts from, never
+  further back than `windowDays` (30 by default), and it counts at most
+  the version's newest 10,000 sessions and reads the newest 10,000
+  labels, `truncated` and `suggestion.truncated` saying when more were
+  left out. A replay picks a model only when a credential that is not a
+  person's own is served for its provider. It carries no content. Its
+  parts are
+  `ModelRouterReadoutVersion`, `ModelRouterReadoutSessions`,
+  `ModelRouterReadoutReasonCount`, `ModelRouterLevelCounts`,
+  `ModelRouterReadoutRatings`, `ModelRouterReadoutPickCount`,
+  `ModelRouterReadoutTurns`, `ModelRouterReadoutLabels`,
+  `ModelRouterReadoutLabelCell`, `ModelRouterReadoutSuggestion`,
+  `ModelRouterReadoutReplay` and `ModelRouterReadoutCost`. `$defs`
+  entries added, referenced by no existing schema: MINOR (row 32).
+  `ModelRouterReadoutReasonCount.reason`,
+  `ModelRouterReadoutPickCount.source`,
+  `ModelRouterReadoutReplay.notComparable` and
+  `ModelRouterReadoutCost.status` are open enums, listed in
+  `manifest.json`'s `openEnums`.
+- Added (technical plan §50.6): `LabelModelRouterSessionRequest`, the body
+  of `PUT /api/model-router/sessions/{sessionID}/label`, an
+  administrator's calibration label on a rated session (`level`, XS to
+  XL). A `$defs` entry added: MINOR (row 32).
+- Added (technical plan §50.6): `SessionRoutingDecision.rated`, whether
+  the session's rater stated a distribution the router can read, so it
+  can be labelled, and `SessionRoutingDecision.label`, the administrator's
+  label, null while unlabelled. Two properties added to a response, always
+  present: MINOR (row 3, platform to client). The MCP twin of get session
+  carries them (`tools.golden.json` regenerated).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/readout` and `PUT
+  /api/model-router/sessions/{sessionID}/label`. Routes added: MINOR
+  (row 41).
+
+## [1.69.1]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): the review engine bundle's
+  descriptions name every bound the platform checks in Go
+  (`verdictwire.ValidateBundle`), and what is never cut to meet one.
+  `ReviewEngineBundle`: the whole bundle at 32 MiB once encoded, every text
+  valid UTF-8 and cut on a character boundary. `ReviewEngineBase.ref`,
+  `ReviewEngineBranch.ref` and `ReviewEngineStack.ultimateBaseRef`: 255
+  bytes, never cut. `ReviewEngineModel.model` and `effort` and
+  `ReviewEngineCounterReviewer.model`: 200 bytes, never cut, a model
+  printable text. `ReviewEngineArchDecision`'s three texts: 8000 bytes, was
+  2000, the size a decision a verdict may post can take once stored.
+- Changed, description only (PATCH, row 35): `ReviewRunPass.model` is
+  printable text of at most 200 bytes, was 128, so any model a bundle names
+  can be stated back. No type, enum, pattern or bound of the schema
+  changed.
+
 ## [1.69.0]
 
 ### rest/v1/dtos.schema.json
