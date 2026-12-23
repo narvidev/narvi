@@ -5,7 +5,7 @@ import "testing"
 // This file unit-tests Manifest's own openEnums scoping machinery (G3,
 // round 5 review) directly -- compare_test.go's TestRound5_G3_* pin the
 // same behavior through the full Compare pipeline; these are the
-// narrower, faster checks on parseOpenEnumEntry/ValidateOpenEnums/
+// narrower, faster checks on parseOpenEntry/ValidateOpenEnums/
 // OpenEnumSetForSurface themselves.
 
 func TestManifest_ValidateOpenEnums_QualifiedEntriesOK(t *testing.T) {

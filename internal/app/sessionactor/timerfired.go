@@ -595,11 +595,11 @@ func (a *Actor) handleTurnDeadlineTimer(ctx context.Context) error {
 			return fmt.Errorf("sessionactor: turn transition processing->failed: %w", err)
 		}
 
-		if _, err := a.turnWrites(tx).UpdateStatus(ctx, sqlcgen.UpdateTurnStatusParams{
+		if _, err := a.turnWrites(tx).End(ctx, sqlcgen.UpdateTurnStatusParams{
 			ID:          processing.ID,
 			Status:      sqlcgen.TurnStatus(to),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		}); err != nil {
+		}, turn.StateProcessing, turn.TriggerTimeout); err != nil {
 			return fmt.Errorf("sessionactor: update turn status: %w", err)
 		}
 

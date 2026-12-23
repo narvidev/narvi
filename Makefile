@@ -1,6 +1,7 @@
 .PHONY: build vet fmt tidy lint lint-web-assets test test-two-uids test-integration \
 	test-integration-group-1 test-integration-group-2 test-integration-group-3 test-integration-group-4 \
 	test-integration-postgres test-integration-postgres-floor \
+	sqlc-generate sqlc-check sqlc-install \
 	contracts-generate contracts-check contracts-compat eval-triage eval-live-import lint-skills pi-catalog \
 	pi-extension-data pi-extension-test dev \
 	web-typecheck web-lint web-check-dto-types web-test web-build web-check dist \
@@ -521,6 +522,61 @@ eval-live-import:
 # CI's lint-skills job runs it, advisory.
 lint-skills:
 	go run ./cmd/narvi-eval skills lint cmd/narvi-eval/testdata/skilllint/pass
+
+# sqlc, pinned here and nowhere else: the version, and the SHA-256 of its
+# linux/amd64 release archive, which CI runs. The version is also in the
+# header of every generated file, so a bump without `make sqlc-generate`
+# fails sqlc-check. The targets below run the sqlc on the PATH, or
+# SQLC=<path>, and refuse any other version.
+SQLC_VERSION := 1.31.1
+SQLC_LINUX_AMD64_SHA256 := 497ae4fcdfa64c5b0c311ffe4c2bd991e43991e82e5367792ed78bc2dca27354
+SQLC ?= sqlc
+SQLC_QUERIES := internal/adapters/outbound/postgres/queries
+SQLC_OUT := internal/adapters/outbound/postgres/sqlcgen
+
+# sqlc-render generates into $$tmp, from a copy of sqlc's inputs, so a query
+# sqlc refuses leaves the working tree as it was.
+define sqlc-render
+set -eu; \
+if [ "$$($(SQLC) version)" != "v$(SQLC_VERSION)" ]; then \
+	echo "sqlc v$(SQLC_VERSION) is needed: run 'go install github.com/sqlc-dev/sqlc/cmd/sqlc@v$(SQLC_VERSION)'"; \
+	exit 1; \
+fi; \
+tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+mkdir -p "$$tmp/$(SQLC_QUERIES)"; \
+cp sqlc.yaml "$$tmp/"; cp -R migrations "$$tmp/"; cp $(SQLC_QUERIES)/*.sql "$$tmp/$(SQLC_QUERIES)/"; \
+$(SQLC) generate -f "$$tmp/sqlc.yaml"
+endef
+
+# sqlc-generate rewrites the Go code sqlc generates from migrations/ and the
+# query files, and removes the generated file of a query file that is gone,
+# which `sqlc generate` leaves behind.
+sqlc-generate:
+	@$(sqlc-render); \
+	rm -f $(SQLC_OUT)/*.go; \
+	cp "$$tmp/$(SQLC_OUT)"/*.go $(SQLC_OUT)/
+
+# sqlc-check fails when the committed code is not what sqlc generates. It
+# compares whole directories: `sqlc diff` reads only the files it would
+# write, so it passes with the generated file of a deleted query file still
+# there. CI's checks job runs it.
+sqlc-check:
+	@$(sqlc-render); \
+	if ! diff -ru $(SQLC_OUT) "$$tmp/$(SQLC_OUT)"; then \
+		echo "$(SQLC_OUT) is not what sqlc $(SQLC_VERSION) generates from migrations/ and $(SQLC_QUERIES) (diff above): run 'make sqlc-generate' and commit the result, never edit it by hand"; \
+		exit 1; \
+	fi
+
+# sqlc-install puts the pinned release binary, checked against its SHA-256,
+# in SQLC_BIN_DIR. For CI's linux/amd64 runners only.
+sqlc-install:
+	@set -eu; : "$${SQLC_BIN_DIR:?set SQLC_BIN_DIR to the directory to install sqlc in}"; \
+	tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
+	curl -fsSL --retry 3 -o "$$tmp/sqlc.tar.gz" \
+		"https://github.com/sqlc-dev/sqlc/releases/download/v$(SQLC_VERSION)/sqlc_$(SQLC_VERSION)_linux_amd64.tar.gz"; \
+	echo "$(SQLC_LINUX_AMD64_SHA256)  $$tmp/sqlc.tar.gz" | sha256sum -c -; \
+	mkdir -p "$$SQLC_BIN_DIR"; \
+	tar -xzf "$$tmp/sqlc.tar.gz" -C "$$SQLC_BIN_DIR" --no-same-owner sqlc
 
 # pi-catalog (technical plan §45.3, docs/DECISIONS.md)
 # writes pi's model catalogue, internal/app/modelcatalog/snapshot.json,

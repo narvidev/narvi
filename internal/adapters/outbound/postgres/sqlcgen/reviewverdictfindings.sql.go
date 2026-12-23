@@ -15,23 +15,28 @@ const insertReviewVerdictFinding = `-- name: InsertReviewVerdictFinding :exec
 
 INSERT INTO review_verdict_findings (
     verdict_id, identity_hash, presence, severity, status, standing,
-    source, addition_check, first_publication, outcome
+    source, addition_check, first_publication, outcome,
+    defect_class, defect_class_version, repair_scope
 )
 VALUES ($1, $2, $3, $4, $6, $7,
-    $8, $9, $5, $10)
+    $8, $9, $5, $10,
+    $11, $12, $13)
 `
 
 type InsertReviewVerdictFindingParams struct {
-	VerdictID        pgtype.UUID `json:"verdict_id"`
-	IdentityHash     string      `json:"identity_hash"`
-	Presence         string      `json:"presence"`
-	Severity         string      `json:"severity"`
-	FirstPublication bool        `json:"first_publication"`
-	Status           *string     `json:"status"`
-	Standing         *string     `json:"standing"`
-	Source           *string     `json:"source"`
-	AdditionCheck    *string     `json:"addition_check"`
-	Outcome          *string     `json:"outcome"`
+	VerdictID          pgtype.UUID `json:"verdict_id"`
+	IdentityHash       string      `json:"identity_hash"`
+	Presence           string      `json:"presence"`
+	Severity           string      `json:"severity"`
+	FirstPublication   bool        `json:"first_publication"`
+	Status             *string     `json:"status"`
+	Standing           *string     `json:"standing"`
+	Source             *string     `json:"source"`
+	AdditionCheck      *string     `json:"addition_check"`
+	Outcome            *string     `json:"outcome"`
+	DefectClass        *string     `json:"defect_class"`
+	DefectClassVersion *int32      `json:"defect_class_version"`
+	RepairScope        *string     `json:"repair_scope"`
 }
 
 // Queries backing the per-verdict finding history (§21.5, migrations/
@@ -57,6 +62,9 @@ func (q *Queries) InsertReviewVerdictFinding(ctx context.Context, arg InsertRevi
 		arg.Source,
 		arg.AdditionCheck,
 		arg.Outcome,
+		arg.DefectClass,
+		arg.DefectClassVersion,
+		arg.RepairScope,
 	)
 	return err
 }

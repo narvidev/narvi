@@ -595,6 +595,21 @@
               ],
               "description": "The calibrated distribution the level was read from; null when the rating was not usable."
             },
+            "label": {
+              "description": "An administrator's calibration label, the level the session's work truly was, read by the readout's suggested factors; null while unlabelled. It changes no decision and no turn.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "late": {
               "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
               "type": "boolean"
@@ -644,6 +659,10 @@
                 "null"
               ]
             },
+            "rated": {
+              "description": "Whether the session's rater stated a distribution the router can read, on time or late: only such a session can be labelled (PUT /api/model-router/sessions/{sessionID}/label, technical plan §50.6).",
+              "type": "boolean"
+            },
             "reason": {
               "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
               "examples": [
@@ -688,7 +707,9 @@
             "source",
             "parametersVersion",
             "calibrated",
-            "late"
+            "late",
+            "rated",
+            "label"
           ],
           "type": "object"
         }
@@ -1049,6 +1070,21 @@
               ],
               "description": "The calibrated distribution the level was read from; null when the rating was not usable."
             },
+            "label": {
+              "description": "An administrator's calibration label, the level the session's work truly was, read by the readout's suggested factors; null while unlabelled. It changes no decision and no turn.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "late": {
               "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
               "type": "boolean"
@@ -1098,6 +1134,10 @@
                 "null"
               ]
             },
+            "rated": {
+              "description": "Whether the session's rater stated a distribution the router can read, on time or late: only such a session can be labelled (PUT /api/model-router/sessions/{sessionID}/label, technical plan §50.6).",
+              "type": "boolean"
+            },
             "reason": {
               "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
               "examples": [
@@ -1142,7 +1182,9 @@
             "source",
             "parametersVersion",
             "calibrated",
-            "late"
+            "late",
+            "rated",
+            "label"
           ],
           "type": "object"
         }
@@ -2994,6 +3036,21 @@
               ],
               "description": "The calibrated distribution the level was read from; null when the rating was not usable."
             },
+            "label": {
+              "description": "An administrator's calibration label, the level the session's work truly was, read by the readout's suggested factors; null while unlabelled. It changes no decision and no turn.",
+              "enum": [
+                "XS",
+                "S",
+                "M",
+                "L",
+                "XL",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "late": {
               "description": "Whether the rating answered after the decision's deadline, and was recorded but not applied.",
               "type": "boolean"
@@ -3043,6 +3100,10 @@
                 "null"
               ]
             },
+            "rated": {
+              "description": "Whether the session's rater stated a distribution the router can read, on time or late: only such a session can be labelled (PUT /api/model-router/sessions/{sessionID}/label, technical plan §50.6).",
+              "type": "boolean"
+            },
             "reason": {
               "description": "Why the session was routed as it was, or not routed: review, child_session, explicit_choice, runtime_not_routed, no_parameters and personal_credential are not routed; rated, rating_late, rating_failed, rating_invalid and uncalibrated are routed. Null while its rating is in flight. An open enum.",
               "examples": [
@@ -3087,7 +3148,9 @@
             "source",
             "parametersVersion",
             "calibrated",
-            "late"
+            "late",
+            "rated",
+            "label"
           ],
           "type": "object"
         }

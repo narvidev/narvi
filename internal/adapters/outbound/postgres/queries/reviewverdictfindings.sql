@@ -13,10 +13,12 @@
 -- none.
 INSERT INTO review_verdict_findings (
     verdict_id, identity_hash, presence, severity, status, standing,
-    source, addition_check, first_publication, outcome
+    source, addition_check, first_publication, outcome,
+    defect_class, defect_class_version, repair_scope
 )
 VALUES ($1, $2, $3, $4, sqlc.narg('status'), sqlc.narg('standing'),
-    sqlc.narg('source'), sqlc.narg('addition_check'), $5, sqlc.narg('outcome'));
+    sqlc.narg('source'), sqlc.narg('addition_check'), $5, sqlc.narg('outcome'),
+    sqlc.narg('defect_class'), sqlc.narg('defect_class_version'), sqlc.narg('repair_scope'));
 
 -- name: ListFindingStatementHistory :many
 -- Technical plan §22.1.2: for each of identity_hashes, the

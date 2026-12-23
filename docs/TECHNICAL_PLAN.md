@@ -1743,7 +1743,9 @@ counter-review additions included, each marked by its row or its source; a verdi
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
-engine's run record (Steps 276 and 278).
+engine's run record: each `ReviewRunPass`'s `inputFindings`, `killed` and `added`, read by
+`reviewengine.ReadRunRecord` (Step 276), written by the engine (Step 278) and recorded at ingest
+(Step 281).
 
 **The primary fact-check run, read in the trace (amendment, Step 207).** For a verdict whose
 reviewer reported the primary fact-check run done, the verdict endpoint reads the turn's own
@@ -3073,6 +3075,35 @@ rebuttal records being one of that confirmation's baselines (§22.1.2): a rebutt
 confirmed is no longer dismissed. The decisions are recorded in
 `docs/DECISIONS.md`.
 
+**A finding names its defect class and how wide its fix must be (amendment, Step 269).** The
+cheapest fix answers the cited line, so the same cause elsewhere returns in the next round under a
+new identity. Every finding the reviewer reports medium or high now names what fails, a class from a
+closed list versioned in `internal/domain/review` (version 1: `input_validation`, `error_path`,
+`concurrency_ordering`, `authorization_identity`, `resource_bounds`, `data_integrity`,
+`contract_compatibility`, `test_only`, each defined in the instruction by its failure), and a repair
+scope: `local` (the cited place), `pattern` (every place the same cause shows, with a locator, a
+search or a symbol, that finds them) or `rethink` (the approach itself). A `coverage` finding is
+`test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
+verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
+unconstrained strings on the wire, so a later list may drop or split a class, checked by
+`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
+(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
+which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+when that prompt carried the list, a value outside either list on any finding, a sentinel finding
+classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
+the list still posts without them. `ValidateFindingInput` never asks for either, since it also
+checks the findings the server builds, the handoff sentinel's included. A finding's class, with the
+list version it was named under, its scope and a pattern's locator follow its latest publication in
+`review_findings` (migration `000219`), and each verdict's history row (§21.5) records the class,
+its version and the scope, for Step 208's readouts by class and scope. The comment tells the author
+to repair every place a pattern names, or to rethink the approach, and adds nothing to a local
+finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
+eligibility criterion or auto-merge decision changes with them. A later part of the Step sets a
+reported finding's scope to `rethink` when a whole verdict reports it and another finding of the
+same pull request whose fix landed, last raised before it was first raised, has the same class, the
+comment naming that finding and the head its fix reached; a last part shows both in the Code review
+view. The decisions are recorded in `docs/DECISIONS.md`.
+
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
 (`PostReviewVerdictRequest.summary`) is stored nowhere, `review_verdicts` having no column for it,
@@ -3464,7 +3495,14 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
 **Amendment (D-15, Phase 24):** the passes this section describes are run by the review engine, not
 orchestrated by the primary reviewer, each with a fixed instruction and its inputs passed as data
 (Step 278); whether a pass ran is stated by the engine's run record and checked at ingest against the
-relay's calls (Step 276), no longer corroborated from the persisted trace.
+relay's calls (Step 276), no longer corroborated from the persisted trace. The engine reads a
+`ReviewEngineBundle` and returns a `PostReviewRunRecordRequest`, both `$defs` of
+`contracts/rest/v1/dtos.schema.json`; the bundle is bounded in Go (`reviewengine`'s bundle limits,
+and `verdictwire.MaxBundleBytes`, the prompt frame's 32 MiB, for the whole), checked by
+`verdictwire.ValidateBundle` where it is composed and where it is run. `reviewengine.ReadRunRecord` reads a record against the
+attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step 283), and fills the
+three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
+with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
 
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
@@ -14591,6 +14629,28 @@ Words used in this section:
   a calibration label's columns come with the readout. `Session.routing` and `SessionTurn.router`
   serve the records (contracts 1.62.0).
 
+- **As shipped (the Step's fifth pull request):** `PUT /api/model-router/sessions/{sessionID}/label`
+  takes `{level}` under the trigger's action, from an interactive session, and writes the label
+  (`session_routing.label_level`, `labelled_at`, `labelled_by`, migration 000220) and its
+  `model_router.session_labelled` audit row (resource `session/<id>`) in one transaction; a session
+  can be labelled when its rater stated a distribution the router can read, on time or late, and
+  answers 409 otherwise; the label it already has writes nothing; `Session.routing` serves the label
+  and whether the session can be labelled. The readout is read in one read-only transaction, reads the
+  active version when none is named, and counts by nearest rank. It is bounded as every analytics read
+  is: a 30-day window (`ModelRouterReadoutWindow`, a `since` further back read as its start), the
+  version's newest 10,000 sessions and the newest 10,000 labels (`MaxModelRouterReadoutSessions`,
+  `MaxModelRouterReadoutLabels`), each a backward range of an index the migration adds, with
+  `truncated` when more were left out; the turns and the replay are those sessions'. A late answer
+  counts as late only when it is an answer, never a failure. "One rater" is the same model,
+  instruction and input cap. The replay decides each routed session again from its rating as it was
+  decided (a late one late, a failed one failed) with what can be picked now and the model a turn
+  would run now, and counts the sessions whose level and whose pick differ. As a session's pick
+  requires, a model is picked only when a credential that is not a person's own is served for its
+  provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
+  no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
+  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  session runs reads the label or the readout (contracts 1.70.0).
+
 ### 50.7 What a person sees
 
 - Settings, Models, gains a model router card: the three-state trigger, with a reason and a
@@ -14807,6 +14867,25 @@ summed per model on the Analytics screen; a burst of sessions each under its cap
 - **One instrument per meaning.** Step 292's projection adds its attributes (purpose, trigger) to
   these two instruments rather than register a second of the same meaning; §46.5's attribute list
   bounds them both.
+
+As shipped (pull request 3). **Ends:** every write that ends a turn goes through the session actor's
+one recorder of `turns.status` (`turnWriter.End`, `internal/app/sessionactor/turnstatus.go`), which
+refuses an edge the turn machine does not have; the recorder's other method refuses a terminal
+status, so no end escapes the count. The count is added only after the transaction commits: an
+attempt that fails to commit counts nothing. `reason` is `turn.EndMetricReason`: `none`, the four
+failure reasons, and the three end reasons of a queued turn that never ran (`context_moved`,
+`spend_cap`, `no_progress`), which `never_started` would otherwise have hidden among the failures.
+`timeout` is what the machine calls it: the deadline, and also a turn given up on once processing,
+such as a prompt that never reached its sandbox. `runtime` is the one the turn was dispatched to,
+`none` for a turn never dispatched, `other` for a name this release does not know. **Spend:** counted
+by the record that claimed the step, so a replay adds nothing; `model` is the model the control plane
+knows the turn ran on, read against its runtime's own catalogue (`modelcatalog.MetricModel`), which
+bounds OpenCode's too although that runtime may run a model its catalogue does not list. **Alerts:**
+`TurnFailureShareHigh` on a share above 20% over 30 minutes with at least 10 ended turns, for each of
+`failed`, `timeout` and `never_started`; `SpendRateHigh` on an hour above three times the trailing
+week's hourly average and at least 10 US dollars. Both are chosen thresholds, both `warning`, both
+backed by `docs/runbooks/turn-ends-and-spend.md`; `turns-and-delivery` gains a panel for each
+instrument. No collector was run.
 
 ### 51.4 Requests, refusals and outbound errors are counted, and requests traced
 

@@ -56,6 +56,14 @@ type VerdictFinding struct {
 	// none. It records what the verdict said, on a row of any presence,
 	// whether or not anything acts on it: nothing does yet.
 	Outcome Outcome
+	// DefectClass, DefectClassVersion and RepairScope (§26.1) are what
+	// fails, the class list it was named under and how wide the fix must
+	// be: as this verdict reported them on a reported row, as the stored
+	// publication holds them on a carried-over or answered one. "" and 0
+	// when none was named.
+	DefectClass        review.DefectClass
+	DefectClassVersion int
+	RepairScope        review.RepairScope
 }
 
 // VerdictFindings builds one verdict's history rows from what the verdict
@@ -94,13 +102,16 @@ func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[str
 		}
 		seen[f.IdentityHash] = true
 		row := VerdictFinding{
-			IdentityHash:     f.IdentityHash,
-			Presence:         PresenceReported,
-			Severity:         f.Severity,
-			Source:           f.Source,
-			AdditionCheck:    f.AdditionCheck,
-			FirstPublication: inserted[f.IdentityHash],
-			Outcome:          outcomeOf[f.IdentityHash],
+			IdentityHash:       f.IdentityHash,
+			Presence:           PresenceReported,
+			Severity:           f.Severity,
+			Source:             f.Source,
+			AdditionCheck:      f.AdditionCheck,
+			FirstPublication:   inserted[f.IdentityHash],
+			Outcome:            outcomeOf[f.IdentityHash],
+			DefectClass:        f.DefectClass,
+			DefectClassVersion: f.DefectClassVersion,
+			RepairScope:        f.RepairScope,
 		}
 		if s, ok := byHash[f.IdentityHash]; ok {
 			status, standing := s.Status, s.Standing()
@@ -115,12 +126,15 @@ func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[str
 		seen[s.IdentityHash] = true
 		status, standing := s.Status, s.Standing()
 		out = append(out, VerdictFinding{
-			IdentityHash: s.IdentityHash,
-			Presence:     PresenceCarriedOver,
-			Severity:     s.Severity,
-			Status:       &status,
-			Standing:     &standing,
-			Outcome:      outcomeOf[s.IdentityHash],
+			IdentityHash:       s.IdentityHash,
+			Presence:           PresenceCarriedOver,
+			Severity:           s.Severity,
+			Status:             &status,
+			Standing:           &standing,
+			Outcome:            outcomeOf[s.IdentityHash],
+			DefectClass:        s.DefectClass,
+			DefectClassVersion: s.DefectClassVersion,
+			RepairScope:        s.RepairScope,
 		})
 	}
 	for _, o := range outcomes {
@@ -134,12 +148,15 @@ func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[str
 		seen[o.IdentityHash] = true
 		status, standing := s.Status, s.Standing()
 		out = append(out, VerdictFinding{
-			IdentityHash: s.IdentityHash,
-			Presence:     PresenceAnswered,
-			Severity:     s.Severity,
-			Status:       &status,
-			Standing:     &standing,
-			Outcome:      o.Outcome,
+			IdentityHash:       s.IdentityHash,
+			Presence:           PresenceAnswered,
+			Severity:           s.Severity,
+			Status:             &status,
+			Standing:           &standing,
+			Outcome:            o.Outcome,
+			DefectClass:        s.DefectClass,
+			DefectClassVersion: s.DefectClassVersion,
+			RepairScope:        s.RepairScope,
 		})
 	}
 	return out

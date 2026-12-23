@@ -8,6 +8,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/modelrouter"
 )
 
 // sessionToDTO converts a stored sqlcgen.Session row into its REST wire
@@ -136,7 +137,36 @@ func sessionRoutingDTO(row sqlcgen.GetSessionWithCreatorRow) *restdtos.SessionRo
 			out.Calibrated = &c
 		}
 	}
+	out.Rated = routingRated(row.RoutingRaw)
+	if row.RoutingLabel != nil {
+		out.Label = &restdtos.SessionRoutingDecisionLabel{Value: *row.RoutingLabel}
+	}
 	return out
+}
+
+// routingRated reports whether raw, a session's stored stated
+// distribution, is one the router can read (modelrouter.Stated): only
+// such a session can be labelled (technical plan §50.6).
+func routingRated(raw []byte) bool {
+	dist, ok := decodeRawDistribution(raw)
+	if !ok {
+		return false
+	}
+	_, stated := modelrouter.Stated(dist)
+	return stated
+}
+
+// decodeRawDistribution decodes a stored stated distribution, false when
+// none is stored or it does not decode as one number per key.
+func decodeRawDistribution(raw []byte) (map[modelrouter.Level]float64, bool) {
+	if len(raw) == 0 {
+		return nil, false
+	}
+	var dist map[modelrouter.Level]float64
+	if err := json.Unmarshal(raw, &dist); err != nil || dist == nil {
+		return nil, false
+	}
+	return dist, true
 }
 
 // sessionCreatorDTO names a session's creator by user id and display name,

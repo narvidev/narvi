@@ -213,11 +213,11 @@ func TestValidateRunRecord(t *testing.T) {
 		{name: "an empty model", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).Model = ptr("")
 		}, field: "passes[0] (primary).model"},
-		{name: "a model of 128 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
-			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("m", 128))
+		{name: "a model of 200 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("\u00e9", 100))
 		}},
-		{name: "a model of 129 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
-			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("m", 129))
+		{name: "a model of 201 bytes", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
+			pass(t, r, reviewengine.PassPrimary).Model = ptr(strings.Repeat("\u00e9", 100) + "m")
 		}, field: "passes[0] (primary).model"},
 		{name: "a model with a line break", mutate: func(t *testing.T, r *reviewengine.RunRecord) {
 			pass(t, r, reviewengine.PassPrimary).Model = ptr("claude\nopus")
