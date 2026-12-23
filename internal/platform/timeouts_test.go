@@ -780,6 +780,9 @@ func TestDefaultTimeouts_Step31StandaloneField(t *testing.T) {
 	if to.WebhookTimestampFreshnessWindow != 5*time.Minute {
 		t.Errorf("WebhookTimestampFreshnessWindow = %v, want %v", to.WebhookTimestampFreshnessWindow, 5*time.Minute)
 	}
+	if to.WebhookClaimReleaseTimeout != 5*time.Second {
+		t.Errorf("WebhookClaimReleaseTimeout = %v, want %v", to.WebhookClaimReleaseTimeout, 5*time.Second)
+	}
 
 	if err := to.Validate(); err != nil {
 		t.Fatalf("Validate() = %v, want nil (this field must not disturb either invariant chain)", err)
@@ -1836,6 +1839,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			name:      "StallReadTimeout == 0",
 			mutate:    func(to *platform.Timeouts) { to.StallReadTimeout = 0 },
 			wantField: "StallReadTimeout",
+		},
+		{
+			name:      "WebhookClaimReleaseTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.WebhookClaimReleaseTimeout = 0 },
+			wantField: "WebhookClaimReleaseTimeout",
 		},
 		{
 			name:      "ClientWSAccessRecheckInterval == 0",
