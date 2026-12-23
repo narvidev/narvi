@@ -204,13 +204,23 @@ export function defectClassLabel(defectClass: string): string {
  * askedRepairScope is the repair scope a finding's card shows: none for a
  * finding that is resolved or that a person dismissed, which asks for no
  * repair, and none for `local`, the cited place the card already names. A
- * server that predates the standing sends none; such a finding counts by its
- * status.
+ * dismissal is read from the status: a dismissed finding that held nothing
+ * keeps its `optional` or `suggestion` standing. A server that predates the
+ * standing sends none; such a finding counts by its status.
  */
 export function askedRepairScope(finding: StandingOf & { repairScope?: string }): string | null {
-  const settled = finding.standing === undefined || finding.standing === null ? finding.status !== 'open' : finding.standing === 'resolved' || finding.standing === 'dismissed'
+  const settled = finding.status === 'rebutted' || (finding.standing === undefined || finding.standing === null ? finding.status !== 'open' : finding.standing === 'resolved')
   if (settled || !finding.repairScope || finding.repairScope === 'local') return null
   return finding.repairScope
+}
+
+/** The posted comment's bound on the earlier finding's path (maxNotePathRunes on the server). */
+const MAX_NOTE_PATH_CHARS = 160
+
+/** endOfPath is a path as the posted comment's repair note shows it (reviewpost's endOfPath): whole when it fits, and otherwise its end after an ellipsis, since the end names the file. */
+export function endOfPath(path: string): string {
+  const chars = Array.from(path)
+  return chars.length <= MAX_NOTE_PATH_CHARS ? path : `…${chars.slice(-MAX_NOTE_PATH_CHARS).join('')}`
 }
 
 export function ciConclusionTone(conclusion: string): ChipTone {

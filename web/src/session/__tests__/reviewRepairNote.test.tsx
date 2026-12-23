@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReviewReadoutFinding } from '@narvi/contracts/rest-dtos'
 
 import { FindingCard, FindingsAppendix } from '../CodeReviewView'
-import { askedRepairScope, defectClassLabel } from '../reviewFormat'
+import { askedRepairScope, defectClassLabel, endOfPath } from '../reviewFormat'
 
 // Technical plan §26.1, mockups decision 83: what the Code review view says
 // of a finding's repair -- its defect class beside its location, the search
@@ -86,11 +86,18 @@ describe("a finding's repair on its card", () => {
     expect(lines(out)).toContain(`Repair: rethink the approach, not this place. Its class, input validation, came back after finding \`a0a1a2a3a4a5\` (\`internal/webhooks/routes.go\`) was fixed ${end}`)
   })
 
-  it('takes the earlier finding from the readout, whichever list it is in', () => {
-    const unverified = finding({ identityHash: 'c0c1', description: 'An addition nobody checked.', source: 'counter_review', additionCheck: 'not_run', ...ESCALATED })
-    for (const f of [finding(ESCALATED), unverified]) {
-      const out = text(<FindingsAppendix findings={[EARLIER, f]} canAct={false} sessionId="s1" defaultOpen />)
-      expect(out).toContain('came back after finding `a0a1a2a3a4a5` (`internal/webhooks/routes.go`) was fixed')
+  it("keeps the end of a long path, which names the earlier finding's file", () => {
+    const path = `${'d'.repeat(600)}/verify.go`
+    expect(card(finding(ESCALATED), { ...EARLIER, filePath: path })).toContain(`(\`…${path.slice(-160)}\`) was fixed`)
+  })
+
+  it('takes the earlier finding from the readout, whichever list each is in', () => {
+    const unverified = { source: 'counter_review', additionCheck: 'not_run' } as const
+    for (const earlier of [EARLIER, { ...EARLIER, ...unverified }]) {
+      for (const f of [finding(ESCALATED), finding({ ...ESCALATED, ...unverified })]) {
+        const out = text(<FindingsAppendix findings={[earlier, f]} canAct={false} sessionId="s1" defaultOpen />)
+        expect(out).toContain('came back after finding `a0a1a2a3a4a5` (`internal/webhooks/routes.go`) was fixed')
+      }
     }
     expect(text(<FindingsAppendix findings={[finding(ESCALATED)]} canAct={false} sessionId="s1" defaultOpen />)).toContain('came back after finding `a0a1a2a3a4a5` was fixed')
   })
@@ -103,7 +110,11 @@ describe("a finding's repair on its card", () => {
   })
 
   it('asks nothing of a finding that is fixed or dismissed, and keeps its class', () => {
-    for (const settled of [{ status: 'fixed', standing: 'resolved' }, { status: 'rebutted', standing: 'dismissed' }] as const) {
+    for (const settled of [
+      { status: 'fixed', standing: 'resolved' },
+      { status: 'rebutted', standing: 'dismissed' },
+      { status: 'rebutted', standing: 'optional', severity: 'low' },
+    ] as const) {
       const out = card(finding({ ...ESCALATED, ...settled }), EARLIER)
       expect(out).not.toMatch(/rethink|came back/)
       expect(out).toContain('· input validation')
@@ -134,10 +145,20 @@ describe('askedRepairScope', () => {
     ['blocking', 'open', undefined, null],
     ['resolved', 'fix_open', 'rethink', null],
     ['dismissed', 'rebutted', 'rethink', null],
+    ['optional', 'rebutted', 'rethink', null],
+    ['suggestion', 'rebutted', 'pattern', null],
     [undefined, 'open', 'rethink', 'rethink'],
     [undefined, 'fixed', 'rethink', null],
   ])('standing %s, status %s, scope %s: %s', (standing, status, repairScope, want) => {
     expect(askedRepairScope({ standing, status, repairScope })).toBe(want)
+  })
+})
+
+describe('endOfPath', () => {
+  it("shows a path of 160 characters whole, and a longer one's end", () => {
+    const path = `${'é😀'.repeat(75)}/verify.go`
+    expect(endOfPath(path)).toBe(path)
+    expect(endOfPath(`ab${path}`)).toBe(`…${path}`)
   })
 })
 

@@ -57,7 +57,7 @@ import { applySuggestion, getReviewReadout, listFalsePositivePatterns, rebutRevi
 import { falsePositivePatternQueryKeys, reviewQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
 import { formatRelativeTime } from './relativeTime'
-import { additionCheckReason, additionsRunSummary, askedRepairScope, blockerNote, couldNotReadKindLabel, defectClassLabel, descriptionAdequacyTone, findingStandingChip, findingStatusText, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
+import { additionCheckReason, additionsRunSummary, askedRepairScope, blockerNote, couldNotReadKindLabel, defectClassLabel, descriptionAdequacyTone, endOfPath, findingStandingChip, findingStatusText, findingStatusTone, holdsForAuthor, isUnverifiedAddition, riskTone, sentinelFixLabel, sentinelFixTone, shippableInputLabel, shippableLabel, shippableTone, visualQaTone } from './reviewFormat'
 import { truncateForDisplay } from './textSafety'
 import { isSafeHref } from './urlSafety'
 import { LocalDateTime } from './Timestamp'
@@ -317,7 +317,7 @@ function RepairNote({ finding, scope, earlier }: { finding: ReviewReadoutFinding
           {earlier && (
             <>
               {' '}
-              (<code>{truncateForDisplay(earlier.filePath, 512)}</code>)
+              (<code>{endOfPath(earlier.filePath)}</code>)
             </>
           )}{' '}
           was fixed{after.headSha ? <> at <code>{after.headSha.slice(0, 7)}</code></> : ' (head not recorded)'}
