@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -249,7 +250,7 @@ func (r *rig) send(t *testing.T, svc *requeststore.Service, session, turn pgtype
 		chunks := (len(seg.Data) + chunkSize - 1) / chunkSize
 		for i := range chunks {
 			end := min((i+1)*chunkSize, len(seg.Data))
-			if _, err := svc.WriteChunk(ctx, turn, seg.SHA256, int32(i), int32(chunks), seg.Data[i*chunkSize:end]); err != nil {
+			if _, err := writeChunk(ctx, svc, turn, seg.SHA256, int32(i), int32(chunks), seg.Data[i*chunkSize:end]); err != nil {
 				t.Fatalf("WriteChunk: %v", err)
 			}
 		}
@@ -259,6 +260,15 @@ func (r *rig) send(t *testing.T, svc *requeststore.Service, session, turn pgtype
 		t.Fatalf("WriteStep: %v", err)
 	}
 	return state
+}
+
+// writeChunk writes one chunk alone.
+func writeChunk(ctx context.Context, svc *requeststore.Service, turn pgtype.UUID, sha256 string, chunk, chunks int32, data []byte) (requeststore.ChunkOutcome, error) {
+	out, err := svc.WriteChunks(ctx, turn, []requeststore.Chunk{{SHA256: sha256, Chunk: chunk, Chunks: chunks, Data: data}})
+	if err != nil {
+		return "", err
+	}
+	return out[0], nil
 }
 
 func (r *rig) read(t *testing.T, svc *requeststore.Service, session pgtype.UUID, step string) requeststore.Read {
@@ -324,7 +334,7 @@ func TestRequestStore_ReplayStoresOnce(t *testing.T) {
 
 	layout, segments, _ := decisiontrace.Cut(body, spans)
 	for _, seg := range segments {
-		got, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data)
+		got, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data)
 		if err != nil || got != requeststore.ChunkDuplicate {
 			t.Fatalf("replayed chunk = %s, %v; want duplicate", got, err)
 		}
@@ -540,7 +550,7 @@ func TestRequestStore_StoresNothingForATurnThatDoesNotStore(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, seg := range segments {
-				if got, err := r.svc.WriteChunk(ctx, tc.turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != tc.wantChunk {
+				if got, err := writeChunk(ctx, r.svc, tc.turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != tc.wantChunk {
 					t.Fatalf("WriteChunk = %s, %v; want %s", got, err, tc.wantChunk)
 				}
 			}
@@ -645,7 +655,7 @@ func TestSetEnabled_OffRacesWrites(t *testing.T) {
 			g.Go(func() error {
 				data := []byte(fmt.Sprintf("segment %d of round %d", i, round))
 				sum := sha256.Sum256(data)
-				_, err := r.svc.WriteChunk(ctx, turn, hex.EncodeToString(sum[:]), 0, 1, data)
+				_, err := writeChunk(ctx, r.svc, turn, hex.EncodeToString(sum[:]), 0, 1, data)
 				return err
 			})
 		}
@@ -670,7 +680,7 @@ func TestRequestStore_TurnBudget(t *testing.T) {
 	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, platform.MaxTurnRequestStoreBytes-10)
 	layout, segments, _ := decisiontrace.Cut(body, spans)
 	for _, seg := range segments {
-		if got, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkTurnBudget {
+		if got, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkTurnBudget {
 			t.Fatalf("WriteChunk past the bound = %s, %v; want turn_budget", got, err)
 		}
 	}
@@ -684,8 +694,8 @@ func TestRequestStore_TurnBudget(t *testing.T) {
 
 // TestRequestStore_TurnBudgetIsInclusive fills a turn's bound to the byte:
 // a chunk that brings the turn to the bound exactly is stored, and a step
-// whose missing parts would bring it there exactly is incomplete, not past
-// the bound.
+// whose missing parts and own layout would bring it there exactly is
+// incomplete, not past the bound.
 func TestRequestStore_TurnBudgetIsInclusive(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
@@ -696,6 +706,11 @@ func TestRequestStore_TurnBudgetIsInclusive(t *testing.T) {
 	for _, seg := range segments {
 		missing += int64(len(seg.Data)) + platform.RequestStoreChunkChargeBytes
 	}
+	other, otherTurn := r.storingTurn(t, time.Time{}, "acme/app")
+	if got, err := r.svc.WriteStep(ctx, other, otherTurn, "at.main.1.s", layout); err != nil || got != requeststore.StepIncomplete {
+		t.Fatalf("WriteStep with nothing held = %s, %v; want incomplete", got, err)
+	}
+	missing += int64(r.count(t, `SELECT request_store_bytes FROM turns WHERE id = $1`, otherTurn)) // the layout's own charge
 
 	for _, tc := range []struct {
 		step   string
@@ -714,11 +729,53 @@ func TestRequestStore_TurnBudgetIsInclusive(t *testing.T) {
 	seg := segments[0]
 	charge := int64(len(seg.Data)) + platform.RequestStoreChunkChargeBytes
 	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, platform.MaxTurnRequestStoreBytes-charge)
-	if got, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkStored {
+	if got, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkStored {
 		t.Fatalf("WriteChunk filling the bound exactly = %s, %v; want stored", got, err)
 	}
 	if n := r.count(t, `SELECT count(*) FROM turns WHERE id = $1 AND request_store_bytes = $2`, turn, platform.MaxTurnRequestStoreBytes); n != 1 {
 		t.Fatal("the turn's bytes are not at its bound")
+	}
+}
+
+// TestWriteChunks_EachItsOwnOutcome writes chunks together: one the turn
+// holds and one given twice are duplicates, one past the turn's bound is
+// left out while a shorter one behind it still fits, one that would have fit
+// before the group is left out once the group has filled the turn, and the
+// turn is charged what was stored; and one chunk out of shape stores none of them.
+func TestWriteChunks_EachItsOwnOutcome(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	_, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	chunk := func(data string) requeststore.Chunk {
+		sum := sha256.Sum256([]byte(data))
+		return requeststore.Chunk{SHA256: hex.EncodeToString(sum[:]), Chunks: 1, Data: []byte(data)}
+	}
+	charge := func(c requeststore.Chunk) int64 { return int64(len(c.Data)) + platform.RequestStoreChunkChargeBytes }
+	charged := func() int64 { return int64(r.count(t, `SELECT request_store_bytes FROM turns WHERE id = $1`, turn)) }
+	held, one, long, short, last := chunk("held"), chunk("one"), chunk(strings.Repeat("long", 100)), chunk("short"), chunk("x")
+	if out, err := r.svc.WriteChunks(ctx, turn, []requeststore.Chunk{held}); err != nil || !slices.Equal(out, []requeststore.ChunkOutcome{requeststore.ChunkStored}) {
+		t.Fatalf("WriteChunks = %v, %v", out, err)
+	}
+	bad := chunk("bad")
+	bad.Chunk = 1
+	if out, err := r.svc.WriteChunks(ctx, turn, []requeststore.Chunk{one, bad}); !errors.Is(err, requeststore.ErrInvalidChunk) || out != nil {
+		t.Fatalf("WriteChunks with one out of shape = %v, %v; want ErrInvalidChunk", out, err)
+	}
+	if got := charged(); got != charge(held) {
+		t.Fatalf("the turn is charged %d after a refused group, want %d", got, charge(held))
+	}
+	start := platform.MaxTurnRequestStoreBytes - charge(one) - charge(short)
+	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, start)
+	out, err := r.svc.WriteChunks(ctx, turn, []requeststore.Chunk{held, one, one, long, short, last})
+	want := []requeststore.ChunkOutcome{requeststore.ChunkDuplicate, requeststore.ChunkStored, requeststore.ChunkDuplicate, requeststore.ChunkTurnBudget, requeststore.ChunkStored, requeststore.ChunkTurnBudget}
+	if err != nil || !slices.Equal(out, want) {
+		t.Fatalf("WriteChunks = %v, %v; want %v", out, err, want)
+	}
+	if got := charged(); got != platform.MaxTurnRequestStoreBytes {
+		t.Fatalf("the turn is charged %d, want its bound of %d", got, platform.MaxTurnRequestStoreBytes)
+	}
+	if n := r.count(t, `SELECT count(*) FROM turn_request_segments WHERE turn_id = $1`, turn); n != 3 {
+		t.Fatalf("%d chunks held, want 3", n)
 	}
 }
 
@@ -738,7 +795,7 @@ func TestWriteStep_ChecksTheHeldLengths(t *testing.T) {
 		{SHA256: sum("def"), Bytes: 3, Kind: "b"},
 	}}
 	for _, c := range []struct{ sha, data string }{{sum("abc"), "abcd"}, {sum("def"), "def"}} {
-		if got, err := r.svc.WriteChunk(ctx, turn, c.sha, 0, 1, []byte(c.data)); err != nil || got != requeststore.ChunkStored {
+		if got, err := writeChunk(ctx, r.svc, turn, c.sha, 0, 1, []byte(c.data)); err != nil || got != requeststore.ChunkStored {
 			t.Fatalf("WriteChunk = %s, %v", got, err)
 		}
 	}
@@ -757,7 +814,7 @@ func TestWriteStep_RefusesAnotherSessionsTurn(t *testing.T) {
 	body, spans := request("m", 1)
 	layout, segments, _ := decisiontrace.Cut(body, spans)
 	for _, seg := range segments {
-		if _, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
+		if _, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
 			t.Fatalf("WriteChunk: %v", err)
 		}
 	}
@@ -792,7 +849,7 @@ func TestWriteStep_RacesTheActorsTransaction(t *testing.T) {
 	body, spans := request("m", 2)
 	layout, segments, _ := decisiontrace.Cut(body, spans)
 	for _, seg := range segments {
-		if _, err := r.svc.WriteChunk(ctx, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
+		if _, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data); err != nil {
 			t.Fatalf("WriteChunk: %v", err)
 		}
 	}
@@ -871,7 +928,7 @@ func TestRequestStore_ReadStates(t *testing.T) {
 
 	incomplete, incompleteTurn := r.storingTurn(t, time.Time{}, "acme/app")
 	layout, segments, _ := decisiontrace.Cut(body, spans)
-	if _, err := r.svc.WriteChunk(ctx, incompleteTurn, segments[0].SHA256, 0, 1, segments[0].Data); err != nil {
+	if _, err := writeChunk(ctx, r.svc, incompleteTurn, segments[0].SHA256, 0, 1, segments[0].Data); err != nil {
 		t.Fatalf("WriteChunk: %v", err)
 	}
 	if got, err := r.svc.WriteStep(ctx, incomplete, incompleteTurn, "i.main.1.s", layout); err != nil || got != requeststore.StepIncomplete {
@@ -940,6 +997,48 @@ func TestRequestStore_ReadStates(t *testing.T) {
 	// Another session's step is not found, even when the step id exists.
 	if _, err := r.svc.Read(ctx, off, "s.main.1.s"); !errors.Is(err, requeststore.ErrStepNotFound) {
 		t.Fatalf("Read of another session's step = %v, want ErrStepNotFound", err)
+	}
+}
+
+// TestRequestStore_IncompleteStepCompletes proves that a step written
+// before its segments is not incomplete for good: it reads stored, byte for
+// byte, once the last of them has arrived, with nothing written of the step
+// again; and that one still incomplete when its repository is turned off
+// reads deleted, as a stored one does.
+func TestRequestStore_IncompleteStepCompletes(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	body, spans := request("m", 2)
+	layout, segments, err := decisiontrace.Cut(body, spans)
+	if err != nil {
+		t.Fatalf("Cut: %v", err)
+	}
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	never, neverTurn := r.storingTurn(t, time.Time{}, "acme/app")
+	for s, id := range map[pgtype.UUID]pgtype.UUID{session: turn, never: neverTurn} {
+		if got, err := r.svc.WriteStep(ctx, s, id, "s1", layout); err != nil || got != requeststore.StepIncomplete {
+			t.Fatalf("WriteStep before its segments = %s, %v; want incomplete", got, err)
+		}
+	}
+	for i, seg := range segments {
+		if read := r.read(t, r.svc, session, "s1"); read.State != requeststore.ReadNotStored || read.Reason != "incomplete" || read.Body != nil {
+			t.Fatalf("with %d of %d segments held the step reads %s (%s)", i, len(segments), read.State, read.Reason)
+		}
+		if got, err := writeChunk(ctx, r.svc, turn, seg.SHA256, 0, 1, seg.Data); err != nil || got != requeststore.ChunkStored {
+			t.Fatalf("WriteChunk = %s, %v; want stored", got, err)
+		}
+	}
+	if read := r.read(t, r.svc, session, "s1"); read.State != requeststore.ReadStored || !bytes.Equal(read.Body, body) {
+		t.Fatalf("with every segment held the step reads %s (%s), %d bytes; want the request's %d", read.State, read.Reason, len(read.Body), len(body))
+	}
+	if got, err := r.svc.WriteStep(ctx, session, turn, "s1", layout); err != nil || got != requeststore.StepDuplicate {
+		t.Fatalf("the step's manifest replayed = %s, %v; want duplicate", got, err)
+	}
+	r.setRepo(t, "acme/app", false)
+	for _, s := range []pgtype.UUID{session, never} {
+		if read := r.read(t, r.svc, s, "s1"); read.State != requeststore.ReadDeleted {
+			t.Fatalf("once the store is off the step reads %s (%s), want deleted", read.State, read.Reason)
+		}
 	}
 }
 
@@ -1062,7 +1161,7 @@ func TestDecideTurn_ItsRepositoriesChangedSince(t *testing.T) {
 				t.Fatal("the turn does not read stopped, under the repositories it was decided under")
 			}
 			sum := sha256.Sum256([]byte("more"))
-			if got, err := r.svc.WriteChunk(ctx, turn, hex.EncodeToString(sum[:]), 0, 1, []byte("more")); err != nil || got != requeststore.ChunkNotStoring {
+			if got, err := writeChunk(ctx, r.svc, turn, hex.EncodeToString(sum[:]), 0, 1, []byte("more")); err != nil || got != requeststore.ChunkNotStoring {
 				t.Fatalf("a later chunk = %s, %v; want not_storing", got, err)
 			}
 			if c := r.setRepo(t, "acme/app", false); c.SegmentsDeleted != 0 || c.StepsDeleted != 0 {

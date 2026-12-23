@@ -21,8 +21,9 @@
 // step_manifest inside its transact, after the gen fence: the turn
 // processing, whether it stores, and, for a segment, whether it belongs to
 // that turn's prompt (turns.dispatched_message_id). It writes nothing
-// there. Once the transact has committed it writes the chunk
-// (WriteChunk) or the step's layout (WriteStep, WriteStepNotSegmented)
+// there. Once the transact has committed it writes the event's chunks
+// (WriteChunks, all in one transaction: a request is hundreds of segments,
+// each of which would cost two alone) or the step's layout (WriteStep, WriteStepNotSegmented)
 // through the store, each in a transaction of the store's own, which locks
 // the session first and the turn second (the order the actor takes them),
 // so the store's writes never run inside the actor's transaction nor wait
@@ -32,6 +33,13 @@
 // whose write failed the first time is written then; the store holds a
 // step once.
 //
+// The ack. A segment never waits in the agent's replayed buffer, so the
+// agent sends it again only until it is acked, with the next step that
+// cites it. The event is therefore answered once its chunks' fate is
+// settled, after the store's write: acked when each is held, or never
+// will be (a turn that does not store, another prompt's, the turn's bound
+// reached), and not when the store did not answer or failed.
+//
 // The wait. Every store call is given platform.Timeouts.
 // RequestStoreCallTimeout (callRequestStore): the actor makes them between
 // two commands, so one waiting on a lock (a repository's opt-in being
@@ -40,9 +48,10 @@
 // SandboxEventAckTimeout, so a run of segments never waits one timeout
 // each.
 //
-// The bounds. A segment's data is bounded (platform.
-// MaxRequestSegmentChunkBytes) before it is decoded, and WriteChunk checks
-// every field again and charges the turn's 64 MiB bound
+// The bounds. An event's data (platform.MaxRequestSegmentChunkBytes, all
+// its chunks together) and its chunks' number (platform.
+// MaxRequestSegmentEventChunks) are bounded before any is decoded, and
+// WriteChunks checks every field again and charges the turn's 64 MiB bound
 // (platform.MaxTurnRequestStoreBytes) per chunk stored, a replayed chunk
 // stored and charged once, as WriteStep charges a stored layout. A layout
 // reaches the store only through WriteStep, which validates it
@@ -74,12 +83,6 @@ import (
 
 // requestSegmentEventType is the sandbox event readRequestSegment consumes.
 const requestSegmentEventType = "request_segment"
-
-// maxRequestSegmentDataChars is the longest base64 a request_segment's data
-// may be: platform.MaxRequestSegmentChunkBytes, encoded with padding. It
-// bounds what decoding allocates; the decoded length is checked exactly
-// after (one byte more encodes to as many characters).
-var maxRequestSegmentDataChars = base64.StdEncoding.EncodedLen(platform.MaxRequestSegmentChunkBytes)
 
 // errRequestStorePaused is what callRequestStore answers, asking nothing,
 // for SandboxEventAckTimeout after a call it gave up.
@@ -217,34 +220,49 @@ func withRequestStore(payload json.RawMessage) (json.RawMessage, error) {
 // bound).
 const maxRequestSegmentChunks = platform.MaxTurnRequestStoreBytes/platform.MaxRequestSegmentChunkBytes + 1
 
-// requestSegmentInBounds reports whether evt's announced lengths are
-// within their bounds: its data at most maxRequestSegmentDataChars, checked
-// before it is decoded, and its place below a count of at most
-// maxRequestSegmentChunks, checked before either is narrowed. Nothing is
-// allocated, nor converted, from what the event only announces; WriteChunk
-// checks every field again.
-func requestSegmentInBounds(evt sandboxws.RequestSegment) bool {
-	return len(evt.Data) <= maxRequestSegmentDataChars &&
-		evt.Chunks >= 1 && evt.Chunks <= maxRequestSegmentChunks &&
-		evt.Chunk >= 0 && evt.Chunk < evt.Chunks
+// segmentChunks is every chunk evt carries: its own fields', then more's.
+func segmentChunks(evt sandboxws.RequestSegment) []sandboxws.RequestSegmentChunk {
+	own := sandboxws.RequestSegmentChunk{Sha256: evt.Sha256, Chunk: evt.Chunk, Chunks: evt.Chunks, Data: evt.Data}
+	return append([]sandboxws.RequestSegmentChunk{own}, evt.More...)
 }
 
-// requestChunk is a request_segment's chunk read in the event's transact,
-// for writeRequestChunk to store once the transact has committed.
-type requestChunk struct {
+// requestSegmentInBounds reports whether what an event's chunks announce is
+// within its bounds: at most platform.MaxRequestSegmentEventChunks of them,
+// their data together at most the base64 of platform.
+// MaxRequestSegmentChunkBytes however it is split, checked before any is
+// decoded, and each one's place below a count of at most
+// maxRequestSegmentChunks, checked before either is narrowed. Nothing is
+// allocated, nor converted, from what the event only announces; WriteChunks
+// checks every field again.
+func requestSegmentInBounds(chunks []sandboxws.RequestSegmentChunk) bool {
+	if len(chunks) > platform.MaxRequestSegmentEventChunks {
+		return false
+	}
+	chars := 0
+	for _, c := range chunks {
+		if c.Chunks < 1 || c.Chunks > maxRequestSegmentChunks || c.Chunk < 0 || c.Chunk >= c.Chunks {
+			return false
+		}
+		chars += len(c.Data)
+	}
+	// Each chunk's padding rounds its own length up by at most two bytes;
+	// the decoded length is checked exactly once decoded.
+	return chars <= base64.StdEncoding.EncodedLen(platform.MaxRequestSegmentChunkBytes+2*(len(chunks)-1))
+}
+
+// requestChunks are a request_segment's chunks read in the event's transact,
+// for writeRequestChunks to store once the transact has committed.
+type requestChunks struct {
 	turnID pgtype.UUID
-	sha256 string
-	chunk  int32
-	chunks int32
-	data   []byte
+	chunks []requeststore.Chunk
 }
 
 // readRequestSegment reads raw, a request_segment, inside the event's
-// transact: the chunk to store, or nil when there is nothing to store --
+// transact: the chunks to store, or nil when there is nothing to store --
 // the event does not decode or is out of its bounds, no turn is
-// processing, the turn does not store, or the segment names another
+// processing, the turn does not store, or the event names another
 // prompt than the turn's. It writes nothing.
-func (a *Actor) readRequestSegment(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (*requestChunk, error) {
+func (a *Actor) readRequestSegment(ctx context.Context, tx pgx.Tx, raw json.RawMessage) (*requestChunks, error) {
 	if a.requestStore == nil {
 		return nil, nil
 	}
@@ -253,9 +271,10 @@ func (a *Actor) readRequestSegment(ctx context.Context, tx pgx.Tx, raw json.RawM
 		a.logger.Warn("sessionactor: request_segment failed schema decode; storing nothing", "error", err)
 		return nil, nil
 	}
-	if !requestSegmentInBounds(evt) {
+	carried := segmentChunks(evt)
+	if !requestSegmentInBounds(carried) {
 		a.logger.Warn("sessionactor: request_segment announces more than its bounds; storing nothing",
-			"data_chars", len(evt.Data), "chunk", evt.Chunk, "chunks", evt.Chunks)
+			"frame_bytes", len(raw), "carried", len(carried), "chunk", evt.Chunk, "chunks", evt.Chunks)
 		return nil, nil
 	}
 	turn, err := a.stores.turn.WithTx(tx).GetProcessingTurnForSession(ctx, a.sessionID)
@@ -274,40 +293,51 @@ func (a *Actor) readRequestSegment(ctx context.Context, tx pgx.Tx, raw json.RawM
 			"turn_id", turn.ID.String(), "prompt_message_id", evt.PromptMessageId)
 		return nil, nil
 	}
-	data, err := base64.StdEncoding.DecodeString(evt.Data)
-	if err != nil {
-		a.logger.Warn("sessionactor: request_segment data is not base64; storing nothing", "error", err)
+	out := &requestChunks{turnID: turn.ID, chunks: make([]requeststore.Chunk, len(carried))}
+	size := 0
+	for i, c := range carried {
+		data, err := base64.StdEncoding.DecodeString(c.Data)
+		if err != nil {
+			a.logger.Warn("sessionactor: request_segment data is not base64; storing nothing", "error", err)
+			return nil, nil
+		}
+		size += len(data)
+		out.chunks[i] = requeststore.Chunk{SHA256: c.Sha256, Chunk: int32(c.Chunk), Chunks: int32(c.Chunks), Data: data} // bounded above
+	}
+	if size > platform.MaxRequestSegmentChunkBytes {
+		a.logger.Warn("sessionactor: request_segment data past an event's bound; storing nothing", "bytes", size)
 		return nil, nil
 	}
-	if len(data) > platform.MaxRequestSegmentChunkBytes {
-		a.logger.Warn("sessionactor: request_segment data past a chunk's bound; storing nothing", "bytes", len(data))
-		return nil, nil
-	}
-	return &requestChunk{
-		turnID: turn.ID, sha256: evt.Sha256,
-		chunk: int32(evt.Chunk), chunks: int32(evt.Chunks), // bounded above
-		data: data,
-	}, nil
+	return out, nil
 }
 
-// writeRequestChunk stores c through the store, outside any transaction of
-// the actor's, within callRequestStore's bound. A failure is logged, never
-// the event's: a chunk not stored leaves the steps citing its segment not
-// stored (incomplete).
-func (a *Actor) writeRequestChunk(ctx context.Context, c *requestChunk) {
-	var outcome requeststore.ChunkOutcome
+// writeRequestChunks stores c through the store, outside any transaction of
+// the actor's, within callRequestStore's bound, and reports whether their
+// fate is settled: each held, or never to be. A failure is logged, never the
+// event's, and leaves them unsettled: the agent sends them again, and until
+// then the steps citing their segments read not stored (incomplete).
+func (a *Actor) writeRequestChunks(ctx context.Context, c *requestChunks) (settled bool) {
+	var outcomes []requeststore.ChunkOutcome
 	err := a.callRequestStore(ctx, func(ctx context.Context) (err error) {
-		outcome, err = a.requestStore.WriteChunk(ctx, c.turnID, c.sha256, c.chunk, c.chunks, c.data)
+		outcomes, err = a.requestStore.WriteChunks(ctx, c.turnID, c.chunks)
 		return err
 	})
-	switch {
-	case err != nil:
-		a.logRequestStoreFailure(ctx, "sessionactor: storing a request segment's chunk failed", err,
-			"turn_id", c.turnID.String(), "chunk", c.chunk, "chunks", c.chunks)
-	case outcome != requeststore.ChunkStored && outcome != requeststore.ChunkDuplicate:
-		a.logger.Info("sessionactor: a request segment's chunk was not stored",
-			"turn_id", c.turnID.String(), "outcome", string(outcome))
+	if err != nil {
+		a.logRequestStoreFailure(ctx, "sessionactor: storing a request segment's chunks failed", err,
+			"turn_id", c.turnID.String(), "chunks", len(c.chunks))
+		return false
 	}
+	refused := map[requeststore.ChunkOutcome]int{}
+	for _, o := range outcomes {
+		if o != requeststore.ChunkStored && o != requeststore.ChunkDuplicate {
+			refused[o]++
+		}
+	}
+	for o, n := range refused {
+		a.logger.Info("sessionactor: a request segment's chunks were not stored",
+			"turn_id", c.turnID.String(), "outcome", string(o), "chunks", n)
+	}
+	return true
 }
 
 // requestStep is a step's layout read with its manifest in the event's

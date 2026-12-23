@@ -565,7 +565,7 @@
     "RequestSegment": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Technical plan §52.4, contracts 1.72.0: one chunk of one segment of a step's request, on a turn whose prompt set requestStore (sent only then). An agent writes one, live or replayed from its buffer, only on a connection whose handshake response carries X-Request-Segments: 1, which every control plane that consumes the event sends: on any other connection, a control plane built before the event among them, the agent holds it back. A segment is the bytes of one part of the request (step_manifest's requestParts), as the agent cut them at the spans' byte ranges; the turn sends each segment once, before the first step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer when the connection states a smaller read limit), so every frame stays under the event bound. The control plane consumes it into the turn's stored segments, encrypted, each (segment, chunk) held once per turn, a replay stored once; it never stores it in the session's events nor relays it to a page. Nothing is stored for a stale gen, for a prompt that is not the turn processing, for a turn that does not store, once one of the turn's repositories turned the store off, or past the turn's 64 MiB bound. Not critical: it carries no ackId, and a chunk lost leaves the steps citing its segment not stored (incomplete).",
+      "description": "Technical plan §52.4, contracts 1.72.0: one chunk of one segment of a step's request, on a turn whose prompt set requestStore (sent only then). An agent writes one only on a connection whose handshake response carries X-Request-Segments: 2, which every control plane that reads more and acks the event sends: on any other connection, a control plane built before the event among them, the agent writes none. It never keeps one to replay: a chunk no ack answered is sent again with the turn's next step whose request holds its segment. A segment is the bytes of one part of the request (step_manifest's requestParts), as the agent cut them at the spans' byte ranges; the turn sends each segment until it is acked, before each step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer when the connection states a smaller read limit), so every frame stays under the event bound. A request is hundreds of short segments, so one event carries as many as fit: the first in the event's own fields, the others in more. The control plane consumes it into the turn's stored segments, encrypted, each (segment, chunk) held once per turn, a replay stored once; it never stores it in the session's events nor relays it to a page. Nothing is stored for a stale gen, for a prompt that is not the turn processing, for a turn that does not store, once one of the turn's repositories turned the store off, or past the turn's 64 MiB bound. Not one of the critical types: it is acked by its ackId once the fate of every chunk it carries is settled (held, or never to be), never when the store did not answer, and a chunk still missing leaves the steps citing its segment not stored (incomplete) until it arrives.",
       "required": ["type", "messageId", "sessionId", "gen", "promptMessageId", "sha256", "chunk", "chunks", "data"],
       "properties": {
         "type": { "type": "string", "const": "request_segment" },
@@ -576,7 +576,21 @@
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hex sha256 of the whole segment, every chunk's bytes in order." },
         "chunk": { "type": "integer", "minimum": 0, "description": "This chunk's place in the segment, from 0, below chunks." },
         "chunks": { "type": "integer", "minimum": 1, "description": "How many chunks the segment is sent in, the same on each of them: at most 129, a turn's 64 MiB bound in chunks of 512 KiB plus one, which the control plane checks." },
+        "ackId": { "type": "string", "pattern": "^request_segment:.+$", "description": "'request_segment:{messageId}', the id the control plane acks the event by (contracts 1.74.0). Absent, it is never acked." },
+        "more": { "type": "array", "items": { "$ref": "#/$defs/RequestSegmentChunk" }, "description": "Other chunks the event carries, each of any segment of the same turn's requests (contracts 1.74.0)." },
         "data": { "type": "string", "minLength": 4, "description": "The chunk's bytes, in standard base64 with padding: at most 524288 bytes, 699052 characters, which the control plane checks before it decodes them." }
+      }
+    },
+    "RequestSegmentChunk": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Technical plan §52.4, contracts 1.74.0: one more chunk a request_segment carries, its fields those of the event's own.",
+      "required": ["sha256", "chunk", "chunks", "data"],
+      "properties": {
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "The hex sha256 of the whole segment." },
+        "chunk": { "type": "integer", "minimum": 0, "description": "This chunk's place in the segment, from 0, below chunks." },
+        "chunks": { "type": "integer", "minimum": 1, "description": "How many chunks the segment is sent in." },
+        "data": { "type": "string", "minLength": 4, "description": "The chunk's bytes, in standard base64 with padding, bounded as the event's own data is." }
       }
     },
     "TraceUnit": {
