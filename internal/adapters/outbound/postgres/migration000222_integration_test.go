@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/golang-migrate/migrate/v4/database"
+
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
@@ -24,6 +26,18 @@ const (
 	openedAddedModelsMigration = 223
 	modelsFileOpenedMigration  = 224
 )
+
+// migrationRefusal is what Postgres answered to the migration err reports,
+// "" when it reports none. golang-migrate's own message quotes the file's
+// SQL, a RAISE's text included, so it holds that text whether or not the
+// RAISE ran.
+func migrationRefusal(err error) string {
+	var refused database.Error
+	if !errors.As(err, &refused) || refused.OrigErr == nil {
+		return ""
+	}
+	return refused.OrigErr.Error()
+}
 
 // credentialProviders is the enum's values, in its order.
 func credentialProviders(ctx context.Context, t *testing.T, db *sql.DB) []string {
@@ -106,7 +120,7 @@ func TestMigrationOpenedProviders_UpAndDown(t *testing.T) {
 		t.Fatalf("up again after a force: %v", err)
 	}
 
-	if err := m.Migrate(previousVersion); err == nil || !strings.Contains(err.Error(), "still name one") {
+	if err := m.Migrate(previousVersion); !strings.Contains(migrationRefusal(err), "still name one") {
 		t.Fatalf("down with opened providers' credentials stored = %v, want it refused", err)
 	}
 	if got := credentialProviders(ctx, t, db); !slices.Equal(got, all) {
@@ -202,7 +216,7 @@ func TestMigrationOpenedAddedModels_UpAndDown(t *testing.T) {
 		}
 	}
 
-	if err := m.Migrate(previousVersion); err == nil || !strings.Contains(err.Error(), "cannot narrow added_models") {
+	if err := m.Migrate(previousVersion); !strings.Contains(migrationRefusal(err), "cannot narrow added_models") {
 		t.Fatalf("down with widened rows stored = %v, want it refused", err)
 	}
 	if err := m.Force(openedAddedModelsMigration); err != nil {
