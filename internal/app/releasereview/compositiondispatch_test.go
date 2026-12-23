@@ -16,8 +16,10 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/releasereview"
 	"github.com/narvidev/narvi/internal/app/turnguard"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -300,6 +302,19 @@ func TestRun_AggregateReviewTriggered_DispatchesCompositionReviewTurn(t *testing
 	}
 	if turns.lastParams.ReviewHeadSha == nil || *turns.lastParams.ReviewHeadSha != "deadbeef" {
 		t.Errorf("inserted turn ReviewHeadSha = %v, want \"deadbeef\"", turns.lastParams.ReviewHeadSha)
+	}
+	// The dispatch gate tells this pass from every other turn of the review
+	// session by these columns (turn.IsCompositionPass): one that stopped
+	// matching would be refused on a runtime that runs no review (§45.3).
+	if p := turns.lastParams; p.Prompt == nil || !turn.IsCompositionPass(turn.NarrowedRequestFacts{
+		ReviewSession:     true,
+		IsReviewAttempt:   p.IsReviewAttempt,
+		HasReviewHead:     p.ReviewHeadSha != nil && *p.ReviewHeadSha != "",
+		HasRequestTrigger: p.RequestTrigger != nil,
+		IsReminder:        p.ReminderOf.Valid,
+		CompositionPass:   review.PromptIsCompositionReview(*p.Prompt),
+	}) {
+		t.Errorf("the dispatch gate does not read the inserted turn as the composition pass: %+v", p)
 	}
 	// D5 (second adversarial-review round): this turn must carry NO
 	// review_verdict_context -- reverting F7's own addition from the

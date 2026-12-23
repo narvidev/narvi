@@ -27,6 +27,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/provenance"
+	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/platform"
@@ -432,9 +433,13 @@ func TestRuntimeGate_AReSentTurnIsGatedOnItsNewGen(t *testing.T) {
 // synthetic end and the session's warning naming the runtime and the
 // capability, a review attempt's check closed not assessed with
 // runtime_capability -- whatever else the turn is, a plan-mode turn
-// included. A turn whose runtime declares what it needs is dispatched.
+// included. A turn whose runtime declares what it needs is dispatched: of a
+// review session's turns on pi, the release composition pass alone, told by
+// what the control plane recorded of the turn beside its prompt, so no turn
+// a person wrote passes for it.
 func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 	sentinel := provenance.SentinelAutoFix
+	composition := compositionPrompt()
 	for i, tc := range []struct {
 		name     string
 		runtime  agentruntime.Name
@@ -443,16 +448,32 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 		// notAttempt makes a review session's turn one that is no review
 		// attempt (IsReviewAttempt false), its head recorded all the same.
 		notAttempt bool
+		// prompt is the turn's text, "do the work" when empty.
+		prompt string
+		// noHead leaves a review session's turn with no head recorded: one
+		// a person sent from the session's page.
+		noHead bool
+		// trigger is the request trigger a lane recorded, none when empty.
+		trigger string
+		// reminder makes the turn a follow-up on a turn that ended.
+		reminder bool
 		// missing is the capability the refusal names; "" when the turn
 		// is dispatched.
 		missing agentruntime.Capability
 	}{
 		{name: "pi: a review session", runtime: agentruntime.Pi, kind: "review", missing: agentruntime.ReviewSubAgents},
 		{name: "pi: a review session's plan-mode turn", runtime: agentruntime.Pi, kind: "review", planMode: true, missing: agentruntime.ReviewSubAgents},
-		// A turn of a review session that is no review attempt -- the
-		// release composition pass's shape, or a person's follow-up -- needs
-		// what the session's review needs all the same.
+		// A turn of a review session that is no review attempt, a person's
+		// follow-up, needs what the session's review needs all the same.
 		{name: "pi: a review session's turn that is no attempt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, missing: agentruntime.ReviewSubAgents},
+		// The release composition pass needs none of it.
+		{name: "pi: the release composition pass", runtime: agentruntime.Pi, kind: "review", notAttempt: true, prompt: composition},
+		{name: "opencode: the release composition pass", runtime: agentruntime.OpenCode, kind: "review", notAttempt: true, prompt: composition},
+		{name: "pi: a mention that copies the composition prompt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, prompt: review.RenderTurnPrompt(composition, review.PreFetchedContext{Diff: "diff --git a/x b/x"}), missing: agentruntime.ReviewSubAgents},
+		{name: "pi: a person's turn that copies the composition prompt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, noHead: true, prompt: composition, missing: agentruntime.ReviewSubAgents},
+		{name: "pi: a triggered turn that copies the composition prompt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, trigger: "mention", prompt: composition, missing: agentruntime.ReviewSubAgents},
+		{name: "pi: a reminder that copies the composition prompt", runtime: agentruntime.Pi, kind: "review", notAttempt: true, reminder: true, prompt: composition, missing: agentruntime.ReviewSubAgents},
+		{name: "pi: a review attempt that copies the composition prompt", runtime: agentruntime.Pi, kind: "review", prompt: composition, missing: agentruntime.ReviewSubAgents},
 		// pi declares sentinel_fix_restriction (Narvi's extension's path
 		// check), so a sentinel fix's turns are dispatched on it.
 		{name: "pi: a sentinel fix", runtime: agentruntime.Pi, kind: "sentinel"},
@@ -482,7 +503,20 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 				SessionID: sessionID, Status: sqlcgen.TurnStatusPending, Prompt: strPtr("do the work"),
 				PlanMode: tc.planMode, IsReviewAttempt: tc.kind == "review" && !tc.notAttempt,
 			}
-			if tc.kind == "review" {
+			if tc.prompt != "" {
+				turnParams.Prompt = &tc.prompt
+			}
+			if tc.trigger != "" {
+				turnParams.RequestTrigger = &tc.trigger
+			}
+			if tc.reminder {
+				reminded, err := turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusCompleted, Prompt: strPtr("the reminded turn")})
+				if err != nil {
+					t.Fatalf("create the reminded turn: %v", err)
+				}
+				turnParams.ReminderOf = reminded.ID
+			}
+			if tc.kind == "review" && !tc.noHead {
 				// A review attempt's check is keyed on the head it records.
 				turnParams.ReviewHeadSha = strPtr("c0ffee")
 			}
@@ -556,6 +590,61 @@ func TestCapabilityGate_RefusesWhatTheRuntimeDoesNotDeclare(t *testing.T) {
 				t.Fatalf("review check phase %q reason %q, want %q %q", check.Phase, check.NotAssessedReason, reviewcheck.PhaseTerminalNotAssessed, reviewcheck.NotAssessedRuntimeCapability)
 			}
 		})
+	}
+}
+
+// compositionPrompt is the prompt internal/app/releasereview stores on a
+// release's composition turn.
+func compositionPrompt() string {
+	return review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{Diff: "diff --git a/x b/x"})
+}
+
+// TestCapabilityGate_TheCompositionPassRunsBesideARefusedReview: a release
+// pull request's review session on pi holds its review attempt and its
+// composition pass together. Each turn is judged on its own: the attempt is
+// refused, and the pass, next in the same round, is dispatched on pi.
+func TestCapabilityGate_TheCompositionPassRunsBesideARefusedReview(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	sessionID := createRuntimeSession(ctx, t, pool, agentruntime.Pi, sqlcgen.CreateSessionParams{SpawnSource: sqlcgen.SessionSpawnSourceGithub})
+	claimPullRequest(ctx, t, pool, "acme/widgets", 390, sessionID)
+	seedReadySandbox(ctx, t, pool, sessionID)
+	stateGenRuntime(ctx, t, pool, sessionID, string(agentruntime.Pi))
+	turns := narvipg.NewTurnStore(pool)
+	attempt, err := turns.Create(ctx, sqlcgen.CreateTurnParams{
+		SessionID: sessionID, Status: sqlcgen.TurnStatusPending, ReviewHeadSha: strPtr("c0ffee"), IsReviewAttempt: true,
+		Prompt: strPtr(review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{})),
+	})
+	if err != nil {
+		t.Fatalf("create the review attempt: %v", err)
+	}
+	pass, err := turns.Create(ctx, sqlcgen.CreateTurnParams{
+		SessionID: sessionID, Status: sqlcgen.TurnStatusPending, ReviewHeadSha: strPtr("c0ffee"),
+		Prompt: strPtr(compositionPrompt()),
+	})
+	if err != nil {
+		t.Fatalf("create the composition pass: %v", err)
+	}
+	rig := newRuntimeRig(ctx, t, pool, sessionID)
+	settle(ctx, t, rig.actor)
+
+	refused, err := turns.Get(ctx, attempt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.Status != sqlcgen.TurnStatusFailed || refused.DispatchedAt.Valid {
+		t.Errorf("the review attempt is %s, dispatched %v; want failed before it started", refused.Status, refused.DispatchedAt.Valid)
+	}
+	ran, err := turns.Get(ctx, pass.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran.Status != sqlcgen.TurnStatusProcessing || stringOrEmpty(ran.RuntimeName) != string(agentruntime.Pi) {
+		t.Fatalf("the composition pass is %s on runtime %v, want processing on pi", ran.Status, ran.RuntimeName)
+	}
+	prompts := sentPromptsOf(t, rig.commander)
+	if len(prompts) != 1 || !review.PromptIsCompositionReview(prompts[0].Text) {
+		t.Fatalf("%d prompts sent, want the composition pass's alone", len(prompts))
 	}
 }
 

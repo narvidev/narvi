@@ -415,6 +415,13 @@ func serve(modules ...extension.Module) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 
+	// §51.5: after the migrations, since each collection reads two tables.
+	unregisterStallMetrics, err := registerStallMetrics(otel.Meter(meterName), postgres.NewStallStore(pool), cfg.Timeouts.StallReadTimeout, slog.Default())
+	if err != nil {
+		return fmt.Errorf("register the stall metrics: %w", err)
+	}
+	defer unregisterStallMetrics()
+
 	// §30.4(4)'s own boot-time half of "scope introspection, fail-closed,
 	// at boot and at mint": before this process ever starts serving
 	// traffic -- before ANY wiring, not merely before the listener --
@@ -1631,7 +1638,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	modelRelayLedger := modelrelay.New(pool, postgres.NewModelRelayStore(pool), cfg.Timeouts, time.Now)
 	modelRelay := modelrelay.NewRelay(modelRelayLedger, modelrelay.Keys{
 		Sessions: sessionStore, PRSessions: githubPRSessionStore, Credentials: providerCredentialStore, EncryptionKey: cfg.TokenEncryptionKey,
-	}, modelCatalogDeps.Resolver, modelCatalogDeps.Added, modelprovider.NewAnthropic(), cfg.Timeouts)
+	}, modelCatalogDeps.Resolver, modelCatalogDeps.Added, modelprovider.NewAnthropic(cfg.Timeouts), cfg.Timeouts)
 	router.Post("/model-relay/anthropic/v1/messages", httpapi.ModelRelayMessages(modelRelay, cfg.Timeouts))
 	router.Get("/model-relay/usage", httpapi.ModelRelayUsage(modelRelayLedger))
 

@@ -3,7 +3,7 @@
 // the extension never holds a second copy of them. Today that is one file,
 // piruntime.SentinelFixPathsFile, §17.2's sentinel-fix path patterns
 // (piruntime.SentinelFixPathsJSON). Run it as `make pi-extension-data`;
-// CI's checks job runs it and fails on any difference, and piruntime's
+// CI's fast-checks job runs it and fails on any difference, and piruntime's
 // TestSentinelPatternsGenerated compares the committed file too.
 //
 // Usage: piextensiondata <extension directory>

@@ -154,7 +154,9 @@ func (a *Actor) dispatchGateRefusal(ctx context.Context, tx pgx.Tx, sessionRow s
 // the refusal naming the runtime and the first such capability. A runtime
 // this release does not know declares nothing. Whether the session is a
 // review is read only when the runtime does not declare everything a
-// review needs, so an OpenCode session's turn costs no read.
+// review needs, so an OpenCode session's turn costs no read. Every turn of
+// a review session needs what a review does, a person's follow-up
+// included, but the release composition pass (turn.IsCompositionPass).
 func (a *Actor) capabilityRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, target sqlcgen.Turn, reads *dispatchGateReads) (dispatchRefusal, bool, error) {
 	runtime := sessionAgentRuntime(sessionRow)
 	have := a.runtimeCapabilities(runtime)
@@ -174,6 +176,7 @@ func (a *Actor) capabilityRefusal(ctx context.Context, tx pgx.Tx, sessionRow sql
 			reads.review = &review
 		}
 		facts.Review = *reads.review
+		facts.CompositionPass = turn.IsCompositionPass(narrowedRequestFacts(target, *reads.review))
 	}
 	missing := agentruntime.Missing(agentruntime.Needs(facts), have)
 	if len(missing) == 0 {

@@ -3,7 +3,7 @@ package ops
 import "testing"
 
 func TestDashboard_Validate(t *testing.T) {
-	validPanel := Panel{ID: "p1", Title: "Panel 1", Description: "desc", Type: PanelTypeGauge, Metrics: []string{"m1"}, Unit: "s"}
+	validPanel := Panel{ID: "p1", Title: "Panel 1", Description: "desc", Type: PanelTypeGauge, Metrics: []string{"m1"}, Unit: "s", Replicas: ReplicasMax}
 
 	tests := []struct {
 		name    string
@@ -13,17 +13,21 @@ func TestDashboard_Validate(t *testing.T) {
 		{"valid", Dashboard{Title: "T", Panels: []Panel{validPanel}}, false},
 		{"missing title", Dashboard{Panels: []Panel{validPanel}}, true},
 		{"no panels", Dashboard{Title: "T"}, true},
-		{"panel missing id", Dashboard{Title: "T", Panels: []Panel{{Title: "x", Description: "d", Type: PanelTypeGauge, Metrics: []string{"m"}, Unit: "s"}}}, true},
+		{"panel missing id", Dashboard{Title: "T", Panels: []Panel{{Title: "x", Description: "d", Type: PanelTypeGauge, Metrics: []string{"m"}, Unit: "s", Replicas: ReplicasSum}}}, true},
 		{"duplicate panel id", Dashboard{Title: "T", Panels: []Panel{validPanel, validPanel}}, true},
-		{"panel missing metrics", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeGauge, Unit: "s"}}}, true},
+		{"panel missing metrics", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeGauge, Unit: "s", Replicas: ReplicasSum}}}, true},
 		{"unknown panel type", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: "bogus", Metrics: []string{"m"}, Unit: "s"}}}, true},
 		{"histogram_quantile missing quantile", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeHistogramQuantile, Metrics: []string{"m"}, Unit: "s"}}}, true},
 		{"histogram_quantile quantile out of range", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeHistogramQuantile, Metrics: []string{"m"}, Quantile: 1.5, Unit: "s"}}}, true},
 		{"histogram_quantile valid", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeHistogramQuantile, Metrics: []string{"m"}, Quantile: 0.95, Unit: "s"}}}, false},
 		{"ratio wrong metric count", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeRatio, Metrics: []string{"m"}, Unit: "ratio"}}}, true},
 		{"ratio valid", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeRatio, Metrics: []string{"m1", "m2"}, Unit: "ratio"}}}, false},
-		{"panel missing unit", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeGauge, Metrics: []string{"m"}}}}, true},
-		{"panel missing description", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Type: PanelTypeGauge, Metrics: []string{"m"}, Unit: "s"}}}, true},
+		{"panel missing unit", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeGauge, Metrics: []string{"m"}, Replicas: ReplicasSum}}}, true},
+		{"gauge silent on its replicas", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeGauge, Metrics: []string{"m"}, Unit: "s"}}}, true},
+		{"unknown replicas", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeCounterRate, Metrics: []string{"m"}, Unit: "s", Replicas: "avg"}}}, true},
+		{"counter by replica", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeCounterRate, Metrics: []string{"m"}, Unit: "s", Replicas: ReplicasEach}}}, false},
+		{"counter silent on its replicas", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Description: "d", Type: PanelTypeCounterRate, Metrics: []string{"m"}, Unit: "s"}}}, false},
+		{"panel missing description", Dashboard{Title: "T", Panels: []Panel{{ID: "p1", Title: "x", Type: PanelTypeGauge, Metrics: []string{"m"}, Unit: "s", Replicas: ReplicasSum}}}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

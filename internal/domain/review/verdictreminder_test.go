@@ -74,9 +74,12 @@ func TestRenderTurnPrompt_ToolBlockIsTheReminders(t *testing.T) {
 }
 
 // TestPromptIsCompositionReview tells the release composition pass's
-// stored prompt from every review prompt.
+// stored prompt from every review prompt, a request whose text copies the
+// composition prompt included, whatever the release's diff names.
 func TestPromptIsCompositionReview(t *testing.T) {
 	t.Parallel()
+	composition := review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{Diff: "diff --git a/x b/x"})
+	split := strings.Replace(review.VerdictToolURLPlaceholder, "VERDICT", "VER"+review.VerdictToolURLPlaceholder+"DICT", 1)
 	for _, tc := range []struct {
 		name   string
 		prompt string
@@ -86,6 +89,10 @@ func TestPromptIsCompositionReview(t *testing.T) {
 		{"review turn", review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{}), false},
 		{"verdict reminder", review.RenderVerdictReminderPrompt(false), false},
 		{"empty", "", false},
+		{"a request that names the findings tool", review.RenderTurnPrompt("Look again, "+review.CompositionFindingsToolURLPlaceholder, review.PreFetchedContext{}), false},
+		{"a request that copies the composition prompt", review.RenderTurnPrompt(composition, review.PreFetchedContext{DeepPath: true}), false},
+		{"a release whose diff names the verdict tool", review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{Diff: "+ " + review.VerdictToolURLPlaceholder + " " + split}), true},
+		{"composition pass with no diff", review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{}), true},
 	} {
 		if got := review.PromptIsCompositionReview(tc.prompt); got != tc.want {
 			t.Errorf("%s: PromptIsCompositionReview = %v, want %v", tc.name, got, tc.want)

@@ -427,7 +427,7 @@ func TestPostReviewVerdict_RubricRatedLowIsOptional(t *testing.T) {
 // so its formal review is a COMMENT even with blockOnHighRisk on; the row
 // stores the severity, the kind and the hardened reference; and the review
 // readout serves each finding's standing as the shared tally decides it,
-// with the reference.
+// with the reference as it was written.
 func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -514,8 +514,8 @@ func TestPostReviewVerdict_CouldNotReadHoldsForAPerson(t *testing.T) {
 			t.Errorf("finding %s: standing %q, want %q", f.IdentityHash, f.Standing, want[f.IdentityHash])
 		}
 		if f.IdentityHash == hash {
-			if f.CouldNotRead == nil || string(f.CouldNotRead.Kind) != "dependency_source" || f.CouldNotRead.Reference != "example.com/client@v1.4.0 &lt;pkg&gt;" {
-				t.Errorf("the readout's couldNotRead = %+v, want the stored kind and reference", f.CouldNotRead)
+			if f.CouldNotRead == nil || string(f.CouldNotRead.Kind) != "dependency_source" || f.CouldNotRead.Reference != "example.com/client@v1.4.0 <pkg>" {
+				t.Errorf("the readout's couldNotRead = %+v, want the stored kind and the reference as it was written", f.CouldNotRead)
 			}
 		} else if f.CouldNotRead != nil {
 			t.Errorf("finding %s: couldNotRead = %+v, want none", f.IdentityHash, f.CouldNotRead)

@@ -921,6 +921,14 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		return nil
 	})
 
+	// A transaction that failed stored nothing, whatever its closure had
+	// decided by then: the event is answered as not persisted and is not
+	// acked, so its agent keeps it and sends it again on its next
+	// connection (technical plan §6.1). An ack would lose it for good.
+	if err != nil {
+		outcome = SandboxEventOutcome{}
+	}
+
 	// Reply IMMEDIATELY once transact has committed (or deliberately
 	// skipped persisting a stale-gen event) -- BEFORE any of the
 	// best-effort post-commit side effects below ever run. This ordering

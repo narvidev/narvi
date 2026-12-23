@@ -1444,6 +1444,8 @@ func run() error {
 	// agent configuration (§27.2), which every rewrite of pi's
 	// instructions keeps after the manifest.
 	var piConfiguredInstructions []string
+	// piInstalled is what a pi session starts from.
+	var piInstalled piInstall
 	// runtimeName is the runtime SESSION_CONFIG names, OpenCode when it
 	// names none.
 	runtimeName := sessionRuntime(cfg.SessionConfig)
@@ -1812,7 +1814,11 @@ func run() error {
 				return fmt.Errorf("sandbox-agent: prepare pi's agent configuration: %w", agentCfgErr)
 			}
 			piConfiguredInstructions = agentCfg.Instructions
-			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, sandboxSecretEnv, agentCfg)
+			var installErr error
+			if piInstalled, installErr = sessionPiInstall(); installErr != nil {
+				return fmt.Errorf("sandbox-agent: prepare pi: %w", installErr)
+			}
+			piAdapter, piErr := startPiRuntime(ctx, sup, cfg, timeouts, runtimeCredential, piInstalled, sandboxSecretEnv, agentCfg)
 			if piErr != nil {
 				return fmt.Errorf("sandbox-agent: prepare pi: %w", piErr)
 			}
@@ -2232,7 +2238,9 @@ func run() error {
 		runBoot: func() error {
 			var onManifest func(string) error
 			if runtimeName == agentruntime.Pi {
-				onManifest = func(manifest string) error { return writePiManifest(cfg, manifest, piConfiguredInstructions) }
+				onManifest = func(manifest string) error {
+					return writePiManifest(cfg, piInstalled, manifest, piConfiguredInstructions)
+				}
 			}
 			return runBootSequence(ctx, sup, cfg, layout, runtimeCredential, timeouts, sandboxSecretEnv, bootDegradeNotes, reportBootProgress, onGitSync, onGitFetchTiming, onGitCheckoutTiming, onHookRerunTiming, onManifest)
 		},

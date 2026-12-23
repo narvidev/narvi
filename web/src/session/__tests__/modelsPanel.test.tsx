@@ -116,6 +116,32 @@ describe('ModelsPanel -- what a row reads', () => {
     expect(html).toContain('xhigh removed: refused')
   })
 
+  const free = (what: string, them: string) => `<div class="idline warntext">${what} $0.00, which counts as free: if the provider charges for ${them}, this model&#x27;s recorded cost is too low.</div>`
+
+  it.each([
+    { provider: 'anthropic', cacheRead: 0, cacheWrite: 2.5, warning: free('cache read is', 'it'), marked: ['cache read $0.00'] },
+    { provider: 'google', cacheRead: 0, cacheWrite: 2.5, warning: free('cache read is', 'it'), marked: ['cache read $0.00'] },
+    { provider: 'openai', cacheRead: 0, cacheWrite: 2.5, warning: free('cache read is', 'it'), marked: ['cache read $0.00'] },
+    { provider: 'anthropic', cacheRead: 0.2, cacheWrite: 0, warning: free('cache write is', 'it'), marked: ['cache write $0.00'] },
+    { provider: 'google', cacheRead: 0.2, cacheWrite: 0, warning: null, marked: [] },
+    { provider: 'openai', cacheRead: 0.2, cacheWrite: 0, warning: null, marked: [] },
+    { provider: 'anthropic', cacheRead: 0, cacheWrite: 0, warning: free('cache read and cache write are', 'them'), marked: ['cache read $0.00', 'cache write $0.00'] },
+    { provider: 'google', cacheRead: 0, cacheWrite: 0, warning: free('cache read is', 'it'), marked: ['cache read $0.00'] },
+    { provider: 'anthropic', cacheRead: 0.000001, cacheWrite: 0.000001, warning: null, marked: [] },
+  ] as const)('$provider, cache read $cacheRead and write $cacheWrite beside a paid input: warns where 0 looks like a mistake', ({ provider, cacheRead, cacheWrite, warning, marked }) => {
+    const prices = { input: 2, output: 8, cacheRead, cacheWrite }
+    for (const model of [addedModel({ provider, prices }), inactive('retired', { provider, prices })]) {
+      const html = renderRow(model)
+      if (warning === null) expect(html).not.toContain('counts as free')
+      else expect(html).toContain(warning)
+      expect([...html.matchAll(/<span class="warntext">([^<]*)<\/span>/g)].map((m) => m[1])).toEqual(marked)
+    }
+  })
+
+  it('warns of no cache price beside an unpaid input', () => {
+    expect(renderRow(addedModel({ prices: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }))).not.toMatch(/warntext|counts as free/)
+  })
+
   it("reads the last probe's status, pin and age, and links its session by its id", () => {
     const html = renderRow(addedModel())
     expect(html).toContain('passed · pi 1.8.0')

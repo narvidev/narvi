@@ -88,14 +88,23 @@ func awaitPushResult(t *testing.T, fcp *fakeControlPlane, out *syncBuffer) (stri
 }
 
 func TestHandlePush_ViaControlPlane_RealGit(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushViaControlPlaneRealGit(t, openCodeAgent(t))
+}
+
+func TestHandlePush_ViaControlPlane_RealGit_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushViaControlPlaneRealGit(t, piAgent(t))
+}
+
+func checkHandlePushViaControlPlaneRealGit(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL, bareRepoDir := setUpServedBareRepo(t)
 	workspaceDir := t.TempDir()
 
 	fcp := newFakeControlPlane(t, "push-via-control-plane-session", false)
 	fcp.viaControlPlane = true
 	front := addControlPlaneGitFront(t, fcp, filepath.Dir(bareRepoDir))
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 	waitForBootComplete(t, out, exited)
 
 	repoDir := filepath.Join(workspaceDir, "widgets")
@@ -131,14 +140,23 @@ func TestHandlePush_ViaControlPlane_RealGit(t *testing.T) {
 // forwards the advertisement unchanged, git refuses the push itself and
 // the push_error carries its reason.
 func TestHandlePush_ViaControlPlane_BehindItsRemote_RefusedNotForced(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushViaControlPlaneBehindItsRemoteRefusedNotForced(t, openCodeAgent(t))
+}
+
+func TestHandlePush_ViaControlPlane_BehindItsRemote_RefusedNotForced_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushViaControlPlaneBehindItsRemoteRefusedNotForced(t, piAgent(t))
+}
+
+func checkHandlePushViaControlPlaneBehindItsRemoteRefusedNotForced(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL, bareRepoDir := setUpServedBareRepo(t)
 	workspaceDir := t.TempDir()
 
 	fcp := newFakeControlPlane(t, "push-via-control-plane-behind-session", false)
 	fcp.viaControlPlane = true
 	addControlPlaneGitFront(t, fcp, filepath.Dir(bareRepoDir))
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 	waitForBootComplete(t, out, exited)
 
 	otherDir := t.TempDir()

@@ -174,7 +174,8 @@ func DecideArtifactEnd(e ArtifactEvidence) ArtifactDecision {
 	return ArtifactDecision{Kind: ArtifactRemind, Missing: missing, Unanswered: unanswered}
 }
 
-// NarrowedRequestFacts are the turn columns IsNarrowedRequest reads.
+// NarrowedRequestFacts are the turn columns IsNarrowedRequest and
+// IsCompositionPass read.
 type NarrowedRequestFacts struct {
 	// ReviewSession is true when the turn's session is a pull request's
 	// review session (a github_pr_sessions row names it).
@@ -203,6 +204,18 @@ type NarrowedRequestFacts struct {
 // that column replaces this body.
 func IsNarrowedRequest(f NarrowedRequestFacts) bool {
 	return f.ReviewSession && !f.IsReviewAttempt && f.HasReviewHead && !f.HasRequestTrigger && !f.IsReminder && !f.CompositionPass
+}
+
+// IsCompositionPass reports whether a turn is the release composition pass
+// (technical plan §15.3): a turn of a pull request's review session that
+// carries its diff's head and the composition prompt, is no review
+// attempt, and neither answers a recorded trigger nor follows up on
+// another turn. The prompt alone never decides: a person may write
+// anything in a turn's text, and a turn taken for this pass is dispatched
+// to a runtime that runs no other turn of a review session
+// (agentruntime.Needs).
+func IsCompositionPass(f NarrowedRequestFacts) bool {
+	return f.ReviewSession && !f.IsReviewAttempt && f.HasReviewHead && !f.HasRequestTrigger && !f.IsReminder && f.CompositionPass
 }
 
 // MissingArtifactWarning is the persisted session warning a turn records
