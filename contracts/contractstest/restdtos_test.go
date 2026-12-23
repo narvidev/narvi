@@ -1847,8 +1847,10 @@ func TestSessionTurnsRoundTrip(t *testing.T) {
 // TestAddedModelRoundTrip (technical plan §45.3, contracts 1.45.0): a
 // model added in Settings awaiting a second administrator, one confirmed
 // and retired, the list carrying both, and every write's request body,
-// each through the schema and back; and the schema refuses an id with a
-// provider prefix, a revision of 0 and an effort outside pi's levels.
+// each through the schema and back; one of a provider opened to pi, its id
+// naming a maker's model (contracts 1.73.0); and the schema refuses an id
+// starting with a slash or holding a space, a provider outside the table, a
+// revision of 0 and an effort outside pi's levels.
 func TestAddedModelRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
 	name, reason, lo, hi, confirmer := "Claude Next", "awaiting_confirmation", 0.01, 100.0, testSandboxID
@@ -1885,6 +1887,9 @@ func TestAddedModelRoundTrip(t *testing.T) {
 	modelSchema := compileSchema(t, restDTOsSchemaPath, "#/$defs/AddedModel")
 	t.Run("awaiting", func(t *testing.T) { roundTrip(t, modelSchema, awaiting) })
 	t.Run("retired", func(t *testing.T) { roundTrip(t, modelSchema, retired) })
+	opened := awaiting
+	opened.Provider, opened.ModelId = "vercel-ai-gateway", "maker/Next-Large:beta"
+	t.Run("an opened provider", func(t *testing.T) { roundTrip(t, modelSchema, opened) })
 	t.Run("passed probe", func(t *testing.T) { roundTrip(t, modelSchema, passed) })
 	t.Run("failed probe", func(t *testing.T) { roundTrip(t, modelSchema, failed) })
 	t.Run("queued probe", func(t *testing.T) { roundTrip(t, modelSchema, queued) })
@@ -1916,7 +1921,9 @@ func TestAddedModelRoundTrip(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	for _, tc := range []struct{ name, from, to string }{
-		{"a provider prefix on the id", `"modelId":"claude-next-1"`, `"modelId":"anthropic/claude-next-1"`},
+		{"an id starting with a slash", `"modelId":"claude-next-1"`, `"modelId":"/claude-next-1"`},
+		{"an id holding a space", `"modelId":"claude-next-1"`, `"modelId":"claude next-1"`},
+		{"a provider outside the table", `"provider":"anthropic"`, `"provider":"otherlab"`},
 		{"a revision of 0", `"revision":1`, `"revision":0`},
 		{"an effort outside pi's levels", `"medium","xhigh"`, `"medium","extreme"`},
 	} {
