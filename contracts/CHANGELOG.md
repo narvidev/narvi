@@ -10,6 +10,35 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.75.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §52.4): `RequestSegment.more`, optional, with its
+  item `RequestSegmentChunk` (`sha256`, `chunk`, `chunks`, `data`): the
+  other chunks an event carries. A request is cut into hundreds of short
+  segments, each costing the session actor two transactions when it
+  travels alone. An event carries at most 1,024 chunks, its own included,
+  and 524,288 bytes of data, all of them together; one past either bound is
+  dropped whole, and acked. A property added, not required, and a new
+  `$defs` entry: MINOR (rows 2 and 32).
+- Added: `RequestSegment.ackId`, optional, the id the control plane acks
+  the event by once the fate of every chunk it carries is settled: held,
+  or never to be (the turn does not store, its bound is reached, the
+  prompt is another turn's). An event whose write failed or was given up
+  is not acked. The agent keeps no segment to replay on a reconnect: it
+  sends again, with the turn's next step, the segments that step's request
+  holds and no ack answered. A property added, not required: MINOR (row 2).
+- A control plane that reads both states `X-Request-Segments: 2` in the
+  sandbox handshake's response, and an agent sends the event to no other.
+- Described: `RequestSegment` says so. A description changed: PATCH
+  (row 35).
+
+### sandbox-ws/v1/commands.schema.json
+
+- Described: `Ack` also answers a `request_segment`. A description
+  changed: PATCH (row 35).
+
 ## [1.74.0]
 
 ### rest/v1/dtos.schema.json
