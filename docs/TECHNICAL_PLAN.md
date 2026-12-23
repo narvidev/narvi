@@ -14678,6 +14678,15 @@ Words used in this section:
   saved writes nothing and answers 409 naming its version; activating a version runs the checks again,
   so one whose model went inactive since it was saved answers 422 and is not activated; a key the
   contract does not name is refused 400; and `enforcing` answers 409 until the fourth pull request.
+- **What a version may name is served (the Step's seventh pull request):** `GET
+  /api/model-router/choices`, for every role that reads the analytics, answers every model a level or
+  a fallback may name at the binary's pin, with the efforts it serves, by the check that saves a
+  version (`modelrouter.MayBeNamed`, over the same facts): a model offered is refused only if it
+  stopped being active in between. `GET /api/models` could not serve the form, since its generated
+  half is OpenCode's snapshot, whose models and efforts are not pi's. It also answers the providers
+  the rater may run on and the default instruction (§50.4), `modelrouter.DefaultInstruction`, offered
+  to a first version and never applied. It reads no credential: what a session can pick is decided
+  when it picks (§50.5).
 
 ### 50.3 Which sessions it routes
 
