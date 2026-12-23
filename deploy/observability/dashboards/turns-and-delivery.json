@@ -141,6 +141,14 @@
       "replicas": "max",
       "metrics": ["turn_processing_oldest_seconds"],
       "unit": "s"
+    },
+    {
+      "id": "model-router-ratings-rate",
+      "title": "Model router ratings by outcome and mode (rate)",
+      "description": "Rate of model_router_ratings_total by outcome and mode (technical plan §50.4, §51.6): the sessions the model router rated, once each. late, failed and invalid run at the version's no-rating level when the mode is enforcing, which ModelRouterRatingFailureShareHigh reads; in shadow nothing a turn runs depends on them. A session the router does not route is not here: the readout counts those by reason.",
+      "type": "counter_rate",
+      "metrics": ["model_router_ratings_total"],
+      "unit": "{rating}/hour"
     }
   ]
 }
