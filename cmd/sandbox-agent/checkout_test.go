@@ -260,8 +260,8 @@ func newTestAdapter(t *testing.T, baseURL string) *opencode.Adapter {
 }
 
 // newRepoCheckoutHandler is newCheckoutTestHandler with a real repo,
-// "widgets", in its workspace, its agent git-dir seeded, so a checkout runs
-// real git up to its fetch.
+// "widgets", in its workspace, its private repository built, so a checkout
+// runs real git up to its fetch.
 func newRepoCheckoutHandler(t *testing.T, adapter runtimeAdapter) *commandHandler {
 	t.Helper()
 	h := newCheckoutTestHandler(t, adapter)
@@ -282,9 +282,9 @@ func newRepoCheckoutHandler(t *testing.T, adapter runtimeAdapter) *commandHandle
 		t.Fatalf("gitdir.EnsureRoot: %v", err)
 	}
 	h.layout = gitdir.Layout{Root: root, WorkspaceDir: h.cfg.WorkspaceDir}
-	if err := gitdir.Seed(context.Background(), h.sup, h.layout.Repo("widgets"), h.cfg.SessionConfig.Repos[0].Url,
+	if _, err := gitdir.EnsureStore(context.Background(), h.sup, h.layout.Store("widgets"), h.cfg.SessionConfig.Repos[0].Url,
 		h.timeouts.GitSyncStepTimeout, h.timeouts.ProcessStopGracePeriod); err != nil {
-		t.Fatalf("gitdir.Seed: %v", err)
+		t.Fatalf("gitdir.EnsureStore: %v", err)
 	}
 	return h
 }

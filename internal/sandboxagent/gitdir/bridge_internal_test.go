@@ -23,9 +23,9 @@ func runtimeReceiver(t *testing.T, l gitdirtest.Layout) supervisor.Spec {
 	workTree := filepath.Join(l.Workspace, "repo")
 	l.Git(t, l.Root, "init", "-q", "-b", "main", workTree)
 	rt := Runtime{Credential: gitdirtest.Self().Credential(), Home: l.Home, WorkspaceDir: l.Workspace}
-	spec, err := RuntimeSide(rt, workTree).receiverSpec([]string{"+refs/remotes/origin/*:refs/remotes/origin/*"})
+	spec, err := RuntimeSide(rt, workTree).runtimeReceiverSpec([]string{"+refs/remotes/origin/*:refs/remotes/origin/*"})
 	if err != nil {
-		t.Fatalf("receiverSpec: %v", err)
+		t.Fatalf("runtimeReceiverSpec: %v", err)
 	}
 	return spec
 }

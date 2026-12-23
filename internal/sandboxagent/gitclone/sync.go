@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -261,22 +260,13 @@ func syncOne(
 		return SyncResult{Repo: repo, Primary: primary, Err: err}
 	}
 
-	workspaceDir := layout.WorkspaceDir
-	repoHandle := layout.Repo(repo.Name)
+	dir := workTreeOf(rt, repo.Name)
 
-	// §30.5: (re-)seed this repo's own agent-owned git-dir, which the
-	// pushes still use. gitdir.Seed is idempotent -- safe to call again
-	// for a workspace that DOES already carry a seeded git-dir from an
-	// earlier boot of the same long-lived sandbox.
-	if err := gitdir.Seed(ctx, sup, repoHandle, repo.Url, stepTimeout, stopGrace); err != nil {
-		return SyncResult{Repo: repo, Primary: primary, Dir: filepath.Join(workspaceDir, repo.Name),
-			Err: fmt.Errorf("gitclone: seed agent git-dir for %s: %w", repo.Name, err)}
-	}
-
-	// The private store every network step below runs on.
+	// The private store every network step below runs on, and every push
+	// after the boot.
 	store, err := OpenStore(ctx, sup, layout, rt, repo, seedTimeout, stepTimeout, stopGrace)
 	if err != nil {
-		return SyncResult{Repo: repo, Primary: primary, Dir: repoHandle.WorkTree, Err: err}
+		return SyncResult{Repo: repo, Primary: primary, Dir: dir, Err: err}
 	}
 
 	if repo.Ref != nil {
@@ -289,8 +279,6 @@ func syncOne(
 		// existed, and fails the repo when the branch is neither local nor
 		// fetchable, never degrading to another branch.
 	}
-
-	dir := repoHandle.WorkTree
 
 	branch := gitstate.ResolveSessionBranch(repo.Branch, sessionID)
 	// The RESOLVED branch (§3.4's own invented "narvi/<sessionID>" case,
@@ -565,7 +553,7 @@ func syncPullRef(
 	fetchStepTimeout, stepTimeout, stopGrace time.Duration,
 	onGitSync OnGitSync,
 ) (result SyncResult, toHeadBranch bool) {
-	dir := layout.Repo(repo.Name).WorkTree
+	dir := workTreeOf(rt, repo.Name)
 	result = SyncResult{Repo: repo, Primary: primary, Dir: dir}
 
 	onGitSync(repo.Name, "checkout", *repo.Ref)

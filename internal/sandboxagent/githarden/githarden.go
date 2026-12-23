@@ -1,41 +1,17 @@
-// Package githarden supplies the flags every git command sandbox-agent
-// runs must carry, and the reason they are not optional.
+// Package githarden supplies the flags and the environment every git
+// command sandbox-agent runs as itself, root in production, must carry.
 //
-// §30.5 drops the agent runtime to its own UID and hands it the workspace,
-// so the runtime owns the repositories it works in -- including,
-// previously, each repository's own .git directory. Sandbox-agent used to
-// still run git in those same repositories, as itself, to clone, sync,
-// read a head SHA and push -- reading command-carrying config
-// (filter/merge drivers, hooks) straight out of a directory the runtime
-// controlled.
-//
-// §30.5 closes that structurally: sandbox-agent's own git never
-// runs against the runtime-owned .git directory any more. Every hardened
-// invocation now names an AGENT-OWNED git-dir instead, via Repo/Args below
-// -- `git -C <worktree> --git-dir=<agent-dir> --work-tree=<worktree>`. The
-// agent-dir holds agent-owned config and hooks (internal/sandboxagent/
-// gitdir.Seed); data that carries no command (objects, refs, packed-refs,
-// logs) is shared with the runtime's own .git via symlink, so runtime
-// commits stay pushable and vice versa, but nothing sandbox-agent's git
-// reads was ever written by the runtime.
-//
-// Two consequences of that shape, preserved here as defense in depth
-// rather than the primary guarantee they used to be:
-//
-// The formerly-loud one: git refuses to operate on a repository owned by
-// another user ("detected dubious ownership") unless that path is
-// declared safe -- MOOT now: an explicit --git-dir/--work-tree pair skips
-// git's dubious-ownership check entirely (verified directly), so
-// safe.directory is no longer set at all. Its old value was also fragile
-// to path resolution (/tmp vs /private/tmp); dropping it loses nothing --
-// see Args' own doc comment.
-//
-// The formerly-quiet one: `git push` runs .git/hooks/pre-push, so a
-// runtime-planted hook there would have handed a prompt-injected agent
-// arbitrary execution AS SANDBOX-AGENT. core.hooksPath=/dev/null is kept
-// below as defense in depth (the agent-owned git-dir's own hooks/ is
-// already empty and agent-owned, so this key is no longer reachable from a
-// runtime write at all, but a key that costs nothing to keep is kept).
+// Those commands are the network ones, and they run on a repository of
+// sandbox-agent's own (Store, technical plan §30.5): bare, outside the
+// workspace, its configuration written by sandbox-agent alone, so nothing
+// they read was ever written by the runtime. The runtime owns its own
+// repositories, each one's .git included, and every git command that opens
+// one of them runs as the runtime (internal/sandboxagent/gitdir.Runtime).
+// That separation is the guarantee. The flags here are defense in depth
+// behind it, kept because they cost nothing: were a command of
+// sandbox-agent's ever to read a configuration it did not write, no hook,
+// credential helper, pager, proxy or transport that configuration names
+// would run or be used.
 //
 // hardeningFlags remains the ONE list every hardened invocation shares,
 // never duplicated per call site -- nothing sandbox-agent does with git
@@ -47,8 +23,6 @@ package githarden
 import (
 	"os"
 	"strings"
-
-	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 )
 
 // noHooksPath points git at a location that holds no hooks and cannot be
@@ -58,11 +32,6 @@ import (
 // created it first.
 const noHooksPath = "/dev/null"
 
-// Args returns git's own arguments for a command operating on repo, with
-// the hardening ahead of whatever the caller wants to run.
-//
-// Callers pass what they would have passed anyway; the flags this adds
-// come first because git requires its -c options before the subcommand.
 // hardeningFlags is the ONE list, used by every entry point below.
 //
 // It was two lists, and that is a defect waiting to happen: a key added
@@ -70,32 +39,23 @@ const noHooksPath = "/dev/null"
 // whichever call site was missed. The phase audit found credential.helper
 // missing from both, which is the cheaper version of the same mistake.
 //
-// Every entry names a git config key that (a) makes git RUN a command and
-// (b) used to be settable from the repository's own .git/config, which
-// the agent runtime owned after the workspace chown. §30.5
-// moved every hardened invocation off that runtime-owned .git entirely
-// (Repo/Args, below) -- these flags are kept anyway, as defense in depth
-// against a regression in that structural fix, not as the primary
-// guarantee any more.
-//
-// This list is NOT complete for all time: git adds config keys, and one
-// class -- filter/merge drivers named by a repository's own .gitattributes
-// -- has no fixed key this enumeration could ever cover (see this
-// package's own top doc comment for how §30.5 closes that class
-// instead, structurally).
+// Every entry names a git config key that makes git run a command, or
+// redirects the one transport git may use, and that a repository's own
+// configuration can set. The list is not complete for all time: git adds
+// config keys, and a filter or merge driver has no fixed key an
+// enumeration could cover. Those classes are closed by where the command
+// runs (this package's own doc comment), not by a flag.
 func hardeningFlags() []string {
 	return []string{
 		// A repository-authored hook must never execute as this process.
-		// Kept as defense in depth: the agent-owned git-dir's own hooks/
-		// is already empty and agent-owned (internal/sandboxagent/
-		// gitdir.Seed), so this key is no longer reachable from a runtime
-		// write at all -- but a key that costs nothing to keep is kept.
+		// Kept as defense in depth: the store has no hooks directory, and
+		// its own configuration names the same path.
 		"-c", "core.hooksPath=" + noHooksPath,
 
 		// credential.helper is the most dangerous of these, and it was
 		// missed until the phase audit. It names a command git runs, AND
 		// git hands that command the credential over its own protocol --
-		// so a value planted in the runtime-owned config both executes as
+		// so a value planted in a configuration git reads both executes as
 		// this process and exfiltrates the SCM token in one step.
 		//
 		// The empty value is load-bearing and is not a stylistic reset:
@@ -145,7 +105,7 @@ func hardeningFlags() []string {
 		// resolved from PATH at run time) plus ftp/ftps (git ships
 		// git-remote-ftp(s) by default) -- neither has a name this list can
 		// enumerate in advance, because the attacker chooses the name.
-		// Verified directly: a runtime-owned .git/config naming remote
+		// Verified directly: a .git/config naming remote
 		// "foo::whatever", with "protocol.foo.allow=always" and an
 		// "alias.remote-foo" shell-out planted alongside it, EXECUTES that
 		// alias under every -c flag this list used to rely on alone --
@@ -192,7 +152,7 @@ func hardeningFlags() []string {
 		// protocol.allow alone is NOT sufficient: it is a DEFAULT policy
 		// for protocols with no policy of their own name
 		// (protocol.<name>.allow), so a repository-authored
-		// "protocol.ssh.allow = always" in the runtime-owned .git/config
+		// "protocol.ssh.allow = always" in the .git/config git reads
 		// outranks a command-line "-c protocol.allow=never" entirely --
 		// verified directly against real git: the general fallback does
 		// NOT override a specific per-protocol policy set anywhere else.
@@ -249,162 +209,34 @@ func hardeningFlags() []string {
 		// fetch failed via the proxy, not via a direct connection.
 		//
 		// remote.<name>.proxy is closed here for the one remote name every
-		// clone/fetch/ls-remote call site in this codebase ever legitimately
-		// uses ("origin" -- git-clone(1) never receives an --origin
-		// override anywhere in this codebase, so the default name is the
-		// ONLY name a fresh clone's own remote is ever created with). This
-		// is a literal, non-urlmatch config key, so a command-line -c
-		// unconditionally wins the same way protocol.file.allow does above
-		// -- verified directly: "-c remote.origin.proxy=" DOES override a
-		// repository-configured "remote.origin.proxy" pointed at an address
-		// nothing listens on. `git push`'s own remote name is
-		// session-controlled (sandboxws.Push.Repos[].Remote, validated by
-		// reposource.ValidateRemoteName) and is NOT always "origin" -- its
-		// own call site (cmd/sandbox-agent's pushOneRepo) adds a SECOND,
-		// identically-shaped override for whatever remote name it actually
-		// validated, on top of this one.
+		// call site in this codebase uses, "origin": the store configures
+		// no other (gitdir.EnsureStore), and git-clone(1) names a fresh
+		// clone's remote so. This is a literal, non-urlmatch config key, so
+		// a command-line -c unconditionally wins the same way
+		// protocol.file.allow does above -- verified directly:
+		// "-c remote.origin.proxy=" DOES override a repository-configured
+		// "remote.origin.proxy" pointed at an address nothing listens on,
+		// and it covers every command that contacts origin by name (the
+		// fetches, ls-remote, a push to origin), whatever url
+		// remote.origin.url resolves to
+		// (TestTransportClass_RemoteOriginProxyClosesRewrittenURL).
 		//
-		// http.<url>.proxy is the residual this flag alone does not close,
-		// but remote.<name>.proxy above already closes it in full for every
-		// call site that ever contacts a remote by NAME -- which is every
-		// gitclone call site EXCEPT the clone itself: gitclone's own fetch/
-		// ls-remote helpers (resolveDefaultBranch, gitFetchRef, sync.go) both
-		// run `... origin ...`, so remote.origin.proxy= above already wins
-		// for them unconditionally, regardless of what url remote.origin.url
-		// (read from this repository's own runtime-owned .git/config, not
-		// from session config) actually resolves to. An earlier version of
-		// this package also added RepoURLProxyArg, below, at those two call
-		// sites, keyed to the validated SESSION url -- that was not a second
-		// layer of defense, it was dead: the key it built could only ever
-		// match remote.origin.proxy's own guarantee when the session url and
-		// the runtime-owned remote.origin.url happened to already agree, and
-		// would silently match nothing the one time it would matter (the
-		// runtime having rewritten remote.origin.url), while the comments at
-		// both call sites credited it with closing the vector regardless.
-		// Removed; see gitclone/sync.go's own doc comments on
-		// resolveDefaultBranch and gitFetchRef, and
-		// TestTransportClass_RemoteOriginProxyClosesRewrittenURL below for the
-		// executable proof that remote.origin.proxy= alone is what actually
-		// holds here.
-		//
-		// gitclone.probeRemoteHead is the one call site where RepoURLProxyArg
-		// is still real, load-bearing defense-in-depth: `git clone`'s own
-		// initial fetch contacts the url given on ITS OWN command line
-		// (repo.Url, from validated session config) to create the "origin"
-		// remote in the first place, so the url RepoURLProxyArg keys off of
-		// there is, by construction, the exact url this invocation ever
-		// contacts -- unlike fetch/ls-remote above, there is no separate,
-		// potentially-rewritten remote.origin.url in play for that same
-		// invocation to diverge from. `git push` (cmd/sandbox-agent) is the
-		// one network-touching call site with NO validated URL of its own at
-		// all (sandboxws.Push.Repos[] carries name/branch/remote, never a
-		// url) -- its own http.<url>.proxy exposure is therefore a recorded,
-		// accepted residual, not a fixed one; see docs/DECISIONS.md.
+		// A command that contacts a url of its own command line instead --
+		// gitclone.probeRemoteHead's bare clone, a push to a remote only the
+		// runtime configured or to the control plane's push endpoint
+		// (cmd/sandbox-agent's pushOneRepo) -- adds RepoURLProxyArg, below,
+		// for that exact url: http.<url>.proxy is not covered by this list.
 		"-c", "http.proxy=",
 		"-c", "remote.origin.proxy=",
 	}
 }
 
-// Two command classes used to be left off the list above, and NOT because
-// they were safe: filter.<driver>.clean/.smudge and merge.<driver>.driver
-// each name a command chosen by the repository's own .gitattributes
-// ("<path> filter=<anything>" / "<path> merge=<anything>"), so there was
-// no fixed key a -c entry could ever reset to cover every case -- git
-// documents no flag that disables either mechanism wholesale
-// (gitattributes(5)). Two live proofs used to sit in githarden_test.go
-// (TestOpenClass_ContentFilterExecutes, TestOpenClass_MergeDriverExecutes)
-// showing a planted driver actually running.
-//
-// §30.5 CLOSES both classes STRUCTURALLY, not by a flag: the
-// filter/merge driver name is still repository-chosen and unbounded, but
-// the .gitattributes/.git/config PAIR that arms one now lives only in the
-// runtime-owned worktree's .git, which sandbox-agent's own git never reads
-// any more (Repo/Args, this file's own top doc comment) -- there is no
-// config left to resolve the driver name against. See
-// TestClosedClass_ContentFilterDoesNotExecute and
-// TestClosedClass_MergeDriverDoesNotExecute (githarden_test.go) for the
-// executable proof, built against a real split git-dir via
-// internal/sandboxagent/gitdir.Seed, and
-// TestClosedClass_StashPopIndexDoesNotExecuteEither /
-// TestClosedClass_RuntimeHookDoesNotExecute for the two call shapes
-// (`stash pop --index`, a runtime-planted hook) this codebase actually
-// reaches that used to be exposed to this same gap.
-//
-// remote.<name>.uploadpack/receivepack (a third class this package used to
-// record here) has no attributes half to reason about at all -- it lives
-// purely in .git/config -- and was already closed by the transport-class
-// hardening below, which denies both transports (file/ssh) that ever
-// consult it; see TestTransportClass_FileUploadPackNoLongerExecutes.
-//
-// Why the split git-dir, not a flag or an attributes override: a mitigation
-// for the filter class alone -- writing "* -filter" into
-// $GIT_DIR/info/attributes, gitattributes(5)'s own highest-precedence
-// attributes source -- was tried, measured against real git, and
-// WITHDRAWN previously: the attributes file it wrote into lived
-// inside the SAME runtime-owned directory the attack started from, so the
-// runtime could delete or replace it between the write and git's read (0
-// of 60 racing trials blocked in measurement); it covered only the filter
-// class, not merge; and reaching it required a root-privileged
-// os.WriteFile into a directory an attacker controlled, itself a
-// redirectable primitive (via a symlink planted at the parent directory)
-// into truncating an arbitrary file on the host. A mitigation that adds a
-// root-privileged write into an attacker-owned directory, for a race it
-// cannot win, was net-negative -- worse than doing nothing, and the reason
-// this package waited for the structural fix instead of shipping a
-// half-measure.
-//
-// git-lfs is itself implemented as exactly this kind of content filter:
-// deploy/sandbox-image/Dockerfile installs `git`, never `git-lfs`, so no
-// repository's LFS content is ever materialized by sandbox-agent's own
-// clone/sync -- a repository using LFS gets pointer files, not real blobs,
-// regardless of any of the above. If git-lfs is ever added to the image,
+// git-lfs is itself implemented as a content filter, and
+// deploy/sandbox-image/Dockerfile installs `git`, never `git-lfs`: a
+// repository using LFS gets pointer files, not real blobs, from
+// sandbox-agent's clone and sync. If git-lfs is ever added to the image,
 // that will need its own deliberate decision, not a silent regression
 // discovered later.
-
-// Repo names one repository's own two directories after §30.5:
-// WorkTree is the runtime-visible checkout under the workspace
-// (<workspaceDir>/<name>), and GitDir is the AGENT-OWNED git-dir outside
-// /workspace that sandbox-agent's own git always uses instead of
-// WorkTree's own ".git" (internal/sandboxagent/gitdir.Layout.Repo builds
-// this pair; see that package's own doc comment for the full shape: which
-// pieces are agent-owned real files versus symlinked to the runtime's own
-// .git, and how HEAD is kept in sync both ways).
-type Repo struct {
-	WorkTree string
-	GitDir   string
-}
-
-// Args returns git's own arguments for a command operating on repo, with
-// the hardening ahead of whatever the caller wants to run: `-C <worktree>
-// --git-dir=<agent-dir> --work-tree=<worktree>`, then hardeningFlags, then
-// rest. The explicit --git-dir/--work-tree pair is what makes every other
-// flag in hardeningFlags a belt to an already-fastened structural
-// guarantee, not the guarantee itself (see this file's own top doc
-// comment): it points every hardened invocation at repo.GitDir -- an
-// agent-owned directory the runtime never writes to -- rather than
-// repo.WorkTree's own ".git", which the runtime owns. It also sidesteps
-// git's "detected dubious ownership" check entirely (verified directly),
-// so no safe.directory entry is set here at all any more.
-//
-// Callers pass what they would have passed anyway; the flags this adds
-// come first because git requires its -c options before the subcommand.
-func Args(repo Repo, rest ...string) []string {
-	args := []string{"-C", repo.WorkTree, "--git-dir=" + repo.GitDir, "--work-tree=" + repo.WorkTree}
-	args = append(args, hardeningFlags()...)
-	return append(args, rest...)
-}
-
-// Spec builds a supervisor.Spec for a hardened git invocation. Use this
-// rather than assembling one by hand: a Spec built elsewhere is a git
-// command running without the flags above, and the failure mode is silent
-// in one direction and destructive in the other. Env is set via Env(nil)
-// (this process's own environment plus GIT_ALLOW_PROTOCOL) -- the same
-// default every OTHER call site in this codebase now builds explicitly;
-// a caller that needs a different base environment should build its own
-// Spec with Env(base) rather than use this one.
-func Spec(repo Repo, rest ...string) supervisor.Spec {
-	return supervisor.Spec{Path: "git", Args: Args(repo, rest...), Env: Env(nil)}
-}
 
 // ArgsForClone returns the hardening flags for a `git clone` invocation
 // whose target directory does not exist yet, followed by rest (the
@@ -482,7 +314,7 @@ func Env(base []string) []string {
 // plane's own push endpoint (cmd/sandbox-agent's pushOneRepo, technical
 // plan §30.4), which a local development control plane serves over
 // ws:// and so over http. The args come after hardeningFlags' own
-// "protocol.http.allow=never" (Args appends them later, and the later -c
+// "protocol.http.allow=never" (Store.Args appends them later, and the later -c
 // wins), and the environment's GIT_ALLOW_PROTOCOL is appended after Env's.
 // The caller has established that the URL is loopback; nothing else uses
 // them, and every other invocation stays https only.
@@ -508,9 +340,10 @@ type Store struct {
 
 // Args returns git's arguments for a command against the store:
 // --git-dir naming it, then hardeningFlags, then rest. The store's own
-// config is sandbox-agent's, so the flags are defence in depth here, as
-// they are everywhere since the split git-dir; they are still the one list
-// every root git invocation carries.
+// config is sandbox-agent's, so the flags are defense in depth; they are
+// still the one list every root git invocation carries. A caller passes
+// what it would have passed anyway: git requires its -c options before the
+// subcommand, so the flags come first.
 func (s Store) Args(rest ...string) []string {
 	args := append([]string{"--git-dir=" + s.GitDir}, hardeningFlags()...)
 	return append(args, rest...)
@@ -530,28 +363,6 @@ const BridgeProtocol = "fd"
 // value, hardeningFlags' included.
 func EnvBridge(base []string) []string {
 	return append(Env(base), "GIT_ALLOW_PROTOCOL="+BridgeProtocol)
-}
-
-// RemoteProxyArg returns the -c override that closes remote.<remoteName>.
-// proxy for one already-validated (reposource.ValidateRemoteName) git
-// remote name.
-//
-// remote.<name>.proxy is a LITERAL config key, not urlmatch-scored the
-// way http.<url>.proxy is (RepoURLProxyArg, below) -- a repository-set
-// "remote.origin.proxy" is closed by an identically-named command-line -c
-// the same unconditional way "-c protocol.file.allow=never" already wins
-// over a repository-configured "protocol.file.allow=always" (verified
-// directly: a command-line "-c remote.<name>.proxy=" DOES override a
-// repository-configured "remote.<name>.proxy" pointed at an address
-// nothing listens on -- the fetch then fails by attempting the ACTUAL
-// remote host directly, never the planted proxy address). hardeningFlags
-// itself already carries "remote.origin.proxy=" unconditionally, for the
-// one remote name every clone/fetch/ls-remote call site in this codebase
-// ever creates -- this function exists for the one call site where the
-// remote name is NOT fixed: `git push`'s own remote is
-// session-controlled (sandboxws.Push.Repos[].Remote).
-func RemoteProxyArg(remoteName string) []string {
-	return []string{"-c", "remote." + remoteName + ".proxy="}
 }
 
 // RepoURLProxyArg returns the -c override that closes http.<repoURL>.proxy
@@ -575,20 +386,9 @@ func RemoteProxyArg(remoteName string) []string {
 // a LESS specific prefix of the same url loses outright, as expected).
 //
 // repoURL must be the literal string this invocation's own command line
-// will contact directly -- never read back from the repository's own
-// (potentially runtime-rewritten) remote.<name>.url, which would be racy
-// and circular. That is why gitclone.probeRemoteHead is this function's
-// one caller: `git clone`'s own target url IS its own command-line argument,
-// so the two can never diverge. gitclone's fetch/ls-remote helpers
-// (resolveDefaultBranch, gitFetchRef, sync.go) do NOT call this -- they
-// contact remote.origin.url, resolved from the repository's own
-// runtime-owned config, which this function's repoURL parameter (the
-// validated SESSION url) is not guaranteed to match; their own guarantee
-// is hardeningFlags' unconditional, remote-NAME-keyed
-// "remote.origin.proxy=" instead (see hardeningFlags' own http.proxy doc
-// comment for the full reasoning, and for why a call site with no
-// validated url of its own, e.g. `git push`, gets no override from this
-// function at all).
+// contacts, so the two never diverge. A command that contacts a remote by
+// name needs no such override: hardeningFlags' "remote.origin.proxy="
+// covers it.
 //
 // A repoURL containing "=" is rejected (returns nil) rather than risking
 // a corrupted override: git's own "-c key=value" parsing splits on the

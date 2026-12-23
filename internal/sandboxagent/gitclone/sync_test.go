@@ -1358,16 +1358,11 @@ func TestSyncAll_FetchSucceeds_BranchExistsOnOrigin_PrefersOriginTrackingBranch(
 	addOriginBranch(t, originDir, targetBranch, "origin's real tip content for feature-on-origin\n")
 
 	originURL := newLocalOriginServer(t, originDir)
-	// §30.5: sandbox-agent's own git now runs against the
-	// AGENT-OWNED git-dir (internal/sandboxagent/gitdir.Seed), whose own
-	// remote.origin.url is configured from THIS repo's session config Url
-	// -- never read back from the runtime's own .git/config the way it
-	// used to be (see this file's own section doc comment above, written
-	// for the the old shape). repos[].Url below is therefore what
-	// actually determines what "origin" resolves to for the fetch this
-	// test needs to succeed; the runGit "remote add origin" call is kept
-	// only for realism (a repo_image's own baked workspace would
-	// ordinarily have one too) and no longer drives the agent's own fetch.
+	// §30.5: the boot's fetch runs on sandbox-agent's private repository
+	// (gitdir.EnsureStore), whose remote.origin.url is THIS repo's session
+	// config Url, never the runtime's own .git/config: repos[].Url below is
+	// what "origin" resolves to for it. The "remote add origin" here is
+	// only what a repo_image's baked workspace would carry too.
 	runGit(t, repoDir, "remote", "add", "origin", originURL)
 
 	repos := []sessionconfig.SessionConfigReposElem{

@@ -753,9 +753,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      # internal/sandboxagent/gitdir/, githarden/ and supervisor/ are here
-      # because the bridge they make up runs the image's own git (the check
-      # below): a change to any of them is a change to what it proves.
+      # internal/sandboxagent/gitdir/, githarden/ and supervisor/, and the
+      # push (cmd/sandbox-agent/push*), are here because they run the
+      # image's own git (the check below): a change to any of them is a
+      # change to what it proves.
       - name: Check for changes to the image, the runtime or sandbox-agent's git bridge
         id: changes
         env:
@@ -763,7 +764,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/)
+          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/ 'cmd/sandbox-agent/push*')
           if git diff --name-only "$BASE" "$HEAD" -- "${paths[@]}" | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
@@ -783,10 +784,11 @@ jobs:
       # (internal/sandboxagent/gitdir.Transfer), with whatever git the
       # image ships. This runs that package's bridge tests, the two-uid
       # ones included (as root, the runtime played by uid 65534, a skip
-      # failing them), inside the image with no network, so an image
-      # whose git lacks a flag or the fd helper fails here, not at a boot.
-      # The binary is built on the runner and handed to the container on
-      # stdin: the runtime image carries no Go.
+      # failing them), then the push's own, against a git server on the
+      # container's loopback, inside the image with no network, so an image
+      # whose git lacks a flag or the fd helper fails here, not at a boot or
+      # a push. The binaries are built on the runner and handed to the
+      # container on stdin: the runtime image carries no Go.
       - name: Set up Go
         if: steps.changes.outputs.relevant == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -794,26 +796,31 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run the bridge's tests on the image's git
+      - name: Run the bridge's and the push's tests on the image's git
         if: steps.changes.outputs.relevant == 'true'
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/gitdir.test" ./internal/sandboxagent/gitdir
-          docker run --rm -i --network=none -e NARVI_TEST_REQUIRE_TWO_UIDS=1 narvi-sandbox-runtime-base:ci sh -euc '
-            cat > /tmp/gitdir.test
-            chmod +x /tmp/gitdir.test
-            mkdir -p /tmp/home
-            git version
-            cd /tmp
-            tests="^(TestTransfer_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)"
-            names="$(./gitdir.test -test.list "$tests")"
-            if [ -z "$names" ]; then echo "no bridge test matches $tests"; exit 1; fi
-            HOME=/tmp/home ./gitdir.test -test.run "$tests" -test.v -test.count=1 > /tmp/bridge.log 2>&1 || { cat /tmp/bridge.log; exit 1; }
-            cat /tmp/bridge.log
-            for name in $names; do
-              grep -q "^--- PASS: $name (" /tmp/bridge.log || { echo "$name did not pass in the image"; exit 1; }
-            done
-          ' < "$RUNNER_TEMP/gitdir.test"
+          mkdir "$RUNNER_TEMP/image-git"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/image-git/gitdir.test" ./internal/sandboxagent/gitdir
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/image-git/push.test" ./cmd/sandbox-agent
+          tar -C "$RUNNER_TEMP/image-git" -cf - gitdir.test push.test |
+            docker run --rm -i --network=none -e NARVI_TEST_REQUIRE_TWO_UIDS=1 narvi-sandbox-runtime-base:ci sh -euc '
+              cd /tmp
+              tar -xf -
+              mkdir -p /tmp/home
+              git version
+              run() {
+                names="$("./$1" -test.list "$2")"
+                if [ -z "$names" ]; then echo "no test of $1 matches $2"; exit 1; fi
+                HOME=/tmp/home "./$1" -test.run "$2" -test.v -test.count=1 > "/tmp/$1.log" 2>&1 || { cat "/tmp/$1.log"; exit 1; }
+                cat "/tmp/$1.log"
+                for name in $names; do
+                  grep -q "^--- PASS: $name (" "/tmp/$1.log" || { echo "$name did not pass in the image"; exit 1; }
+                done
+              }
+              run gitdir.test "^(TestTransfer_|TestReceive_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)"
+              run push.test "^TestPush_"
+            '
 
       - name: Smoke-check dockerd starts and becomes ready
         if: steps.changes.outputs.relevant == 'true'

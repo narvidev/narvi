@@ -64,49 +64,17 @@ func initRealGitRepoForPushTest(t *testing.T, dir string) {
 
 func pushTestStrPtr(s string) *string { return &s }
 
-// newSeededPushTestHandler builds a *commandHandler wired the way run()
-// actually wires one (§30.5: layout/cred threaded through, matching
-// runtimeCredentialFor(cfg) and gitdir.Layout{Root, WorkspaceDir}) rather
-// than the bare `&commandHandler{cfg: boot.Config{WorkspaceDir: ...}}`
-// literal this file used before.
+// newPushTestHandler builds a *commandHandler wired the way run() wires
+// one (technical plan §30.5), over a workspace holding a real git
+// repository for each of repoNames and, for each, the private repository
+// its boot would have built, so a push a validator let through really
+// reaches git, which the spawn counts below catch.
 //
-// (Correction, round-2 review): this doc comment used to claim "cred
-// threaded through, matching runtimeCredentialFor(cfg)" while the
-// function actually left h.cred nil -- no test using this helper could
-// then observe pushOneRepo/readRuntimeRemoteURL using the wrong identity
-// at all. Fixed by actually calling runtimeCredentialFor with the
-// RuntimeUID/RuntimeGID set to THIS TEST PROCESS's own uid/gid: exactly
-// like production's own runtimeCredentialFor(cfg), this returns a real,
-// non-nil *syscall.Credential, but with NoSetGroups true because the
-// configured identity equals the calling process's own -- the identical
-// unprivileged-safe combination internal/sandboxagent/supervisor's own
-// credential_test.go already proves works without CAP_SETUID (see
-// Spec.Credential's own doc comment there). A literal runtime uid (e.g.
-// 65534) would make every real git spawn below (the push itself, and
-// readRuntimeRemoteURL's config read) fail outright with "operation not
-// permitted" under an unprivileged test run. h.cred being non-nil (rather
-// than nil) is what makes it possible for a test to tell "this call used
-// SOME identity" apart from "this call used none" at all; push_nonorigin_
-// test.go's own TestReadRuntimeRemoteURL_PassesHandlerCredential pins the
-// exact pointer identity through a dedicated seam (runtimeGitFunc, main.go)
-// -- distinguishing THIS credential from nil or any other.
-//
-// (Correction, review): pushOneRepo now resolves its target via
-// h.layout.Repo(repoSpec.Name), not filepath.Join(h.cfg.WorkspaceDir, ...).
-// With a zero-value gitdir.Layout, Layout.Repo returns a RELATIVE,
-// nonexistent path ({WorkTree:"widgets", GitDir:"widgets"}), so
-// gitdir.RunNetwork's own assertRealDir guard rejects every call immediately with
-// "no such directory" -- an unrelated, structural reason that has nothing
-// to do with the validators this file exists to prove. That made every
-// "rejected before any real git process runs" proof below vacuous: a
-// regression that dropped a validator entirely would still "pass" the
-// timing/marker checks, rejected instead by the missing-directory check.
-// Wiring a real gitdir.Layout AND actually seeding the repo's agent-owned
-// git-dir (gitdir.Seed, exactly like gitclone.SyncAll/CloneAll do before
-// any push is ever attempted in production) restores a real target: a
-// validator regression now really does reach gitdir.RunNetwork and spawn git,
-// which the spawn count in the tests below can actually catch.
-func newSeededPushTestHandler(t *testing.T, workspaceDir string, repoNames ...string) *commandHandler {
+// The runtime is this test process's own uid and gid:
+// runtimeCredentialFor then returns a real, non-nil credential that needs
+// no privilege to use, so a test can tell a command that ran as the
+// runtime from one that ran as sandbox-agent.
+func newPushTestHandler(t *testing.T, workspaceDir string, repoNames ...string) *commandHandler {
 	t.Helper()
 
 	layout := gitdir.Layout{Root: t.TempDir(), WorkspaceDir: workspaceDir}
@@ -118,9 +86,9 @@ func newSeededPushTestHandler(t *testing.T, workspaceDir string, repoNames ...st
 	for _, name := range repoNames {
 		dir := filepath.Join(workspaceDir, name)
 		initRealGitRepoForPushTest(t, dir)
-		if err := gitdir.Seed(context.Background(), sup, layout.Repo(name), "https://example.invalid/"+name+".git",
+		if _, err := gitdir.EnsureStore(context.Background(), sup, layout.Store(name), "https://example.invalid/"+name+".git",
 			platform.DefaultTimeouts().GitSyncStepTimeout, platform.DefaultTimeouts().ProcessStopGracePeriod); err != nil {
-			t.Fatalf("gitdir.Seed(%s): %v", name, err)
+			t.Fatalf("gitdir.EnsureStore(%s): %v", name, err)
 		}
 	}
 
@@ -162,7 +130,7 @@ func TestPushOneRepo_MaliciousInputsRejectedBeforeSpawn(t *testing.T) {
 	workspaceDir := t.TempDir()
 	markerDir := t.TempDir()
 
-	h := newSeededPushTestHandler(t, workspaceDir, "widgets")
+	h := newPushTestHandler(t, workspaceDir, "widgets")
 
 	branchMarker := filepath.Join(markerDir, "branch-marker-should-never-exist")
 	remoteMarker := filepath.Join(markerDir, "remote-marker-should-never-exist")
@@ -268,7 +236,7 @@ func TestPushOneRepo_MaliciousInputsRejectedBeforeSpawn(t *testing.T) {
 func TestPushOneRepo_PathLikeRemoteRejectedBeforeSpawn_RealTwoRepoProof(t *testing.T) {
 	workspaceDir := t.TempDir()
 	repoDir := filepath.Join(workspaceDir, "widgets")
-	h := newSeededPushTestHandler(t, workspaceDir, "widgets")
+	h := newPushTestHandler(t, workspaceDir, "widgets")
 
 	shaOut, err := exec.Command("git", "-C", repoDir, "rev-parse", "HEAD").CombinedOutput()
 	if err != nil {
@@ -310,7 +278,7 @@ func TestPushOneRepo_PathLikeRemoteRejectedBeforeSpawn_RealTwoRepoProof(t *testi
 
 // TestGitPushDashDash_RealDefenseInDepth proves, against the REAL git
 // binary, that "--" placed in pushOneRepo's own exact position
-// ("push -- <remote> <branch>") genuinely stops git's own option parser
+// ("push -- <remote> <refspec>") genuinely stops git's own option parser
 // from treating a leading-"-" remote as a FLAG -- the push-side analog
 // of internal/sandboxagent/gitclone's own
 // TestGitCloneDashDash_RealDefenseInDepth.
@@ -351,7 +319,7 @@ func TestGitPushDashDash_RealDefenseInDepth(t *testing.T) {
 	markerWithoutSeparator := filepath.Join(tmp, "marker-without-separator")
 	markerWithSeparator := filepath.Join(tmp, "marker-with-separator")
 
-	// Exactly pushOneRepo's own two trailing positionals (remote, branch)
+	// Exactly pushOneRepo's own two trailing positionals (remote, refspec)
 	// -- here, remote is the malicious value and branch is "main".
 	maliciousWithoutSeparator := "--receive-pack=touch " + markerWithoutSeparator
 	_ = exec.Command("git", "-C", srcDir, "push", maliciousWithoutSeparator, "main").Run()
@@ -436,15 +404,15 @@ func TestSendPushError_CapsGitPushStderr(t *testing.T) {
 }
 
 // TestPushOneRepo_RefspecShapedBranchRejectedBeforeSpawn: a branch reaches
-// pushOneRepo's `git push -- <remote> <branch>` as a refspec, so a value
-// git would read as something other than that one branch is refused by
+// git inside pushOneRepo's refspecs, so a value git would read as
+// something other than that one branch is refused by
 // reposource.ValidateBranch before any git process starts -- the spawn
 // count does not move, and the error is the validator's own. "+main" is
 // the forced push technical plan §35.3 rules out; the others delete,
 // redirect, glob or name HEAD (TestGitPushRefspecBranch_RealPremise shows
 // the first two against real git).
 func TestPushOneRepo_RefspecShapedBranchRejectedBeforeSpawn(t *testing.T) {
-	h := newSeededPushTestHandler(t, t.TempDir(), "widgets")
+	h := newPushTestHandler(t, t.TempDir(), "widgets")
 
 	tests := []struct {
 		branch string
@@ -474,8 +442,8 @@ func TestPushOneRepo_RefspecShapedBranchRejectedBeforeSpawn(t *testing.T) {
 }
 
 // TestGitPushRefspecBranch_RealPremise pins, against the real git binary,
-// why reposource.ValidateBranch refuses a leading "+" and a ":": pushed
-// the way pushOneRepo pushes (`git push -- <remote> <branch>`), "+main"
+// why reposource.ValidateBranch refuses a leading "+" and a ":": handed to
+// `git push -- <remote> <branch>` as it is, "+main"
 // overwrites a remote main the local one does not contain, and ":feature"
 // deletes the remote's feature. Plain "main" is refused as
 // non-fast-forward, which is what a push from a sandbox must always get.
