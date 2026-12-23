@@ -93,7 +93,7 @@ func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
 		writeTokenJSON(w, http.StatusBadRequest, tokenError{Error: errInvalidClientMetadata, ErrorDescription: "the body must be application/json"})
 		return
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRegistrationBytes))
+	body, err := io.ReadAll(platform.MaxBytesReader(w, r.Body, maxRegistrationBytes))
 	if err != nil {
 		writeTokenJSON(w, http.StatusBadRequest, tokenError{Error: errInvalidClientMetadata, ErrorDescription: "the body could not be read, or is larger than 64 KiB"})
 		return

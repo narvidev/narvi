@@ -81,6 +81,23 @@
       "type": "counter_rate",
       "metrics": ["request_store_turns_swept"],
       "unit": "{turn}/hour"
+    },
+    {
+      "id": "http-request-rate",
+      "title": "Requests by route and status (rate)",
+      "description": "Rate of http.server.request.duration's count by http.route (the route's pattern, never the path), method and status code (technical plan §51.4). APIServerErrorShareHigh reads the share of 5xx answers other than 503, which is mostly given on purpose, for a surface turned off or not configured; of the failures answered 503, a single sign-on provider that does not answer has no alert and shows here alone. A request its group refused before a route was chosen reads the group's pattern (/api/sessions/*), one no route matched has none, and /* is the web app. docs/runbooks/api-errors.md reads it.",
+      "type": "counter_rate",
+      "metrics": ["http.server.request.duration"],
+      "unit": "{request}/min"
+    },
+    {
+      "id": "http-request-duration-p95",
+      "title": "Request duration by route (p95)",
+      "description": "95th percentile of http.server.request.duration by http.route (technical plan §51.4). A request is recorded when it ends, so /sessions/{sessionID}/ws shows how long sockets live, not how slow they are, and the MCP and status waits take up to 25 s by design (§43.20).",
+      "type": "histogram_quantile",
+      "metrics": ["http.server.request.duration"],
+      "quantile": 0.95,
+      "unit": "s"
     }
   ]
 }

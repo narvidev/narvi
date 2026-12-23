@@ -75,7 +75,7 @@ func lookupModelHold(ctx context.Context, automations *postgres.AutomationStore,
 // is refused too: null is the one spelling of the runtime's default.
 // Writes a 400 and returns ok=false otherwise.
 func decodeAutomationModel(w http.ResponseWriter, r *http.Request) (*string, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var req restdtos.SetAutomationModelRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body: modelId is required, a model such as anthropic/claude-sonnet-4-5, or null for the runtime's default")

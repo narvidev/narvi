@@ -273,7 +273,7 @@ func createProviderCredential(
 	ctx := r.Context()
 	logger := platform.Logger(ctx)
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var req restdtos.CreateProviderCredentialRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		// Covers a malformed body, an unrecognized provider (restdtos'
@@ -392,7 +392,7 @@ func updateProviderCredentialValue(
 		return
 	}
 
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
 	var req restdtos.UpdateProviderCredentialRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "malformed request body")

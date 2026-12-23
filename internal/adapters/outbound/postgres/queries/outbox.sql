@@ -5,7 +5,7 @@
 -- postgres/queries/image_builds.sql's own ListDue/Claim/RecordSuccess/
 -- RecordFailure shape closely -- see that file's own doc comments for the
 -- general "claim inside one transaction, attempt outside any transaction"
--- discipline this mirrors. RenewOutboxClaim/CountPendingOutboxEntries at
+-- discipline this mirrors. RenewOutboxClaim/CountPendingOutboxEntriesByKind at
 -- the bottom are a later audit fix (H6/M15-M17) -- see each query's own
 -- doc comment below.
 --
@@ -282,7 +282,7 @@ SET next_attempt_at = $2
 WHERE id = $1 AND status = 'pending' AND next_attempt_at = sqlc.arg('expected_next_attempt_at')
 RETURNING *;
 
--- name: CountPendingOutboxEntries :one
+-- name: CountPendingOutboxEntriesByKind :many
 -- Audit fix (M15/M17, the lag-metric blind spot): outboxworker.Builder's
 -- own outbox_lag_seconds gauge is computed ONLY from rows the CURRENT
 -- tick's own claimBatch actually claimed (ListDuePendingOutboxEntries
@@ -298,9 +298,12 @@ RETURNING *;
 -- -- the whole point is to see rows currently cooling down in backoff too,
 -- which the due-only lag metric structurally cannot see. Deliberately
 -- outside claimBatch's own transaction: a cheap, standalone read, no FOR
--- UPDATE, no lock contention with the claim step.
-SELECT COUNT(*) FROM outbox
-WHERE status = 'pending';
+-- UPDATE, no lock contention with the claim step. By kind, since the gauge
+-- is read per channel (technical plan §51.4), which outboxworker's
+-- channel.go derives from it; a kind with no pending row has no row here.
+SELECT kind, COUNT(*) AS pending FROM outbox
+WHERE status = 'pending'
+GROUP BY kind;
 
 -- name: ListDeadLetterOutboxEntries :many
 -- §16 ("decision inbox: read model + API", §16.1)'s own
@@ -326,7 +329,7 @@ WHERE status = 'pending';
 -- ADMIN-ONLY at the RBAC/httpapi layer (§16.1's own parenthetical),
 -- mirroring ListFailedSessions' own identical "no per-user filter, an ops
 -- view is system-wide" reasoning -- an outbox row has no single owning end
--- user in the first place (CountPendingOutboxEntries' own doc comment
+-- user in the first place (CountPendingOutboxEntriesByKind's own doc comment
 -- above: outbox rows aren't user-scoped).
 SELECT * FROM outbox
 WHERE status = 'dead_letter'

@@ -57,6 +57,38 @@
       "type": "counter_rate",
       "metrics": ["slack_installation_team_lookup_failures_total"],
       "unit": "{lookup}/hour"
+    },
+    {
+      "id": "webhook-rejected-rate",
+      "title": "Webhook deliveries rejected (rate)",
+      "description": "Rate of webhook_rejected_total by provider and reason (technical plan §51.4). signature climbing for one provider is a secret changed on one side alone, read by WebhookSignatureRejectedHigh; a few are anyone on the internet trying a public endpoint. docs/runbooks/webhook-rejections.md says what each reason points to.",
+      "type": "counter_rate",
+      "metrics": ["webhook_rejected_total"],
+      "unit": "{delivery}/hour"
+    },
+    {
+      "id": "mcp-refused-rate",
+      "title": "MCP requests refused (rate)",
+      "description": "Rate of mcp_refused_total by reason (technical plan §43.16 to §43.19, §51.4). no_credential is how a client that has not signed in asks where to, so it moves with every new client. create_brake and rate_limited are a caller going too fast; the WARN line beside each names the grant or the network.",
+      "type": "counter_rate",
+      "metrics": ["mcp_refused_total"],
+      "unit": "{request}/hour"
+    },
+    {
+      "id": "sandbox-ws-rejected-rate",
+      "title": "Sandbox sockets rejected (rate)",
+      "description": "Rate of sandbox_ws_rejected_total by reason (technical plan §3.2, §51.4). stale_gen is a superseded sandbox still trying until it is stopped; invalid_token is a current gen with a token not its own, which nothing ordinary produces. An agent retries on its own backoff, so one sandbox counts many times.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_ws_rejected_total"],
+      "unit": "{handshake}/hour"
+    },
+    {
+      "id": "sandbox-capability-refused-rate",
+      "title": "Sandboxes refused for a missing capability (rate)",
+      "description": "Rate of sandbox_capability_refused_total by capability, docker or egress_policy (technical plan §27.5, §27.6, §51.4): a session refused at its creation, or ended at its spawn, because the configured provider does not offer what its environment requires. docs/runbooks/sandbox-capability-refusals.md reads it.",
+      "type": "counter_rate",
+      "metrics": ["sandbox_capability_refused_total"],
+      "unit": "{refusal}/hour"
     }
   ]
 }

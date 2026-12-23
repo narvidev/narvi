@@ -90,7 +90,7 @@ func parseOAuthForm(w http.ResponseWriter, r *http.Request) (url.Values, bool) {
 		writeTokenError(w, errInvalidRequest, "the body must be application/x-www-form-urlencoded", false)
 		return nil, false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTokenRequestBytes)
+	r.Body = platform.MaxBytesReader(w, r.Body, maxTokenRequestBytes)
 	if err := r.ParseForm(); err != nil {
 		writeTokenError(w, errInvalidRequest, "the body could not be parsed", false)
 		return nil, false

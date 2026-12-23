@@ -64,6 +64,37 @@ func TestOnTurnCompletedCallersWireTheFreeze(t *testing.T) {
 	}
 }
 
+// TestWorkflowEngineDepsOweTheirCountsToACommit keeps the circuit
+// breaker's escalations counted (technical plan §51.4) wherever a step's
+// outcome is applied: every workflowengine.Deps literal of the production
+// tree sets OnCommit, to something other than nil. One without it applies
+// the escalation and counts nothing.
+func TestWorkflowEngineDepsOweTheirCountsToACommit(t *testing.T) {
+	t.Parallel()
+
+	literals := 0
+	for _, f := range productionFiles(t) {
+		if f.info == nil {
+			continue
+		}
+		ast.Inspect(f.file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.CompositeLit)
+			if !ok || !f.isWorkflowEngineDeps(lit) {
+				return true
+			}
+			literals++
+			if !setsNonNil(lit, "OnCommit") {
+				t.Errorf("%s: a workflowengine.Deps literal without OnCommit: a run the circuit breaker escalates from it is never counted (§51.4)", f.fset.Position(lit.Pos()))
+			}
+			return true
+		})
+	}
+	// The session actor's, the decide endpoint's and the held advance's.
+	if literals < 3 {
+		t.Fatalf("found %d workflowengine.Deps literals, want at least 3: the scan no longer sees them", literals)
+	}
+}
+
 // isWorkflowEngineObject reports whether expr names the workflow engine's
 // package-level object name, through the type checker.
 func (f productionFile) isWorkflowEngineObject(expr ast.Expr, name string) bool {
