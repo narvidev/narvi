@@ -271,10 +271,11 @@ func TestPostReviewVerdict_RepublicationWithoutAClassClearsIt(t *testing.T) {
 // TestPostReviewVerdict_AReminderIsReadUnderItsOwnPrompt pins where a
 // follow-up's class list comes from (§26.1, the dispatched turn's prompt):
 // the follow-up re-renders the verdict block, so its payload follows that
-// block. A medium finding with no class, posted by a follow-up whose own
-// prompt carries the list, is refused even when the reminded review's
-// prompt predates it; posted by a follow-up whose prompt is not stored, it
-// is admitted even when the reminded review's prompt carries the list.
+// block. A medium finding with no class, and a low one with no source,
+// posted by a follow-up whose own prompt asks for both, are refused even
+// when the reminded review's prompt predates them; posted by a follow-up
+// whose prompt is not stored, they are admitted even when the reminded
+// review's prompt asks for both.
 func TestPostReviewVerdict_AReminderIsReadUnderItsOwnPrompt(t *testing.T) {
 	current := review.RenderTurnPrompt("Review this pull request.", review.PreFetchedContext{})
 	reminder := review.RenderVerdictReminderPrompt(false)
@@ -301,13 +302,17 @@ func TestPostReviewVerdict_AReminderIsReadUnderItsOwnPrompt(t *testing.T) {
 			if _, err := rig.pool.Exec(ctx, `UPDATE turns SET prompt = $2 WHERE id = $1`, followUp.ID, tc.followUpPrompt); err != nil {
 				t.Fatalf("store the follow-up's prompt: %v", err)
 			}
-			body := openFindingsVerdictJSON("low", "["+findingJSON("medium", "internal/queue/queue.go", "Drops a message on shutdown.")+"]", "")
-			status, raw := postReviewVerdictRaw(t, rig, session.ID.String(), "sandbox-bearer-token", "1", followUpMessageID, body)
-			if status != tc.want {
-				t.Fatalf("status = %d (%s), want %d", status, raw, tc.want)
-			}
-			if tc.want == http.StatusBadRequest && !strings.Contains(raw, "defectClass") {
-				t.Errorf("the refusal %q does not name defectClass", raw)
+			for field, finding := range map[string]string{
+				"defectClass": findingJSON("medium", "internal/queue/queue.go", "Drops a message on shutdown."),
+				"source":      `{"severity": "low", "filePath": "internal/util/name.go", "description": "Name the drain timeout."}`,
+			} {
+				status, raw := postReviewVerdictRaw(t, rig, session.ID.String(), "sandbox-bearer-token", "1", followUpMessageID, openFindingsVerdictJSON("low", "["+finding+"]", ""))
+				if status != tc.want {
+					t.Errorf("a finding with no %s: status = %d (%s), want %d", field, status, raw, tc.want)
+				}
+				if tc.want == http.StatusBadRequest && !strings.Contains(raw, field) {
+					t.Errorf("the refusal %q does not name %s", raw, field)
+				}
 			}
 		})
 	}

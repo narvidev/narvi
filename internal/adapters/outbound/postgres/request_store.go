@@ -51,14 +51,33 @@ func (s *RequestStore) LockRepos(ctx context.Context, repos []string) (map[strin
 	}
 	enabled := make(map[string]bool, len(rows))
 	for _, r := range rows {
-		// Two rows differing only in case: the strictest reading holds.
-		if prev, seen := enabled[r.Repo]; seen {
-			enabled[r.Repo] = prev && r.RequestStoreEnabled
-			continue
-		}
-		enabled[r.Repo] = r.RequestStoreEnabled
+		strictest(enabled, r.Repo, r.RequestStoreEnabled)
 	}
 	return enabled, nil
+}
+
+// ReadRepos is LockRepos without the lock: a first look that writes
+// nothing.
+func (s *RequestStore) ReadRepos(ctx context.Context, repos []string) (map[string]bool, error) {
+	rows, err := s.q.ReadRepoRequestStores(ctx, repos)
+	if err != nil {
+		return nil, err
+	}
+	enabled := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		strictest(enabled, r.Repo, r.RequestStoreEnabled)
+	}
+	return enabled, nil
+}
+
+// strictest records repo's opt-in in enabled: of two rows differing only
+// in case, the strictest reading holds.
+func strictest(enabled map[string]bool, repo string, on bool) {
+	if prev, seen := enabled[repo]; seen {
+		enabled[repo] = prev && on
+		return
+	}
+	enabled[repo] = on
 }
 
 // SetTurnDecision records turnID's decision and repositories, once.
@@ -68,6 +87,11 @@ func (s *RequestStore) SetTurnDecision(ctx context.Context, turnID pgtype.UUID, 
 		repos = []string{}
 	}
 	return s.q.SetTurnRequestStore(ctx, sqlcgen.SetTurnRequestStoreParams{TurnID: turnID, RequestStore: store, Repos: repos})
+}
+
+// StopTurn makes turnID store no longer, its recorded repositories kept.
+func (s *RequestStore) StopTurn(ctx context.Context, turnID pgtype.UUID) error {
+	return s.q.StopTurnRequestStore(ctx, turnID)
 }
 
 // GetTurn returns turnID's decision, repositories and stored bytes,

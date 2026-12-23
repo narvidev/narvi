@@ -115,7 +115,7 @@ type GetTurnRequestStoreRow struct {
 }
 
 // §52.4: the turn's decision and its repositories, without a lock, to
-// know which repositories to lock (they never change once decided).
+// know which repositories to lock (they never change once recorded).
 func (q *Queries) GetTurnRequestStore(ctx context.Context, turnID pgtype.UUID) (GetTurnRequestStoreRow, error) {
 	row := q.db.QueryRow(ctx, getTurnRequestStore, turnID)
 	var i GetTurnRequestStoreRow
@@ -545,6 +545,43 @@ func (q *Queries) MarkRepoStepRequestsDeleted(ctx context.Context, repo string) 
 	return result.RowsAffected(), nil
 }
 
+const readRepoRequestStores = `-- name: ReadRepoRequestStores :many
+SELECT lower(rs.repo_full_name)::text AS repo, rs.request_store_enabled
+FROM repo_settings AS rs
+WHERE lower(rs.repo_full_name) = ANY($1::text[])
+ORDER BY rs.repo_full_name
+`
+
+type ReadRepoRequestStoresRow struct {
+	Repo                string `json:"repo"`
+	RequestStoreEnabled bool   `json:"request_store_enabled"`
+}
+
+// §52.4: the opt-in of each repository named (lower-case owner/repo),
+// read without a lock: a dispatch's first look, which writes nothing and
+// takes no lock when a repository is off, so a turn of a session whose
+// store is off costs one read. Only when every one reads on does the
+// dispatch take LockRepoRequestStores and record the decision.
+func (q *Queries) ReadRepoRequestStores(ctx context.Context, repos []string) ([]ReadRepoRequestStoresRow, error) {
+	rows, err := q.db.Query(ctx, readRepoRequestStores, repos)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadRepoRequestStoresRow
+	for rows.Next() {
+		var i ReadRepoRequestStoresRow
+		if err := rows.Scan(&i.Repo, &i.RequestStoreEnabled); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordSandboxGenCredential = `-- name: RecordSandboxGenCredential :exec
 INSERT INTO sandbox_gen_credentials (session_id, gen, provider, credential_id, scope)
 VALUES ($1, $2, $3, $4, $5)
@@ -616,4 +653,16 @@ func (q *Queries) SetTurnRequestStore(ctx context.Context, arg SetTurnRequestSto
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const stopTurnRequestStore = `-- name: StopTurnRequestStore :exec
+UPDATE turns SET request_store = false WHERE id = $1 AND request_store
+`
+
+// §52.4: the turn stores no longer, its session's repositories having
+// changed since it was decided. The repositories it was decided under stay
+// recorded, so turning one of them off still deletes what it stored.
+func (q *Queries) StopTurnRequestStore(ctx context.Context, turnID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, stopTurnRequestStore, turnID)
+	return err
 }

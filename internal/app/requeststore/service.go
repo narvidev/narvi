@@ -104,35 +104,104 @@ func (s *Service) SetEnabled(ctx context.Context, actor pgtype.UUID, repoFullNam
 	return change, err
 }
 
-// DecideTurn records, once, whether turnID stores its steps' requests:
-// only when a key is configured, the session holds at least one
-// repository, and every one of them (lower-case owner/repo) has the store
-// on. It returns the turn's decision, the one already recorded when the
-// turn was decided before.
+// DecideTurn decides, at a dispatch of turnID, whether it stores its
+// steps' requests: only when a key is configured, the session holds at
+// least one repository, and every one of them (repos, owner/repo in any
+// case) has the store on. A turn that stores records it, once, with the
+// repositories it read; it returns whether this dispatch's prompt asks the
+// agent to store.
+//
+// A dispatch that finds no key, no repository, or one repository off
+// writes nothing and takes no lock: two plain reads, the turn's and the
+// settings' (none without a key), so nothing a session runs changes while
+// its store is off. The turn then stays undecided (request_store false,
+// its repositories NULL) and a later dispatch of it (a re-send to a new
+// gen) decides again. Only when every repository reads on does it lock
+// their settings and, if they are still all on, record the decision.
+//
+// A later dispatch of a turn that recorded its decision reads it back
+// while its repositories are the ones it was decided under. When the
+// session's have changed since (a review session moved to its pull
+// request's base repository), the turn stores no longer, whatever the new
+// ones say: they were never what it was decided under, so turning one of
+// them off would neither stop nor delete anything of it. What it stored
+// stays recorded under the repositories it was decided under, and goes
+// when one of those is turned off.
 func (s *Service) DecideTurn(ctx context.Context, turnID pgtype.UUID, repos []string) (bool, error) {
+	if s.sealer == nil {
+		return false, nil
+	}
 	repos = normaliseRepos(repos)
+	turn, err := s.store.GetTurn(ctx, turnID)
+	if err != nil {
+		return false, fmt.Errorf("requeststore: read the turn's decision: %w", err)
+	}
+	if turn.RequestStoreRepos != nil && !slices.Equal(turn.RequestStoreRepos, repos) {
+		if !turn.RequestStore {
+			return false, nil
+		}
+		if err := s.store.StopTurn(ctx, turnID); err != nil {
+			return false, fmt.Errorf("requeststore: stop the turn's storing: %w", err)
+		}
+		return false, nil
+	}
+	if len(repos) == 0 {
+		return false, nil
+	}
+	enabled, err := s.store.ReadRepos(ctx, repos)
+	if err != nil {
+		return false, fmt.Errorf("requeststore: read the opt-ins: %w", err)
+	}
+	if !allOn(repos, enabled) {
+		return false, nil
+	}
+	if turn.RequestStoreRepos != nil {
+		return turn.RequestStore, nil
+	}
 	var decision bool
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		store := s.store.WithTx(tx)
 		enabled, err := store.LockRepos(ctx, repos)
 		if err != nil {
 			return fmt.Errorf("requeststore: read the opt-ins: %w", err)
 		}
-		decision = s.sealer != nil && allOn(repos, enabled)
-		n, err := store.SetTurnDecision(ctx, turnID, decision, repos)
+		// One turned off since the first look: nothing recorded either.
+		if !allOn(repos, enabled) {
+			return nil
+		}
+		n, err := store.SetTurnDecision(ctx, turnID, true, repos)
 		if err != nil {
 			return fmt.Errorf("requeststore: record the turn's decision: %w", err)
 		}
-		if n == 0 {
-			turn, err := store.GetTurn(ctx, turnID)
-			if err != nil {
-				return fmt.Errorf("requeststore: read the turn's decision: %w", err)
-			}
-			decision = turn.RequestStore
-		}
+		// No row: decided by another since the first look, which this
+		// session's one actor never does; not storing is the safe answer.
+		decision = n == 1
 		return nil
 	})
-	return decision, err
+	return decision && err == nil, err
+}
+
+// TurnStores reads the decision an earlier dispatch of turnID recorded,
+// deciding and writing nothing: whether the turn stores, under repos, with
+// every one of them still on. A prompt sent again to the gen it was
+// already sent to reads it: the turn may be running there since its first
+// send, so a repository turned on after that send never makes it store.
+func (s *Service) TurnStores(ctx context.Context, turnID pgtype.UUID, repos []string) (bool, error) {
+	if s.sealer == nil {
+		return false, nil
+	}
+	turn, err := s.store.GetTurn(ctx, turnID)
+	if err != nil {
+		return false, fmt.Errorf("requeststore: read the turn's decision: %w", err)
+	}
+	if !turn.RequestStore || !slices.Equal(turn.RequestStoreRepos, normaliseRepos(repos)) {
+		return false, nil
+	}
+	enabled, err := s.store.ReadRepos(ctx, turn.RequestStoreRepos)
+	if err != nil {
+		return false, fmt.Errorf("requeststore: read the opt-ins: %w", err)
+	}
+	return allOn(turn.RequestStoreRepos, enabled), nil
 }
 
 // ChunkOutcome is what WriteChunk did with a chunk.
@@ -228,8 +297,8 @@ const (
 	// StepStoreOff is a storing turn's step once one of its repositories
 	// had the store turned off.
 	StepStoreOff StepState = "store_off"
-	// StepTurnBudget is a step whose missing parts would pass the turn's
-	// bound.
+	// StepTurnBudget is a step whose missing parts, or whose own layout,
+	// would pass the turn's bound.
 	StepTurnBudget StepState = "turn_budget"
 	// StepIncomplete is a step a segment of which never arrived whole.
 	StepIncomplete StepState = "incomplete"
@@ -243,8 +312,11 @@ const (
 // WriteStep records stepID's request, of turnID in sessionID, laid out as
 // layout, once: stored when every chunk of every part is held, else the
 // reason it is not (store_off once a repository is off, turn_budget when
-// the missing parts could not fit the turn's bound, incomplete otherwise).
-// A step of a turn that does not store records nothing.
+// the missing parts could not fit the turn's bound, or its sealed layout
+// does not, incomplete otherwise). A stored step's sealed layout is charged
+// against the turn's bound, with RequestStoreChunkChargeBytes more, as a
+// chunk is: steps repeating one held request stay within it. A step of a
+// turn that does not store records nothing.
 func (s *Service) WriteStep(ctx context.Context, sessionID, turnID pgtype.UUID, stepID string, layout decisiontrace.RequestLayout) (StepState, error) {
 	if err := layout.Validate(); err != nil {
 		return "", err
@@ -289,13 +361,14 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 			return err
 		}
 		row := sqlcgen.InsertTurnStepRequestParams{SessionID: sessionID, StepID: stepID, TurnID: turnID}
+		var stored, charge int64
 		switch {
 		case !storing:
 			state = StepStoreOff
 		case layout == nil:
 			state = StepNotSegmented
 		default:
-			if state, err = s.checkHeld(ctx, store, turnID, *layout); err != nil {
+			if state, stored, err = s.checkHeld(ctx, store, turnID, *layout); err != nil {
 				return err
 			}
 		}
@@ -304,8 +377,12 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 			if err != nil {
 				return err
 			}
-			keyID, size := s.sealer.KeyID(), layout.Bytes
-			row.KeyID, row.Nonce, row.Sealed, row.RequestBytes = &keyID, nonce, sealed, &size
+			if charge = int64(len(sealed)) + platform.RequestStoreChunkChargeBytes; stored+charge > platform.MaxTurnRequestStoreBytes {
+				state, charge = StepTurnBudget, 0
+			} else {
+				keyID, size := s.sealer.KeyID(), layout.Bytes
+				row.KeyID, row.Nonce, row.Sealed, row.RequestBytes = &keyID, nonce, sealed, &size
+			}
 		}
 		row.State = string(state)
 		n, err := store.InsertStep(ctx, row)
@@ -314,6 +391,12 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 		}
 		if n == 0 {
 			state = StepDuplicate
+			return nil
+		}
+		if charge > 0 {
+			if err := store.AddTurnBytes(ctx, turnID, charge); err != nil {
+				return fmt.Errorf("requeststore: charge the turn: %w", err)
+			}
 		}
 		return nil
 	})
@@ -323,11 +406,12 @@ func (s *Service) writeStep(ctx context.Context, sessionID, turnID pgtype.UUID, 
 // checkHeld reports whether every chunk of every part of layout is held
 // for turnID, under the turn's row lock: stored when all are, turn_budget
 // when the missing parts would pass the turn's bound, incomplete
-// otherwise.
-func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, turnID pgtype.UUID, layout decisiontrace.RequestLayout) (StepState, error) {
-	stored, err := store.LockTurnBytes(ctx, turnID)
+// otherwise. It returns the bytes charged to the turn, read under that
+// lock.
+func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, turnID pgtype.UUID, layout decisiontrace.RequestLayout) (state StepState, stored int64, err error) {
+	stored, err = store.LockTurnBytes(ctx, turnID)
 	if err != nil {
-		return "", fmt.Errorf("requeststore: lock the turn: %w", err)
+		return "", 0, fmt.Errorf("requeststore: lock the turn: %w", err)
 	}
 	sizes := make(map[string]int64)
 	for _, p := range layout.Parts {
@@ -340,7 +424,7 @@ func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, t
 	slices.Sort(digests)
 	rows, err := store.ListChunkSizes(ctx, turnID, digests)
 	if err != nil {
-		return "", fmt.Errorf("requeststore: list the turn's chunks: %w", err)
+		return "", 0, fmt.Errorf("requeststore: list the turn's chunks: %w", err)
 	}
 	held := make(map[string]chunkSet, len(digests))
 	for _, r := range rows {
@@ -356,11 +440,11 @@ func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, t
 	}
 	switch {
 	case missing == 0:
-		return StepStored, nil
+		return StepStored, stored, nil
 	case stored+missing > platform.MaxTurnRequestStoreBytes:
-		return StepTurnBudget, nil
+		return StepTurnBudget, stored, nil
 	default:
-		return StepIncomplete, nil
+		return StepIncomplete, stored, nil
 	}
 }
 

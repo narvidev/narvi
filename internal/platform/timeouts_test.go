@@ -144,6 +144,15 @@ func TestValidate_CatchesEachBrokenLink(t *testing.T) {
 			wantChain: "RequestStoreRetention > RequestStoreSweepInterval",
 		},
 		{
+			// §52.4: an event behind one given-up store call is still
+			// answered within its ack window.
+			name: "SandboxEventAckTimeout not twice RequestStoreCallTimeout",
+			mutate: func(to *platform.Timeouts) {
+				to.RequestStoreCallTimeout = to.SandboxEventAckTimeout/2 + time.Millisecond
+			},
+			wantChain: "SandboxEventAckTimeout > RequestStoreCallTimeout",
+		},
+		{
 			// U1 audit fix (confirmed HIGH finding: "the total budget is
 			// smaller than the retry chain it contains"): shrinking
 			// AutomationDispatchTotalBudget down to exactly 3x a single
@@ -1497,8 +1506,9 @@ func TestDefaultTimeouts_Step70StandaloneField(t *testing.T) {
 }
 
 // TestDefaultTimeouts_RequestStoreFields pins the request store's
-// retention and sweep (technical plan §52.4): 14 days, the owner's figure,
-// and a sweep every hour, a positive interval a ticker can run on.
+// retention, sweep and call bound (technical plan §52.4): 14 days, the
+// owner's figure; a sweep every hour, a positive interval a ticker can run
+// on; and 2 seconds for each call the session actor makes.
 func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	t.Parallel()
 
@@ -1510,6 +1520,7 @@ func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	}{
 		{"RequestStoreRetention", to.RequestStoreRetention, 14 * 24 * time.Hour},
 		{"RequestStoreSweepInterval", to.RequestStoreSweepInterval, time.Hour},
+		{"RequestStoreCallTimeout", to.RequestStoreCallTimeout, 2 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1786,6 +1797,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			name:      "GitHubAppIDCacheTTL == 0",
 			mutate:    func(to *platform.Timeouts) { to.GitHubAppIDCacheTTL = 0 },
 			wantField: "GitHubAppIDCacheTTL",
+		},
+		{
+			name:      "StallReadTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.StallReadTimeout = 0 },
+			wantField: "StallReadTimeout",
 		},
 		{
 			name:      "ClientWSAccessRecheckInterval == 0",

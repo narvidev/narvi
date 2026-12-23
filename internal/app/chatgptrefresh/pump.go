@@ -78,15 +78,18 @@ func NewPump(store *postgres.ProviderCredentialStore, pool *pgxpool.Pool, device
 func (p *Pump) Run(ctx context.Context) error {
 	ticker := time.NewTicker(p.timeouts.ChatGPTOAuthRefreshPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerChatGPTRefresh)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := p.PumpOnce(ctx); err != nil {
+			err := p.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("chatgptrefresh: tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

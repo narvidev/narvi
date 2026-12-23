@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -178,6 +179,18 @@ func (f *Anthropic) serve(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 			return
 		}
+		if d, ok := ev[pauseEvent].(time.Duration); ok {
+			// What came before reaches pi, then nothing for d.
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			select {
+			case <-time.After(d):
+				continue
+			case <-r.Context().Done():
+				return
+			}
+		}
 		data, _ := json.Marshal(ev)
 		_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev["type"], data)
 	}
@@ -190,6 +203,15 @@ const holdEvent = "pitest_hold"
 // streamed, and the response then waits until pi drops the request (an
 // abort, or pi's exit). Held is closed once one is reached.
 func Hold() []map[string]any { return []map[string]any{{"type": holdEvent}} }
+
+// pauseEvent marks where Pause suspends a response, holding for how long.
+const pauseEvent = "pitest_pause"
+
+// Pause is a silence of d in the middle of a response: the events before
+// it reach pi, and the ones after it follow once d has passed.
+func Pause(d time.Duration) []map[string]any {
+	return []map[string]any{{pauseEvent: d}}
+}
 
 // Held is closed once a response first reaches a Hold.
 func (f *Anthropic) Held() <-chan struct{} { return f.held }

@@ -2572,6 +2572,8 @@ type SandboxHistory struct {
 	ArchivedAt                 pgtype.Timestamptz `json:"archived_at"`
 	SnapshotID                 *string            `json:"snapshot_id"`
 	SnapshotSuppressedInShadow bool               `json:"snapshot_suppressed_in_shadow"`
+	ReplacedBy                 *string            `json:"replaced_by"`
+	LastSeenAt                 pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 type SandboxSecret struct {
@@ -2755,6 +2757,10 @@ type Turn struct {
 	RequestStore              bool                  `json:"request_store"`
 	RequestStoreRepos         []string              `json:"request_store_repos"`
 	RequestStoreBytes         int64                 `json:"request_store_bytes"`
+	CounterReviewPin          *string               `json:"counter_review_pin"`
+	CounterReviewerModel      *string               `json:"counter_reviewer_model"`
+	CounterReviewGen          *int32                `json:"counter_review_gen"`
+	ReviewPromptFacts         []byte                `json:"review_prompt_facts"`
 }
 
 type TurnRequestSegment struct {

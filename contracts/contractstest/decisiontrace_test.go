@@ -51,7 +51,7 @@ func TestStepManifestsCarryNoTextButPaths(t *testing.T) {
 			name:  "the step_manifest event",
 			defs:  sandboxEventsDefs(t),
 			root:  "StepManifest",
-			reach: []string{"StepManifest", "TraceUnit", "TraceAction"},
+			reach: []string{"StepManifest", "TraceUnit", "TraceAction", "RequestPart"},
 			allowed: map[string]string{
 				"/TraceUnit/properties/origin":       "path",
 				"/TraceAction/properties/path":       "path",

@@ -414,6 +414,17 @@ type Timeouts struct {
 	// (invented).
 	HealthCheckTimeout time.Duration
 
+	// StallReadTimeout bounds the one Postgres read behind
+	// turn_processing_oldest_seconds and session_timer_due_oldest_seconds
+	// (technical plan §51.5), made at each metric collection. Past it the
+	// collection records neither: a late read is a failed one, never a 0. A
+	// collection waits for it, so it stays well under the 30 s the metrics
+	// SDK gives one, connection wait included.
+	//
+	// The spec names no value; this is a chosen default. Validate keeps it
+	// positive.
+	StallReadTimeout time.Duration
+
 	// PostgresVersionCheckTimeout bounds boot's read of the Postgres
 	// server's version (controlplane's requireSupportedPostgres, technical
 	// plan §5.1), and a read that runs out refuses boot. It is the first
@@ -4849,6 +4860,17 @@ type Timeouts struct {
 	// is therefore gone at most one interval after its 14 days. Not
 	// specified in the plan beyond "its own interval"; chosen as one hour.
 	RequestStoreSweepInterval time.Duration
+	// RequestStoreCallTimeout bounds each call the session actor makes to
+	// the request store (technical plan §52.4): a dispatch's decision, a
+	// segment's chunk, a step's layout. The actor makes them between two
+	// events, so a call waiting on a lock holds the turn's prompt and every
+	// later event's reply; past this it is given up and reads as a turn
+	// that does not store, and the actor makes no other call for
+	// SandboxEventAckTimeout, so a run of them never adds up. Validate
+	// keeps it at most half SandboxEventAckTimeout: an event behind one
+	// given-up call is still answered within its window. Not specified in
+	// the plan; chosen as 2s, far above a chunk's write (milliseconds).
+	RequestStoreCallTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -4996,6 +5018,30 @@ func (t Timeouts) ActorLockServerReapTime() time.Duration {
 	return t.ActorLockServerKeepaliveIdle + t.ActorLockServerKeepaliveInterval*time.Duration(t.ActorLockServerKeepaliveCount)
 }
 
+// turnStuckRedeliveries and timerPumpBehindTicks are how many of the timer
+// pump's own steps an alert waits past: chosen, long enough for a restart, a
+// lost lock connection or a full batch to pass, short enough that a person
+// learns of the rest within minutes.
+const (
+	turnStuckRedeliveries = 10
+	timerPumpBehindTicks  = 12
+)
+
+// TurnProcessingStuckAfter is the age past which a processing turn is stuck
+// (TurnProcessingStuck, technical plan §51.5): TurnDeadline, at which its
+// turn_deadline timer ends it, plus ten times TimerClaimDuration, after
+// which the pump delivers a timer again whose delivery failed.
+func (t Timeouts) TurnProcessingStuckAfter() time.Duration {
+	return t.TurnDeadline + turnStuckRedeliveries*t.TimerClaimDuration
+}
+
+// TimerPumpBehindAfter is how long the oldest due timer may stay unclaimed
+// before the pump is behind (TimerPumpBehind, technical plan §51.5): twelve
+// times TimerPumpInterval, within one of which a due timer is claimed.
+func (t Timeouts) TimerPumpBehindAfter() time.Duration {
+	return timerPumpBehindTicks * t.TimerPumpInterval
+}
+
 // NoProgressBudget is the no-progress budget NoProgressActiveTime,
 // NoProgressMaxTurns and NoProgressSpendCents set, as the session guard
 // compares it (technical plan §40.3's amendment): the spend converted from
@@ -5064,6 +5110,7 @@ func DefaultTimeouts() Timeouts {
 		HMACWindow:          5 * time.Minute,  // §5.2, explicit
 		ShutdownGracePeriod: 10 * time.Second, // not specified; invented
 		HealthCheckTimeout:  2 * time.Second,  // not specified; invented
+		StallReadTimeout:    5 * time.Second,  // §51.5; not specified, chosen
 
 		PostgresVersionCheckTimeout: 15 * time.Second, // not specified; chosen -- a slow first dial, well inside the liveness probe
 
@@ -5441,6 +5488,7 @@ func DefaultTimeouts() Timeouts {
 
 		RequestStoreRetention:     14 * 24 * time.Hour, // §52.4; the owner's 14 days
 		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
+		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
 	}
 }
 
@@ -5597,6 +5645,19 @@ func (t Timeouts) Validate() error {
 	// delete a request before its retention began.
 	check("RequestStoreRetention > RequestStoreSweepInterval",
 		"RequestStoreRetention", t.RequestStoreRetention, "RequestStoreSweepInterval", t.RequestStoreSweepInterval)
+	// §52.4: an event behind one given-up store call is still answered
+	// within its ack window. Both are seconds, so the margin is the call's
+	// own length rather than MinTimeoutMargin.
+	if t.SandboxEventAckTimeout < 2*t.RequestStoreCallTimeout {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:          "SandboxEventAckTimeout > RequestStoreCallTimeout",
+			LesserField:    "RequestStoreCallTimeout",
+			LesserValue:    t.RequestStoreCallTimeout,
+			GreaterField:   "SandboxEventAckTimeout",
+			GreaterValue:   t.SandboxEventAckTimeout,
+			RequiredMargin: t.RequestStoreCallTimeout,
+		})
+	}
 
 	// (§27.3): CloudIdentitySigningKeyOverlapWindow must stay at
 	// least MinTimeoutMargin above CloudIdentityTokenLifetime, or a token
@@ -5660,6 +5721,10 @@ func (t Timeouts) Validate() error {
 		}
 	}
 	mustBePositive("AutomationDispatchThrottleWindow", t.AutomationDispatchThrottleWindow)
+
+	// §51.5: a zero bound would fail every read of the stall gauges, and
+	// their alerts would fall silent with nothing else wrong.
+	mustBePositive("StallReadTimeout", t.StallReadTimeout)
 
 	// §21.2's required checks: a zero bound would fail every read of a
 	// base's requirements, and every pull request would read ineligible

@@ -4,7 +4,7 @@
       "name": "OutboxLagHigh",
       "description": "The oldest still-due outbox row has been waiting longer than this system's own maximum legitimate cumulative retry-schedule age — delivery is genuinely stuck, not merely cooling down through an ordinary backoff cycle.",
       "metrics": ["outbox_lag_seconds"],
-      "condition": "for each channel: p95(outbox_lag_seconds{channel}) > 2400s for 10m",
+      "condition": "for each channel: p95(max(outbox_lag_seconds{channel})) > 2400s for 10m",
       "severity": "warning",
       "thresholdDerivation": "outbox_lag_seconds measures a row's CUMULATIVE age since creation (PumpOnce's own time.Since(oldestCreatedAt), internal/app/outboxworker/builder.go), not the delay of any single retry — so platform.Timeouts.OutboxBackoffMax (300s), which bounds only ONE retry interval, is the wrong quantity to compare it against: a row that has legitimately retried several times accumulates far more than 300s of age with nothing wrong. The correct ceiling is the cumulative age a row reaches after exhausting domain/outbox.MaxAttempts (10, internal/domain/outbox/backoff.go) attempts. EvaluateBackoff's schedule with the shipped defaults (OutboxBackoffBase 30s, OutboxBackoffMax 300s) produces retry delays, per attempt 1 through 9 (attempt 10 is the dead-lettering attempt — no further delay is ever scheduled after it): 30s, 60s, 120s, 240s, 300s, 300s, 300s, 300s, 300s. Sum = 30+60+120+240+(300*5) = 1950s — the age at which a row's own FINAL legitimate attempt becomes due, the ceiling of 'still legitimately retrying, never yet given up.' Add worst-case real-world overhead per retry cycle — up to OutboxPumpInterval (5s, waiting for a tick to claim a just-due row) plus OutboxDeliveryTimeout (15s, the bounded worst case for the failing Deliver call itself, which elapses BEFORE recordFailure stamps the next backoff window) — across the 9 cycles between attempts 1-10: 9 * (5s+15s) = 180s. Worst-case legitimate age: 1950s + 180s = 2130s (35.5min). 2400s (40min) sits comfortably above that with headroom, so this alert now fires only once a row has plausibly exhausted its ENTIRE legitimate retry budget without yet being dead-lettered — a real stuck condition (e.g. the outbox worker loop itself wedged, or a DB issue silently blocking claims), never ordinary backoff.",
       "runbook": "docs/runbooks/outbox-delivery.md"
@@ -13,7 +13,7 @@
       "name": "OutboxDeadLetterAny",
       "description": "At least one outbox entry exhausted its full retry budget and was dead-lettered — a notification a user never received.",
       "metrics": ["outbox_dead_letter_total"],
-      "condition": "for each channel: increase(outbox_dead_letter_total{channel}[5m]) > 0",
+      "condition": "for each channel: sum(increase(outbox_dead_letter_total{channel}[5m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: dead-lettering only happens after domain/outbox.MaxAttempts delivery attempts are exhausted (internal/app/outboxworker/builder.go) — there is no 'normal' rate of exhausting a full retry budget, so any occurrence at all is worth a look.",
       "runbook": "docs/runbooks/outbox-delivery.md"
@@ -22,7 +22,7 @@
       "name": "OrphanReapRateHigh",
       "description": "The reconciler is reaping orphaned provider-side sandboxes at a rate well above the single-race noise this mechanism is known to produce occasionally on its own.",
       "metrics": ["orphans_reaped"],
-      "condition": "increase(orphans_reaped[10m]) > 5",
+      "condition": "sum(increase(orphans_reaped[10m])) > 5",
       "severity": "warning",
       "thresholdDerivation": "internal/app/reconciler/reconciler.go's own doc comment names an inherent, benign single-orphan case: a reconcile tick landing in the narrow window between a real CreateSandbox success and its provider_id actually committing looks, for exactly one tick, identical to a genuine orphan — an occasional single reap is expected, not a bug. 5 in one 10-minute window (10x platform.Timeouts.ReconcilerInterval, internal/platform/timeouts.go) is well above that noise floor and reads as a sustained pattern.",
       "runbook": "docs/runbooks/orphan-sandboxes.md"
@@ -31,7 +31,7 @@
       "name": "BootDurationP95High",
       "description": "In-sandbox boot-to-ready duration (post-connect: repo clone/sync through hook/service startup) has reached this system's own chosen anchor for how long boot as a whole is expected to comfortably take.",
       "metrics": ["sandbox_agent_boot_duration_seconds"],
-      "condition": "p95(sandbox_agent_boot_duration_seconds) > 240s for 15m",
+      "condition": "p95(sum(sandbox_agent_boot_duration_seconds)) > 240s for 15m",
       "severity": "warning",
       "thresholdDerivation": "Corrected (Phase 6 audit fix, Finding 1): an earlier version of this field claimed 240s (platform.Timeouts.FirstConnectBudget) was the literal ceiling EvaluateConnectingTimeout (internal/domain/sandbox/liveness.go) applies to a booting sandbox's TOTAL elapsed time — false. EvaluateConnectingTimeout measures elapsed time since the LAST liveness signal, using FirstConnectBudget (240s) only before the first signal ever arrives and the shorter SteadyHeartbeatBudget (90s) for every gap after that (§3.2: 'Boot-progress reports during long boots re-arm the connecting deadline'). Boot-progress reports fire throughout the docker/services phases and git_sync events fire throughout the gitclone phase -- both are recognized liveness signals, together spanning nearly the exact span this metric measures -- so the watchdog ceiling governing nearly all of it is 90s per gap, not 240s — and even that bounds only inter-signal gaps, never this metric's own cumulative total. TestResilienceScenario3_SlowBoot_SurvivesRepeatedBootProgressPings_NeverFalselyKilled (test/resilience/scenario3_slow_boot_test.go) proves a real boot's cumulative elapsed time CAN legitimately exceed FirstConnectBudget while never being suspected, as long as boot-progress pings keep arriving under SteadyHeartbeatBudget apart. No single platform.Timeouts constant is therefore a literal ceiling on this metric; 240s is kept as a CHOSEN (not derived) threshold — platform/timeouts.go's own 'not specified; chosen' convention — reused because it is the only concrete figure this codebase assigns to 'how long boot is expected to comfortably take as a whole' (§3.2's own FirstConnectBudget framing), not because the watchdog enforces it here. See docs/SLOS.md's own SLO 1 for the full corrected reasoning.",
       "runbook": "docs/runbooks/slow-boot-and-spawn.md"
@@ -40,7 +40,7 @@
       "name": "SpawnLatencyP95High",
       "description": "Real provider spawn/restore/resume calls are taking as long as the worst-case cold start this system's whole timeout hierarchy was calibrated against.",
       "metrics": ["sandbox_spawn_duration_seconds"],
-      "condition": "p95(sandbox_spawn_duration_seconds) > 220s for 15m",
+      "condition": "p95(sum(sandbox_spawn_duration_seconds)) > 220s for 15m",
       "severity": "warning",
       "thresholdDerivation": "220s is platform.Timeouts.ProviderWorstColdStart (internal/platform/timeouts.go, §4.1's own '220s+' floor) — the figure ProviderHTTPClientTimeout (5m) is required to clear with margin (§5.4's own invariant chain: 'providerHTTPClientTimeout > provider worst cold start'). A p95 spawn latency at or above it means the provider's real-world performance has drifted past what the rest of the hierarchy assumes.",
       "runbook": "docs/runbooks/slow-boot-and-spawn.md"
@@ -49,7 +49,7 @@
       "name": "WatchdogFalseAlarmRateHigh",
       "description": "A meaningful fraction of watchdog activations are turning out to be wrong — the sandbox was alive the whole time.",
       "metrics": ["watchdog_false_alarm_total", "watchdog_activation_total"],
-      "condition": "ratio(watchdog_false_alarm_total, watchdog_activation_total) > 0.10 over 30m, minimum 5 activations in the window",
+      "condition": "ratio(sum(watchdog_false_alarm_total), sum(watchdog_activation_total)) > 0.10 over 30m, minimum 5 activations in the window",
       "severity": "warning",
       "thresholdDerivation": "§5.3 states a target of '~0' but gives no numeric figure, and no platform.Timeouts constant governs a RATE (a behavioral property, not a fixed duration) — this threshold is an explicit judgment call, not derived from a Go constant, following platform/timeouts.go's own 'not specified; chosen' convention for exactly this situation, flagged as a choice rather than presented as derived. 10% sits well above the occasional single-heartbeat-racing-the-boundary noise the two-budget liveness model (internal/domain/sandbox/liveness.go) can produce on its own. The minimum-activation floor avoids a misleading ratio from a tiny sample (e.g. 1-of-1 reading as 100%).",
       "runbook": "docs/runbooks/watchdog-false-alarms.md"
@@ -58,7 +58,7 @@
       "name": "AutoMergeAuthDeadLetterAny",
       "description": "internal/app/automerge.Worker's own authGuard dead-lettered a scope (the shared worker-wide bot credential, or one repository) after exhausting domain/automerge.MaxAuthFailures consecutive authentication/permission-classified GitHub failures — auto-merge has stopped for the affected scope until an operator rotates the credential/redeploys (worker-wide) or investigates the repository's own access (per-repository), docs/TECHNICAL_PLAN.md §17.",
       "metrics": ["automerge_auth_dead_lettered_total"],
-      "condition": "increase(automerge_auth_dead_lettered_total[5m]) > 0",
+      "condition": "sum(increase(automerge_auth_dead_lettered_total[5m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny's own identical reasoning immediately below: dead-lettering only happens once per scope, ever, after domain/automerge.MaxAuthFailures (5) consecutive classified failures are exhausted (internal/app/automerge/authguard.go): there is no 'normal' rate of a credential or a repository's own access permanently failing, so any occurrence at all is worth a look.",
       "runbook": "docs/runbooks/automerge-auth-dead-letter.md"
@@ -67,7 +67,7 @@
       "name": "TurnFalseFailureAny",
       "description": "A turn the control plane terminalized Failed on its own turn_deadline inference was, in fact, still genuinely working and finished successfully.",
       "metrics": ["turn_false_failure_total"],
-      "condition": "increase(turn_false_failure_total[30m]) > 0",
+      "condition": "sum(increase(turn_false_failure_total[30m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Any occurrence: unlike an orphan reap, a turn_false_failure_total increment has no documented benign single-race explanation — every one means platform.Timeouts.TurnDeadline (60m, internal/platform/timeouts.go — 'chosen with margin below SupervisorTurnCap') fired on a turn that was, in fact, still genuinely working. Worth a look every time, not just above some rate.",
       "runbook": "docs/runbooks/turn-false-failures.md"
@@ -76,7 +76,7 @@
       "name": "AutomationDispatchDroppedAny",
       "description": "A matching automation could not be dispatched off a live GitHub/Linear webhook delivery because platform.Timeouts.AutomationDispatchTotalBudget ran out before its own list, throttle-check, or create-invocation call could complete (internal/app/automation, W4 audit fix, \"list\" stage added by Y2 audit fix). This drop is PERMANENT — the delivery's own claim is already taken, so a provider redelivery returns at the duplicate check before dispatch runs again, and no reconciler exists over automation_invocations.source_delivery_id to notice the gap — the sandboxed agent run this automation was supposed to create simply never happens, with nothing but this metric to say so.",
       "metrics": ["automation_dispatch_dropped_total"],
-      "condition": "increase(automation_dispatch_dropped_total[10m]) > 0",
+      "condition": "sum(increase(automation_dispatch_dropped_total[10m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate, mirroring OutboxDeadLetterAny/AutoMergeAuthDeadLetterAny's own identical reasoning: AutomationDispatchTotalBudget (5.25s at the shipped default, DefaultTimeouts, internal/platform/timeouts.go) is sized to comfortably cover the list call plus one matching automation's own full retry chain; see that field's own doc comment for the deliberate, documented limit this alert exists to make visible (more than a handful of matching automations on one delivery, or meaningful per-call execution latency, both of which this design accepts rather than solves inline; docs/DECISIONS.md D-08). There is no 'normal' rate of hitting either: any occurrence is worth a look, either at the delivery's own fan-out shape or at Postgres latency.",
       "runbook": "docs/runbooks/automation-dispatch-dropped.md"
@@ -85,7 +85,7 @@
       "name": "ImageBuildFailureStreakAny",
       "description": "An image-build fingerprint failed its first build ImageBuildStreakThreshold (3) times in a row or more (Step 26's streak alert, §19): no prebuilt image exists for it, so the sessions that would boot from one get none until a build succeeds. The counter's own description says it exists to be alerted on (\"alert on streaks\").",
       "metrics": ["image_build_failure_streak"],
-      "condition": "increase(image_build_failure_streak[30m]) > 0",
+      "condition": "sum(increase(image_build_failure_streak[30m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: image_build_failure_streak moves only for an attempt that lands at or past domain/imagebuild.ImageBuildStreakThreshold (3, internal/domain/imagebuild/backoff.go) consecutive failures of its own fingerprint (internal/app/imagebuild/builder.go), so the streak itself is the threshold and any increase is a fingerprint failing repeatedly, never one transient failure. The 30m window is platform.Timeouts.ImageBuildBackoffMax (30 minutes, internal/platform/timeouts.go), the longest delay EvaluateBackoff ever puts between two attempts of one failing fingerprint: a fingerprint still failing at the backoff's ceiling lands an attempt, and so an increase, in every window, so the alert holds while the streak lasts instead of resolving between attempts. A fingerprint marked permanently failed is never retried and counts on image_build_permanently_failed instead.",
       "runbook": "docs/runbooks/image-builds.md"
@@ -94,7 +94,7 @@
       "name": "ActorLockConnLostAny",
       "description": "A control-plane replica lost the one Postgres connection that holds every one of its session actors' advisory locks (§2, §5.1): every actor it hosted stopped, and each of their sessions answers 'elsewhere' everywhere until the lost backend lets its lock go, then rehydrates on its next command.",
       "metrics": ["session_actor_lock_conn_lost"],
-      "condition": "increase(session_actor_lock_conn_lost[10m]) > 0",
+      "condition": "on each replica: increase(session_actor_lock_conn_lost[10m]) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: a replica holds its actors' locks on one dedicated connection outside the query pool (Step 216, internal/app/sessionactor/lockholder.go), and nothing in normal operation drops it -- a replica shutting down stops its actors without counting a loss -- so every loss is a network partition, a Postgres restart or failover, a statement on the connection that overran its bound, or a backend terminated from outside, each worth a look. Recovery is automatic within platform.Timeouts' ActorLockServerReapTime (25s at the shipped keepalive settings) once the server reaps the lost backend, which is why this warns rather than pages. The 10m window is chosen, as AutomationDispatchDroppedAny's is: long enough that a single loss is seen by an evaluation interval of a few minutes, short enough that the alert resolves once losses stop.",
       "runbook": "docs/runbooks/control-plane.md"
@@ -103,7 +103,7 @@
       "name": "DBPoolSaturated",
       "description": "A replica's query pool stayed fully checked out while callers queued for a connection: every handler, worker claim and actor transaction on the replica waits behind it, and session hydrations end 'unavailable' once ActorHydrateTimeout passes (the shape of the wedge Step 216 fixed).",
       "metrics": ["db_pool_empty_acquires", "db_pool_acquired_conns", "db_pool_max_conns"],
-      "condition": "increase(db_pool_empty_acquires[5m]) > 0 and max_over_time(db_pool_acquired_conns[5m]) >= db_pool_max_conns for 10m",
+      "condition": "on each replica: increase(db_pool_empty_acquires[5m]) > 0 and max_over_time(db_pool_acquired_conns[5m]) >= db_pool_max_conns for 10m",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention: no Go constant governs how long a pool may stay full. db_pool_empty_acquires alone also moves while the pool is still growing toward its size (an acquire that waits for a new connection to open), so the condition reads it only while every connection was checked out in the same window (db_pool_acquired_conns at db_pool_max_conns, controlplane/dbbudget.go): acquires queueing on a full pool. A deploy's hydration burst or one slow query can fill the pool for seconds, so the condition must hold for 10m, two full 5m windows, before it fires: a pool full for that long is undersized for the replica's load (NARVI_DB_POOL_MAX_CONNS) or holding connections it should have released.",
       "runbook": "docs/runbooks/control-plane.md"
@@ -112,7 +112,7 @@
       "name": "PlatformSwitchUnreadableAny",
       "description": "A gate could not read the platform switches turned off at runtime (technical plan §40.2's amendment) and refused as if every switch were off: ingress webhooks answer as unmounted, the MCP surface answers 503, the outbox holds deliveries and GitHub outbound stops, on every surface the failed read reached.",
       "metrics": ["platform_switch_refused_total"],
-      "condition": "increase(platform_switch_refused_total{reason=\"unreadable\"}[5m]) > 0",
+      "condition": "sum(increase(platform_switch_refused_total{reason=\"unreadable\"}[5m])) > 0",
       "severity": "warning",
       "thresholdDerivation": "Presence, not a rate: internal/app/platformswitch.Reader reads platform_switch_off on every call, with no cache, and a read that fails reads every switch as off (domain/platformswitch.Effective), so any refusal with reason unreadable is a surface closed by a failed read rather than by an operator; there is no normal rate of it. Refusals with reason off are an operator's own act, recorded in the audit log (platform_switch.turned_off), and never alert. The 5m window is chosen, as OutboxDeadLetterAny's is: a read failure that persists keeps every gate refusing, so it keeps the alert firing.",
       "runbook": "docs/runbooks/platform-switches.md"
@@ -121,7 +121,7 @@
       "name": "TurnFailureShareHigh",
       "description": "A meaningful share of the turns that ended over the window failed for one reason: failed (the agent reported a failure, a model provider down, a key revoked or a model misconfigured among the causes), timeout (the turn's deadline, or a prompt that never reached its sandbox) or never_started (given up on before it reached a sandbox). Without it, a provider down is learned from the people whose turns fail.",
       "metrics": ["turn_end_total"],
-      "condition": "for each reason in failed, timeout, never_started: ratio(turn_end_total{reason}, turn_end_total) > 0.20 over 30m, minimum 10 ended turns in the window",
+      "condition": "for each reason in failed, timeout, never_started: ratio(sum(turn_end_total{reason}), sum(turn_end_total)) > 0.20 over 30m, minimum 10 ended turns in the window",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A provider that fails every turn takes its reason's share toward 1, while the failures of ordinary work stay far below a fifth of the turns that end; 20% fires on the first and not on the second. Per reason, since each points to a different cause and runbook section. cancelled (a person's stop) and the ends of a turn that never ran for a reason of its own (context_moved, spend_cap, no_progress) are no failure and never alert, though they count in the denominator, as every ended turn does. The floor of 10 ended turns keeps one failed turn out of two from reading as 50% on a quiet deployment; 30m is long enough to gather it on a modest one.",
       "runbook": "docs/runbooks/turn-ends-and-spend.md"
@@ -130,7 +130,7 @@
       "name": "SpendRateHigh",
       "description": "Priced spend over the last hour is well above the deployment's own hourly average over the week before it: a burst of sessions, each under its own cap (technical plan §40.1), spending together, or a loop of turns nobody is watching.",
       "metrics": ["turn_spend_usd_total"],
-      "condition": "increase(turn_spend_usd_total[1h]) > 3 * increase(turn_spend_usd_total[7d] offset 1h) / 168 and increase(turn_spend_usd_total[1h]) >= 10",
+      "condition": "sum(increase(turn_spend_usd_total[1h])) > 3 * sum(increase(turn_spend_usd_total[7d] offset 1h)) / 168 and sum(increase(turn_spend_usd_total[1h])) >= 10",
       "severity": "warning",
       "thresholdDerivation": "The ceiling is relative to the deployment's own trailing week, not an operator's setting (docs/DECISIONS.md): no collector is pinned (technical plan §33.5), so a setting Narvi holds could reach the rule only as an exported gauge, while the trailing week needs no number for any deployment to set. 168 is the hours of the 7d window, offset by the hour the condition reads so the burst does not raise its own baseline. The factor 3 and the 10 USD floor are chosen: three times the usual hour is a burst on any deployment that has a usual hour, and the floor keeps a quiet deployment's few dollars from alerting. On a deployment with less than a week of history the baseline is low, and any hour over the floor reads as a burst until a week is counted. Priced spend only: an unpriced step adds nothing here (turn_unpriced_steps_total counts it), as on every surface that shows cost.",
       "runbook": "docs/runbooks/turn-ends-and-spend.md"
@@ -139,7 +139,7 @@
       "name": "APIServerErrorShareHigh",
       "description": "A meaningful share of the control plane's answers are server errors: something every request needs, usually Postgres, is failing, or one route is broken.",
       "metrics": ["http.server.request.duration"],
-      "condition": "ratio(count(http.server.request.duration{http.response.status_code=~\"5..\", http.response.status_code!=\"503\", http.route!=\"/health\"}), count(http.server.request.duration{http.route!=\"/health\"})) > 0.05 over 10m, minimum 20 requests in the window",
+      "condition": "ratio(sum(count(http.server.request.duration{http.response.status_code=~\"5..\", http.response.status_code!=\"503\", http.route!=\"/health\"})), sum(count(http.server.request.duration{http.route!=\"/health\"}))) > 0.05 over 10m, minimum 20 requests in the window",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A handler answers 500 only for a failure of its own, so the ordinary share is near zero and one request in twenty is well past noise; the floor of 20 requests keeps one failure on a quiet night from firing. 503 is left out because it is mostly an answer given on purpose: a surface turned off or never configured (the MCP surface, single sign-on, uploads, cloud identity), a session held by another replica, a request its client gave up on. One client polling a surface that is off would otherwise hold the alert up forever. So five real failures answered 503 are not in the share: a code host that does not answer a repository check, which GitHubAPIErrorsHigh reads; a repository gate that could not read Postgres, whose outage answers 500 to every signed-in request and so fires this alert all the same; an MCP surface closed because the platform switches could not be read, which PlatformSwitchUnreadableAny reads; a replica that could not take up a connecting sandbox's session, which DBPoolSaturated and ActorLockConnLostAny read by its usual causes; and a single sign-on provider that does not answer, which no alert reads. /health is left out of both sides because a prober asks it every few seconds and would drown the share.",
       "runbook": "docs/runbooks/api-errors.md"
@@ -148,7 +148,7 @@
       "name": "WebhookSignatureRejectedHigh",
       "description": "One provider's webhook deliveries keep failing their signature: its secret was changed on one side alone, so nothing it sends reaches Narvi, or someone keeps trying a public endpoint.",
       "metrics": ["webhook_rejected_total"],
-      "condition": "for each provider: increase(webhook_rejected_total{provider, reason=\"signature\"}[1h]) >= 10",
+      "condition": "for each provider: sum(increase(webhook_rejected_total{provider, reason=\"signature\"}[1h])) >= 10",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. Not on any rejection: the endpoints are public, and a scanner's one or two requests are not an incident. A secret that no longer matches fails every delivery of the provider, so a deployment in use passes 10 within the hour; the hour, rather than minutes, lets one with little traffic reach it. An automation's own webhook is authenticated by a token (reason token) that belongs to that automation's owner, and does not alert.",
       "runbook": "docs/runbooks/webhook-rejections.md"
@@ -157,10 +157,37 @@
       "name": "GitHubAPIErrorsHigh",
       "description": "The code host is limiting or failing Narvi's requests: reviews, checks, pull requests and merges stall or are retried until it stops.",
       "metrics": ["github_api_errors_total"],
-      "condition": "increase(github_api_errors_total{class=~\"rate_limited|server_error\"}[15m]) >= 20",
+      "condition": "sum(increase(github_api_errors_total{class=~\"rate_limited|server_error\"}[15m])) >= 20",
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. Every caller retries or degrades on one failed request, so a handful in 15 minutes heals unseen; 20 means retries are failing too. Only the two classes that are the code host's own state: authentication is one credential's, and one person whose access was withdrawn moves it on every read made for them, while the bot's own credential failing already dead-letters (OutboxDeadLetterAny on channel github, AutoMergeAuthDeadLetterAny); other holds ordinary answers, a file that does not exist among them.",
       "runbook": "docs/runbooks/github-api-errors.md"
+    },
+    {
+      "name": "TurnProcessingStuck",
+      "description": "A turn has been processing for longer than any turn may: its turn_deadline timer should have ended it. Its session is blocked, since a session runs one turn at a time, and the person waiting is told nothing.",
+      "metrics": ["turn_processing_oldest_seconds"],
+      "condition": "max(turn_processing_oldest_seconds) > 3900 for 5m",
+      "severity": "warning",
+      "thresholdDerivation": "platform.Timeouts.TurnProcessingStuckAfter: TurnDeadline (60m), at which the session's turn_deadline timer ends a processing turn whatever its sandbox does, plus ten times TimerClaimDuration (30s), after which the timer pump delivers again a timer whose delivery failed. The gauge counts from the instant the deadline counts from, which a turn sent again keeps, so ordinary work never passes 3600. Ten deliveries cover a restart, a session's move to another replica (ActorLockServerReapTime, 25s) and a lock connection lost; a turn older than that is one nothing is ending. Every replica reads the same rows, so the maximum over them is the age, and a replica whose read fails reports nothing. The 5m hold is chosen: it spans several collections.",
+      "runbook": "docs/runbooks/stuck-turns-and-timers.md"
+    },
+    {
+      "name": "TimerPumpBehind",
+      "description": "A session timer has been due for a minute and no replica's timer pump has claimed it. Deadlines, idle stops, snapshots, dispatches and stops all wait on these timers.",
+      "metrics": ["session_timer_due_oldest_seconds"],
+      "condition": "max(session_timer_due_oldest_seconds) > 60 for 5m",
+      "severity": "warning",
+      "thresholdDerivation": "platform.Timeouts.TimerPumpBehindAfter: twelve times TimerPumpInterval (5s), within one of which any replica's pump claims a due timer. A claim pushes the timer ahead, so the gauge ages only a timer nobody claimed: every pump stopped or failing, or more timers coming due than the pumps claim (50 a tick each). A tick can take longer than its interval while it hands out a full batch, so the age must hold above twelve intervals for 5m, chosen to span several collections. Every replica reads the same rows, so the maximum over them is the age, and a replica whose read fails reports nothing.",
+      "runbook": "docs/runbooks/stuck-turns-and-timers.md"
+    },
+    {
+      "name": "WorkerStalled",
+      "description": "One of the control plane's loops has finished no successful tick on a replica for several of its own intervals: it stopped, it hangs inside a tick, or every tick fails. What it does is then not done there: deliveries, timers, builds, merges, sweeps.",
+      "metrics": ["worker_ticks_total"],
+      "condition": "for each worker on each replica: increase(worker_ticks_total{outcome=\"ok\"}[W]) == 0 and worker_ticks_total{outcome=\"ok\"} >= 0 and worker_ticks_total{outcome=\"ok\"} offset W >= 0, W by worker: actor_lock_probe 10m, auto_merge 1h, automation_fan_out 10m, automation_reconcile 10m, automation_sweep 10m, automation_triggers 10m, chatgpt_refresh 18h, digest 30m, expired_credentials 3h, image_build 2h, image_refresh 2h, model_probe 10m, outbox 10m, reconciler 30m, release_review 20m, request_store_sweep 3h, timer_pump 10m, upload_sweep 45m, workflow_release 10m",
+      "severity": "warning",
+      "thresholdDerivation": "W is platform.Timeouts.WorkerStallAfter: a multiple of the worker's own interval, chosen per worker to be at least three intervals and at least 10m, so several collections fall in it, and where a tick is a batch of slow outside calls, longer than that batch at its slowest, since a tick counts when it ends: 20 deliveries of OutboxDeliveryTimeout for outbox, 5 checks of ReleaseManifestCheckTimeout for release_review, 20 builds of ProviderHTTPClientTimeout for image_build and for image_refresh, 20 candidates' reads and merge for auto_merge, 50 hydrations of ActorHydrateTimeout for timer_pump. The other windows are chosen. The second term asks for a series alive now: a replica that a deploy replaced keeps its last points in the window, stops ticking, and is not a stalled loop. The third keeps a replica younger than W from firing before its loop had the time to tick: each loop records a zero as it starts, so the series exists from then on. Per replica, by service.instance.id, which each process draws at its start: another replica's ticks would hide the one that stopped.",
+      "runbook": "docs/runbooks/worker-stalled.md"
     }
   ]
 }

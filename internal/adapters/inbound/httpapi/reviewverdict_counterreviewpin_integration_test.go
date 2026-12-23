@@ -20,10 +20,9 @@ import (
 )
 
 // This file pins technical plan §45.2's verdict copy (docs/DECISIONS.md
-// decision 19): a verdict carries what the gen that posted it recorded of
-// its counter-reviewer, only when the record is that gen's own, and a deep
-// review whose counter-review ran same_family says so in its posted
-// comment, naming the session's runtime.
+// decision 19): a verdict carries what the gen that ran its review was told
+// of its counter-reviewer, and a deep review whose counter-review ran
+// same_family says so in its posted comment, naming the session's runtime.
 
 // notCrossFamilyLine is the comment's line for a session on OpenCode.
 const notCrossFamilyLine = "_The counter-review was not cross-family: this session's runtime `opencode` runs no model of another family with the credentials it resolves._"
@@ -80,6 +79,56 @@ func TestVerdict_CounterReviewPinFromThePostingGen(t *testing.T) {
 			}
 			if body := verdictOutboxBody(ctx, t, rig, session.ID); strings.Contains(body, notCrossFamilyLine) != tc.wantLine {
 				t.Errorf("the comment carries the not-cross-family line %v, want %v; body:\n%s", !tc.wantLine, tc.wantLine, body)
+			}
+		})
+	}
+}
+
+// TestVerdict_CounterReviewPinOfARemindedReview posts, from gen 2, the
+// verdict of a deep review that ran on gen 1: it names the counter-reviewer
+// gen 1 was told of, as the reminded turn records it, and the comment's line
+// follows it. A reminded turn whose record is not that of the gen it was
+// sent to, or that has none, leaves gen 2's.
+func TestVerdict_CounterReviewPinOfARemindedReview(t *testing.T) {
+	const opposed, sameFamily = "'opposed', 'openai/gpt-5.6-fast'", "'same_family', NULL"
+	for i, tc := range []struct {
+		name             string
+		reviewed, posted string // SQL for pin, model: the reminded turn's, gen 2's
+		reviewedGen      string // SQL for the turn's counter_review_gen
+		wantPin          string
+		wantModel        string
+		wantLine         bool
+	}{
+		{"opposed, then same_family", opposed, sameFamily, "1", "opposed", "openai/gpt-5.6-fast", false},
+		{"same_family, then opposed", sameFamily, opposed, "1", "same_family", "NULL", true},
+		{"told of none, then same_family", "NULL, NULL", sameFamily, "1", "NULL", "NULL", false},
+		{"another gen's record", opposed, sameFamily, "2", "same_family", "NULL", true},
+		{"nothing recorded", "NULL, NULL", opposed, "NULL", "opposed", "openai/gpt-5.6-fast", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			session := setupReviewSessionWithSandbox(ctx, t, rig, fmt.Sprintf("acme/reminded-pin-%d", i), int32(2780+i))
+			reminded, followUp := seedRemindedReview(ctx, t, rig, session.ID, "sha-reminded-pin", true, true)
+			for what, q := range map[string]string{
+				"the reminded turn's record": `UPDATE turns SET (counter_review_pin, counter_reviewer_model, counter_review_gen) = (` + tc.reviewed + `, ` + tc.reviewedGen + `) WHERE id = '` + reminded.ID.String() + `'`,
+				"the follow-up's gen":        `UPDATE turns SET dispatched_sandbox_gen = 2 WHERE id = '` + followUp.ID.String() + `'`,
+				"gen 2's record":             `UPDATE sandboxes SET (gen, counter_review_pin, counter_reviewer_model, counter_review_pin_gen) = (2, ` + tc.posted + `, 2) WHERE session_id = '` + session.ID.String() + `'`,
+			} {
+				if _, err := rig.pool.Exec(ctx, q); err != nil {
+					t.Fatalf("%s: %v", what, err)
+				}
+			}
+
+			status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "2", followUpMessageID, deepPathVerdictRequestJSON("done"))
+			if status != http.StatusCreated {
+				t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+			}
+			if pin, model := verdictCounterReviewPin(ctx, t, rig, session.ID); pin != tc.wantPin || model != tc.wantModel {
+				t.Errorf("the verdict records (%s, %s), want (%s, %s)", pin, model, tc.wantPin, tc.wantModel)
+			}
+			if body := verdictOutboxBody(ctx, t, rig, session.ID); strings.Contains(body, notCrossFamilyLine) != tc.wantLine {
+				t.Errorf("the comment carries the not-cross-family line %v, want %v", !tc.wantLine, tc.wantLine)
 			}
 		})
 	}
