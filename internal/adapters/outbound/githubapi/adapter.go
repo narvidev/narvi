@@ -16,6 +16,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/contractdrift"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // escapePathSegments url.PathEscape's EACH "/"-delimited segment of p,
@@ -461,7 +462,10 @@ func (a *Adapter) doGet(ctx context.Context, path, token string) ([]byte, error)
 		return nil, apiErr
 	}
 
-	return body, nil
+	// Every JSON document this adapter reads comes through here, and its
+	// strings (titles, bodies, paths, branch names, labels) reach turns and
+	// comments, where Postgres refuses a NUL.
+	return platform.DropJSONNULs(body), nil
 }
 
 // ResolveBranchSHA implements ports.SourceControl (§8.5, "image
@@ -1035,22 +1039,46 @@ const maxPRDiffResponseBytes = 4 << 20 // 4 MiB
 // would cut: a cut diff reads as truncated, and routes the review deep.
 const MaxPRDiffResponseBytes = maxPRDiffResponseBytes
 
-// truncatedDiffPrefix is what GetPullRequestDiff and GetCompareDiff return
-// for a diff longer than maxPRDiffResponseBytes: the capped bytes, cut back
-// to the last line boundary -- everything up to and including the last
-// "\n" -- so the prefix holds only WHOLE lines of the real diff. A raw byte
-// cut can land inside a line; a header line cut short ("+++ b/int",
-// "diff --git a/x b/in", "+++ /dev/nu") reads as a path the change never
-// touched, and every consumer that parses the diff would see it. Dropping
-// the partial line keeps a truncated diff a strict undercount of the real
-// one: every line a consumer reads is a line the whole diff also has
-// (§26.3's "a partial read only undercounts" rests on this). A capped
-// prefix with no line break at all yields "", still reported truncated.
-// No consumer depends on the prefix's exact length.
-func truncatedDiffPrefix(body []byte) string {
-	capped := body[:maxPRDiffResponseBytes]
-	end := bytes.LastIndexByte(capped, '\n')
-	return string(capped[:end+1])
+// diffText is the text GetPullRequestDiff and GetCompareDiff return for a
+// response body: the diff as Postgres can store it (platform.StorableText),
+// at most maxPRDiffResponseBytes long, and whether it was cut to fit.
+//
+// A diff carries files' bytes as they are, so a Latin-1 file puts invalid
+// UTF-8 in it, and a file git reads as text can hold a NUL. The turn's
+// prompt is stored in a text column, which refuses both, so they are
+// converted here, before anything reads the diff: the depth decision, the
+// prompt and the position anchoring all see the same text.
+//
+// The conversion can lengthen the diff, so the cap applies twice: to the
+// body as read, then to the text.
+func diffText(body []byte) (diff string, truncated bool) {
+	if len(body) > maxPRDiffResponseBytes {
+		body, truncated = wholeLines(body[:maxPRDiffResponseBytes]), true
+	}
+	diff = platform.StorableText(body)
+	if len(diff) > maxPRDiffResponseBytes {
+		diff, truncated = wholeLines(diff[:maxPRDiffResponseBytes]), true
+	}
+	return diff, truncated
+}
+
+// wholeLines cuts capped, a diff's first bytes, back to its last line
+// boundary -- everything up to and including the last "\n" -- so it holds
+// only WHOLE lines of the real diff. A raw byte cut can land inside a line;
+// a header line cut short ("+++ b/int", "diff --git a/x b/in",
+// "+++ /dev/nu") reads as a path the change never touched, and every
+// consumer that parses the diff would see it. Dropping the partial line
+// keeps a truncated diff a strict undercount of the real one: every line a
+// consumer reads is a line the whole diff also has (§26.3's "a partial read
+// only undercounts" rests on this). Capped bytes with no line break at all
+// yield "", still reported truncated. No consumer depends on the prefix's
+// exact length.
+func wholeLines[T string | []byte](capped T) T {
+	end := len(capped)
+	for end > 0 && capped[end-1] != '\n' {
+		end--
+	}
+	return capped[:end]
 }
 
 // GetPullRequestDiff fetches pull request number's own current unified diff
@@ -1063,8 +1091,8 @@ func truncatedDiffPrefix(body []byte) string {
 //
 // truncated reports whether the real diff was cut short at
 // maxPRDiffResponseBytes -- true means diff is a PREFIX of the PR's real,
-// full diff, not the whole thing, ending at a line boundary
-// (truncatedDiffPrefix); callers must surface this honestly
+// full diff, not the whole thing, ending at a line boundary (diffText);
+// callers must surface this honestly
 // (RenderTurnPrompt's own explicit notice) rather than silently treating a
 // partial diff as complete.
 //
@@ -1124,10 +1152,8 @@ func (a *Adapter) GetPullRequestDiff(ctx context.Context, owner, repo string, nu
 		return "", false, apiErr
 	}
 
-	if len(body) > maxPRDiffResponseBytes {
-		return truncatedDiffPrefix(body), true, nil
-	}
-	return string(body), false, nil
+	diff, truncated = diffText(body)
+	return diff, truncated, nil
 }
 
 // GetCompareDiff fetches the unified diff between base and head -- EXACT
@@ -1210,10 +1236,8 @@ func (a *Adapter) GetCompareDiff(ctx context.Context, owner, repo, base, head, t
 		return "", false, apiErr
 	}
 
-	if len(body) > maxPRDiffResponseBytes {
-		return truncatedDiffPrefix(body), true, nil
-	}
-	return string(body), false, nil
+	diff, truncated = diffText(body)
+	return diff, truncated, nil
 }
 
 // PostIssueComment posts body as a new comment on repo owner/repo's

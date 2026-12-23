@@ -1,6 +1,9 @@
 package reviewtriage
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // The unified-diff-header line prefixes/markers ExtractChangedPaths below
 // recognizes -- mirrors internal/domain/reviewpost's own diffFileHeaderRE
@@ -349,6 +352,12 @@ func leadingQuotedLiteral(s string) (quoted, rest string, ok bool) {
 // core.quotePath's own default behavior). s unchanged (returned as-is) if
 // it is not actually quote-delimited -- defensive, should be unreachable
 // given this function's one caller already checked for a leading quote.
+//
+// A name whose bytes are not valid UTF-8, or hold a NUL, is returned as git
+// wrote it, escapes kept (`caf\351.txt`): a changed path reaches the turn's
+// stored context, where Postgres refuses such bytes. The escaped form is
+// also what the diff in the reviewer's prompt shows, and unlike a
+// replacement character it keeps two such names apart.
 func unquotePathLiteral(s string) string {
 	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
 		return s
@@ -404,5 +413,8 @@ func unquotePathLiteral(s string) string {
 			}
 		}
 	}
-	return b.String()
+	if path := b.String(); utf8.ValidString(path) && !strings.ContainsRune(path, 0) {
+		return path
+	}
+	return inner
 }

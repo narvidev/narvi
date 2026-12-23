@@ -3288,7 +3288,12 @@ missing scope costs a finding. As built:
   undercounts — guaranteed because the code host adapter cuts a truncated diff back to its last
   line boundary, so no header line cut short at the size cap reads as a path the change never
   touched), and the verdict history and the `review:needs-human` label do not come from the diff
-  at all. So a review with an unreadable input that is also deep for one of those real reasons
+  at all. The adapter also returns the diff as text Postgres can store (`platform.StorableText`): a
+  diff carries files' bytes as they are, and one Latin-1 byte or NUL used to refuse the turn's insert,
+  so the pull request got no review. Each run of invalid UTF-8 becomes one U+FFFD, NULs are removed,
+  and the size cap applies again to the result. Every other text from the code host arrives as JSON,
+  where only a NUL can get through: it is removed from each response and webhook before it is decoded
+  (`platform.DropJSONNULs`). So a review with an unreadable input that is also deep for one of those real reasons
   records that reason, and floors the next review. An explicit `always_light` override still wins,
   being an admin's decision. The routing record (`turns.review_depth_decision`) carries `inputRead`
   in every case, the override included, beside `diffEmpty`/`diffTruncated`, which alone could not say
