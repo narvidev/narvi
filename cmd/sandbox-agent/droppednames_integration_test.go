@@ -20,7 +20,15 @@ import (
 // with a value; what is delivered beside them under a name of its own is
 // not.
 func TestRun_DroppedNamesReachTheManifest(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkRunDroppedNamesReachTheManifest(t, openCodeAgent(t))
+}
+
+func TestRun_DroppedNamesReachTheManifest_OnPi(t *testing.T) {
+	t.Parallel()
+	checkRunDroppedNamesReachTheManifest(t, piAgent(t))
+}
+
+func checkRunDroppedNamesReachTheManifest(t *testing.T, agent wholeAgent) {
 	gitServerURL := setUpBareRepoAndServer(t)
 	workspaceDir := t.TempDir()
 	const sessionID, value = "dropped-names-session", "stored-value"
@@ -37,7 +45,7 @@ func TestRun_DroppedNamesReachTheManifest(t *testing.T) {
 		})
 	}
 
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 	waitForBootComplete(t, out, exited)
 
 	manifest, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
