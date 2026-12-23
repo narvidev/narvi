@@ -484,7 +484,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// After the signature, which covers the bytes as sent, and before
 		// anything reads the event: a NUL in a comment, a title or a branch
 		// name could not be stored, and the event would be lost.
-		body = platform.DropJSONNULs(body)
+		body = platform.StorableJSON(body)
 
 		deliveryID := r.Header.Get("X-GitHub-Delivery")
 		if deliveryID == "" {

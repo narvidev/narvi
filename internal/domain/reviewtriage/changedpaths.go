@@ -356,8 +356,9 @@ func leadingQuotedLiteral(s string) (quoted, rest string, ok bool) {
 // A name whose bytes are not valid UTF-8, or hold a NUL, is returned as git
 // wrote it, escapes kept (`caf\351.txt`): a changed path reaches the turn's
 // stored context, where Postgres refuses such bytes. The escaped form is
-// also what the diff in the reviewer's prompt shows, and unlike a
-// replacement character it keeps two such names apart.
+// also what the diff in the reviewer's prompt shows, and it keeps apart two
+// names a replacement character would confuse. It reads the same as a name
+// that holds a backslash and those digits, which nobody writes.
 func unquotePathLiteral(s string) string {
 	if len(s) < 2 || s[0] != '"' || s[len(s)-1] != '"' {
 		return s

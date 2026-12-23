@@ -462,10 +462,11 @@ func (a *Adapter) doGet(ctx context.Context, path, token string) ([]byte, error)
 		return nil, apiErr
 	}
 
-	// Every JSON document this adapter reads comes through here, and its
-	// strings (titles, bodies, paths, branch names, labels) reach turns and
-	// comments, where Postgres refuses a NUL.
-	return platform.DropJSONNULs(body), nil
+	// What this adapter reads of a repository comes through here (titles,
+	// bodies, paths, branch names, labels), and reaches turns and comments,
+	// where Postgres refuses a NUL. The responses to its writes do not:
+	// only numbers, URLs and commits are read from them.
+	return platform.StorableJSON(body), nil
 }
 
 // ResolveBranchSHA implements ports.SourceControl (§8.5, "image

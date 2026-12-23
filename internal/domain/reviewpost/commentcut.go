@@ -23,8 +23,6 @@ const (
 	// maxCutArchFieldBytes.
 	maxCutArchDecisionsBytes = 9000
 	maxCutArchFieldBytes     = 1000
-	// maxCutPathBytes is what it keeps of a finding's file path.
-	maxCutPathBytes = 512
 	// cutNoticeRoom and cutListRoom are kept free for the server's own
 	// lines on what is missing: the notice, and one line per list.
 	cutNoticeRoom = 400
@@ -40,28 +38,61 @@ var cutFindingBytes = []int{4000, 2000, 1000, 500}
 // what it leaves out so that notice can say it. The findings and the
 // server's own lines come first: the suggested description goes entirely,
 // the review's texts are cut to a length, and the findings share what
-// remains, shortened first, then left out from the least severe. Nothing is
-// lost: Narvi keeps the whole review, and the notice says so.
+// remains, shortened first, then left out: those that do not count, then the
+// least severe.
 //
 // Every method is a no-op on a nil commentCut, which is how a review that
 // fits renders whole.
 type commentCut struct {
-	texts         int  // texts cut short, findings' descriptions included
-	noProposal    bool // the suggested pull request description
-	decisions     int  // architecture decisions left out
-	findings      int  // findings left out
-	findingsCount review.OpenFindings
+	texts      int  // texts cut short, findings' descriptions included
+	paths      int  // findings' file paths cut short
+	noProposal bool // the suggested pull request description
+	decisions  int  // architecture decisions left out
+	findings   leftOut
+}
+
+// leftOut counts findings a cut comment leaves out, those that count by
+// severity, as the header's blockers do.
+type leftOut struct {
+	counted    review.OpenFindings
+	notCounted int
+}
+
+func (l *leftOut) add(it findingItem) {
+	if it.notCounted {
+		l.notCounted++
+		return
+	}
+	countSeverity(&l.counted.High, &l.counted.Medium, &l.counted.Low, it.finding.Severity)
+}
+
+func (l leftOut) total() int {
+	return l.counted.High + l.counted.Medium + l.counted.Low + l.notCounted
+}
+
+// String renders the counts: "1 high, 2 low, 3 not counted".
+func (l leftOut) String() string {
+	parts := severityCounts(l.counted)
+	if l.notCounted == 0 {
+		return parts
+	}
+	if parts != "" {
+		parts += ", "
+	}
+	return parts + fmt.Sprintf("%d not counted", l.notCounted)
 }
 
 // notice says what the comment leaves out: server text built from counts,
-// under the header. Empty for a whole comment.
+// under the header. Empty for a whole comment. It names Narvi's review page
+// for the findings alone: that page lists them all, but cuts a long text
+// too, and does not show the suggested description.
 func (c *commentCut) notice() string {
 	if c == nil {
 		return ""
 	}
 	var missing []string
-	if c.findings > 0 {
-		missing = append(missing, fmt.Sprintf("%s (%s)", plural(c.findings, "finding"), severityCounts(c.findingsCount)))
+	if n := c.findings.total(); n > 0 {
+		missing = append(missing, fmt.Sprintf("%s (%s), all listed on this pull request's review page in Narvi", plural(n, "finding"), c.findings))
 	}
 	if c.noProposal {
 		missing = append(missing, "the suggested pull request description")
@@ -72,24 +103,35 @@ func (c *commentCut) notice() string {
 	if c.texts > 0 {
 		missing = append(missing, "the end of "+plural(c.texts, "text")+", each marked where it is cut")
 	}
+	if c.paths > 0 {
+		missing = append(missing, "the start of "+plural(c.paths, "file path"))
+	}
 	return "**This review is too long for one GitHub comment, so this one is incomplete.** Not shown: " +
-		strings.Join(missing, "; ") + ". Open this pull request's review in Narvi to read it whole.\n\n"
+		strings.Join(missing, "; ") + ".\n\n"
 }
 
-// block cuts a text that starts its own paragraph.
-func (c *commentCut) block(s string) string {
+// text cuts one of the review's texts. rendered returns what the comment
+// holds from the start of a block to the end of the text it is given, which
+// says whether the cut falls inside a code block; nil for a text that
+// starts its own paragraph.
+func (c *commentCut) text(s string, rendered func(kept string) string) string {
 	if c == nil {
 		return s
 	}
-	return c.count(cutText(s, maxCutTextBytes, false))
+	return c.count(cutText(s, maxCutTextBytes, rendered))
 }
 
-// afterLabel cuts a text rendered after a label on the same line.
-func (c *commentCut) afterLabel(s string) string {
+// after is text's rendered for a text that follows before.
+func after(before string) func(string) string {
+	return func(kept string) string { return before + kept }
+}
+
+// line cuts a text rendered on one line.
+func (c *commentCut) line(s string) string {
 	if c == nil {
 		return s
 	}
-	return c.count(cutText(s, maxCutTextBytes, true))
+	return c.count(cutLineText(s, maxCutTextBytes))
 }
 
 // count records whether a text was cut, and returns it.
@@ -116,15 +158,16 @@ func (c *commentCut) archDecisions(decisions []ArchDecision) []string {
 	room := maxCutArchDecisionsBytes
 	for i, ad := range decisions {
 		texts := 0
-		if c != nil {
-			for _, field := range []*string{&ad.Decision, &ad.RejectedAlternative, &ad.ConventionConformance} {
-				var wasCut bool
-				if *field, wasCut = cutText(strings.TrimSpace(*field), maxCutArchFieldBytes, true); wasCut {
-					texts++
-				}
+		line := renderArchDecision(ad, func(before, field string) string {
+			if c == nil {
+				return field
 			}
-		}
-		line := renderArchDecision(ad)
+			field, wasCut := cutText(field, maxCutArchFieldBytes, after(before))
+			if wasCut {
+				texts++
+			}
+			return field
+		})
 		if c != nil {
 			if room -= len(line); room < 0 {
 				c.decisions = len(decisions) - i
@@ -138,23 +181,23 @@ func (c *commentCut) archDecisions(decisions []ArchDecision) []string {
 }
 
 // findingList is one list of the appendix: the server's heading, a line per
-// finding, and the server's lines after them. noLongerCounted marks the
-// findings this review confirmed fixed.
+// finding, and the server's lines after them.
 type findingList struct {
-	heading         string
-	items           []findingItem
-	after           string
-	noLongerCounted bool
+	heading string
+	items   []findingItem
+	after   string
 }
 
-// findingItem is one finding with the server's note on it.
+// findingItem is one finding with the server's note on it. notCounted says
+// no blocker of the verdict counts it.
 type findingItem struct {
-	finding Finding
-	note    string
+	finding    Finding
+	note       string
+	notCounted bool
 }
 
-func (l *findingList) add(f Finding, note string) {
-	l.items = append(l.items, findingItem{finding: f, note: note})
+func (l *findingList) add(f Finding, note string, notCounted bool) {
+	l.items = append(l.items, findingItem{finding: f, note: note, notCounted: notCounted})
 }
 
 // findingLists renders lists. A cut comment gives them what is left of
@@ -189,7 +232,7 @@ func (c *commentCut) findingLists(lists []findingList, used int) string {
 	}
 
 	// The most severe findings take the room first, whatever list they are
-	// in, and those no longer counted take it last. The room only shrinks,
+	// in, and those that do not count take it last. The room only shrinks,
 	// so the first one that does not fit ends it: none is shown while a more
 	// severe one is not.
 	shown := make([]bool, len(lines))
@@ -206,23 +249,21 @@ func (c *commentCut) findingLists(lists []findingList, used int) string {
 	next := 0
 	for _, l := range lists {
 		b.WriteString(l.heading)
-		var left review.OpenFindings
-		hidden := 0
+		var left leftOut
 		for _, it := range l.items {
 			line := lines[next]
 			if shown[next] {
 				b.WriteString(line.text)
 				c.texts += line.texts
+				c.paths += line.paths
 			} else {
-				hidden++
-				countSeverity(&left.High, &left.Medium, &left.Low, it.finding.Severity)
-				countSeverity(&c.findingsCount.High, &c.findingsCount.Medium, &c.findingsCount.Low, it.finding.Severity)
+				left.add(it)
+				c.findings.add(it)
 			}
 			next++
 		}
-		if hidden > 0 {
-			c.findings += hidden
-			fmt.Fprintf(&b, "- _%d more not shown (%s)._\n", hidden, severityCounts(left))
+		if n := left.total(); n > 0 {
+			fmt.Fprintf(&b, "- _%d more not shown (%s)._\n", n, left)
 		}
 		b.WriteString(l.after)
 	}
@@ -230,14 +271,15 @@ func (c *commentCut) findingLists(lists []findingList, used int) string {
 }
 
 // cutLine is one finding's line in a cut comment: its tier, 0 for the first
-// to get room, and how many of its texts were cut.
+// to get room, and whether its description and its path were cut (0 or 1).
 type cutLine struct {
 	text  string
 	tier  int
 	texts int
+	paths int
 }
 
-// lastCutTier is the tier of the findings no longer counted, after high (0),
+// lastCutTier is the tier of the findings that do not count, after high (0),
 // medium (1) and low (2).
 const lastCutTier = 3
 
@@ -251,7 +293,7 @@ func cutFindingLines(lists []findingList, limit int) []cutLine {
 			// countSeverity counts it.
 			line := cutLine{}
 			switch {
-			case l.noLongerCounted:
+			case it.notCounted:
 				line.tier = lastCutTier
 			case it.finding.Severity == review.RiskLevelMedium:
 				line.tier = 1
@@ -260,12 +302,11 @@ func cutFindingLines(lists []findingList, limit int) []cutLine {
 			}
 			f := it.finding
 			var wasCut bool
-			if f.Description, wasCut = cutText(foldLineBreaks(f.Description), limit, true); wasCut {
-				line.texts++
+			if f.Description, wasCut = cutLineText(f.Description, limit); wasCut {
+				line.texts = 1
 			}
-			if kept := renderedPrefix(f.FilePath, maxCutPathBytes); len(kept) < len(f.FilePath) {
-				f.FilePath = kept + "..."
-				line.texts++
+			if path := endOfPath(f.FilePath); path != f.FilePath {
+				f.FilePath, line.paths = path, 1
 			}
 			line.text = renderFindingLine(f, it.note)
 			lines = append(lines, line)
@@ -274,28 +315,54 @@ func cutFindingLines(lists []findingList, limit int) []cutLine {
 	return lines
 }
 
-// cutText returns s when it renders in limit bytes, else its start and a
-// mark saying how much is missing. The mark holds no backtick: a code span
-// the cut leaves open must not find its end in it. afterLabel says s is
-// rendered after a label, so its first line does not start a line.
+// cutText returns s when it renders in limit bytes, else its start and,
+// in a paragraph of its own, a mark saying how much is missing. rendered is
+// commentCut.text's.
 //
-// A cut inside a code block closes it: left open, it would swallow every
-// section after it, the server's included.
-func cutText(s string, limit int, afterLabel bool) (text string, wasCut bool) {
-	kept := renderedPrefix(s, limit)
-	if len(kept) == len(s) {
+// A cut inside a code block closes the block first: left open, it would
+// swallow every section after it, the server's included. Nothing is added
+// to a line of the text: a line that closes a code block closes nothing
+// once something follows it.
+func cutText(s string, limit int, rendered func(kept string) string) (text string, wasCut bool) {
+	kept, mark := cutAt(s, limit)
+	if mark == "" {
 		return s, false
 	}
-	// End on a word, when one ends close by.
+	before := kept
+	if rendered != nil {
+		before = rendered(kept)
+	}
+	if fence := openCodeFence(before); fence != "" {
+		kept += "\n" + fence
+	}
+	return kept + "\n\n" + mark, true
+}
+
+// cutLineText is cutText for a text rendered on one line, after a label,
+// its line breaks folded: the mark follows it there, and nothing in it can
+// open a code block.
+func cutLineText(s string, limit int) (text string, wasCut bool) {
+	kept, mark := cutAt(s, limit)
+	if mark == "" {
+		return s, false
+	}
+	return kept + " " + mark, true
+}
+
+// cutAt returns s and no mark when it renders in limit bytes, else its
+// start, ending on a word when one ends close by, and the mark. The mark
+// holds no backtick: a code span the cut leaves open must not find its end
+// in it.
+func cutAt(s string, limit int) (kept, mark string) {
+	kept = renderedPrefix(s, limit)
+	if len(kept) == len(s) {
+		return s, ""
+	}
 	if i := strings.LastIndexAny(kept, " \t\r\n"); i >= 0 && i > len(kept)-64 {
 		kept = kept[:i]
 	}
 	kept = strings.TrimRight(kept, " \t\r\n")
-	mark := fmt.Sprintf("_(cut here, %s not shown)_", plural(utf8.RuneCountInString(s[len(kept):]), "more character"))
-	if fence := openCodeFence(kept, afterLabel); fence != "" {
-		return kept + "\n" + fence + "\n" + mark, true
-	}
-	return kept + " " + mark, true
+	return kept, fmt.Sprintf("_(cut here, %s not shown)_", plural(utf8.RuneCountInString(s[len(kept):]), "more character"))
 }
 
 // renderedPrefix returns the longest prefix of s, ending on a character,
@@ -312,39 +379,6 @@ func renderedPrefix(s string, limit int) string {
 		}
 	}
 	return s
-}
-
-// openCodeFence returns the line that closes the code block s ends inside,
-// or "" when it ends outside one. It follows CommonMark: a fence is a line
-// of three or more backticks or tildes, indented by three spaces at most; a
-// backtick fence has no backtick after it; it is closed by as many of the
-// same character, or more, alone on their line. The closing line keeps the
-// opening one's indentation, so that it closes a block inside a list item
-// rather than opening another after it.
-func openCodeFence(s string, afterLabel bool) string {
-	open := ""
-	for i, line := range strings.Split(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s), "\n") {
-		if i == 0 && afterLabel {
-			continue
-		}
-		text := strings.TrimLeft(line, " ")
-		indent := len(line) - len(text)
-		if indent > 3 || text == "" || (text[0] != '`' && text[0] != '~') {
-			continue
-		}
-		rest := strings.TrimLeft(text, text[:1])
-		run := text[:len(text)-len(rest)]
-		switch fence := strings.TrimLeft(open, " "); {
-		case len(run) < 3:
-		case open == "":
-			if run[0] == '~' || !strings.Contains(rest, "`") {
-				open = line[:indent] + run
-			}
-		case strings.HasPrefix(run, fence) && strings.TrimSpace(rest) == "":
-			open = ""
-		}
-	}
-	return open
 }
 
 // plural renders n things: "1 finding", "2 findings".

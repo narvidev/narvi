@@ -47,7 +47,7 @@ func TestGitHubIntegration_ReviewOfTextPostgresRefuses(t *testing.T) {
 			name: "a file with a NUL",
 			pr:   plainPR,
 			diff: strings.Replace(plainDiff, "+hello", "+hel\x00lo", 1),
-			want: []string{"+hello\n"},
+			want: []string{"+hel\uFFFDlo\n"},
 		},
 		{
 			name: "a Latin-1 path, which git writes with octal escapes",
@@ -61,7 +61,7 @@ func TestGitHubIntegration_ReviewOfTextPostgresRefuses(t *testing.T) {
 			pr: strings.NewReplacer("the menu", `the\u0000 menu`, "The menu", `The\u0000 menu`,
 				"feature-x", `feature\u0000-x`, `"main"`, `"main\u0000"`).Replace(plainPR),
 			diff: plainDiff,
-			want: []string{"please review (carefully)", "Add the menu", "+hello\n"},
+			want: []string{"please review (careful\uFFFDly)", "Add the\uFFFD menu", "+hello\n"},
 		},
 	}
 	for i, tt := range tests {

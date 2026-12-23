@@ -1998,11 +1998,11 @@ func TestDiffIsStorableText(t *testing.T) {
 		wantTruncated bool
 	}{
 		{"a Latin-1 file", head + "+caf\xe9\n", head + "+caf\uFFFD\n", false},
-		{"a NUL", head + "+a\x00b\n", head + "+ab\n", false},
-		{"both, on one line", head + "+\xe9\x00\xe8\n", head + "+\uFFFD\uFFFD\n", false},
+		{"a NUL", head + "+a\x00b\n", head + "+a\uFFFDb\n", false},
+		{"both, side by side", head + "+\xe9\x00\xe8\n", head + "+\uFFFD\n", false},
 		{"conversion that stays under the cap", fits, head + strings.Repeat(convertedLine, 1000), false},
 		{"conversion that passes the cap", grows, head + strings.Repeat(convertedLine, (capBytes-len(head))/len(convertedLine)), true},
-		{"a body past the cap that NULs bring back under it", head + strings.Repeat("+\x00\x00\n", capBytes/4), head + strings.Repeat("+\n", (capBytes-len(head))/4), true},
+		{"a body past the cap that the conversion brings back under it", head + strings.Repeat("+\x00\x00\x00\x00\x00\x00\n", capBytes/8), head + strings.Repeat("+\uFFFD\n", (capBytes-len(head))/8), true},
 	}
 	reads := []struct {
 		name string
@@ -2043,8 +2043,8 @@ func TestDiffIsStorableText(t *testing.T) {
 }
 
 // TestGetPullRequest_TextIsStorable proves a pull request's own text comes
-// back without the NULs a JSON string can carry, and with invalid UTF-8
-// replaced: every one of these fields reaches the turn or its context.
+// back with the NULs a JSON string can carry, and invalid UTF-8, replaced:
+// every one of these fields reaches the turn or its context.
 func TestGetPullRequest_TextIsStorable(t *testing.T) {
 	t.Parallel()
 
@@ -2060,11 +2060,11 @@ func TestGetPullRequest_TextIsStorable(t *testing.T) {
 		t.Fatalf("GetPullRequest() error = %v, want nil", err)
 	}
 	for _, f := range []struct{ name, got, want string }{
-		{"Title", pr.Title, "fix it"},
-		{"Body", pr.Body, "caf\uFFFD \\u0000"},
-		{"HeadRef", pr.HeadRef, "feature-x"},
-		{"BaseRef", pr.BaseRef, "main"},
-		{"Labels", strings.Join(pr.Labels, ","), "ab"},
+		{"Title", pr.Title, "fix\uFFFD it"},
+		{"Body", pr.Body, "caf\uFFFD\uFFFD \\u0000"},
+		{"HeadRef", pr.HeadRef, "feature\uFFFD-x"},
+		{"BaseRef", pr.BaseRef, "main\uFFFD"},
+		{"Labels", strings.Join(pr.Labels, ","), "a\uFFFDb"},
 	} {
 		if f.got != f.want {
 			t.Errorf("%s = %q, want %q", f.name, f.got, f.want)

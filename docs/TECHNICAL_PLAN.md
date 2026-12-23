@@ -2912,11 +2912,14 @@ findings. A comment of at most `reviewpost.MaxCommentBytes` (65,536 bytes, which
 characters) renders whole. A longer one is cut (`internal/domain/reviewpost/commentcut.go`): the
 suggested pull request description goes first; each of the review's texts keeps its first 3,000 bytes
 and the architecture decisions 9,000 together; the findings share the rest, their descriptions
-shortened first, then whole findings left out from the least severe, those confirmed fixed before any
-that still counts. A line right under the header says what is not shown, with the findings left out
-counted by severity, each cut text says where it is cut and by how much, and each list says how many
-findings it lacks. The header, the class, its blockers and every count are never cut. The verdict's
-row and the stored findings are not cut either, so Narvi's review page shows the whole.
+shortened first, then whole findings left out, those no blocker counts (rebutted, optional, confirmed
+fixed) before the least severe of the others. A line right under the header says what is not shown,
+with the findings left out counted by severity, each cut text says where it is cut and by how much, in
+a paragraph of its own, and each list says how many findings it lacks. A cut inside a code block closes
+it, so no section after it is read as code. The header, the class, its blockers and every count are
+never cut. The verdict's row and the stored findings are not cut either, but Narvi's review page is not
+a copy of the comment: it lists every finding, shows the first 4,000 characters of a text and does not
+show the suggested description, so the comment points to it for the findings alone.
 
 **Typed fields, never markers.** All of this rides the verdict-posting tool's structured payload
 (Step 47): `Digest{Summary, ArchDecisions []ArchDecision{Decision, RejectedAlternative,
@@ -3337,10 +3340,10 @@ missing scope costs a finding. As built:
   touched), and the verdict history and the `review:needs-human` label do not come from the diff
   at all. The adapter also returns the diff as text Postgres can store (`platform.StorableText`): a
   diff carries files' bytes as they are, and one Latin-1 byte or NUL used to refuse the turn's insert,
-  so the pull request got no review. Each run of invalid UTF-8 becomes one U+FFFD, NULs are removed,
-  and the size cap applies again to the result. Every other text from the code host arrives as JSON,
-  where only a NUL can get through: it is removed from each response and webhook before it is decoded
-  (`platform.DropJSONNULs`). So a review with an unreadable input that is also deep for one of those real reasons
+  so the pull request got no review. Each run of invalid UTF-8 or NULs becomes one U+FFFD, and the
+  size cap applies again to the result. Every other text the review reads from the code host arrives as
+  JSON, where only a NUL can get through: it becomes U+FFFD in each webhook, and in each response read,
+  before it is decoded (`platform.StorableJSON`). So a review with an unreadable input that is also deep for one of those real reasons
   records that reason, and floors the next review. An explicit `always_light` override still wins,
   being an admin's decision. The routing record (`turns.review_depth_decision`) carries `inputRead`
   in every case, the override included, beside `diffEmpty`/`diffTruncated`, which alone could not say

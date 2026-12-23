@@ -23,10 +23,10 @@ func TestStorableText(t *testing.T) {
 		{"a run of invalid bytes becomes one mark", "a\xff\xfe\xfdb", "a\uFFFDb"},
 		{"a sequence cut short at the end", "caf\xc3", "caf\uFFFD"},
 		{"an encoded surrogate", "a\xed\xa0\x80b", "a\uFFFDb"},
-		{"a NUL is removed", "a\x00b", "ab"},
+		{"a NUL", "a\x00b", "a\uFFFDb"},
 		{"other control characters are kept", "a\x01\x1f\x7f\tb\r\n", "a\x01\x1f\x7f\tb\r\n"},
-		{"a NUL between two halves joins nothing", "\xc3\x00\xa9", "\uFFFD\uFFFD"},
-		{"only NULs", "\x00\x00", ""},
+		{"a NUL between two halves joins nothing", "\xc3\x00\xa9", "\uFFFD"},
+		{"a run of NULs becomes one mark", "a\x00\x00b", "a\uFFFDb"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -42,7 +42,7 @@ func TestStorableText(t *testing.T) {
 	}
 }
 
-func TestDropJSONNULs(t *testing.T) {
+func TestStorableJSON(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -51,37 +51,42 @@ func TestDropJSONNULs(t *testing.T) {
 		want string // the decoded string
 	}{
 		{"no escape", `"plain é"`, "plain \u00e9"},
-		{"one NUL", `"a\u0000b"`, "ab"},
-		{"several, side by side", `"\u0000\u0000a\u0000"`, "a"},
+		{"one NUL", `"a\u0000b"`, "a\uFFFDb"},
+		{"several, side by side", `"\u0000\u0000a\u0000"`, "\uFFFD\uFFFDa\uFFFD"},
 		{"an escaped backslash before the letters is text", `"a\\u0000b"`, `a\u0000b`},
-		{"an escaped backslash, then a NUL", `"a\\\u0000b"`, `a\b`},
-		{"other escapes around it are kept", `"\"\n\u0000\u00e9\/"`, "\"\n\u00e9/"},
-		{"another escape starting with 000", `"\u0001\u0000\u000a"`, "\x01\n"},
+		{"an escaped backslash, then a NUL", `"a\\\u0000b"`, "a\\\uFFFDb"},
+		{"other escapes around it are kept", `"\"\n\u0000\u00e9\/"`, "\"\n\uFFFD\u00e9/"},
+		{"another escape starting with 000", `"\u0001\u0000\u000a"`, "\x01\uFFFD\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			doc := []byte(tt.doc)
 			var got string
-			if err := json.Unmarshal(DropJSONNULs(doc), &got); err != nil {
-				t.Fatalf("DropJSONNULs(%s) is no longer a JSON document: %v", tt.doc, err)
+			if err := json.Unmarshal(StorableJSON(doc), &got); err != nil {
+				t.Fatalf("StorableJSON(%s) is no longer a JSON document: %v", tt.doc, err)
 			}
 			if got != tt.want {
-				t.Errorf("DropJSONNULs(%s) decodes to %q, want %q", tt.doc, got, tt.want)
+				t.Errorf("StorableJSON(%s) decodes to %q, want %q", tt.doc, got, tt.want)
 			}
 			if !bytes.Equal(doc, []byte(tt.doc)) {
-				t.Errorf("DropJSONNULs wrote to its input: %s, was %s", doc, tt.doc)
+				t.Errorf("StorableJSON wrote to its input: %s, was %s", doc, tt.doc)
 			}
 		})
 	}
 
+	// A document without the escape is not even copied: bytes sent for their
+	// exactness, in base64, stay the ones received.
+	if doc := []byte(`{"data":"AAAA/+u0000=="}`); &StorableJSON(doc)[0] != &doc[0] {
+		t.Error("StorableJSON copied a document that holds no NUL")
+	}
 	// Not a document: a trailing backslash must not be read past.
-	if got := DropJSONNULs([]byte(`\u0000\`)); string(got) != `\` {
-		t.Errorf("DropJSONNULs of a cut document = %q, want %q", got, `\`)
+	if got := StorableJSON([]byte(`\u0000\`)); string(got) != `\ufffd\` {
+		t.Errorf("StorableJSON of a cut document = %q, want %q", got, `\ufffd\`)
 	}
 }
 
-// TestJSONDecodingReplacesInvalidUTF8 pins what DropJSONNULs rests on: the
+// TestJSONDecodingReplacesInvalidUTF8 pins what StorableJSON rests on: the
 // decoder itself turns invalid UTF-8 and lone surrogates into U+FFFD, so a
 // NUL is the only character a decoded string can hold that Postgres refuses.
 func TestJSONDecodingReplacesInvalidUTF8(t *testing.T) {
