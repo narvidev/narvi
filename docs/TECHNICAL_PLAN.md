@@ -14870,6 +14870,14 @@ Words used in this section:
   the version the session was decided under (`GET /api/model-router`) and says when it could not; it
   keeps the chances on a session whose last turn is off the pick. A value of an open enum the web does
   not know is shown as it arrived, and nothing is concluded from it.
+- **As shipped (the page, the Step's eighth pull request):** Settings → Models → Model router
+  (`?tab=models&page=router`). A model is a field that searches what a version may name (§50.2), not a
+  list: a deployment offers about a thousand. The form holds back only what is not a number; the first
+  field the server refuses shows the server's words under it. Activating asks first only while the
+  trigger enforces. The readout's sentence says what every turn did only when the trigger read the same
+  over the whole window; when it changed within it, it gives the counts and says so. "Use these
+  factors" saves the version being read, the active one unless another is chosen, with its factors
+  replaced.
 
 ### 50.8 What the shipped code does not give, and what this does not do
 
