@@ -3104,36 +3104,40 @@ to repair every place a pattern names, or to rethink the approach, and adds noth
 finding. Nothing that decides reads a class or a scope: no severity, standing, count, verdict class,
 eligibility criterion or auto-merge decision changes with them.
 
-**A defect class that comes back after a fix asks for a rethink (amendment, Step 269).** When a whole
-verdict raises a medium or high finding naming a class for the first time, and another finding of the
-same pull request names the same class (as the current list names both, `review.CanonicalDefectClass`)
-and has a fix that reached the head (`fixed`, `fix_applied` or `fix_merged`) before the review, the
-server asks for a rethink of the reported finding, whatever scope the reviewer wrote
-(`reviewpost.EscalateRepairScopes`, pure). Before the review means recorded
-(`review_findings.fixed_at`, on the database's clock) before the verdict's attempt was created, or at
-the very head the verdict reviewed, as a fix it confirms is: a review already running when a
-suggestion is applied read code without it. A finding a person dismissed, resting on what the reviewer
-could not read, or added by the counter-review and not checked does not escalate, and a class the
-finding's kind implies (`docs_drift`, `coverage`) counts on neither side.
+**A defect class that comes back after a fix asks for a rethink (amendment, Step 269).** When a
+whole verdict raises a medium or high finding naming a class for the first time, and another finding
+of the same pull request names the same class (as the current list names both,
+`review.CanonicalDefectClass`) and has a fix that reached the head (`fixed`, `fix_applied` or
+`fix_merged`) before the review, the server asks for a rethink of the reported finding, whatever
+scope the reviewer wrote (`reviewpost.EscalateRepairScopes`, pure). Before the review means recorded
+(`review_findings.fixed_at`, on the database's clock) before the verdict's attempt was created, or
+at the very head the verdict reviewed, as a fix it confirms is: a review already running when a
+suggestion is applied read code without it. One window remains, wider than §22.1.2's: an attempt's
+head is read, then its diff and its prompt composed, before its turn is recorded, so a fix recorded
+in between reads as one the review had, and a finding of its class can ask for a rethink it should
+not. A finding a person dismissed, resting on what the reviewer could not read, or added by the
+counter-review and not checked does not escalate, and a class the finding's kind implies
+(`docs_drift`, `coverage`) counts on neither side.
 
 Only a whole verdict of the pull request's newest attempt judges, §22.1.2's rule for a status: any
 other neither escalates a finding nor ends an escalation. The rule is decided in the verdict's
 transaction, right after §22.1.2's status decisions, so a fix this verdict confirms counts and one
 it ends does not. A verdict that judges and restates a finding keeps the escalation it has while the
-earlier finding is still fixed and of its class, ends it otherwise, and starts none: two findings
-raised together, one of them fixed since, are not a class that came back. It is recorded beside the
-reviewer's scope, never over it: the earlier finding and the head its fix reached on the finding
-(`review_findings.rethink_after_identity` and `rethink_after_head_sha`, migration `000221`), and
-whether this verdict asked for it on the verdict's history row (§21.5). The head is
+fix it names still holds and the class is still the same, ends it otherwise, and starts none: two
+findings raised together, one of them fixed since, are not a class that came back. It is recorded
+beside the reviewer's scope, never over it: the earlier finding and the head its fix reached on the
+finding (`review_findings.rethink_after_identity` and `rethink_after_head_sha`, migration `000221`),
+and whether this verdict asked for it on the verdict's history row (§21.5). The head is
 `review_findings.fixed_head_sha`: the confirming verdict's for a confirmed fix, and the commit
 apply-suggestion made for an applied one, which it now records; the comment says "head not recorded"
 for one applied before, or merged by the sentinel. The comment's note names the class, the earlier
 finding by its short id and its file (the end of a path over 160 characters, and its id alone on a
 live delivery when no live verdict reported it, §30.8), the head, how many more fixed findings of
-the class there were, and the scope the review had said. It is left out once it no longer reads
-true: the finding dismissed, or the earlier one open again or no longer of its class. Like the class
-and the scope, it changes nothing that decides. A last part of the Step shows the class, the scope
-and the escalation in the Code review view. The decisions are recorded in `docs/DECISIONS.md`.
+the class there were, and the scope the review had said. It is left out once a verdict that judges
+would end it: the finding dismissed, low, or no longer one the rule judges, or the earlier one open
+again, fixed again at another head, or of another class. Like the class and the scope, it changes
+nothing that decides. A last part of the Step shows the class, the scope and the escalation in the
+Code review view. The decisions are recorded in `docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line

@@ -288,6 +288,32 @@ func TestPostReviewVerdict_RethinkAcrossVerdicts(t *testing.T) {
 	}
 }
 
+// TestPostReviewVerdict_SecondFixRevivesNoRethink proves an escalation made
+// after a fix that did not hold stays ended when the earlier finding is fixed
+// again (§26.1): B came back after nothing, since it was raised before the
+// fix that held. The comment does not say it again, and the next whole
+// verdict that restates B ends the escalation.
+func TestPostReviewVerdict_SecondFixRevivesNoRethink(t *testing.T) {
+	ctx := context.Background()
+	a, b := rethinkFinding(rethinkPathA, rethinkTextA, "error_path"), rethinkFinding(rethinkPathB, rethinkTextB, "error_path")
+	s := newRethinkScene(ctx, t, "acme/rethink-refixed", a)
+	s.reader.blobs[rethinkPathA+"@sha-3"], s.reader.blobs[rethinkPathA+"@sha-4"] = "blob-3", "blob-4"
+	s.applyA(ctx, t)
+	escalated := [2]string{rethinkHashA, "new-commit-sha"}
+	s.post(ctx, t, "sha-2", "v2", true, nil, reporting(b))
+	s.expectRethink(ctx, t, "B raised after the first fix", escalated, "true", true)
+	s.post(ctx, t, "sha-3", "v3", true, nil, reporting(a))
+	s.expectRethink(ctx, t, "A restated", escalated, "<nil>", false)
+
+	s.post(ctx, t, "sha-4", "v4", true, []string{rethinkHashA}, withOutcomes(validVerdictRequestJSON(), rethinkHashA[:12]))
+	if row := readFixedRow(ctx, t, s.rig, s.repo, s.pr, rethinkHashA); row != (fixedRow{"fixed", "sha-4"}) {
+		t.Fatalf("A = %+v, want confirmed fixed at sha-4", row)
+	}
+	s.expectRethink(ctx, t, "A fixed again", escalated, "<nil>", false)
+	s.post(ctx, t, "sha-5", "v5", true, nil, reporting(b))
+	s.expectRethink(ctx, t, "B restated after the second fix", notEscalated, "false", false)
+}
+
 // expectRethink checks what the newest verdict left of B: the earlier
 // finding and head on its row, what the history records, and whether the
 // comment says its class came back.

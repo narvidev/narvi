@@ -1,10 +1,11 @@
 -- Reverses the review_findings_rethink up. With the columns go the record
 -- of which findings the server asked to rethink, and why, on the findings
--- and in each verdict's history, and when each fix was recorded; the rows, their statuses, severities,
--- standings and the reviewer's own scopes stay, and nothing that decides a
--- standing, a count, a verdict's class or a merge ever read them. The head
--- apply-suggestion recorded in fixed_head_sha stays on its `fix_applied`
--- rows: the previous binary reads that column only for `fixed`.
+-- and in each verdict's history, and when each fix was recorded; the rows,
+-- their statuses, severities, standings and the reviewer's own scopes stay,
+-- and nothing that decides a standing, a count, a verdict's class or a merge
+-- ever read them. The head apply-suggestion recorded in fixed_head_sha stays
+-- on its `fix_applied` rows: the previous binary reads that column only for
+-- `fixed`.
 --
 -- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
 -- this version. Do not run it against live pods of a binary that carries it:

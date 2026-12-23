@@ -8,7 +8,6 @@ import (
 
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
-	"github.com/narvidev/narvi/internal/domain/reviewtriage"
 )
 
 // The rounds of a described pull request: a finding raised in round one and
@@ -59,7 +58,6 @@ func TestEscalateRepairScopes(t *testing.T) {
 	type input = reviewpost.RethinkInput
 	type finding = reviewpost.StoredFinding
 	named := []reviewpost.RepairEscalation{{IdentityHash: "returning", AfterIdentityHash: "earlier", AfterHeadSHA: "head-fixed"}}
-	kept := []reviewpost.RepairEscalation{{IdentityHash: "returning", AfterIdentityHash: "earlier", AfterHeadSHA: "head-then"}}
 	status := func(s reviewpost.FindingStatus) func(*input, *finding, *finding) {
 		return func(_ *input, earlier, _ *finding) { earlier.Status = s }
 	}
@@ -69,7 +67,7 @@ func TestEscalateRepairScopes(t *testing.T) {
 	restated := func(change func(in *input, earlier, returning *finding)) func(*input, *finding, *finding) {
 		return func(in *input, earlier, returning *finding) {
 			in.New = nil
-			returning.RethinkAfterIdentity, returning.RethinkAfterHeadSHA = "earlier", "head-then"
+			returning.RethinkAfterIdentity, returning.RethinkAfterHeadSHA = "earlier", "head-fixed"
 			change(in, earlier, returning)
 		}
 	}
@@ -131,7 +129,9 @@ func TestEscalateRepairScopes(t *testing.T) {
 		// A finding an earlier verdict had already published.
 		{"it was published before, never escalated", func(in *input, _, _ *finding) { in.New = nil }, nil},
 		{"it was published before, and this verdict confirms the fix", func(in *input, _, _ *finding) { in.New, in.Head = nil, "head-fixed" }, nil},
-		{"it was escalated before", restated(func(*input, *finding, *finding) {}), kept},
+		{"it was escalated before", restated(func(*input, *finding, *finding) {}), named},
+		{"it was escalated before, and the fix landed while this review ran", restated(func(_ *input, e, _ *finding) { e.FixedAt = roundTwo.Add(time.Minute) }), named},
+		{"it was escalated before, and that finding was fixed again at another head", restated(func(_ *input, e, _ *finding) { e.FixedHeadSHA = "head-fixed-again" }), nil},
 		{"it was escalated before, and the fix no longer holds", restated(func(_ *input, e, _ *finding) { e.Status = reviewpost.FindingStatusOpen }), nil},
 		{"it was escalated before, and is now of another class", restated(func(_ *input, _, r *finding) { r.DefectClass = review.DefectClassResourceBounds }), nil},
 		{"it was escalated before, and is now low", restated(func(_ *input, _, r *finding) { r.Severity = review.RiskLevelLow }), nil},
@@ -251,16 +251,13 @@ func TestRenderVerdictComment_RethinkNote(t *testing.T) {
 }
 
 // TestRenderVerdictComment_RethinkNoteOnEveryList proves an escalation
-// reads the same where a finding is listed later or apart: carried over by
-// a verdict that did not report it, which knows no count of the others,
-// and names the head recorded with the escalation, not one the earlier
-// finding was fixed again at since.
+// reads the same where a finding is listed later: carried over by
+// a verdict that did not report it, which knows no count of the others.
 func TestRenderVerdictComment_RethinkNoteOnEveryList(t *testing.T) {
 	t.Parallel()
 	f, earlier := returningFinding(), fixedFinding("earlier")
 	f.LiveReported = true
 	f.RethinkAfterIdentity, f.RethinkAfterHeadSHA = "earlier", "head-fixed"
-	earlier.FixedHeadSHA = "head-fixed-again"
 	stored := []reviewpost.StoredFinding{earlier, f}
 	view := reviewpost.BuildFindingsView(nil, stored)
 	view.Rethink = reviewpost.RethinkCauses(stored, nil)
@@ -270,31 +267,14 @@ func TestRenderVerdictComment_RethinkNoteOnEveryList(t *testing.T) {
 			t.Errorf("%s: the carried-over finding's note is not %q in:\n%s", name, want, got)
 		}
 	}
-
-	in := validInput()
-	in.DefectClassList = 1
-	in.ReviewDepth = reviewtriage.DepthDeep
-	in.CounterReview = review.CounterReviewDone
-	addition := classedFinding()
-	addition.Source = reviewpost.FindingSourceCounterReview
-	in.Findings = []reviewpost.FindingInput{addition}
-	reported := reviewpost.BuildFindings(in)
-	row := reviewpost.StoredFinding{Finding: reported[0], Status: reviewpost.FindingStatusOpen, RethinkAfterIdentity: "earlier"}
-	if !reported[0].UnverifiedAddition() {
-		t.Fatal("the addition reads checked; the test needs an unverified one")
-	}
-	apart := reviewpost.BuildFindingsView(reported, []reviewpost.StoredFinding{earlier, row})
-	apart.Rethink = reviewpost.RethinkCauses([]reviewpost.StoredFinding{earlier, row}, nil)
-	if got := renderView(apart); !strings.Contains(got, "came back after finding `earlier`") {
-		t.Errorf("a finding listed apart lacks its recorded note:\n%s", got)
-	}
 }
 
 // TestRethinkCauses_OnlyWhileTheyReadTrue proves an escalation a verdict
-// that does not judge it left stored gives no note once what the note says
-// no longer holds (§26.1): a person dismissed the finding, the earlier one
-// is open again, or a later publication named another class. The comment then
-// says what it says of any such finding.
+// that does not judge it left stored gives no note once the rule would no
+// longer keep it (§26.1): the finding was dismissed, or published since as
+// one the rule does not judge or of another class; or the earlier one is
+// open again, or was fixed again at another head, after the finding was
+// raised. The comment then says what it says of any such finding.
 func TestRethinkCauses_OnlyWhileTheyReadTrue(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -304,13 +284,24 @@ func TestRethinkCauses_OnlyWhileTheyReadTrue(t *testing.T) {
 	}{
 		{"it still holds", func(_, _ *reviewpost.StoredFinding) {}, true},
 		{"the finding was dismissed", func(f, _ *reviewpost.StoredFinding) { f.Status = reviewpost.FindingStatusRebutted }, false},
+		{"the finding is now low", func(f, _ *reviewpost.StoredFinding) { f.Severity = review.RiskLevelLow }, false},
+		{"the finding now rests on what was not read", func(f, _ *reviewpost.StoredFinding) {
+			f.CouldNotRead = &reviewpost.CouldNotRead{Kind: reviewpost.CouldNotReadRuntimeSetting, Reference: "RETRY_LIMIT"}
+		}, false},
+		{"the finding is now an unverified addition", func(f, _ *reviewpost.StoredFinding) {
+			f.Source, f.AdditionCheck = reviewpost.FindingSourceCounterReview, reviewpost.AdditionNotRun
+		}, false},
 		{"the earlier finding is open again", func(_, e *reviewpost.StoredFinding) { e.Status = reviewpost.FindingStatusOpen }, false},
+		{"the earlier finding was fixed again at another head", func(_, e *reviewpost.StoredFinding) { e.FixedHeadSHA = "head-fixed-again" }, false},
 		{"the finding is now of another class", func(f, _ *reviewpost.StoredFinding) { f.DefectClass = review.DefectClassResourceBounds }, false},
 	} {
 		f, earlier := returningFinding(), fixedFinding("earlier")
-		f.RepairScope = review.RepairScopeRethink
+		f.RepairScope, f.RethinkAfterIdentity, f.RethinkAfterHeadSHA = review.RepairScopeRethink, "earlier", "head-fixed"
 		tc.change(&f, &earlier)
-		got := renderView(escalatedView(f, earlier, 0))
+		stored := []reviewpost.StoredFinding{earlier, f}
+		view := reviewpost.BuildFindingsView([]reviewpost.Finding{f.Finding}, stored)
+		view.Rethink = reviewpost.RethinkCauses(stored, nil)
+		got := renderView(view)
 		if strings.Contains(got, "came back after finding") != tc.want {
 			t.Errorf("%s: the comment names an earlier finding = %v, want %v:\n%s", tc.name, !tc.want, tc.want, got)
 		}

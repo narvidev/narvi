@@ -26,7 +26,9 @@ type RethinkInput struct {
 	Whole  bool
 	Newest bool
 	// AttemptCreatedAt is when the verdict's attempt was created. Its head
-	// is read just before.
+	// is read before that, then its diff and its prompt composed, so a fix
+	// recorded in between reads as one the review had, which it did not
+	// (technical plan §26.1 names the window).
 	AttemptCreatedAt time.Time
 	// Head is the verdict's head, "" when its turn recorded none.
 	Head string
@@ -75,18 +77,16 @@ type RepairEscalation struct {
 // not judge (RethinkInput.Judges) returns none, and its caller leaves the
 // stored ones as they are.
 //
-// A reported finding can escalate when it is medium or high, was not
-// dismissed by a person, does not rest on what the reviewer could not read
-// and is not an unverified counter-review addition. One the verdict raises
-// for the first time escalates when another stored finding
+// Only a finding that may ask for one (mayAskRethink) escalates. One the
+// verdict raises for the first time escalates when another stored finding
 //
 //   - has a fix that reached the head (fixReachedHead), which the reviewed
 //     code held (RethinkInput.hadFix), and
 //   - names the same class (sameReturningClass).
 //
 // One an earlier verdict had already published did not come back now: it
-// keeps the escalation it has while the finding that names is still fixed
-// and of its class, and gains none. So neither two findings raised
+// keeps the escalation it has while that still reads true (rethinkHolds),
+// and gains none. So neither two findings raised
 // together, one of them fixed since, nor one a review raised before it
 // could see the fix, ever read as a class that came back.
 func EscalateRepairScopes(in RethinkInput) []RepairEscalation {
@@ -111,13 +111,13 @@ func escalateRepairScopes(in RethinkInput, canonical canonicalClass) []RepairEsc
 	var out []RepairEscalation
 	for _, f := range in.Reported {
 		row := byHash[f.IdentityHash]
-		if !mediumOrHigh(f.Severity) || row.Status == FindingStatusRebutted || f.CouldNotRead != nil || f.UnverifiedAddition() {
-			continue
-		}
 		if !in.New[f.IdentityHash] {
-			if earlier := byHash[row.RethinkAfterIdentity]; fixReachedHead(earlier.Status) && sameReturningClass(f, earlier.Finding, canonical) {
+			if rethinkHolds(row, byHash[row.RethinkAfterIdentity], canonical) {
 				out = append(out, RepairEscalation{IdentityHash: f.IdentityHash, AfterIdentityHash: row.RethinkAfterIdentity, AfterHeadSHA: row.RethinkAfterHeadSHA})
 			}
+			continue
+		}
+		if !mayAskRethink(row) {
 			continue
 		}
 		var first StoredFinding
@@ -142,6 +142,23 @@ func escalateRepairScopes(in RethinkInput, canonical canonicalClass) []RepairEsc
 		})
 	}
 	return out
+}
+
+// mayAskRethink reports whether s is a finding a rethink can be asked of:
+// medium or high, not dismissed by a person, not resting on what the
+// reviewer could not read, and not an unverified counter-review addition.
+func mayAskRethink(s StoredFinding) bool {
+	return mediumOrHigh(s.Severity) && s.Status != FindingStatusRebutted && s.CouldNotRead == nil && !s.UnverifiedAddition()
+}
+
+// rethinkHolds reports whether the escalation row holds, made after
+// earlier's fix, still reads true: row may still ask for a rethink, that very
+// fix still holds, and the two are still of one class. earlier fixed again,
+// at another head, is another fix: the one row's class came back after did
+// not hold, and row was raised before the new one.
+func rethinkHolds(row, earlier StoredFinding, canonical canonicalClass) bool {
+	return mayAskRethink(row) && fixReachedHead(earlier.Status) && earlier.FixedHeadSHA == row.RethinkAfterHeadSHA &&
+		sameReturningClass(row.Finding, earlier.Finding, canonical)
 }
 
 // sameReturningClass reports whether a and b name one defect class, as
@@ -195,9 +212,8 @@ type RethinkCause struct {
 // RethinkCauses is the cause of every escalation stored holds that still
 // reads true, by the escalated finding's identity hash; nil when there is
 // none. A finding's escalation outlives what happens between the verdicts
-// that judge it, so the comment leaves out one whose finding a person
-// dismissed, or whose earlier finding is open again or no longer of its
-// class. made is this verdict's own escalations, whose counts the store does
+// that judge it, so the comment leaves out one the next of them would end
+// (rethinkHolds). made is this verdict's own escalations, whose counts the store does
 // not keep.
 func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]RethinkCause {
 	byHash := make(map[string]StoredFinding, len(stored))
@@ -210,11 +226,8 @@ func RethinkCauses(stored []StoredFinding, made []RepairEscalation) map[string]R
 	}
 	var causes map[string]RethinkCause
 	for _, s := range stored {
-		if s.RethinkAfterIdentity == "" || s.Status == FindingStatusRebutted {
-			continue
-		}
 		earlier := byHash[s.RethinkAfterIdentity]
-		if !fixReachedHead(earlier.Status) || !sameReturningClass(s.Finding, earlier.Finding, review.CanonicalDefectClass) {
+		if s.RethinkAfterIdentity == "" || !rethinkHolds(s, earlier, review.CanonicalDefectClass) {
 			continue
 		}
 		if causes == nil {
