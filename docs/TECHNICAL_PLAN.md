@@ -7113,10 +7113,10 @@ that file is package `reviewtriage` and holds `sensitiveTags`, documented in its
 derives the *same* eight-value `review.Tag` vocabulary `blast_radius` carries, but
 **deterministically from the PR's own server-fetched changed-file paths** — the identical
 admissible input §21.2 already names for the auto-approval engine — never from anything the model
-posts. `prCtx.ChangedPaths` is computed at all three review seams by the same adversarially
+posts. `prCtx.ChangedPaths` is computed for every review attempt by the same adversarially
 hardened deterministic parser (`internal/app/reviewcontext/fetch.go`'s `Fetch`, via
 `reviewtriage.ExtractChangedPaths`); path-scoped injection over it is an already-shipped idiom
-(`FetchAlreadyAnswered` takes `ChangedPaths` at all three sites). Selector v1 = one sqlc query:
+(`FetchAlreadyAnswered` takes `ChangedPaths` too). Selector v1 = one sqlc query:
 decisions from verdicts whose **tags/directory-roots — stamped at INSERT time from
 `ClassifyChangedPaths(prCtx.ChangedPaths)`, never from the posted `blast_radius` column** —
 overlap the current PR's own freshly computed tags/roots (the 000083 write-time precedent;

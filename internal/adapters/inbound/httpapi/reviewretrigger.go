@@ -115,8 +115,8 @@ const manualRetriggerPromptText = reviewcontext.ManualRetriggerPromptText
 // reviewModelDeep's own identical "own SessionCoalescer.ReviewTriage/
 // ReviewModelDeep fields" cross-reference in spirit, and
 // internal/adapters/inbound/github's own identical Config.ArchDecisions/
-// KnowledgeRanker fields (handler.go) in shape -- see this function's own
-// FetchPriorArchDecisions call site for the full "why".
+// KnowledgeRanker fields (handler.go) in shape: every lane hands them to the
+// one composer (internal/app/reviewattempt).
 func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, prSessions *postgres.GitHubPRSessionStore, diffFetcher reviewcontext.Fetcher, reviewFindings reviewcontext.FindingsFetcher, falsePositivePatterns reviewcontext.FalsePositivePatternsFetcher, archDecisions reviewcontext.ArchDecisionsFetcher, knowledgeRanker ports.KnowledgeRanker, outbound *platform.GitHubOutboundConfig, switches appplatformswitch.GitHubOutboundSwitch, timeouts platform.Timeouts, reviewTriageDeps appreviewtriage.Deps, reviewModelDeep string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, ok := parseSessionID(w, r)
