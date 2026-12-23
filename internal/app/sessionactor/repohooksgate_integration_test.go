@@ -3,12 +3,11 @@
 package sessionactor
 
 // This file proves, on real Postgres, the session actor's half of
-// technical plan §6.4, §27.1 and §30.4's rule that a pull request's review
-// session whose head is not in its base repository boots without the
-// repository's hooks (repohooksgate.go): SESSION_CONFIG's skipRepoHooks is
-// set at a spawn and at a restore exactly when the claim's record and the
-// spec do not say the head is in the base, and no turn of such a session
-// is sent to a gen whose ready did not advertise it honours the key.
+// technical plan §6.4's rule that a pull request's review session boots
+// without the repository's hooks (repohooksgate.go): SESSION_CONFIG's
+// skipRepoHooks is set at a spawn and at a restore exactly for a session
+// with a claim, wherever the pull request's head is, and no turn of such a
+// session is sent to a gen whose ready did not advertise it honours the key.
 
 import (
 	"context"
@@ -51,7 +50,7 @@ func repoHooksSessionCases() []repoHooksSessionCase {
 	const branchless = `[{"name":"%[1]s","url":"https://github.com/acme/%[1]s.git","branch":null}]`
 	return []repoHooksSessionCase{
 		{name: "a session with no pull request", spec: sameRepo},
-		{name: "a same-repository pull request's review session", spec: sameRepo, claimed: true, record: &inBase},
+		{name: "a same-repository pull request's review session", spec: sameRepo, claimed: true, record: &inBase, skip: true},
 		{name: "a fork's pull request's review session", spec: branchless, claimed: true, record: &notInBase, skip: true},
 		{name: "a review session whose claim nothing has recorded", spec: sameRepo, claimed: true, skip: true},
 		{name: "a legacy deleted-fork review session", spec: `[{"name":"%[1]s","url":"https://github.com/acme/%[1]s.git","branch":"main"}]`, claimed: true, record: &notInBase, skip: true},
@@ -107,16 +106,15 @@ func setSnapshotProvenance(ctx context.Context, t *testing.T, pool *pgxpool.Pool
 	}
 }
 
-// TestAssembleSessionConfig_SkipRepoHooksExactlyWhenTheHeadIsNotKnownInTheBase:
-// the SESSION_CONFIG a fresh spawn and a restore deliver sets skipRepoHooks
-// exactly for a claimed session whose head is not known to be a branch of
-// its base repository -- the claim's record and the spec, as they are at
-// that boot -- and leaves it unset for a session with no pull request and
-// for a same-repository pull request's review session. The gen records
+// TestAssembleSessionConfig_SkipRepoHooksExactlyForAReviewSession: the
+// SESSION_CONFIG a fresh spawn and a restore deliver sets skipRepoHooks
+// for every review session, whatever its claim records of the head and
+// whatever its spec, a same-repository pull request's included, and leaves
+// it unset for a session with no pull request. The gen records
 // what it was told (skip_repo_hooks_told_gen). Each restore's snapshot is
 // one the session may restore: minted by a current agent's gen that booted
 // as the session does.
-func TestAssembleSessionConfig_SkipRepoHooksExactlyWhenTheHeadIsNotKnownInTheBase(t *testing.T) {
+func TestAssembleSessionConfig_SkipRepoHooksExactlyForAReviewSession(t *testing.T) {
 	for i, tc := range repoHooksSessionCases() {
 		for _, restore := range []bool{false, true} {
 			t.Run(tc.name+map[bool]string{false: ", a fresh spawn", true: ", a restore"}[restore], func(t *testing.T) {
@@ -564,9 +562,9 @@ func TestRepoHooksRestore_ASessionThatSkipsTheHooksNeverRestoresASnapshotThatMay
 }
 
 // TestRepoHooksRestore_ASessionThatNowRunsTheHooksNeverRestoresAHooklessSnapshot:
-// a session that booted without the repository's hooks and was
-// snapshotted, then had its head recorded in the base, boots fresh rather
-// than from that snapshot: its lineage never ran setup.sh, which a restore
+// a session with no pull request whose gen booted without the repository's
+// hooks -- its claim could not be read at that spawn -- and was snapshotted
+// boots fresh rather than from that snapshot: its lineage never ran setup.sh, which a restore
 // does not run, and its start.sh would fail on what setup.sh installs. The
 // snapshot is cleared, so a later death of the fresh gen spawns fresh
 // again, never back into that snapshot. A snapshot whose gen ran the hooks
@@ -577,15 +575,12 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksNeverRestoresAHooklessSnaps
 			ctx := context.Background()
 			pool := newTestPool(t)
 			name := fmt.Sprintf("hooks-flip-%d", i)
-			// The review session of a pull request from a branch of its base,
-			// whose head a later mention recorded in the base.
-			sameRepo := repoHooksSessionCases()[1]
-			sessionID := seedRepoHooksSession(ctx, t, pool, sameRepo, name, int32(150+i))
+			sessionID := seedRepoHooksSession(ctx, t, pool, repoHooksSessionCases()[0], name, 0)
 			if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, "acme/"+name, true); err != nil {
 				t.Fatal(err)
 			}
 			turns := narvipg.NewTurnStore(pool)
-			first := createPendingTurn(ctx, t, turns, sessionID, "review the pull request")
+			first := createPendingTurn(ctx, t, turns, sessionID, "build the feature")
 			seedStoppedSandboxWithSnapshot(ctx, t, pool, sessionID, "snap-"+name)
 			setSnapshotProvenance(ctx, t, pool, sessionID, true, "1.31.0", mintedWithoutHooks)
 			provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "spawned-" + name}, nextRestoreRef: ports.SandboxRef{ProviderID: "restored-" + name}}
@@ -630,7 +625,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksNeverRestoresAHooklessSnaps
 			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'failed' WHERE session_id = $1`, sessionID); err != nil {
 				t.Fatal(err)
 			}
-			createPendingTurn(ctx, t, turns, sessionID, "review the pull request again")
+			createPendingTurn(ctx, t, turns, sessionID, "build the feature again")
 			sendEnsureDispatched(ctx, t, a)
 			waitUntil(t, 5*time.Second, func() bool { return provider.callCount() == 2 })
 			if provider.restoreCallCount() != 0 {
@@ -835,11 +830,11 @@ func TestRepoHooksRestore_ASnapshotThePreviousBinaryMintsNeverInheritsTheRecord(
 
 // TestRepoHooksRestore_ASessionThatNowRunsTheHooksRestoresNoSnapshotOfAHooklessLineage:
 // a session that runs the repository's hooks restores no snapshot while the
-// record names one minted without them. The review session's unrecorded
-// claim has it skip the hooks: this release's gen 1, told, mints S1. The
-// previous binary then spawns gen 2 -- a restore of S1, which runs no
-// setup.sh -- and mints S2, each with its own statement, which never moves
-// the record off S1. A mention then records the head in the base, so the
+// record names one minted without them. A session with no pull request
+// whose claim could not be read at a spawn: this release's gen 1, told,
+// mints S1. The previous binary then spawns gen 2 -- a restore of S1, which
+// runs no setup.sh -- and mints S2, each with its own statement, which never
+// moves the record off S1. The claim is then read, and there is none, so the
 // session runs the hooks: the stopped sandbox is not restored from S2, which
 // may descend from S1, but spawns fresh, so setup.sh runs; one warning, the
 // snapshot and the record cleared. Control: when gen 1 ran the hooks, the
@@ -851,9 +846,7 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksRestoresNoSnapshotOfAHookle
 			ctx := context.Background()
 			pool := newTestPool(t)
 			name := fmt.Sprintf("hooks-lineage-%d", i)
-			tc := repoHooksSessionCases()[3]
-			prNumber := int32(220 + i)
-			sessionID := seedRepoHooksSession(ctx, t, pool, tc, name, prNumber)
+			sessionID := seedRepoHooksSession(ctx, t, pool, repoHooksSessionCases()[0], name, 0)
 			if _, err := narvipg.NewRepoSettingsStore(pool).UpsertLiveEgressEnabled(ctx, "acme/"+name, true); err != nil {
 				t.Fatal(err)
 			}
@@ -878,13 +871,10 @@ func TestRepoHooksRestore_ASessionThatNowRunsTheHooksRestoresNoSnapshotOfAHookle
 			if _, err := pool.Exec(ctx, previousReleaseUpdateSandboxSnapshotID, second, false, protocol, nil, sessionID); err != nil {
 				t.Fatalf("the previous binary's UpdateSandboxSnapshotID: %v", err)
 			}
-			if err := narvipg.NewGitHubPRSessionStore(pool).RecordHeadInBase(ctx, "acme/"+name, prNumber, true); err != nil {
-				t.Fatal(err)
-			}
 			if _, err := pool.Exec(ctx, `UPDATE sandboxes SET status = 'stopped' WHERE session_id = $1`, sessionID); err != nil {
 				t.Fatal(err)
 			}
-			createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), sessionID, "review the pull request")
+			createPendingTurn(ctx, t, narvipg.NewTurnStore(pool), sessionID, "build the feature")
 			provider := &fakeSpawnProvider{nextRef: ports.SandboxRef{ProviderID: "spawned-" + name}, nextRestoreRef: ports.SandboxRef{ProviderID: "restored-" + name}}
 			r := newDispatchTestRegistry(t, ctx, pool, provider, nil)
 			t.Cleanup(func() { _ = r.Shutdown() })

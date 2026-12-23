@@ -60,9 +60,8 @@ const (
 
 	// NotAssessedRepoHooksUnsupported means the review was not run because
 	// its sandbox's agent cannot boot without the repository's hooks, which
-	// a review of a pull request whose head is not in its base repository
-	// requires (technical plan §6.4, §27.1): the agent predates that, so the
-	// sandbox image needs rebuilding with a current one.
+	// a review never runs (technical plan §6.4): the agent predates that, so
+	// the sandbox image needs rebuilding with a current one.
 	NotAssessedRepoHooksUnsupported NotAssessedReason = "repo_hooks_unsupported"
 
 	// NotAssessedRuntimeCapability means the review was not run because
@@ -128,7 +127,7 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"so the review was not run on another tree. The session names what the sandbox reported; requesting the " +
 		"review again checks the commit out anew.",
 	NotAssessedRepoHooksUnsupported: "The review's sandbox runs an agent too old to boot without the repository's hooks, " +
-		"which a review of a pull request whose head is not in its base repository requires, so the review was not run. " +
+		"which a review never runs, so the review was not run. " +
 		"Rebuild the sandbox image so it carries a current agent, then request the review again.",
 	NotAssessedRuntimeCapability: "The review's session runs on an agent runtime that does not declare a capability a review needs, " +
 		"so the review was not run with fewer guarantees. The session names the capability; an administrator can set the " +
