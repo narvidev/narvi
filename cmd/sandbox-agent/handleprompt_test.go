@@ -134,7 +134,20 @@ func (f *fakeOpenCodeServer) capturedText() string {
 // verdict -> upload -> epistemic correctly.
 func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 	fakeOC := newFakeOpenCodeServer(t)
+	timeouts := platform.DefaultTimeouts()
+	adapter := opencode.New(fakeOC.srv.URL, timeouts.SSEInactivityTimeout,
+		timeouts.OpenCodeSSEReconnectInterval, timeouts.OpenCodeRequestTimeout,
+		timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff,
+		"0.0.0-test", "sbx-test-0001")
+	t.Cleanup(adapter.Close)
+	checkSubstitutionChain(t, adapter, fakeOC.capturedText)
+}
 
+// checkSubstitutionChain is TestHandlePrompt_RunsFullSubstitutionChainInOrder
+// on adapter's runtime, whatever it is: received is the text the runtime
+// was given, read once the turn has ended.
+func checkSubstitutionChain(t *testing.T, adapter runtimeAdapter, received func() string) {
+	t.Helper()
 	const liveBearer = "SENTINEL-LIVE-SANDBOX-BEARER"
 	const liveGen = 7
 	sessionCfg := sessionconfig.SessionConfig{
@@ -145,11 +158,6 @@ func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 	}
 
 	timeouts := platform.DefaultTimeouts()
-	adapter := opencode.New(fakeOC.srv.URL, timeouts.SSEInactivityTimeout,
-		timeouts.OpenCodeSSEReconnectInterval, timeouts.OpenCodeRequestTimeout,
-		timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff,
-		"0.0.0-test", "sbx-test-0001")
-	t.Cleanup(adapter.Close)
 
 	const liveBudgetURL = "http://127.0.0.1:19999/review-cost-budget"
 	h := &commandHandler{
@@ -191,9 +199,9 @@ func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 		t.Fatalf("h.group.Wait(): %v", err)
 	}
 
-	got := fakeOC.capturedText()
+	got := received()
 	if got == "" {
-		t.Fatal("fakeOpenCodeServer captured no prompt_async request at all -- HandlePrompt never reached StartTurn")
+		t.Fatal("the runtime was given no prompt at all -- HandlePrompt never reached StartTurn")
 	}
 
 	// Every placeholder token, from all five families, must be gone --
@@ -206,7 +214,7 @@ func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 		review.CompositionFindingsToolURLPlaceholder, review.CompositionFindingsToolBearerPlaceholder, review.CompositionFindingsToolGenPlaceholder,
 	} {
 		if strings.Contains(got, tok) {
-			t.Errorf("captured prompt_async text still contains unresolved placeholder %q\ngot: %q", tok, got)
+			t.Errorf("the text the runtime was given still contains unresolved placeholder %q\ngot: %q", tok, got)
 		}
 	}
 	// The live bearer/gen must appear -- once per family that carries an
@@ -215,23 +223,23 @@ func TestHandlePrompt_RunsFullSubstitutionChainInOrder(t *testing.T) {
 	// own, a plain unauthenticated loopback GET) -- proving resolution
 	// used the REAL h.cfg.SessionConfig, not a stub.
 	if n := strings.Count(got, liveBearer); n != 4 {
-		t.Errorf("captured prompt_async text contains the live bearer %d times, want 4 (one per bearer-carrying placeholder family)\ngot: %q", n, got)
+		t.Errorf("the text the runtime was given contains the live bearer %d times, want 4 (one per bearer-carrying placeholder family)\ngot: %q", n, got)
 	}
 	// The composition-findings tool's own POST line must resolve to a
 	// real, derived URL naming this session's own release-manifest/
 	// composition-findings path -- proving compositionFindingsToolURL
 	// actually ran, not merely that the bearer/gen tokens vanished.
 	if !strings.Contains(got, "POST http://127.0.0.1:9/sessions/test-session/release-manifest/composition-findings") {
-		t.Errorf("captured prompt_async text does not contain the resolved composition-findings-tool POST line\ngot: %q", got)
+		t.Errorf("the text the runtime was given does not contain the resolved composition-findings-tool POST line\ngot: %q", got)
 	}
 	// (§26.7/§26.9): the review-cost-budget URL must resolve to
 	// h.reviewCostBudgetURL specifically -- proving HandlePrompt threads
 	// THAT field (not cfg.SessionConfig, which this substitution does not
 	// even need) into reviewtools.RenderReviewCostBudgetToolPromptText.
 	if !strings.Contains(got, "GET "+liveBudgetURL+"?ceilingUsd=5.00") {
-		t.Errorf("captured prompt_async text does not contain the resolved review-cost-budget GET line\ngot: %q", got)
+		t.Errorf("the text the runtime was given does not contain the resolved review-cost-budget GET line\ngot: %q", got)
 	}
 	if !strings.Contains(got, "please build the feature") {
-		t.Errorf("captured prompt_async text lost the caller's own original prompt text\ngot: %q", got)
+		t.Errorf("the text the runtime was given lost the caller's own original prompt text\ngot: %q", got)
 	}
 }

@@ -255,6 +255,12 @@ assert.
 - `TestResilienceScenario7_WSDropAckRedelivery_CriticalEventsRedeliveredExactlyOnce`
   — `test/resilience/scenario7_ack_redelivery_test.go` (table-driven over
   all 6 critical types, one subtest each)
+- `TestResilience_CriticalEventOutlivesAFailedCommit` —
+  `test/resilience/scenario7_failed_commit_test.go` (the other way round:
+  the control plane loses every connection to Postgres as it commits the
+  event, or once Postgres has committed and before its answer; the event is
+  not acked, the bridge reconnects by itself and sends it again, and it is
+  stored once with its effect, over all 6 critical types)
 - `TestSendCritical_ResendUntilAckedThenNeverAgain` —
   `internal/sandboxagent/wsbridge/bridge_test.go` (sender-side
   resend-until-acked against a scripted fake WS server, for one critical
@@ -655,18 +661,44 @@ retirements and a rotation are pinned on the actor in
 `internal/app/sessionactor`'s `freshlineage_integration_test.go` and
 `continuitynotice_integration_test.go`.
 
-## Scenario #20, the freeze half (Step 149, §40.2)
+## Scenario #20 (Steps 148 and 149, §40.1, §40.2)
 
-### #20 — the freeze flipped with candidates pending
+### #20, the cap half: the spend cap reached mid-run
 
-> Session spend reaches its cap mid-run → [the cap half, Step 148's]; and
+> Session spend reaches its cap mid-run → the in-flight turn completes, the
+> next dispatch is refused with a typed reason and one notice, the session
+> is not marked failed, and an audited raise re-admits the next turn; and
+> [the freeze half, below] (§40.1, §40.2).
+
+**Status: covered.** The freeze half's rig: a real `wsbridge.Bridge` agent on
+the real sandbox handler, the real session guard, and the admin route that
+sets a cap.
+
+- `TestResilience_Scenario20_SpendCapMidRun_RefusesTheNextTurnUntilRaised`: a
+  chat session whose repository is capped at $1.00 through
+  `PUT /api/repos/{owner}/{repo}/session-spend-cap` spends $0.90, takes a
+  second message behind its running turn, then spends $0.50 more. The turn in
+  flight is left processing and completes, and its agent is sent no stop. The
+  message behind it ends `spend_cap`, never dispatched. A prompt is then
+  answered 409 with the reason `spend_cap` and inserts nothing. One warning
+  and one notice are written, whatever is refused after, and the session
+  reads completed. The same route raises the cap to $5.00, with its audit row
+  naming both, and the next prompt runs on the same sandbox.
+  In `scenario20_cap_test.go`.
+
+Each refusal's own behaviour is pinned beside it, in
+`internal/app/sessionactor`'s `sessionguard_integration_test.go`.
+
+### #20, the freeze half: the freeze flipped with candidates pending
+
+> [the cap half, above]; and
 > the freeze flipped with auto-merge candidates pending → no merge, no
 > auto-fix spawn, no re-review enqueue and no automation invocation occurs
 > while frozen, every candidate is still a candidate after unfreeze, a
 > human command still works, and no running turn is severed (§40.1,
 > §40.2).
 
-**Status: the freeze half is covered; the cap half waits on Step 148.** One
+**Status: covered.** One
 database and the components the control plane runs, driven tick by tick: a
 registry whose sandboxes are real `wsbridge.Bridge` agents on the real
 sandbox handler (each answers its snapshots, counts any stop, and completes
@@ -925,6 +957,13 @@ message's `step_start` is stored in that turn.
   `web/src/session/__tests__/fixtures/toolEventsOfOneMessage.json`, which
   the web timeline, cost and header tests read.
   — in `tool_events_test.go`
+- `TestResilience_ToolEventsOfOneMessageOnPi_EachStoredOnce`: the same on
+  the pinned pi (`piruntime/`, run `npm ci` there first), its provider a
+  loopback fake. The sub-agent's message and the primary's answer to the
+  results are messages of their own, and the rows are pinned against
+  `toolEventsOfOneMessageOnPi.json`, which the web timeline and cost tests
+  read too.
+  (in `tool_events_test.go`, the runtime built in `pi_runtime_test.go`)
 
 ## Summary
 
@@ -949,13 +988,13 @@ message's `step_start` is stored in that turn.
 | 17 | Restore-with-docker | Covered — Step 74 |
 | 18 | Runway rotation; the interrupted turn | Covered — Steps 137 and 140 |
 | 19 | Fresh-lineage respawn | Covered — Step 139 |
-| 20 | Spend cap mid-run; the freeze | Freeze half covered, Step 149; cap half waits on Step 148 |
+| 20 | Spend cap mid-run; the freeze | Covered: the cap half (Step 148) by Step 320, the freeze half by Step 149 |
 | 22 | A prompt lost between dispatch and the sandbox | Covered — Step 226 |
 | 23 | Frames over 32 KiB on the sandbox socket | Covered — Step 228 |
 | 24 | A review turn reads the commit it recorded | Covered — Step 204 |
 
 Numbers 18-21 are taken by the scenarios `docs/TECHNICAL_PLAN.md` §9.3 appends for Phases 13, 15
 and 18 (rotation and the interrupted turn, fresh-lineage continuity, the spend cap and freeze, the
-Kubernetes provider); of those, 18 (Steps 137 and 140), 19 (Step 139) and 20's freeze half
-(Step 149) are built. 22 is Step 226's, 23 is Step 228's, and 24 is Step 204's. A new scenario
+Kubernetes provider); of those, 18 (Steps 137 and 140), 19 (Step 139) and 20 (Steps 148 and 149)
+are built. 22 is Step 226's, 23 is Step 228's, and 24 is Step 204's. A new scenario
 takes 25.

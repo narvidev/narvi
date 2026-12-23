@@ -289,6 +289,7 @@
 
   .finding{border-left:3px solid var(--warn)}
   .finding.high{border-left-color:var(--crit)}
+  @media (max-width:1200px){.finding .who{flex-wrap:wrap}}
   .finding .loc{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .finding p{margin:6px 0 10px;color:var(--muted);font-size:var(--text-body)}
 
@@ -991,7 +992,7 @@
     .vt td{display:block;border:none;padding:0;white-space:nowrap;text-align:left}
     .vt td:first-child{flex-basis:100%;padding-left:0}
   }
-  /* the model router, a page of Settings → Models (decisions 83 to 85): the page at the frame's width or a phone's */
+  /* the model router, a page of Settings → Models (decisions 84 to 86): the page at the frame's width or a phone's */
   .btn.sm{padding:2px 9px;font-size:var(--text-label)}
   #v-set-router[data-reader="other"] .setbody .adm,#v-set-router:not([data-reader="other"]) .setbody .oth{display:none}
   #v-set-router .agsheet{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1103,7 +1104,7 @@
     .lgrid td{width:40px}
   }
 
-  /* the model router's chip on a session, and its detail (decision 86): the chip is a control, so its edge is
+  /* the model router's chip on a session, and its detail (decision 87): the chip is a control, so its edge is
      --line-strong; the detail floats at level 2 under the header */
   .rchip{border-color:var(--line-strong);cursor:pointer;line-height:inherit;max-width:100%}
   .rchip::after{content:"▾";margin-left:2px}
@@ -1585,7 +1586,7 @@
 
     <!-- ================= VIEW 1 : SESSION ================= -->
     <div class="view" id="v-session" data-frame="1440" data-story="live">
-    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship · specified in §52.8 for a step's context and what weighed on its decision (Steps 325 and 332), not built: drawn ahead of the web from Step 322's route and §52.5, decision 82 · specified in §50 for the model router's chip and its detail (Step 274), its fields served, not built in the web: drawn ahead of it, decision 86</div>
+    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship · specified in §52.8 for a step's context and what weighed on its decision (Steps 325 and 332), not built: drawn ahead of the web from Step 322's route and §52.5, decision 82 · specified in §50 for the model router's chip and its detail (Step 274), its fields served, not built in the web: drawn ahead of it, decision 87</div>
     <div class="svbar">
       <span>window</span>
       <span class="themeseg" role="group" aria-label="Window width">
@@ -1658,10 +1659,10 @@
             <a href="#" onclick="return false">PR #1204</a>
             <span class="chip warn"><span class="dot"></span>review: needs a person</span>
             <span class="mk" title="Decision 71">71</span>
-            <button type="button" class="chip rchip ink" aria-expanded="false" aria-controls="rpop-live"><span class="dot"></span>Routed · M<span class="rm">· claude-sonnet-5 medium</span></button><span class="mk" title="Decision 86">86</span>
+            <button type="button" class="chip rchip ink" aria-expanded="false" aria-controls="rpop-live"><span class="dot"></span>Routed · M<span class="rm">· claude-sonnet-5 medium</span></button><span class="mk" title="Decision 87">87</span>
           </div>
           <section class="dialog rpop" id="rpop-live" hidden tabindex="-1" aria-label="What the model router decided">
-            <div class="dlg-head"><b>Routed at level M</b><span class="mk" title="Decision 86">86</span><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <div class="dlg-head"><b>Routed at level M</b><span class="mk" title="Decision 87">87</span><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
             <p class="rp ink">The router read this session’s first request as a feature or a fix over a few files, with tests, and runs its turns on claude-sonnet-5 at medium.</p>
             <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 1%, S 20%, M 68%, L 9%, XL 1%"><div class="rd5"><b>XS</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>S</b><span class="track"><i style="width:20%"></i></span><span>20%</span></div><div class="rd5 on"><b>M</b><span class="track"><i style="width:68%"></i></span><span>68%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:9%"></i></span><span>9%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div></div><p class="rn">11% chance that it is harder than M. This version stops at M when that is 25% or less.</p></div><dl class="ikv"><dt>ran it</dt><dd>turns 1, 2 and 3</dd><dt>picked</dt><dd>anthropic/claude-sonnet-5 at medium, the level’s model</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
             
@@ -3125,7 +3126,7 @@
 
     <div class="svsheet" id="sheet-router">
       <h3>What the model router decided, in every state</h3>
-      <p>read from <code>Session.routing</code> and each turn's <code>router</code>, by every reader of the session; the label is an administrator's · decision 86</p>
+      <p>read from <code>Session.routing</code> and each turn's <code>router</code>, by every reader of the session; the label is an administrator's · decision 87</p>
       <div class="svcase">
         <p class="cap"><b>shadow, read by a member</b> · <code>mode</code> shadow: what it would run, and what ran instead (<code>router.ranModel</code>)</p>
         <div class="svcol"><header class="sess-head"><span class="title">Rename the retry flag in the CLI help</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · agent/retry-flag</span><button type="button" class="chip rchip neutral" aria-expanded="true"><span class="dot"></span>Router (shadow) · S<span class="rm">· would run claude-haiku-5-5 high</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
@@ -4604,16 +4605,18 @@
             </div>
           </div>
 
-          <button class="appendix" aria-expanded="true">▾ Findings (4 total, 2 blocking, 1 for a person)</button>
+          <button class="appendix" aria-expanded="true">▾ Findings (5 total, 2 blocking, 1 for a person)</button>
 
           <div class="card finding high">
             <div class="who"><b>== on the HMAC digest leaks timing. Failure scenario: an attacker measures response…</b>
               <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="mk" title="Decision 9">9</span></div>
-            <span class="loc">internal/webhooks/verify.go:41</span>
+            <span class="loc">internal/webhooks/verify.go:41 · authorization and identity</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair every place the same cause shows:
+            <code>rg -n 'sig ==' internal/webhooks</code> <span class="mk" title="Decision 83">83</span></p>
             <pre class="snippet diff"><span class="dl del"><b>-</b>	if sig == expected {</span>
 <span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
             <div class="btnrow">
@@ -4625,9 +4628,14 @@
           <div class="card finding">
             <div class="who"><b>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of…</b>
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
-              <span class="chip crit"><span class="dot"></span>open</span></div>
-            <span class="loc">internal/webhooks/verify.go:58</span>
+              <span class="chip crit"><span class="dot"></span>open</span>
+              <span class="chip warn"><span class="dot"></span>rethink</span>
+              <span class="mk" title="Decision 83">83</span></div>
+            <span class="loc">internal/webhooks/verify.go:58 · input validation</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair: rethink the approach, not this place. Its class,
+            input validation, came back after finding <code>a2f6c8e0d317</code> (<code>internal/webhooks/routes.go</code>) was
+            fixed at <code>7c41e9a</code>; the review said local.</p>
             <pre class="snippet diff"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span>
 <span class="dl add"><b>+</b>		return errStaleTimestamp</span>
 <span class="dl add"><b>+</b>	}</span></pre>
@@ -4643,7 +4651,7 @@
               <span class="chip neutral"><span class="dot"></span>rebutted</span>
               <span class="chip warn"><span class="dot"></span>dismissed: holds auto-merge</span>
               <span class="mk" title="Decision 80">80</span></div>
-            <span class="loc">docs/webhooks.md:12</span>
+            <span class="loc">docs/webhooks.md:12 · contract and compatibility</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
@@ -4654,7 +4662,7 @@
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
               <span class="chip ok"><span class="dot"></span>fixed at 7c41e9a</span>
               <span class="mk" title="Decision 81">81</span></div>
-            <span class="loc">internal/webhooks/routes.go:44</span>
+            <span class="loc">internal/webhooks/routes.go:44 · input validation</span>
             <p>A delivery with no signature header is treated as unsigned instead of refused.</p>
           </div>
 
@@ -4664,7 +4672,7 @@
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="chip warn"><span class="dot"></span>a person decides</span>
               <span class="mk" title="Decision 72">72</span></div>
-            <span class="loc">internal/webhooks/verify.go:22</span>
+            <span class="loc">internal/webhooks/verify.go:22 · authorization and identity</span>
             <p>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no
             secret set accepts any signature.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">Rests on <code>github.com/acme/signing v3.2.0, hmac.go</code>
@@ -5591,6 +5599,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             </tbody>
           </table>
           <p class="ph" style="margin:10px 0 0"><i>the other chips:</i> <span class="chip warn"><span class="dot"></span>probe pending</span> <span class="chip warn"><span class="dot"></span>runtime changed</span> <span class="chip crit"><span class="dot"></span>probe inconclusive</span> <span class="chip neutral"><span class="dot"></span>superseded</span> · <i>the administrator who set the prices sees, in place of Confirm prices:</i> Another administrator must confirm these prices.</p>
+          <p class="ph" style="margin:6px 0 0"><i>under the chip of a model whose cache price of 0 looks like a mistake <span class="mk" title="Decision 88">88</span>, that price in the same color:</i> <span style="color:var(--warn)">cache write is $0.00, which counts as free: if the provider charges for it, this model's recorded cost is too low.</span></p>
           <p class="ph" style="margin:6px 0 0"><i>any other role reads the table, and in place of the form and the row actions:</i> Admin only. Your role can see the models but not add or change them, enforced by the server, not merely hidden on this screen.</p>
         </div>
 
@@ -5607,7 +5616,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
             <span style="color:var(--muted);font-size:var(--text-label)">from 1,024 to 10,000,000</span></div>
           <div class="fieldrow"><label>Prices (USD per million tokens)</label>
-            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
+            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span>
+            <span style="color:var(--muted);font-size:var(--text-label)">a cache price of 0 means free: enter it only if the provider charges nothing for it</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
             <span style="color:var(--muted);font-size:var(--text-label)">the probe runs there, on the deployment's credentials only</span></div>
           <p style="margin:8px 0;color:var(--muted);font-size:var(--text-label)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
@@ -5646,7 +5656,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       <div class="setbody">
         <nav class="appnav" aria-label="Models"><a href="#" data-goto="v-set-models">Added models</a><a href="#" class="on" onclick="return false">Model router</a></nav>
         <div class="panel">
-          <h4>Model router <span class="mk" title="Decision 83">83</span></h4>
+          <h4>Model router <span class="mk" title="Decision 84">84</span></h4>
           <p class="ph">one trigger for this deployment · audited · read at each decision, so a change needs no restart</p>
           <p class="rp">When nobody chose a model, the router rates how hard a pi session's first request is, once, and picks a model and an effort for the whole session. The trigger says whether that pick runs.</p>
           <div class="rmodes" role="list" aria-label="The trigger's three states">
@@ -5658,7 +5668,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         </div>
 
         <div class="panel">
-          <h4>Parameters <span class="mk" title="Decision 84">84</span></h4>
+          <h4>Parameters <span class="mk" title="Decision 85">85</span></h4>
           <p class="ph">versions are never edited, and each is named by its content · saving one activates nothing · audited</p>
           <div class="rvh"><b class="rv">rp-a8ff3034d395</b><span class="chip ok"><span class="dot"></span>active</span><span class="rn">factors from the first 19 labels · saved by Mira Tanaka, 2026-12-04 10:12</span></div>
           <p class="rp">Every session is decided under the active version. Its rater, <span class="cmd">claude-haiku-5-5</span>, reads the first 8,000 characters of the request and says how likely each level is. The router then takes the first level whose chance that the work is <i>harder</i> is at most that level's limit. Without a usable rating, a session is taken at level L.</p>
@@ -5692,7 +5702,7 @@ XL: an ambiguous goal, or a redesign that needs a plan.</div></details>
         </div>
 
         <div class="panel rread">
-          <h4>What it would do <span class="mk" title="Decision 85">85</span></h4>
+          <h4>What it would do <span class="mk" title="Decision 86">86</span></h4>
           <p class="ph">counts only, never a request's text · every role reads it</p>
           <div class="agfilters">
             <label>Version <span class="sel">rp-a8ff3034d395 · active ▾</span></label>
@@ -5738,11 +5748,11 @@ XL: an ambiguous goal, or a redesign that needs a plan.</div></details>
 
     <div class="agsheet rsheet">
       <h3>The trigger, the versions and the readout in every state</h3>
-      <p>each read from one answer of the server, in its words where it refuses · decisions 83 to 85</p>
+      <p>each read from one answer of the server, in its words where it refuses · decisions 84 to 86</p>
       <div class="svcase">
         <p class="cap"><b>turning enforcing on asks first</b> · one sentence says what changes for the next sessions, then what each level will run · <code>PUT /api/model-router/mode</code></p>
         <div class="svcol"><div class="dialog" role="dialog" aria-label="Turn on enforcing?">
-          <div class="dlg-head"><b>Turn on enforcing?</b><span class="mk" title="Decision 83">83</span></div>
+          <div class="dlg-head"><b>Turn on enforcing?</b><span class="mk" title="Decision 84">84</span></div>
           <p class="rp ink">From the next session on, a pi session that names no model runs on the model and effort the router picks for it; a session already started keeps the model it has.</p>
           <dl class="ikv"><dt>version</dt><dd><span class="num">rp-a8ff3034d395</span><span class="why">not measured by a live run</span></dd>
             <dt>XS, S</dt><dd>claude-haiku-5-5 at low, high</dd><dt>M</dt><dd>claude-sonnet-5 at medium</dd><dt>L, XL</dt><dd>claude-opus-5 at high, xhigh</dd></dl>
@@ -5774,7 +5784,7 @@ XL: an ambiguous goal, or a redesign that needs a plan.</div></details>
       <div class="svcase wide">
         <p class="cap"><b>a new version, one field refused</b> · prefilled from the active one · 422 <code>parameters.levels.M.effortMax</code>: the message sits under the field, in the server’s words · <code>POST /api/model-router/parameters</code></p>
         <div class="svcol"><div class="frag">
-          <div class="rvh"><b>New version, from rp-a8ff3034d395</b><span class="mk" title="Decision 84">84</span><span class="rn">every field starts at the active version's value</span></div>
+          <div class="rvh"><b>New version, from rp-a8ff3034d395</b><span class="mk" title="Decision 85">85</span><span class="rn">every field starts at the active version's value</span></div>
           <h5 class="lbl">What each level runs</h5>
           <table class="agt rfm"><thead><tr><th>Level</th><th>Model</th><th>Starts at</th><th>From</th><th>To</th><th>If it cannot be picked</th><th>Limit</th><th>Factor</th></tr></thead><tbody>
               <tr><td><b>XS</b></td><td class="wide" data-l="model"><span class="sel">claude-haiku-5-5 ▾</span></td><td data-l="start"><span class="sel">low ▾</span></td><td data-l="from"><span class="sel">low ▾</span></td><td data-l="to"><span class="sel">medium ▾</span></td><td class="wide" data-l="fallback"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="limit"><span class="inp">0.3</span></td><td data-l="factor"><span class="inp">1.43</span></td></tr>
@@ -6914,6 +6924,16 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         the calm tone of a fix that landed, and the posted comment lists it under "Confirmed fixed by this review". The
         confirmation lapses: the next review checks it again and a restatement makes it open, a head back where it was
         stated makes it open, and a rebuttal makes it rebutted. Silence never confirms anything.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">83</span><b>A finding says how wide its fix must be, and why</b></div>
+        <p>Decided by the owner on 2026-12-21 (Step 269). A finding's location is followed by its defect class, one of the
+        reviewer's closed list (<code>ReviewReadoutFinding.defectClass</code>); a class this build does not know shows as it
+        arrives. How wide the fix must be is the server's answer (<code>repairScope</code>), never derived: a
+        <code>pattern</code> adds a line with the search that finds every place the same cause shows, a
+        <code>rethink</code> a chip and a line, a <code>local</code> one nothing. When it is the server that asks for the
+        rethink, the defect class having come back after another finding was fixed, the line says so in the posted comment's
+        words: the class, the earlier finding by its short id and its file, the short head its fix reached, and what the review
+        had said. A finding that is fixed, being fixed or dismissed keeps its class and loses the rest: it asks for nothing.
+        Display only: a scope changes no severity, count or merge.</p></div>
     </div>
 
     <h2>Session</h2>
@@ -7128,7 +7148,7 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         composer's status line sits above its field (decision 5). Amended on 2026-12-18 by decisions 77 and 78: the header's chip
         reads awaiting · answer when <code>activity</code> is <code>awaiting_approval</code>, <code>awaiting.kind</code> is
         <code>question</code> and no turn is open or queued, as decision 1 has it, and Linked sessions lists each link, what it is and the other session's status as recorded, or says No linked
-        session. Amended on 2026-12-23 by decision 86: on a session the model router decided for, its chip closes the header's
+        session. Amended on 2026-12-23 by decision 87: on a session the model router decided for, its chip closes the header's
         line.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">73</span><b>A turn opens with its request, as it was recorded where it came in</b></div>
         <p>Specified by §49.1 (Steps 300, 301 and 310), drawn here. Each turn's head, in the Timeline and in the Summary's open
@@ -7301,13 +7321,14 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         order, by step 1 for a later turn's first listing, the floor and its warning, the chips' hues, and the page's groups.
         Rejected: dating a unit at a later turn's first step as if it entered there, which would understate how long it was in
         context and skip its warning; a hue per result from the accent, which means live and only live (decision 65).</p></div>
-      <div class="dcard paras"><div class="dh"><span class="mk">86</span><b>The session says what the router decided, to everyone, and never claims a model that did not run</b></div>
-        <p>Decided by the owner on 2026-12-18: every reader of a session sees the chip, in shadow as at enforcing. Taken here. It
-        closes the header's line and is a button: "Routed · M · claude-sonnet-5 medium" in ink, "Router (shadow) · S · would
-        run claude-haiku-5-5 high" in neutral. When the last turn did not run the pick (it named its own model, the trigger
-        left enforcing, or the provider now resolves a person's own key) the chip says "not turn 3" in the model's place, read
-        from that turn's <code>router.applied</code>. While the request is rated it says so and opens nothing. A session not
-        routed has no chip: its reason is counted in Settings.</p>
+      <div class="dcard paras"><div class="dh"><span class="mk">87</span><b>The session says what the router decided, to everyone, and never claims a model that did not run</b></div>
+        <p>Decided by the owner on 2026-12-18: every reader of a session sees the chip, in shadow as at enforcing; and on
+        2026-12-23, that it says when a turn is off the pick. It closes the header's line and is a button: "Routed · M ·
+        claude-sonnet-5 medium" in ink, "Router (shadow) · S · would run claude-haiku-5-5 high" in neutral. When the last turn
+        did not run the pick (it named its own model, the trigger left enforcing, or the provider now resolves a person's own
+        key) the chip says "not turn 3" in the model's place, read from that turn's <code>router.applied</code>. While the
+        request is rated it says so and opens nothing. A session not routed has no chip: its reason is counted in
+        Settings.</p>
         <p>Its detail floats under the header: why this level, in the level's own words; the chance of each level, and the chance
         of harder work against the version's limit; what was picked and from where, what ran, and the version. Without a
         usable rating it says what happened and draws no chances. An administrator, and only one, also answers "How hard was
@@ -7596,18 +7617,19 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         its model beside its runtime, and while that model is inactive its launches are held, never struck, its Health and an
         inbox row naming the model and why, until the probe passes. A price wrong by a factor of a million still reads positive,
         and it would misprice every session that names the model.</p></div>
-      <div class="dcard paras"><div class="dh"><span class="mk">83</span><b>The model router is one trigger, and only turning it on asks first</b></div>
-        <p>Settings → Models gains a second page, Model router, beside the added models: the trigger, its parameters, then what
-        it would do. The trigger is three rows, off, shadow and enforcing, each saying what it does in one sentence; the one
-        in force sits under the selection's bar with who set it, when and why (<code>modeChange</code>), or says that shadow
-        is the default nobody has changed. Every role reads it; an administrator changes it, with a required reason, and any
-        other role reads why it cannot (decision 48).</p>
+      <div class="dcard paras"><div class="dh"><span class="mk">84</span><b>The model router is one trigger, and only turning it on asks first</b></div>
+        <p>Settings → Models gains a second page, Model router, beside the added models (the owner, 2026-12-23, over a card
+        under them: the readout is long): the trigger, its parameters, then what it would do. The trigger is three rows, off,
+        shadow and enforcing, each saying what it does in one sentence; the one in force sits under the selection's bar with
+        who set it, when and why (<code>modeChange</code>), or says that shadow is the default nobody has changed. Every role
+        reads it; an administrator changes it, with a required reason, and any other role reads why it cannot (decision
+        48).</p>
         <p>Enforcing asks first, in a dialog whose one sentence says what changes for the next sessions, then what each level
         will run. Shadow and off are the brake: their row opens on what stops and the reason, with no dialog in the way.
         Nothing blocks enforcing: a version no live run measured says so beside its name, and no version active says that
         turning it on would change no session. A trigger that reads on or off alone would hide that shadow already rates every
         session and pays for it.</p></div>
-      <div class="dcard paras"><div class="dh"><span class="mk">84</span><b>A version is saved, never edited, and saving activates nothing</b></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">85</span><b>A version is saved, never edited, and saving activates nothing</b></div>
         <p>The active version reads as one table: per level the work it means, the model and effort it runs, its effort range,
         its fallback, the limit under which the router stops there, and the rater's factor. A change is a new version,
         prefilled from the one it starts from. A field the server refuses (422) shows the server's words under that field, its
@@ -7615,7 +7637,7 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         <p>Activating is its own act: one click in shadow or off, and asked first at enforcing, where it changes what the next
         sessions run. The server checks the version again then, so a model retired since is refused on the row. An edit in
         place, or a save that also activated, would leave the readout unable to say which settings decided a session.</p></div>
-      <div class="dcard paras"><div class="dh"><span class="mk">85</span><b>The readout says in a sentence what its numbers mean, then answers one question at a time</b></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">86</span><b>The readout says in a sentence what its numbers mean, then answers one question at a time</b></div>
         <p>The reader may never have seen a calibration table. The readout opens on one sentence: how many turns would have run
         another model, and how often the router found the level an administrator labelled; at enforcing it says what ran, and
         with no label that nobody has checked. A second says which way it was wrong: too hard costs a stronger model than
@@ -7627,6 +7649,13 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
         not have is said, not drawn: the picks' cost is not measured, a cut list says it is cut, and whether the second
         version would agree better with the labels is not known, since labels are counted only against the levels sessions
         were decided at. Every bar is steel (decision 65): a count here is no state.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">88</span><b>A cache price of 0 is the administrator's claim, never the form's</b></div>
+        <p>The form fills in no price: the two cache prices start empty and are required, and one line says what 0 means. A cache
+        price of 0 is accepted, always in band, and makes every token of that kind cost nothing, when most of a long session's
+        input is cached; so a row where it looks like a mistake marks that price and says so under its chip, to every role and
+        whatever its state. Beside a paid input, a cache read of 0 looks wrong for any provider, and a cache write of 0 for
+        Anthropic alone, the one provider whose every model in pi's catalogue prices it: no Google model does, nor most OpenAI
+        ones. It is a warning and stops nothing.</p></div>
     </div>
 
     <h2>Analytics</h2>
@@ -7767,7 +7796,7 @@ XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
     pick('frame');pick('story');
     window.addEventListener('resize',settle);
   })();
-  // the model router's chip (decision 86) opens its detail under the header; Close and Escape return to the chip
+  // the model router's chip (decision 87) opens its detail under the header; Close and Escape return to the chip
   document.querySelectorAll('.rchip[aria-controls]').forEach(function(b){
     var p=document.getElementById(b.getAttribute('aria-controls'));
     function set(open){p.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');(open?p:b).focus()}

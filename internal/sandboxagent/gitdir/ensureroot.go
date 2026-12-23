@@ -23,34 +23,13 @@ import (
 // runtime (or anything else) already created and controls. A directory
 // that is not ours, or not ours alone, is a hard failure -- FAIL BOOT --
 // rather than something to repair: repairing it would race whatever
-// created it, and a git-dir root that cannot be trusted must not be used
-// to seed every later repository's own agent-owned config.
+// created it, and a git-dir root that cannot be trusted must not hold the
+// repositories sandbox-agent's network git runs on.
 func EnsureRoot(root string) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return fmt.Errorf("gitdir: create root %s: %w", root, err)
 	}
 	return assertDirIsOurs(root)
-}
-
-// assertRealDir fails unless path is Lstat-able and is a real directory,
-// never a symlink -- shared by Seed (step 0: refuse a symlinked worktree
-// or worktree .git before ever seeding anything) and Run (the same guard,
-// re-checked on EVERY spawn -- see Run's own doc comment for why a
-// symlink swap happening strictly BETWEEN two Seed/Run calls must still
-// be caught, which is why Seed's own one-time check at seed time is not
-// sufficient on its own).
-func assertRealDir(path string) error {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return fmt.Errorf("stat %s: %w", path, err)
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink, refusing to trust it", path)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", path)
-	}
-	return nil
 }
 
 // assertDirIsOurs fails unless dir is a real directory (not a symlink),
@@ -73,16 +52,15 @@ func assertDirIsOurs(dir string) error {
 		return fmt.Errorf("gitdir: cannot read ownership of %s", dir)
 	}
 	if uint64(stat.Uid) != uint64(os.Getuid()) {
-		return fmt.Errorf("gitdir: %s is owned by uid %d, not this process (uid %d); refusing to seed agent git-dirs under a directory another user controls", dir, stat.Uid, os.Getuid())
+		return fmt.Errorf("gitdir: %s is owned by uid %d, not this process (uid %d); refusing to keep private repositories under a directory another user controls", dir, stat.Uid, os.Getuid())
 	}
 	// The WRITE bits, not every bit -- same reasoning as credentials/
 	// cache.go's own identical check: group- or other-writable lets
 	// another uid create, replace, or symlink an entry under this root,
-	// which is how an agent-owned config file ends up written wherever an
-	// attacker chose instead. Group- or other-readable is not the same
-	// problem and is not rejected here.
+	// and so choose where a private repository is written. Group- or
+	// other-readable is not the same problem and is not rejected here.
 	if perm := info.Mode().Perm(); perm&0o022 != 0 {
-		return fmt.Errorf("gitdir: %s has mode %#o; refusing to seed agent git-dirs under a directory group or others can write to", dir, perm)
+		return fmt.Errorf("gitdir: %s has mode %#o; refusing to keep private repositories under a directory group or others can write to", dir, perm)
 	}
 	return nil
 }

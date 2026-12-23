@@ -357,6 +357,13 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	// made (technical plan §36.2, artifactend.go), logged and counted only
 	// once the transaction has committed; nil when none was made.
 	var artifactEnded *artifactEndNote
+	// storeChunk and storeStep are what this event gives the request
+	// store (technical plan §52.4, requeststore.go): a request_segment's
+	// chunk, or the layout of a step whose manifest this event recorded.
+	// Read in the transact, written through the store only once it has
+	// committed, never inside it.
+	var storeChunk *requestChunk
+	var storeStep *requestStep
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		staleGen = false
@@ -364,6 +371,7 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		recapDelivered = false
 		interruptHandled, interrupted = false, nil
 		artifactEnded = nil
+		storeChunk, storeStep = nil, nil
 		now := time.Now()
 
 		row, err := a.stores.sandbox.WithTx(tx).Get(ctx, a.sessionID)
@@ -413,9 +421,27 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		// consumed into turn_step_manifests, on the turn processing now, and
 		// never stored in the session's events nor relayed to a page.
 		if cmd.Type == stepManifestEventType {
-			if err := a.recordStepManifest(ctx, tx, cmd.Raw); err != nil {
+			step, err := a.recordStepManifest(ctx, tx, cmd.Raw)
+			if err != nil {
 				return err
 			}
+			storeStep = step
+			outcome.Persisted = true
+			outcome.AckID = peekAckID(cmd.Raw)
+			return nil
+		}
+
+		// Technical plan §52.4 (requeststore.go): a chunk of a step's
+		// request is consumed into the request store, on the turn
+		// processing under its prompt, and never stored in the session's
+		// events nor relayed to a page. It is read here and written once
+		// this transact has committed.
+		if cmd.Type == requestSegmentEventType {
+			chunk, err := a.readRequestSegment(ctx, tx, cmd.Raw)
+			if err != nil {
+				return err
+			}
+			storeChunk = chunk
 			outcome.Persisted = true
 			outcome.AckID = peekAckID(cmd.Raw)
 			return nil
@@ -895,6 +921,14 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 		return nil
 	})
 
+	// A transaction that failed stored nothing, whatever its closure had
+	// decided by then: the event is answered as not persisted and is not
+	// acked, so its agent keeps it and sends it again on its next
+	// connection (technical plan §6.1). An ack would lose it for good.
+	if err != nil {
+		outcome = SandboxEventOutcome{}
+	}
+
 	// Reply IMMEDIATELY once transact has committed (or deliberately
 	// skipped persisting a stale-gen event) -- BEFORE any of the
 	// best-effort post-commit side effects below ever run. This ordering
@@ -915,6 +949,15 @@ func (a *Actor) handleSandboxEvent(ctx context.Context, cmd SandboxEvent) error 
 	}
 
 	if err == nil && !staleGen {
+		// The request store's writes (technical plan §52.4), each in a
+		// transaction of the store's own: this event's transact has
+		// committed, so neither waits on the actor's locks.
+		if storeChunk != nil {
+			a.writeRequestChunk(ctx, storeChunk)
+		}
+		if storeStep != nil {
+			a.writeRequestStep(ctx, storeStep)
+		}
 		if bootEvidenceFallbackFired {
 			a.recordBootEvidenceFallback(ctx)
 		}

@@ -57,7 +57,7 @@
 //     has not reached the control plane by the bound -- in practice, a
 //     boot still running then, read as complete mid-boot as above: several
 //     long repos, or, for an agent built from 2026-09-24 (b0bab4a, which
-//     added gitdir.Seed's steps to every sync), even one repo with every
+//     added local git steps to every sync), even one repo with every
 //     step at its timeout. The bound does not count that agent's steps
 //     (platform.Timeouts.PreEvidenceAgentBootCeiling). A boot_duration it
 //     did send is not lost on the way: it stays in the agent's buffer, and

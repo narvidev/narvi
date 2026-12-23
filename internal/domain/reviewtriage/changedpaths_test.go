@@ -141,6 +141,31 @@ func TestExtractChangedPaths(t *testing.T) {
 				"Binary files \"a/uni_caf\\303\\251.png\" and \"b/uni_caf\\303\\251.png\" differ\n",
 			[]string{"uni_café.png"},
 		},
+		{
+			// A name that is not valid UTF-8 once unquoted keeps git's
+			// escapes, so two names one byte apart stay two paths.
+			"git-quoted names that are not UTF-8 keep their escapes",
+			"diff --git \"a/d\\351/caf\\351.go\" \"b/d\\351/caf\\351.go\"\n" +
+				"--- \"a/d\\351/caf\\351.go\"\n" +
+				"+++ \"b/d\\351/caf\\351.go\"\n" +
+				"@@ -1 +1 @@\n-old\n+new\n" +
+				"diff --git \"a/d\\351/caf\\350.go\" \"b/d\\351/caf\\350.go\"\n" +
+				"deleted file mode 100644\n" +
+				"--- \"a/d\\351/caf\\350.go\"\n" +
+				"+++ /dev/null\n" +
+				"@@ -1 +0,0 @@\n-old\n" +
+				"diff --git \"a/caf\\351.png\" \"b/caf\\351.png\"\n" +
+				"Binary files \"a/caf\\351.png\" and \"b/caf\\351.png\" differ\n",
+			[]string{`d\351/caf\351.go`, `d\351/caf\350.go`, `caf\351.png`},
+		},
+		{
+			// No path holds a NUL, but an added line can look like a file
+			// header (ExtractChangedPaths' accepted limitation), and its
+			// escape must not decode to a byte Postgres refuses.
+			"an added line shaped like a quoted header cannot put a NUL in a path",
+			"diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -0,0 +1 @@\n+++ \"b/a\\000b\"\n",
+			[]string{"x.sql", `a\000b`},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

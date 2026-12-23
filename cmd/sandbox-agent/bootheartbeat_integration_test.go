@@ -164,12 +164,20 @@ func phaseOrNull(p *string) string {
 // ahead of that null: run() relays the one completeBoot builds after its
 // re-own pass, rather than dropping it or sending one of its own.
 func TestRun_BootHeartbeats_PhaseUntilBootCompletes(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkRunBootHeartbeatsPhaseUntilBootCompletes(t, openCodeAgent(t))
+}
+
+func TestRun_BootHeartbeats_PhaseUntilBootCompletes_OnPi(t *testing.T) {
+	checkRunBootHeartbeatsPhaseUntilBootCompletes(t, piAgent(t))
+}
+
+func checkRunBootHeartbeatsPhaseUntilBootCompletes(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL := setUpBareRepoWithSlowSetup(t)
 	workspaceDir := t.TempDir()
 
 	fcp, rec := newHeartbeatRecordingCP(t, "boot-heartbeat-session")
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 	waitForBootComplete(t, out, exited)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

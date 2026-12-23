@@ -1,0 +1,52 @@
+-- Technical plan §51.5 and §3.2: sandbox_history, created by 000007 and
+-- written by nothing since, gets its writer. The statement that supersedes a
+-- sandbox gen (UpsertSandboxForSpawn, the one every spawn, restore and
+-- resume runs) inserts the gen it supersedes here, so a session's gens can
+-- be read in order (deploy/observability/queries/sandbox-history.sql).
+--
+--   - sandbox_history.replaced_by: what replaced the gen
+--     (internal/domain/sandbox.Replacement: spawn, fresh_lineage,
+--     force_respawn, restore, resume, rotation). NULL when the claim named
+--     none.
+--   - sandbox_history.last_seen_at: the gen's last sign of life, the
+--     sandboxes column as it was when the gen was superseded. A stopped
+--     sandbox is replaced only once its session needs one again, hours
+--     later perhaps, so archived_at alone would count that wait as life.
+--     NULL for a first gen never heard from; a later gen's claim stamps
+--     the column itself, so one never heard from reads its claim.
+--   - sandbox_history.created_at may now be NULL: when the gen began, which
+--     is when the one before it was archived, or for gen 1 the sandbox
+--     row's own creation. sandboxes.created_at is the first gen's and is
+--     never moved, so a gen whose predecessor left no row -- the previous
+--     binary superseded it -- has no known beginning, and says so rather
+--     than borrow the first gen's.
+--
+-- Never the gen's token hash: the row says when a sandbox lived and why it
+-- was replaced, nothing that opened it.
+--
+-- # Existing rows
+--
+-- None: no release has written the table. The gens superseded before this
+-- one are not rebuilt.
+--
+-- # Locks
+--
+-- Three catalog changes that rewrite nothing, under ACCESS EXCLUSIVE on
+-- sandbox_history for the file's one implicit transaction. No statement of
+-- the previous binary touches the table.
+--
+-- # Rolling deploy
+--
+-- The previous binary supersedes gens without a row here, as it always has:
+-- a session it respawns during the rollout has a hole in its history, and
+-- the gen after the hole reads "beginning unknown".
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 223"). With the control plane scaled to zero, either keep the
+-- columns and the rows (`migrate force 221`; this file, run again, keeps
+-- them) or run the down.
+ALTER TABLE sandbox_history ADD COLUMN IF NOT EXISTS replaced_by TEXT;
+ALTER TABLE sandbox_history ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+ALTER TABLE sandbox_history ALTER COLUMN created_at DROP NOT NULL;

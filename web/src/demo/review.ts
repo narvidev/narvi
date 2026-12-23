@@ -183,6 +183,9 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             description: 'A delivery with no signature header was treated as unsigned instead of being refused.',
             status: 'fixed',
             fixedHeadSha: REVIEW_HEAD,
+            defectClass: 'input_validation',
+            repairScope: 'local',
+            reportedRepairScope: 'local',
           }),
           finding({
             identityHash: '3e5b0d9a6c21',
@@ -201,6 +204,11 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             description: 'The signature comparison uses ===, which returns as soon as one character differs: the time it takes leaks how much of a forged signature is right.',
             suggestedFix: '-  return sig === hmac(body, secret)\n+  return timingSafeEqual(Buffer.from(sig), Buffer.from(hmac(body, secret)))',
             status: 'open',
+            // §26.1: the same cause shows elsewhere, and the search finds it.
+            defectClass: 'authorization_identity',
+            repairScope: 'pattern',
+            reportedRepairScope: 'pattern',
+            repairLocator: "rg -n 'sig(nature)? ===' src/webhooks",
           }),
           finding({
             identityHash: 'c4a9f6b3e518',
@@ -212,6 +220,12 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             status: 'open',
             source: 'counter_review',
             additionCheck: 'checked',
+            // §26.1: the class of the missing header this review confirmed
+            // fixed, raised again by it: the server asks for a rethink.
+            defectClass: 'input_validation',
+            repairScope: 'rethink',
+            reportedRepairScope: 'local',
+            rethinkAfter: { identityHash: 'a2f6c8e0d317', headSha: REVIEW_HEAD },
           }),
           // §26.1: a finding resting on what the reviewer could not read keeps
           // its severity and waits on a person, not the author.
@@ -223,6 +237,9 @@ function seedReviews(startMs: number): Map<string, StoredReview> {
             description: 'The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no secret set accepts any signature.',
             status: 'open',
             standing: 'could_not_read',
+            defectClass: 'authorization_identity',
+            repairScope: 'local',
+            reportedRepairScope: 'local',
             couldNotRead: { kind: 'dependency_source', reference: '@acme/signing 3.2.0, src/hmac.ts' },
           }),
         ],

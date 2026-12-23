@@ -359,15 +359,18 @@ func (b *Builder) Run(ctx context.Context) error {
 func (b *Builder) runBuildPump(ctx context.Context) error {
 	ticker := time.NewTicker(b.timeouts.ImageBuildPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerImageBuild)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := b.PumpOnce(ctx); err != nil {
+			err := b.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("imagebuild: tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }
@@ -378,15 +381,18 @@ func (b *Builder) runBuildPump(ctx context.Context) error {
 func (b *Builder) runRefreshPump(ctx context.Context) error {
 	ticker := time.NewTicker(b.timeouts.ImageRefreshCheckInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerImageRefresh)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := b.RefreshOnce(ctx); err != nil {
+			err := b.RefreshOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("imagebuild: refresh tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

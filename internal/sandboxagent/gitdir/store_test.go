@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir"
 	"github.com/narvidev/narvi/internal/sandboxagent/gitdir/gitdirtest"
 	"github.com/narvidev/narvi/internal/sandboxagent/githarden"
@@ -45,6 +46,15 @@ func wantStoreConfig(repoURL string) []string {
 
 func storeIn(l gitdirtest.Layout) githarden.Store {
 	return githarden.Store{GitDir: filepath.Join(l.GitDirRoot, "repo")}
+}
+
+// TestSessionConfigEnvVar_MatchesBoot: the name this package takes out of
+// the store's own git environment, a copy (importing boot would cycle), is
+// boot's.
+func TestSessionConfigEnvVar_MatchesBoot(t *testing.T) {
+	if got := gitdir.SessionConfigEnvVarForTest(); got != boot.SessionConfigEnvVar {
+		t.Errorf("gitdir strips %q from the store's git, want boot's %q", got, boot.SessionConfigEnvVar)
+	}
 }
 
 func ensureStore(t *testing.T, sup *supervisor.Supervisor, store githarden.Store, repoURL string) bool {
@@ -162,6 +172,52 @@ func TestEnsureStore_KeepsAPersistedStore(t *testing.T) {
 	}
 	if got := l.Git(t, l.Root, "--git-dir="+store.GitDir, "rev-parse", "refs/remotes/origin/main"); got != want {
 		t.Errorf("refs/remotes/origin/main = %s after EnsureStore, want %s", got, want)
+	}
+}
+
+// TestEnsureStore_RemovesWhatACutReceiveLeft: the directory of a receive
+// the sandbox stopped in the middle, and git's own temporary files, are
+// gone before anything is written to the store, so that a store that filled
+// the disk can be booted; what the store holds stays.
+func TestEnsureStore_RemovesWhatACutReceiveLeft(t *testing.T) {
+	l := gitdirtest.NewLayout(t, gitdirtest.Self())
+	origin, store := newOrigin(t, l), storeIn(l)
+	ensureStore(t, supervisor.New(), store, testRepoURL)
+	l.Git(t, l.Root, "--git-dir="+store.GitDir, "fetch", "-q", origin, "+refs/heads/*:refs/remotes/origin/*")
+	want := gitdirtest.Snapshot(t, store.GitDir)
+	left := []string{"incoming-1/objects/pack/tmp_pack_a", "incoming-1/HEAD", "objects/pack/tmp_pack_b", "objects/pack/tmp_idx_c", "objects/ff/tmp_obj_d", "objects/tmp_objdir-e/pack/pack-f.pack"}
+	for _, name := range left {
+		path := filepath.Join(store.GitDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("mkdir for %s: %v", name, err)
+		}
+		if err := os.WriteFile(path, []byte("cut"), 0o400); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	sup := supervisor.New()
+	written := false
+	sup.Observe(func(spec supervisor.Spec) {
+		if written = written || slices.Contains(spec.Args, "config"); !written {
+			return
+		}
+		for _, name := range left {
+			if _, err := os.Lstat(filepath.Join(store.GitDir, name)); err == nil {
+				t.Errorf("%s is still there when git %v runs", name, spec.Args)
+			}
+		}
+	})
+
+	ensureStore(t, sup, store, testRepoURL)
+
+	if !written {
+		t.Fatalf("the config was not written, so this test proves nothing")
+	}
+	got := gitdirtest.Snapshot(t, store.GitDir)
+	delete(got, "objects/ff") // the directory a loose object would be in
+	delete(want, "objects/ff")
+	if !maps.Equal(got, want) {
+		t.Errorf("the store after the boot = %v, want it as it was before the cut receive, %v", got, want)
 	}
 }
 

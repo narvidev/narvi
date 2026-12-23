@@ -146,15 +146,33 @@ func TestPiCredentials(t *testing.T) {
 // TestPiInstructions: Narvi's header, then the manifest, which pi reads
 // nowhere else; a placeholder until the boot rendered it.
 func TestPiInstructions(t *testing.T) {
-	got := string(piInstructions("| Repo | Role |\n"))
+	got := string(piInstructions("| Repo | Role |\n", nil))
 	if !strings.HasPrefix(got, piInstructionsHeader) || !strings.HasSuffix(got, "| Repo | Role |\n") {
 		t.Errorf("piInstructions = %q", got)
 	}
-	if early := string(piInstructions("")); !strings.Contains(early, "still being prepared") {
+	if early := string(piInstructions("", nil)); !strings.Contains(early, "still being prepared") {
 		t.Errorf("piInstructions before the manifest = %q", early)
 	}
 	if !strings.Contains(piInstructionsHeader, "stopped") {
 		t.Error("the instructions do not say a mode change stops what the previous process left running")
+	}
+}
+
+// TestPiInstructions_Configured: the agent configuration's instructions
+// follow the manifest, under their own heading, in order, one paragraph
+// each whatever line breaks an instruction ends with; none leaves the text
+// as it was.
+func TestPiInstructions_Configured(t *testing.T) {
+	got := string(piInstructions("| Repo | Role |\n", []string{"Run make test before a commit.\n\n", "Answer in English."}))
+	want := piInstructionsHeader + "| Repo | Role |\n\n" + piConfiguredInstructionsHeader + "Run make test before a commit.\n\nAnswer in English.\n"
+	if got != want {
+		t.Errorf("piInstructions =\n%q\nwant\n%q", got, want)
+	}
+	if early := string(piInstructions("", []string{"Be brief."})); !strings.Contains(early, "still being prepared") || !strings.HasSuffix(early, piConfiguredInstructionsHeader+"Be brief.\n") {
+		t.Errorf("piInstructions before the manifest = %q", early)
+	}
+	if none := string(piInstructions("m\n", []string{})); strings.Contains(none, piConfiguredInstructionsHeader) {
+		t.Errorf("piInstructions with no configured instruction = %q", none)
 	}
 }
 
@@ -173,7 +191,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{CapabilityRestricted: tc.restricted}}
-			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5")
+			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piInstall{}, "anthropic/claude-haiku-4-5")
 			if got.CapabilityRestricted != tc.restricted {
 				t.Errorf("pi.Config.CapabilityRestricted = %v, want %v", got.CapabilityRestricted, tc.restricted)
 			}
@@ -188,7 +206,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 func TestDeclaresModelsFile(t *testing.T) {
 	timeouts := platform.DefaultTimeouts()
 	piAdapter := pi.New(piRuntimeConfig(supervisor.New(), boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{}},
-		timeouts, nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5"))
+		timeouts, nil, piInstall{}, "anthropic/claude-haiku-4-5"))
 	t.Cleanup(piAdapter.Close)
 	ocAdapter := opencode.New("http://127.0.0.1:1", timeouts.SSEInactivityTimeout, timeouts.OpenCodeSSEReconnectInterval,
 		timeouts.OpenCodeRequestTimeout, timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff, "1.0.0", "sbx", false)

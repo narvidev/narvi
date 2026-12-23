@@ -22,12 +22,14 @@ import (
 )
 
 // boundStep scripts one connection of boundServer: the
-// platform.MaxFrameBytesHeader its handshake states ("" for none), and how
-// many frames after the agent's ready it reads before closing the
-// connection (0: until the agent goes).
+// platform.MaxFrameBytesHeader its handshake states ("" for none), its
+// platform.RequestSegmentsHeader ("" for none), and how many frames after
+// the agent's ready it reads before closing the connection (0: until the
+// agent goes).
 type boundStep struct {
-	header string
-	frames int
+	header   string
+	segments string
+	frames   int
 }
 
 // receivedFrame is one frame boundServer read, after the connection's
@@ -60,6 +62,9 @@ func (s *boundServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if step.header != "" {
 		w.Header().Set(platform.MaxFrameBytesHeader, step.header)
+	}
+	if step.segments != "" {
+		w.Header().Set(platform.RequestSegmentsHeader, step.segments)
 	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -517,4 +522,63 @@ func TestBestEffortSend_LiveFrameNoCutFits_WarnedOnItsConnection(t *testing.T) {
 	if frames, conns := len(srv.frames(0)), srv.connCount(); frames != 1 || conns != 1 {
 		t.Fatalf("%d frames on %d connections, want the one warning on the first", frames, conns)
 	}
+}
+
+// TestRequestSegment_WrittenOnlyWhereTheHandshakeStatesIt: a
+// request_segment (technical plan §52.4) goes out, live or replayed, only
+// on a connection whose control plane stated that it consumes the event.
+// On any other -- one built before the event, met during a deploy or after
+// a rollback -- it is held back with no warning, the events around it
+// written as they are; and it stays buffered, so the next connection that
+// states it is sent it, in its place.
+func TestRequestSegment_WrittenOnlyWhereTheHandshakeStatesIt(t *testing.T) {
+	t.Parallel()
+
+	bound := strconv.Itoa(platform.MaxEventFrameBytes)
+	srv := &boundServer{
+		steps: []boundStep{
+			{header: bound, frames: 2},
+			{header: bound, segments: platform.RequestSegmentsHeaderValue, frames: 4},
+		},
+		fallback: boundStep{header: bound},
+	}
+	bridge, ctx := startBoundBridge(t, srv)
+	token := func(id string) sandboxws.Token {
+		return sandboxws.Token{Type: "token", MessageId: id, SessionId: testSessionID, Gen: testGen, Text: "t"}
+	}
+	segment := func(id string) sandboxws.RequestSegment {
+		return sandboxws.RequestSegment{Type: "request_segment", MessageId: id, SessionId: testSessionID, Gen: testGen,
+			PromptMessageId: "p1", Sha256: strings.Repeat("ab", 32), Chunk: 0, Chunks: 1, Data: "aGVsbG8="}
+	}
+	send := func(msg any) {
+		t.Helper()
+		if err := bridge.SendBestEffort(ctx, msg); err != nil {
+			t.Fatalf("SendBestEffort: %v", err)
+		}
+	}
+	wantFrames := func(conn int, want ...string) {
+		t.Helper()
+		var got []string
+		for _, f := range srv.waitFrames(t, conn, len(want)) {
+			got = append(got, viewOf(t, f.data).MessageID)
+		}
+		if strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Fatalf("connection %d carried %v, want %v", conn, got, want)
+		}
+	}
+
+	// Live, on a control plane that does not state it: held back.
+	send(token("a"))
+	srv.waitFrames(t, 1, 1)
+	send(segment("s1"))
+	send(token("b"))
+	wantFrames(1, "a", "b")
+	// Replayed on one that does, then live on it.
+	srv.waitFrames(t, 2, 3)
+	send(segment("s2"))
+	wantFrames(2, "a", "s1", "b", "s2")
+	// Replayed on one that does not again, though each was written before.
+	srv.waitFrames(t, 3, 2)
+	send(token("c"))
+	wantFrames(3, "a", "b", "c")
 }

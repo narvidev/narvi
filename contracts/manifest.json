@@ -1,5 +1,5 @@
 {
-  "version": "1.70.0",
+  "version": "1.73.0",
   "surfaces": [
     {
       "path": "rest/v1/dtos.schema.json",
@@ -33,6 +33,7 @@
   ],
   "openEnums": [
     "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/provider",
+    "rest/v1/dtos.schema.json#/$defs/ProviderCredential/properties/provider",
     "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/declaredEfforts/items",
     "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/defaultEffort",
     "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/status",
@@ -76,6 +77,9 @@
     "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/standing",
     "rest/v1/dtos.schema.json#/$defs/ReviewFinding/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/status",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/defectClass",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/repairScope",
+    "rest/v1/dtos.schema.json#/$defs/ReviewReadoutFinding/properties/reportedRepairScope",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingStatusCount/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewAnalyticsFindingSourceCount/properties/status",
     "rest/v1/dtos.schema.json#/$defs/ReviewEngineBundle/properties/mode",
@@ -89,6 +93,12 @@
     "rest/v1/dtos.schema.json#/$defs/DecisionInboxItem/properties/kind",
     "sandbox-ws/v1/events.schema.json#/$defs/CheckoutResult/properties/repos/items/properties/outcome",
     "sandbox-ws/v1/events.schema.json#/$defs/ExecutionComplete/properties/interruption",
-    "sandbox-ws/v1/events.schema.json#/$defs/ExecutionComplete/properties/refusal"
+    "sandbox-ws/v1/events.schema.json#/$defs/ExecutionComplete/properties/refusal",
+    "sandbox-ws/v1/commands.schema.json#/$defs/ModelsFileEntry/properties/provider"
+  ],
+  "openPatterns": [
+    "rest/v1/dtos.schema.json#/$defs/AddedModel/properties/modelId",
+    "sandbox-ws/v1/commands.schema.json#/$defs/ModelsFileEntry/properties/id",
+    "session-config/v1/session-config.schema.json#/$defs/SessionConfig/properties/agentRuntime/properties/defaultModel"
   ]
 }

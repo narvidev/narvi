@@ -259,6 +259,27 @@ func TestWebhookHandler_Created_CreatesSessionAndTurn(t *testing.T) {
 	}
 }
 
+// TestWebhookHandler_Created_WithANUL proves an issue holding a NUL, which
+// Postgres refuses, still creates its session and its turn, the NUL marked.
+func TestWebhookHandler_Created_WithANUL(t *testing.T) {
+	pool := newTestPool(t)
+	body := bytes.ReplaceAll(agentSessionCreatedPayload("agent-session-nul-1", "org-nul-1"), []byte("checkout page"), []byte(`checkout\u0000 page`))
+	if rec := postWebhook(t, linear.NewWebhookHandler(newHandlerDeps(t, pool)), body, "delivery-nul-1"); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var title, prompt string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT s.title, t.prompt FROM linear_agent_sessions l JOIN sessions s ON s.id = l.session_id JOIN turns t ON t.session_id = s.id WHERE l.agent_session_id = 'agent-session-nul-1'`,
+	).Scan(&title, &prompt); err != nil {
+		t.Fatalf("read the session and its turn: %v", err)
+	}
+	for name, got := range map[string]string{"title": title, "prompt": prompt} {
+		if !strings.Contains(got, "checkout\uFFFD page") {
+			t.Errorf("%s = %q, want the marked NUL", name, got)
+		}
+	}
+}
+
 // TestWebhookHandler_Prompted_ForwardsEpistemicCheckDefault is the
 // test-wiring bundle's own addition (adversarial review): proves Deps.
 // EpistemicCheckDefault (webhook.go) actually reaches handlePrompted's own

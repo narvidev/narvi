@@ -10,6 +10,135 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.73.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): five optional properties of
+  `ReviewReadoutFinding`. `defectClass` is what fails, as the finding's
+  latest publication named it. `repairScope` is how wide its fix must be, as
+  the server answers it: `rethink` when the server asks for one,
+  `reportedRepairScope`, the reviewer's own, otherwise. `repairLocator` is a
+  `pattern`'s search. `rethinkAfter` (`FindingRethinkAfter`) is the earlier
+  finding whose class came back after its fix, and the head that fix
+  reached. Each is absent when there is nothing to say.
+- Changed: `ReviewReadoutFinding.couldNotRead`'s `reference` is served as
+  the reviewer wrote it, `<` and `>` no longer entity-escaped, as
+  `repairLocator` is. A consumer renders both as text.
+
+### manifest.json
+
+- Added: `ReviewReadoutFinding`'s `defectClass`, `repairScope` and
+  `reportedRepairScope` join `openEnums`.
+
+## [1.72.0]
+
+### sandbox-ws/v1/commands.schema.json
+
+- Added (technical plan §52.4): `Prompt.requestStore`, optional, sent only
+  as `true` on a turn that stores its steps' exact provider requests:
+  every repository of its session has the request store on and the
+  deployment has a trace key, decided when the control plane sends the
+  prompt. Absent on every other turn, whose prompt is byte for byte what
+  it was, and when the frame with it would be longer than the agent
+  reads. A property added, not required: MINOR (row 2).
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §52.4): `RequestSegment`, the `request_segment`
+  event, a new member of the root `oneOf`: one chunk (at most 524288 bytes
+  of data, base64) of one segment of a step's request, named by the
+  segment's sha256, its chunk and chunk count, and the `promptMessageId`
+  of the turn it belongs to. Sent only on a turn whose prompt set
+  `requestStore`, and only on a connection whose handshake response
+  carries `X-Request-Segments: 1` (`platform.RequestSegmentsHeader`),
+  which a control plane that consumes the event sends; the control plane
+  consumes it into the request store and never stores it in the session's
+  events. Not critical: no `ackId`.
+  A new `$defs` entry (row 32) and a new member of a discriminated union
+  (row 28) grade MINOR. Its upper bounds (512 KiB of data, 129 chunks) are
+  held by the control plane, which checks them before it decodes the data:
+  the compatibility checker grades no maximum.
+- Added: `StepManifest.requestParts`, optional, with its item `RequestPart`
+  (`sha256`, `bytes`, `kind`, `ref`): the step's request laid out in parts,
+  each a segment by its sha256 and length, on a turn that stores. Every
+  string is bound by a pattern, so the manifest still carries no text but
+  paths. A property added, not required, and a new `$defs` entry: MINOR
+  (rows 2 and 32). The layout's bounds (10240 parts, 64 MiB announced) are
+  the domain's (`decisiontrace.RequestLayout.Validate`).
+
+## [1.71.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §27.2, docs/DECISIONS.md "Where an MCP server's
+  credential comes from"): `AgentConfigMCPServer.secretEnv` (a command
+  server's) and `AgentConfigMCPServer.secretHeaders` (a url server's), by
+  name, each value an `AgentConfigSecretReference`: the name of the
+  sandbox secret the value is read from at delivery, and an optional
+  literal `prefix` before it (`Bearer ` for an `Authorization` header whose
+  secret holds the token alone). The document holds the secret's name and
+  never its value. A name is in `env` or in `secretEnv`, a header in
+  `headers` or in `secretHeaders` whatever its case, never both: a `400`
+  naming where. The server refuses a secret's name that a sandbox secret
+  could not have, as it refuses any other mistake in the document; whether
+  the secret exists is read at delivery, where one the session does not
+  have leaves its server out of that session, which is warned of it.
+- Added: `AgentConfigSecretReference`, `{ secret, prefix? }`.
+- Described: `AgentConfigMCPServer.command` and each of its `args` does
+  not start with `~`, which a runtime would read as a home directory (pi
+  reads it as its own, not the server's), and a server with
+  `secretHeaders` has an `https` url, or an `http` one to loopback
+  (`localhost`, 127.0.0.0/8, `::1`), so a secret never crosses the network
+  in clear. The server refuses either with a `400` naming where; the
+  sandbox agent leaves a stored document holding one out, with a warning.
+  A description changed: PATCH (row 35).
+- Two optional properties added to a definition a request and a response
+  both reach, and one `$defs` entry added: MINOR (rows 2 and 32). Every
+  other document stored before reads unchanged.
+
+### controlplane/testdata/routes.golden
+
+- Added: `POST /sessions/{sessionID}/agent-config`, the sandbox agent's
+  delivery route of the agent configuration documents (the global one and
+  the session's environment's, authenticated as every delivery route is,
+  neither for a pull request's review session). One route added: MINOR
+  (row 41).
+
+No MCP tool's schema changed.
+
+## [1.70.1]
+
+### manifest.json
+
+- Added: `openPatterns`, the patterns a later version may widen, read from
+  the merge-base manifest as `openEnums` is ("Relaxations"): a changed
+  pattern it lists is MINOR when the new pattern accepts every string the
+  old one did, which the checker proves over the two patterns, and MAJOR
+  otherwise (row 22). It lists `AddedModel.modelId`, `ModelsFileEntry.id`
+  and `SessionConfig.agentRuntime.defaultModel`.
+- Changed: `ProviderCredential.provider` and `ModelsFileEntry.provider`
+  join `openEnums`. No value is added and no pattern widened here: opening
+  one and using the opening are two different changes, and no row of the
+  rule table grades an entry, so the bump is a PATCH.
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ProviderCredential.provider`
+  is an open enum and `AddedModel.modelId` an open pattern.
+
+### sandbox-ws/v1/commands.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ModelsFileEntry.provider` is
+  an open enum and `ModelsFileEntry.id` an open pattern; an agent that
+  predates a later value refuses it with the whole command.
+
+### session-config/v1/session-config.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `agentRuntime.defaultModel` is
+  an open pattern; an agent that predates a later value refuses to boot on
+  it.
+
 ## [1.70.0]
 
 ### rest/v1/dtos.schema.json

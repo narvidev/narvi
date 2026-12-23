@@ -2090,13 +2090,54 @@ export interface ReviewReadoutFinding {
    */
   standing: 'blocking' | 'could_not_read' | 'optional' | 'suggestion' | 'resolved' | 'dismissed';
   /**
-   * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing.
+   * Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing. Its reference is served as the reviewer wrote it, less placeholder tokens: a consumer renders it as text.
    */
   couldNotRead?: FindingCouldNotRead | null;
   /**
    * Technical plan 22.1.2: the head of the whole review that confirmed this finding fixed, present only while its status is 'fixed', absent or null otherwise. A later verdict that restates the finding, or the pull request's newest verdict posted at a head where it was stated, ends the confirmation, and a rebuttal makes it rebutted again; the field goes with the status.
    */
   fixedHeadSha?: string | null;
+  /**
+   * Technical plan 26.1: what fails, from the reviewer's closed list, as the finding's latest publication named it. Absent when it named none: a low finding may, and a finding from before the list does. An open enum: a later list adds classes without a MAJOR, so a consumer shows one it does not know as it arrives. Display only: nothing that decides a standing, a count or a merge reads it.
+   */
+  defectClass?:
+    | 'input_validation'
+    | 'error_path'
+    | 'concurrency_ordering'
+    | 'authorization_identity'
+    | 'resource_bounds'
+    | 'data_integrity'
+    | 'contract_compatibility'
+    | 'test_only';
+  /**
+   * Technical plan 26.1: how wide the finding's fix must be: 'local' (the cited place), 'pattern' (every place the same cause shows, which repairLocator finds) or 'rethink' (the approach itself). The server's answer: 'rethink' when it asks for one itself (rethinkAfter), the reviewer's own scope (reportedRepairScope) otherwise. Absent when neither named one. An open enum: a consumer shows a value it does not know as it arrives. Display only, as defectClass is.
+   */
+  repairScope?: 'local' | 'pattern' | 'rethink';
+  /**
+   * The scope the reviewer wrote on the finding's latest publication, whatever the server asks for; absent when it wrote none. An open enum, as repairScope is.
+   */
+  reportedRepairScope?: 'local' | 'pattern' | 'rethink';
+  /**
+   * Present when reportedRepairScope is 'pattern', absent otherwise: the search or the symbol that finds every place the same cause shows, as the reviewer wrote it less placeholder tokens. Reviewer text, at most 512 bytes when posted: a consumer renders it as text.
+   */
+  repairLocator?: string;
+  rethinkAfter?: FindingRethinkAfter;
+}
+/**
+ * Why the server asks for a rethink of a finding (technical plan 26.1): its defect class came back after another finding of the same pull request was fixed. Absent on a finding the server asks for none of, and once it no longer reads true (the finding dismissed, or that fix no longer holding).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "FindingRethinkAfter".
+ */
+export interface FindingRethinkAfter {
+  /**
+   * The earlier finding, another of the same readout's findings.
+   */
+  identityHash: string;
+  /**
+   * The head that finding's fix reached: the head of the review that confirmed it, or the commit that applied its suggestion. Null when none was recorded.
+   */
+  headSha: string | null;
 }
 /**
  * One prior verdict on this PR, summarized for the merge readout's own 'History' rail (§26.1 item 5) -- never the full ReviewReadoutVerdict shape, which only the latest verdict needs in full.
@@ -3066,7 +3107,7 @@ export interface ProviderCredential {
    */
   scopeTarget: string | null;
   /**
-   * Matches Postgres provider_credential_provider exactly.
+   * Matches Postgres provider_credential_provider exactly. An OPEN enum (manifest.json's openEnums): a consumer MUST tolerate a value it does not recognise.
    */
   provider: 'google' | 'anthropic' | 'openai';
   /**
@@ -3194,7 +3235,7 @@ export interface AgentConfig {
   updatedAt: string;
 }
 /**
- * An agent configuration document's closed shape: mcpServers, instructions, or both, and no other key at any level; the server refuses anything else with a 400 naming where it is (internal/domain/agentconfig.Parse). Every value is literal: no runtime's substitution syntax applies to it. Bounds the server enforces: 256 KiB in all, 32 servers, 32 instructions.
+ * An agent configuration document's closed shape: mcpServers, instructions, or both, and no other key at any level; the server refuses anything else with a 400 naming where it is (internal/domain/agentconfig.Parse). Every value is literal: no runtime's substitution syntax applies to it. A credential is not written in the document: secretEnv and secretHeaders name the sandbox secret it is read from at delivery. Bounds the server enforces: 256 KiB in all, 32 servers, 32 instructions.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AgentConfigDocument".
@@ -3212,18 +3253,18 @@ export interface AgentConfigDocument {
   instructions?: string[];
 }
 /**
- * One MCP server: a command (a local program speaking MCP over stdin and stdout: command, with args and env) or a url (an MCP server over HTTP: url, with headers), never both and never neither. A command server takes no headers, a url server no args or env. Each value is one line of at most 4 KiB; a server takes at most 64 args, 64 env entries and 64 headers.
+ * One MCP server: a command (a local program speaking MCP over stdin and stdout: command, with args, env and secretEnv) or a url (an MCP server over HTTP: url, with headers and secretHeaders), never both and never neither. A command server takes no headers or secretHeaders, a url server no args, env or secretEnv. Each value is one line of at most 4 KiB; a server takes at most 64 args, and at most 64 entries in each of env, secretEnv, headers and secretHeaders.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "AgentConfigMCPServer".
  */
 export interface AgentConfigMCPServer {
   /**
-   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args.
+   * The one executable a command server runs, never a command line: it holds no whitespace, its arguments go in args. It does not start with ~, which a runtime would read as a home directory: the path is written whole.
    */
   command?: string;
   /**
-   * The command's arguments.
+   * The command's arguments, each literal: none starts with ~, which a runtime would read as a home directory.
    */
   args?: string[];
   /**
@@ -3231,6 +3272,12 @@ export interface AgentConfigMCPServer {
    */
   env?: {
     [k: string]: string;
+  };
+  /**
+   * Added to the command's environment too, by name (the rule env's names follow), each value read at delivery from the sandbox secret its reference names, so the document holds the secret's name and never its value. A name is in env or in secretEnv, never both.
+   */
+  secretEnv?: {
+    [k: string]: AgentConfigSecretReference;
   };
   /**
    * A url server's endpoint: an absolute http or https URL carrying no credentials.
@@ -3242,6 +3289,28 @@ export interface AgentConfigMCPServer {
   headers?: {
     [k: string]: string;
   };
+  /**
+   * Sent with every request to a url server too, by name (an HTTP token), each value read at delivery from the sandbox secret its reference names. A header is in headers or in secretHeaders, never both, whatever its case. A server with secretHeaders has an https url, or an http one to loopback (localhost, 127.0.0.0/8, ::1): a secret never crosses the network in clear.
+   */
+  secretHeaders?: {
+    [k: string]: AgentConfigSecretReference;
+  };
+}
+/**
+ * A value read at delivery from a sandbox secret (§27.1): prefix, a literal, then the secret's value, the one the session's commands see under that name (repository, then environment, then global). A secret the session does not have leaves its server out of that session, which is warned of it; its other servers run.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "AgentConfigSecretReference".
+ */
+export interface AgentConfigSecretReference {
+  /**
+   * The sandbox secret's name, accepted as a sandbox secret's name is: uppercase letters, digits and _, not starting with a digit, outside the reserved names.
+   */
+  secret: string;
+  /**
+   * Comes before the secret's value: `Bearer ` for an Authorization header whose secret holds the token alone. One line of at most 4 KiB.
+   */
+  prefix?: string;
 }
 /**
  * One opencode_configs row's own REST wire shape (§27.2, migrations/000091_opencode_configs.up.sql). Returned by GET/PUT /api/environments/{environmentID}/opencode-config and GET/PUT /api/opencode-config (global). UNLIKE SandboxSecret/ProviderCredential, document is returned in FULL, plaintext -- this is configuration a human reads and edits in Settings, not secret material (that table's own top migration comment); anything secret-shaped belongs in sandbox_secrets and is referenced from document via OpenCode's own {env:VAR} substitution.
@@ -3790,7 +3859,7 @@ export interface AddedModel {
    */
   provider: 'anthropic' | 'google' | 'openai';
   /**
-   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>".
+   * The provider's id of the model, with no provider prefix: a turn names it "<provider>/<modelId>". An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, so a consumer MUST tolerate a value this pattern refuses.
    */
   modelId: string;
   /**

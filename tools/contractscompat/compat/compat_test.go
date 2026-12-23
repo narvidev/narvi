@@ -34,12 +34,13 @@ type wantFinding struct {
 // row 1 to construct, because the table itself never assigns row 1 any
 // other severity).
 type corpusCase struct {
-	name      string
-	ruleID    string
-	baseDefs  map[string]any
-	headDefs  map[string]any
-	defName   string
-	openEnums map[string]bool
+	name         string
+	ruleID       string
+	baseDefs     map[string]any
+	headDefs     map[string]any
+	defName      string
+	openEnums    map[string]bool
+	openPatterns map[string]bool
 
 	p2cWant *wantFinding // set for "dual" rows: expected finding under DirP2C
 	c2pWant *wantFinding // set for "dual" rows: expected finding under DirC2P
@@ -366,6 +367,68 @@ var corpus = []corpusCase{
 		baseDefs: defsOf("Value", schemaObj("type", "string", "pattern", "^[a-z]+$")),
 		headDefs: defsOf("Value", schemaObj("type", "string", "pattern", "^[0-9]+$")),
 		fixed:    &wantFinding{"22", SeverityMajor},
+	},
+	{
+		name:         "row22 pattern widened, open",
+		ruleID:       "22",
+		defName:      "Value",
+		baseDefs:     defsOf("Value", schemaObj("type", "string", "pattern", "^[a-z]+$")),
+		headDefs:     defsOf("Value", schemaObj("type", "string", "pattern", "^[a-z/]+$")),
+		openPatterns: map[string]bool{"#/$defs/Value": true},
+		fixed:        &wantFinding{"22", SeverityMinor},
+	},
+	{
+		// The pattern twin of openEnums' F1: a consumer bound to A's
+		// closed pattern is not told of a wider one by B's opening.
+		name:    "row27 ref retargeted, wider pattern open at the NEW target only (must stay MAJOR)",
+		ruleID:  "27",
+		defName: "Wrapper",
+		baseDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/A"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		headDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/B"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		openPatterns: map[string]bool{"#/$defs/B": true},
+		fixed:        &wantFinding{"27", SeverityMajor},
+	},
+	{
+		name:    "row27 ref retargeted, wider pattern open at the OLD target only (must stay MAJOR)",
+		ruleID:  "27",
+		defName: "Wrapper",
+		baseDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/A"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		headDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/B"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		openPatterns: map[string]bool{"#/$defs/A": true},
+		fixed:        &wantFinding{"27", SeverityMajor},
+	},
+	{
+		name:    "row27 ref retargeted, wider pattern open at BOTH targets",
+		ruleID:  "27",
+		defName: "Wrapper",
+		baseDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/A"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		headDefs: map[string]any{
+			"Wrapper": schemaObj("type", "object", "properties", schemaObj("value", schemaObj("$ref", "#/$defs/B"))),
+			"A":       schemaObj("type", "string", "pattern", "^[a-z]+$"),
+			"B":       schemaObj("type", "string", "pattern", "^[a-z/]+$"),
+		},
+		openPatterns: map[string]bool{"#/$defs/A": true, "#/$defs/B": true},
+		fixed:        &wantFinding{"27", SeverityMinor},
 	},
 	{
 		name:    "row23 additionalProperties false to true",
@@ -787,7 +850,7 @@ func TestCorpus(t *testing.T) {
 				if want == nil {
 					return
 				}
-				findings, err := DiffDef(tc.baseDefs, tc.headDefs, tc.defName, dir, tc.openEnums)
+				findings, err := diffDef(tc.baseDefs, tc.headDefs, tc.defName, dir, tc.openEnums, tc.openPatterns)
 				if err != nil {
 					t.Fatalf("DiffDef(%s): unexpected error: %v", dir, err)
 				}

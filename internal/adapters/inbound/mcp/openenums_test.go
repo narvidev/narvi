@@ -784,6 +784,34 @@ func TestOpenEnumPaths_EveryManifestEntryResolves(t *testing.T) {
 	}
 }
 
+// TestOutputSchemas_ReachNoOpenPattern: the bundler opens enums, not
+// patterns, so a tool whose output came to hold a pattern the manifest
+// lists under openPatterns would advertise it closed, and a client that
+// validates would refuse a value a later version accepts.
+func TestOutputSchemas_ReachNoOpenPattern(t *testing.T) {
+	var m struct {
+		OpenPatterns []string `json:"openPatterns"`
+	}
+	if err := json.Unmarshal([]byte(contracts.ManifestJSON), &m); err != nil {
+		t.Fatalf("parse contracts/manifest.json: %v", err)
+	}
+	var entries []string
+	for _, e := range m.OpenPatterns {
+		if strings.HasPrefix(e, restSurface+"#") {
+			entries = append(entries, e)
+		}
+	}
+	if len(entries) == 0 {
+		t.Fatal("contracts/manifest.json lists no rest/v1 open pattern: this test checks nothing")
+	}
+	specs, _, outs := advertisedTools(t)
+	for i, spec := range specs {
+		if reached := reachableOpenEnums(t, entries, bundledDefsOf(t, spec.Name, outs[i])); len(reached) > 0 {
+			t.Errorf("%s's output reaches the open patterns %v: publish them open, as openBundledEnums does an enum", spec.Name, reached)
+		}
+	}
+}
+
 // TestParseOpenEnumPaths_RefusesWhatItCannotOpen drives the manifest
 // parser over made-up $defs: every entry either resolves to the node it
 // names, or is an error. None is ever skipped for failing to resolve.

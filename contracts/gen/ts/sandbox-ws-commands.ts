@@ -57,17 +57,21 @@ export interface Prompt {
    * @minItems 1
    */
   models?: [ModelsFileEntry, ...ModelsFileEntry[]];
+  /**
+   * Technical plan §52.4, contracts 1.72.0: true when this turn stores its steps' exact provider requests, decided when the control plane sends it: every repository of its session has the request store on (repo_settings.request_store_enabled) and the deployment has a trace key; a session with no repository never stores. The agent then sends, for each step of the turn, the segments of its request the turn has not sent yet as request_segment events, then the step's layout as its step_manifest's requestParts. Sent only as true, and only on a turn that stores: absent on every other turn, which sends neither, its prompt byte for byte what it was before. Absent too when the frame carrying it would be longer than the agent reads: the prompt is then sent without it. An agent that predates it ignores the key and sends neither, and the turn's steps then read not stored.
+   */
+  requestStore?: boolean;
 }
 /**
  * Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the agent declares it to pi. The closed set of facts its models-file entry is built from: the agent derives the entry's chat API from its own generated catalogue's provider, hides every level not in efforts, and writes nothing else, so no key, header, base URL or command can reach pi through it. An entry whose id the agent's generated catalogue lists for the provider is left out, never declared, since a models-file entry with a built-in id would replace that model: the catalogue's model serves a turn naming it, at the catalogue's prices. The agent refuses (the turn ends failed before pi is asked anything) input and output not above 0, contextWindow above 10000000, and a set whose models file would exceed 4 MiB.
  */
 export interface ModelsFileEntry {
   /**
-   * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication.
+   * The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication. An OPEN enum (manifest.json's openEnums): a later version may add a provider, which an agent that predates it refuses with the whole command.
    */
   provider: 'anthropic' | 'google' | 'openai';
   /**
-   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead.
+   * The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, and an agent that predates it refuses such a value with the whole command.
    */
   id: string;
   /**

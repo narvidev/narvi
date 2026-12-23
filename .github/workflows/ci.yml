@@ -95,15 +95,19 @@ jobs:
             echo "$warned advisory scope warning(s) above — this job never fails the build."
           fi
 
-  # ci runs everything that's cheap and needs no Docker: vet, both linters,
-  # the plain (non-integration) unit test suite, and the contracts
-  # codegen-drift/typecheck check. test-integration (below) depends on this
-  # job passing before it spends any matrix-runner/Docker time, preserving
-  # the previous single-job behavior where a vet/lint/test failure stopped
-  # the job before integration tests or contracts-check ever ran -- it just
-  # now fails a few minutes faster, since contracts-check no longer waits
-  # behind test-integration's own ~30 minutes to run.
-  checks:
+  # fast-checks runs every check that runs no test suite: the build, vet, the
+  # linters, the generated files' drift checks and the integration groups'
+  # own check, in a few minutes. The jobs that cost the most wait for it and
+  # for nothing else: checks (the unit tests), the four test-integration legs
+  # and test-integration-postgres-floor then run beside each other. So a
+  # pull request that does not build or lint spends none of them, and one
+  # that does no longer waits for the unit tests before its legs start. A
+  # failing unit test no longer spares the legs: that is the price.
+  #
+  # The default branch's ruleset does not require this job by name. It
+  # requires checks, which fails when this job did not succeed (its first
+  # step), so a failure here blocks a merge all the same.
+  fast-checks:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -162,6 +166,22 @@ jobs:
             exit 1
           fi
 
+      # The model relay refuses a request field it does not know (technical
+      # plan §45.5, docs/DECISIONS.md), and its tests read the requests the
+      # pinned pi-ai package sends: recorded again here, with no network,
+      # they must equal the committed files, so a pi bump that changes a
+      # request meets those tests in the pull request that bumps it.
+      - name: pi relay requests drift
+        run: |
+          set -euo pipefail
+          make pi-relay-requests
+          if [ -n "$(git status --porcelain -- internal/domain/modelrelay/testdata/)" ]; then
+            git --no-pager diff -- internal/domain/modelrelay/testdata/
+            git status --porcelain -- internal/domain/modelrelay/testdata/
+            echo "internal/domain/modelrelay/testdata/ differs from the requests the pinned pi-ai package sends: run 'make pi-relay-requests' and commit the result, never edit it by hand"
+            exit 1
+          fi
+
       # The data files Narvi's pi extension reads are rendered from the Go
       # values they come from (technical plan §17.2, docs/DECISIONS.md):
       # today the sentinel fix's path patterns,
@@ -193,6 +213,96 @@ jobs:
           set -euo pipefail
           make sqlc-install
           make sqlc-check SQLC="$SQLC_BIN_DIR/sqlc"
+
+      - name: Build
+        run: make build
+
+      - name: Vet
+        run: make vet
+
+      - name: Lint (golangci-lint)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        with:
+          version: v2.16.0
+
+      - name: Lint (custom checks)
+        run: go run ./tools/lint/narvichecks ./...
+
+      # Between the checks job and the four test-integration legs (below),
+      # every test runs, and no leg runs a package another one runs.
+      - name: Integration groups
+        run: make integration-groups-check
+
+      # The review bench (evals/README.md, §21.5) replays each case at the
+      # depth its stored triage signals give it, and those signals are left
+      # out of the case hash; this step keeps them what production's
+      # parsers read off the case's diff today, so a parser change or a
+      # hand edit cannot merge with a case at a depth production no longer
+      # gives it. Commits only on a pull request's branch are reached
+      # through its ref (the repository is public: no credential needed);
+      # a commit it cannot read fails the step.
+      - name: Review bench triage signals
+        run: |
+          set -euo pipefail
+          for ref in $(jq -r '.fetchRef' evals/cases/*.json | sort -u | grep '^refs/pull/' || true); do
+            git fetch --no-tags --quiet origin "+$ref:refs/bench/${ref#refs/}"
+          done
+          make eval-triage
+
+      - name: Contracts (schema codegen drift + TS typecheck)
+        run: make contracts-check
+
+  # checks runs the test suites that need no Docker: the unit tests, the
+  # tests that need two users, and the pi extension's own. The ruleset
+  # requires it by name. A job GitHub skips counts as passed there, so this
+  # one is not left to be skipped when fast-checks fails: it runs, and its
+  # first step fails.
+  checks:
+    needs: fast-checks
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: fast-checks succeeded
+        if: needs.fast-checks.result != 'success'
+        run: |
+          echo "::error::fast-checks did not succeed: see that job. The unit tests did not run."
+          exit 1
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # See the fast-checks job's "Read the pinned Node version" step.
+      - name: Read the pinned Node version
+        id: pinned-node
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.engines.node | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' piruntime/package.json)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.pinned-node.outputs.version }}
+          cache: npm
+          cache-dependency-path: |
+            contracts/package-lock.json
+            piruntime/package-lock.json
+
+      # contractscompat's tests walk /contracts as it stands once its
+      # packages are installed.
+      - name: Install contracts dependencies
+        run: npm ci
+        working-directory: contracts
+
+      - name: Install the pinned pi runtime
+        run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: piruntime
 
       # The extension's own tests, on the pinned Node, which strips their
       # types itself: the sentinel fix's path check, its glob matcher
@@ -241,17 +351,6 @@ jobs:
         # never an automatic floating install.
         run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
 
-      - name: Vet
-        run: make vet
-
-      - name: Lint (golangci-lint)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
-        with:
-          version: v2.16.0
-
-      - name: Lint (custom checks)
-        run: go run ./tools/lint/narvichecks ./...
-
       - name: Test
         run: make test
 
@@ -263,25 +362,6 @@ jobs:
       # fails this step instead of skipping.
       - name: Test as two uids
         run: make test-two-uids
-
-      # The review bench (evals/README.md, §21.5) replays each case at the
-      # depth its stored triage signals give it, and those signals are left
-      # out of the case hash; this step keeps them what production's
-      # parsers read off the case's diff today, so a parser change or a
-      # hand edit cannot merge with a case at a depth production no longer
-      # gives it. Commits only on a pull request's branch are reached
-      # through its ref (the repository is public: no credential needed);
-      # a commit it cannot read fails the step.
-      - name: Review bench triage signals
-        run: |
-          set -euo pipefail
-          for ref in $(jq -r '.fetchRef' evals/cases/*.json | sort -u | grep '^refs/pull/' || true); do
-            git fetch --no-tags --quiet origin "+$ref:refs/bench/${ref#refs/}"
-          done
-          make eval-triage
-
-      - name: Contracts (schema codegen drift + TS typecheck)
-        run: make contracts-check
 
   # test-integration restores job-level parallelism for the ~30 minutes of
   # wall-clock ba24c5d's `-p 1` added, WITHOUT reintroducing the host-Docker
@@ -295,37 +375,48 @@ jobs:
   # group-N targets for the WITHIN-group -p value each group actually
   # runs at (verified per group, not uniform across all four).
   #
-  # Groups are bin-packed by measured per-package duration (real green CI
-  # run 30875940504, 2026-08-04, the merge of ba24c5d itself onto main):
-  # internal/adapters/inbound/httpapi alone is ~508s -- roughly as heavy as
-  # everything else in the repo COMBINED (~1270s across the other ~70
-  # packages), because it spins up its own throwaway Postgres container
-  # per test function (~170 of them, no reuse) -- so it gets its own group,
-  # and the rest are bin-packed (longest-processing-time greedy) into three
-  # more groups of ~420s each. That caps the matrix at 4 legs, each roughly
-  # comparable to httpapi's own ~508s floor: adding a 5th+ leg to shave the
-  # other three groups down further wouldn't shorten the matrix's overall
-  # wall-clock (still bottlenecked by httpapi's own single-package ~508s),
-  # it would just multiply GitHub Actions' fixed per-leg overhead (checkout
-  # + Go setup + OpenCode install, ~30-45s each) for no benefit -- see this
-  # PR's own description for the full timing table this was based on.
+  # The groups are balanced on measured durations: the four legs start
+  # together once fast-checks is green, so the longest one sets how long a
+  # pull request waits. Measured on 2026-12-23 over eight green runs
+  # (51211678385, 51212698852, 51213305186, 51214017981, 51214677539,
+  # 51214704519, 51216102082, 51216333130), each leg's whole job, median
+  # and slowest:
   #
-  # By 2026-10-06 that balance had gone: group 4's leg ran 14-19 minutes,
-  # groups 1-3 4-8, and within group 4 the postgres adapter's suite took
-  # 380-603s, passing go test's default 10-minute budget once on main.
-  # Group 3's leg, the shortest, now also runs that suite, alone, once its
-  # own packages are done, on a budget of its own (test-integration-postgres
-  # in the Makefile). httpapi and sessionactor run on budgets of their own
-  # too: the Makefile's "Time budgets" holds the rule and the timings.
+  #   group 1  11.8 min  12.1 min
+  #   group 2   9.1 min  12.6 min
+  #   group 3  24.1 min  25.9 min
+  #   group 4  29.8 min  30.7 min
+  #
+  # on a split that dated from 2026-08-04. Where the time went (the
+  # package's own time, median): postgres 777 s, httpapi 512 s,
+  # autoapproval 486 s, sessionactor 382 s, cmd/sandbox-agent 343 s,
+  # decisioninbox 330 s, controlplane 249 s, opencode 193 s, mcp 155 s,
+  # test/resilience 148 s, workflowengine 137 s, identitylink 124 s,
+  # reviewverdict 119 s, and about 1,500 s over the other packages. A leg
+  # takes about half the sum of its -p 2 packages, plus the whole of the
+  # package it runs alone, plus 130 to 250 s of compilation: that is the
+  # model to balance the next split on, from the "ok" lines of a few green
+  # runs' logs.
+  #
+  # Group 4 has since lost the packages the checks job already runs,
+  # autoapproval first: 855 s of its 1,780 s of package time in run
+  # 51229054858. So it took workflowengine and reviewverdict from group 2,
+  # rather than group 3, whose postgres suite varies the most from run to
+  # run (442 to 862 s). By the model above, the four legs then take about
+  # 17, 17, 15 and 12 minutes.
+  #
   # Still four legs: the default branch's ruleset requires these four by
-  # name, and group 4 is still the longest of them.
+  # name, and a fifth would add its own compilation to runners every open
+  # pull request shares.
   #
   # The exact package groupings live in the Makefile (test-integration-
   # group-1..4), not here, so there's one source of truth for "which
   # packages are in which group" -- see the Makefile's own comment above
-  # those targets for how group 4 (the catch-all for everything not
-  # explicitly bin-packed into 1-3) is computed, so a newly added package
-  # is never silently skipped.
+  # those targets for how group 4 is computed: what the other three don't
+  # name, less the packages the integration tag changes nothing in, whose
+  # tests the checks job already runs. The fast-checks job's "Integration
+  # groups" step fails if a test runs in neither, or a package in two
+  # groups.
   # contracts-compat (§6.3, technical plan's "make /contracts a stable
   # external API") is the required CI gate that classifies every change
   # under /contracts and controlplane/testdata/routes.golden against the
@@ -411,7 +502,7 @@ jobs:
   # is checked against its run by the provenance step below.
   #
   # The cases' triage signals are checked against their diffs in the
-  # required checks job above (make eval-triage), not here.
+  # fast-checks job above (make eval-triage), not here.
   #
   # On a pull request it also names, on the job's summary, what the PR
   # changes that a recorded result is bound to, and what that does to the
@@ -508,7 +599,7 @@ jobs:
               echo
             fi
             if [ -n "$triageChanged" ]; then
-              echo "It changes the review triage. Replay recomputes each case's depth, so only the cases whose depth moves read \"not measured\"; the required checks job fails if a case's signals moved."
+              echo "It changes the review triage. Replay recomputes each case's depth, so only the cases whose depth moves read \"not measured\"; the fast-checks job, and the required checks job with it, fails if a case's signals moved."
               echo
               list "$triageChanged"
               echo
@@ -601,7 +692,7 @@ jobs:
         run: make lint-skills
 
   test-integration:
-    needs: checks
+    needs: fast-checks
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -617,7 +708,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # See the checks job's "Read the pinned Node version" step.
+      # See the fast-checks job's "Read the pinned Node version" step.
       - name: Read the pinned Node version
         id: pinned-node
         run: |
@@ -634,14 +725,12 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: piruntime
 
-      # See the "ci" job's own "Install OpenCode" step for the full
+      # See the checks job's own "Install OpenCode" step for the full
       # rationale (Step 17 §7, the --allow-scripts requirement, the pinned
       # version). Duplicated here rather than shared because each matrix
       # leg is a fully independent runner VM -- this group doesn't need
-      # contracts/'s npm dependencies (that's contracts-check only, which
-      # stays in the "ci" job), just the opencode binary itself for
-      # whichever of groups 2/3/4 exercises the opencode/opencodeproc
-      # packages.
+      # contracts/'s npm dependencies (see checks), just the opencode
+      # binary itself for whichever groups hold a package that spawns it.
       - name: Install OpenCode
         run: npm install -g --allow-scripts=opencode-ai opencode-ai@1.17.15
 
@@ -681,7 +770,7 @@ jobs:
   # the budget test-integration-postgres sets it. No OpenCode install: none
   # of these tests spawns it.
   test-integration-postgres-floor:
-    needs: checks
+    needs: fast-checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -753,9 +842,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      # internal/sandboxagent/gitdir/, githarden/ and supervisor/ are here
-      # because the bridge they make up runs the image's own git (the check
-      # below): a change to any of them is a change to what it proves.
+      # internal/sandboxagent/gitdir/, githarden/ and supervisor/, and the
+      # push (cmd/sandbox-agent/push*), are here because they run the
+      # image's own git (the check below): a change to any of them is a
+      # change to what it proves. cmd/sandbox-agent/piinstall* is what the
+      # builder's check of test variables is about.
       - name: Check for changes to the image, the runtime or sandbox-agent's git bridge
         id: changes
         env:
@@ -763,7 +854,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/)
+          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/ 'cmd/sandbox-agent/push*' 'cmd/sandbox-agent/piinstall*')
           if git diff --name-only "$BASE" "$HEAD" -- "${paths[@]}" | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
@@ -783,10 +874,11 @@ jobs:
       # (internal/sandboxagent/gitdir.Transfer), with whatever git the
       # image ships. This runs that package's bridge tests, the two-uid
       # ones included (as root, the runtime played by uid 65534, a skip
-      # failing them), inside the image with no network, so an image
-      # whose git lacks a flag or the fd helper fails here, not at a boot.
-      # The binary is built on the runner and handed to the container on
-      # stdin: the runtime image carries no Go.
+      # failing them), then the push's own, against a git server on the
+      # container's loopback, inside the image with no network, so an image
+      # whose git lacks a flag or the fd helper fails here, not at a boot or
+      # a push. The binaries are built on the runner and handed to the
+      # container on stdin: the runtime image carries no Go.
       - name: Set up Go
         if: steps.changes.outputs.relevant == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -794,26 +886,31 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run the bridge's tests on the image's git
+      - name: Run the bridge's and the push's tests on the image's git
         if: steps.changes.outputs.relevant == 'true'
         run: |
           set -euo pipefail
-          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/gitdir.test" ./internal/sandboxagent/gitdir
-          docker run --rm -i --network=none -e NARVI_TEST_REQUIRE_TWO_UIDS=1 narvi-sandbox-runtime-base:ci sh -euc '
-            cat > /tmp/gitdir.test
-            chmod +x /tmp/gitdir.test
-            mkdir -p /tmp/home
-            git version
-            cd /tmp
-            tests="^(TestTransfer_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)"
-            names="$(./gitdir.test -test.list "$tests")"
-            if [ -z "$names" ]; then echo "no bridge test matches $tests"; exit 1; fi
-            HOME=/tmp/home ./gitdir.test -test.run "$tests" -test.v -test.count=1 > /tmp/bridge.log 2>&1 || { cat /tmp/bridge.log; exit 1; }
-            cat /tmp/bridge.log
-            for name in $names; do
-              grep -q "^--- PASS: $name (" /tmp/bridge.log || { echo "$name did not pass in the image"; exit 1; }
-            done
-          ' < "$RUNNER_TEMP/gitdir.test"
+          mkdir "$RUNNER_TEMP/image-git"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/image-git/gitdir.test" ./internal/sandboxagent/gitdir
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/image-git/push.test" ./cmd/sandbox-agent
+          tar -C "$RUNNER_TEMP/image-git" -cf - gitdir.test push.test |
+            docker run --rm -i --network=none -e NARVI_TEST_REQUIRE_TWO_UIDS=1 narvi-sandbox-runtime-base:ci sh -euc '
+              cd /tmp
+              tar -xf -
+              mkdir -p /tmp/home
+              git version
+              run() {
+                names="$("./$1" -test.list "$2")"
+                if [ -z "$names" ]; then echo "no test of $1 matches $2"; exit 1; fi
+                HOME=/tmp/home "./$1" -test.run "$2" -test.v -test.count=1 > "/tmp/$1.log" 2>&1 || { cat "/tmp/$1.log"; exit 1; }
+                cat "/tmp/$1.log"
+                for name in $names; do
+                  grep -q "^--- PASS: $name (" "/tmp/$1.log" || { echo "$name did not pass in the image"; exit 1; }
+                done
+              }
+              run gitdir.test "^(TestTransfer_|TestReceive_|TestEnsureStore_|TestRuntime|TestLocalGit_|TestPlantedSymlink_|TestTwoUID_)"
+              run push.test "^TestPush_"
+            '
 
       - name: Smoke-check dockerd starts and becomes ready
         if: steps.changes.outputs.relevant == 'true'
@@ -911,6 +1008,21 @@ jobs:
             exit 1
           fi
           echo "sandbox-agent version: $got"
+          # This binary reads nothing meant for tests: what lets a test tell
+          # the agent where pi is exists in integration builds alone
+          # (cmd/sandbox-agent/piinstall_integration.go). The first count
+          # shows the search reads the binary.
+          names() { docker run --rm --network=none narvi-sandbox-builder:ci sh -c 'grep -a -o "$1" /out/sandbox-agent | wc -l' sh "$1"; }
+          if [ "$(names NARVI_SESSION_CONFIG)" -eq 0 ]; then
+            echo "::error::the search for a name in sandbox-agent finds none it holds"
+            exit 1
+          fi
+          hooks="$(names NARVI_TEST_)"
+          if [ "$hooks" -ne 0 ]; then
+            echo "::error::the image's sandbox-agent names a test variable (NARVI_TEST_...) $hooks times"
+            exit 1
+          fi
+          echo "sandbox-agent names no test variable"
           # refuses VALUE FIRST_LINE: the build fails on VALUE, with the
           # stage's own message naming its first line.
           refuses() {

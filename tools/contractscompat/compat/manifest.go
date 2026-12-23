@@ -7,24 +7,25 @@ import (
 )
 
 // Manifest mirrors contracts/manifest.json (§6.3 design spec §3): one row
-// per schema file under /contracts, plus the day-one openEnums relaxation
-// list. Relaxations (openEnums, a surface's retired status) are only ever
-// read from the MERGE-BASE copy of this file -- see COMPATIBILITY.md and
-// this package's own doc comments on DirectionOf/ParseManifest's callers
-// for why: a PR that both adds an enum value AND opens the enum, or both
-// deletes a file AND retires it in the same diff, would otherwise grade
-// its own homework.
+// per schema file under /contracts, plus the openEnums and openPatterns
+// relaxation lists. Relaxations (these two, a surface's retired status) are
+// only ever read from the MERGE-BASE copy of this file -- see
+// COMPATIBILITY.md and this package's own doc comments on
+// DirectionOf/ParseManifest's callers for why: a PR that both adds an enum
+// value AND opens the enum, or both deletes a file AND retires it in the
+// same diff, would otherwise grade its own homework.
 //
-// G3 (round 5 review): every OpenEnums entry is qualified by the surface
-// it belongs to ("<surface path>#<json pointer>", e.g. "rest/v1/dtos.
-// schema.json#/$defs/Session/properties/status") -- see
+// G3 (round 5 review): every OpenEnums and OpenPatterns entry is qualified
+// by the surface it belongs to ("<surface path>#<json pointer>", e.g.
+// "rest/v1/dtos.schema.json#/$defs/Session/properties/status") -- see
 // OpenEnumSetForSurface's own doc comment for why an unqualified entry
 // used to leak a relaxation authored for one surface into any OTHER
 // surface with a same-named def.
 type Manifest struct {
-	Version   string            `json:"version"`
-	Surfaces  []ManifestSurface `json:"surfaces"`
-	OpenEnums []string          `json:"openEnums"`
+	Version      string            `json:"version"`
+	Surfaces     []ManifestSurface `json:"surfaces"`
+	OpenEnums    []string          `json:"openEnums"`
+	OpenPatterns []string          `json:"openPatterns"`
 }
 
 // ManifestSurface is one row of Manifest.Surfaces.
@@ -60,32 +61,33 @@ func ParseManifest(data []byte) (Manifest, error) {
 	return m, nil
 }
 
-// openEnumEntry is one parsed contracts/manifest.json "openEnums" string,
-// split into the surface it is qualified for and the in-document JSON
-// Pointer within that surface's own file.
-type openEnumEntry struct {
+// openEntry is one parsed contracts/manifest.json "openEnums" or
+// "openPatterns" string, split into the surface it is qualified for and the
+// in-document JSON Pointer within that surface's own file.
+type openEntry struct {
 	surface string // e.g. "rest/v1/dtos.schema.json"
 	pointer string // e.g. "#/$defs/Session/properties/status" -- defPtr-shaped, leading "#"
 }
 
-// parseOpenEnumEntry splits one raw "openEnums" string into its surface
-// and pointer halves, per the qualified format COMPATIBILITY.md's own
-// "Relaxations" section documents: "<surface path>#<json pointer>". The
+// parseOpenEntry splits one raw string of list ("openEnums" or
+// "openPatterns") into its surface and pointer halves, per the qualified
+// format COMPATIBILITY.md's own "Relaxations" section documents: "<surface
+// path>#<json pointer>". The
 // surface half must be non-empty (an entry cannot be "#/$defs/..." with
 // nothing before the "#" -- that is exactly the unqualified shape G3
 // closes), and the pointer half must itself be a well-formed
 // in-document JSON Pointer ("#/...", matching the defPtr/oldDefPtr shape
-// diffEnum already looks entries up by).
-func parseOpenEnumEntry(raw string) (openEnumEntry, error) {
+// diffEnum and diffPattern look entries up by).
+func parseOpenEntry(list, raw string) (openEntry, error) {
 	i := strings.IndexByte(raw, '#')
 	if i <= 0 {
-		return openEnumEntry{}, fmt.Errorf("openEnums entry %q is not qualified by a surface path -- want \"<surface path>#<json pointer>\" (e.g. \"rest/v1/dtos.schema.json#/$defs/Session/properties/status\")", raw)
+		return openEntry{}, fmt.Errorf("%s entry %q is not qualified by a surface path -- want \"<surface path>#<json pointer>\" (e.g. \"rest/v1/dtos.schema.json#/$defs/Session/properties/status\")", list, raw)
 	}
 	surface, pointer := raw[:i], raw[i:]
 	if pointer == "#" || !strings.HasPrefix(pointer, "#/") {
-		return openEnumEntry{}, fmt.Errorf("openEnums entry %q has a malformed JSON Pointer half %q", raw, pointer)
+		return openEntry{}, fmt.Errorf("%s entry %q has a malformed JSON Pointer half %q", list, raw, pointer)
 	}
-	return openEnumEntry{surface: surface, pointer: pointer}, nil
+	return openEntry{surface: surface, pointer: pointer}, nil
 }
 
 // ValidateOpenEnums checks that every m.OpenEnums entry is qualified (G3)
@@ -98,18 +100,25 @@ func parseOpenEnumEntry(raw string) (openEnumEntry, error) {
 // the surface its author meant, while -- before this fix -- doing
 // something unintended for whichever OTHER surface happened to share a
 // def name).
-func (m Manifest) ValidateOpenEnums() error {
+func (m Manifest) ValidateOpenEnums() error { return m.validateOpen("openEnums", m.OpenEnums) }
+
+// ValidateOpenPatterns is ValidateOpenEnums for every m.OpenPatterns entry.
+func (m Manifest) ValidateOpenPatterns() error {
+	return m.validateOpen("openPatterns", m.OpenPatterns)
+}
+
+func (m Manifest) validateOpen(list string, entries []string) error {
 	known := make(map[string]bool, len(m.Surfaces))
 	for _, s := range m.Surfaces {
 		known[s.Path] = true
 	}
-	for _, raw := range m.OpenEnums {
-		entry, err := parseOpenEnumEntry(raw)
+	for _, raw := range entries {
+		entry, err := parseOpenEntry(list, raw)
 		if err != nil {
 			return err
 		}
 		if !known[entry.surface] {
-			return fmt.Errorf("openEnums entry %q names surface %q, which is not in this manifest's own surfaces list", raw, entry.surface)
+			return fmt.Errorf("%s entry %q names surface %q, which is not in this manifest's own surfaces list", list, raw, entry.surface)
 		}
 	}
 	return nil
@@ -131,9 +140,19 @@ func (m Manifest) ValidateOpenEnums() error {
 // since this method -- like the OpenEnumSet it replaces -- is a pure,
 // error-free lookup.
 func (m Manifest) OpenEnumSetForSurface(path string) map[string]bool {
+	return openSetForSurface("openEnums", m.OpenEnums, path)
+}
+
+// OpenPatternSetForSurface is OpenEnumSetForSurface for the openPatterns
+// relaxations, keyed by the pointer of the node that carries the pattern.
+func (m Manifest) OpenPatternSetForSurface(path string) map[string]bool {
+	return openSetForSurface("openPatterns", m.OpenPatterns, path)
+}
+
+func openSetForSurface(list string, entries []string, path string) map[string]bool {
 	out := map[string]bool{}
-	for _, raw := range m.OpenEnums {
-		entry, err := parseOpenEnumEntry(raw)
+	for _, raw := range entries {
+		entry, err := parseOpenEntry(list, raw)
 		if err != nil || entry.surface != path {
 			continue
 		}

@@ -27,8 +27,12 @@
 //   - The agent directory holds exactly what PrepareSlot laid there: when
 //     the spawn declares models added in Settings (Config.Models), a
 //     models.json holding piruntime.ModelsFile's bytes for them, root's
-//     and read-only, which pi reads at start (technical plan §45.3), and nothing else
-//     pi would read as configuration.
+//     and read-only, which pi reads at start (technical plan §45.3); when
+//     the process is given MCP servers (Config.MCPFile), an mcp.json
+//     holding piruntime.MCP's bytes, root's, readable by the runtime's
+//     group alone (0440) since it may hold a sandbox secret's value,
+//     which Narvi's MCP loader reads at start; and nothing else pi would
+//     read as configuration.
 //   - pi's own HOME is recreated empty, root-owned and read-only: Node
 //     loads modules pi requires by bare name from ~/.node_modules, so pi
 //     never runs with the runtime's home, which the commands get back from
