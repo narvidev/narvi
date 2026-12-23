@@ -15652,7 +15652,7 @@ before the setting's and the turn's, as the session actor locks the session (`FO
 writes the session's turns: neither waits on the other in a cycle. Each write runs in a transaction
 of its own and is never called inside the actor's, where it would wait on its own caller's locks, a
 wait the database does not see as a deadlock. Both writes
-leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
+leave a `request_store.set` audit row. No measure exists yet to cancel (Step 331). The read,
 `GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
 body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
 `store_off`, `turn_budget`, `incomplete`, `not_segmented`, or `not_received`); `deleted`; `expired`,
@@ -15791,27 +15791,57 @@ entered, the launch warns above 3, and the aggregate never reads "never weighs" 
   instruction files, ADRs, Narvi's instructions and, from Step 326, the turn prompt's layers; an
   administrator may add any file or tool-result unit. Prior assistant messages and thinking never are.
 - **Order.** A baseline of K0 = 32 replays, shared by every mask; `unstable` when its rate is under 0.5
-  at the chosen level; one mask removing every candidate, K = 16 replays; if that difference's interval
-  spans zero, the measure stops; otherwise halves in request order, recursing only into a half that
+  at the chosen level; one mask removing every candidate, K = 16 replays; if that mask does not move the
+  decision, the measure stops; otherwise halves in request order, recursing only into a half that
   moves, a unit alone at the leaf; a group that moves while none of its halves does reads
-  `group_effect`. Each mask's first replay is sent alone, then the rest at most
+  `group_effect`, which does not say why: the units may stand in for each other, or each weigh less than
+  a half could show. Each mask's first replay is sent alone, then the rest at most
   `MaxInfluenceParallelReplays` (4) at a time; one measure at a time per deployment.
-- **Statistics.** Fisher's exact test, one-sided, Holm's correction over the measure's planned
-  comparisons at a family level of 0.10; each unit's difference with a 90% Newcombe hybrid score
-  interval; with each score, the smallest drop it could detect with 80% power at its K0, K and base
-  rate, computed exactly by enumeration. A pure function in `internal/domain/influence`. At K0 = 32 and
-  K = 16 that drop is 0.25 at a base rate of 1, 0.38 at 0.9 and 0.42 at 0.75; at K = 8 throughout it
-  would be 0.59, 0.70 and 0.68.
+- **Statistics.** A mask moves the decision when Fisher's exact test, one-sided, passes at the mask's
+  level and the 90% Newcombe hybrid score interval of its difference leaves zero out: both, since they
+  disagree on a few counts and a mask that moved with an interval holding zero would read both ways. The
+  family level is 0.10, shared down the tree of halves: the mask removing every candidate is tested at
+  0.10, and a half at its group's level times its share of the group's candidates, so one unit of ten is
+  tested at 0.01. A candidate alone that moves hands its level to the other half, which is Holm's step.
+- **Why the level is shared, and what it holds.** Which masks are sent depends on what the ones before
+  them said, so Holm's correction over a list fixed in advance does not apply: it would test the first
+  mask of ten candidates at 0.10 / 19. Shared, the chance that a measure reads one mask or more as moved
+  though removing it changes nothing is at most 0.10, whatever the units do. On each path from the root,
+  take the first mask that changes nothing: a mask is tested only once those above it moved, so any false
+  move needs one of these to move; none of them holds another, so their levels add up to 0.10 at most,
+  and the chance that one moves is at most the sum of their own. A sum of chances assumes nothing of how
+  the tests depend on each other: the masks are not independent, since they all share the one baseline
+  K0, and they need not be. A level handed over breaks nothing: if the candidate that moved does weigh,
+  its level was not in the sum; if it does not, the error is already counted. This is hierarchical testing
+  (N. Meinshausen, "Hierarchical testing of variable importance", *Biometrika* 95, 2008) with the
+  hand-over of the inheritance procedure (J. J. Goeman and L. Finos, "The inheritance procedure: multiple
+  testing of tree-structured hypotheses", *Statistical Applications in Genetics and Molecular Biology*
+  11, 2012).
+- **What a comparison can show.** With each score, two drops, computed exactly by enumeration at the
+  measure's K0 and K and the baseline's observed rate: the smallest the comparison shows with 80% power at
+  its own level, and the smallest the whole path of masks down to it finds with 80% power, never smaller,
+  since every mask above must move too. The first, at K0 = 32 and K = 16 unless said, rounded up:
+
+  | Base rate | At 0.05, before any correction | Every candidate (0.10) | One unit of ten (0.01) | Every candidate, K0 = 48 and K = 32 | One unit of ten, K0 = 48 and K = 32 |
+  |---|---|---|---|---|---|
+  | 1 | 0.25 | 0.25 | 0.32 | 0.13 | 0.21 |
+  | 0.9 | 0.38 | 0.31 | 0.47 | 0.22 | 0.33 |
+  | 0.75 | 0.42 | 0.36 | 0.51 | 0.27 | 0.38 |
+
+  At K = 8 throughout, before any correction, it would be 0.59, 0.70 and 0.68. The path costs more: at
+  K0 = 32 and K = 16, one unit of ten that lowers a base rate of 0.9 by 0.5 is found by about three
+  measures in four, and one that lowers it by 0.25 by fewer than one in ten.
 - **Results per unit.** `measured` (the difference, its interval, the detectable drop); `group_effect`;
-  `inconclusive` when the interval spans zero and a drop of 0.3 had under 80% power; `unstable`;
+  `inconclusive` when the mask did not move the decision and a drop of 0.3 had under 80% power at its
+  level; `unstable`;
   `not_measured` with its reason (above, plus `ceiling`, `cancelled`, `provider_error`). The level is
   `exact` or `class`, chosen at launch; the base rate is reported at both.
 - **Cost.** Estimated from the step's recorded tokens (Step 291) and Step 273's checked prices: per mask,
   one cache write of the context, K minus 1 cache reads and K outputs at the recorded output times the
-  measured ratio (§52.6, T3); shown as an expected figure and a ceiling (the worst case, 2n minus 2 masks
-  for n candidates). The ceiling the administrator confirms is the measure's hard cap, enforced by the
-  relay's reservations. The cost is recorded on the measure, outside the session's spend and
-  `turns.cost_usd`, as the router's rater's is (§50.9); §40.1's cap never counts it.
+  measured ratio (§52.6, T3); shown as an expected figure and a ceiling (the worst case, 2n minus 1 masks
+  for n candidates, the one removing them all included). The ceiling the administrator confirms is the
+  measure's hard cap, enforced by the relay's reservations. The cost is recorded on the measure, outside
+  the session's spend and `turns.cost_usd`, as the router's rater's is (§50.9); §40.1's cap never counts it.
 - **The relay** gains a second scope kind beside the engine attempt, `influence_measure`: an in-process
   caller, the step's response model only, the deployment's credential only, each call's output capped
   and its maximum cost reserved, the measure's confirmed ceiling.
@@ -15821,6 +15851,21 @@ entered, the launch warns above 3, and the aggregate never reads "never weighs" 
   an audit row at launch and at cancel. Tables `influence_measures`, `influence_results`,
   `influence_replays`. The launch's refusals and the ceiling are counted on the measure, not entries of
   Step 270's registry, whose families decide merges and bound sessions.
+
+**As built (Step 328's first pull request, the planner and its statistics; nothing calls it yet).**
+`internal/domain/influence` is pure and knows counts alone: `Measure` says which masks to replay next
+(`Next`), takes each one's count (`Record`), or that its replays did not all run (`Fail`, `Stop`), and
+reads the results (`Results`, each candidate in exactly one) and every mask counted (`Comparisons`). A
+partial count is no count: the group reads `not_measured` with its reason, and a group one of whose halves
+was not counted never reads `group_effect`. Halves are read together, once both have their counts, since
+one can raise the other's level. Fisher's test, the drops and `FindPower`, the chance that a measure ends
+on one unit alone, are sums over every outcome a design can have. Summed so, a decision nothing weighs on
+is read as moved in at most 5.9% of the measures at K0 = 32 and K = 16, and 6.2% at 48 and 32, at any
+base rate. The tests also run whole measures against a model of known rates, from fixed seeds: 2,000 for
+each set of units that weigh or do not, a rate over 0.10 failing by an exact binomial test; 2,000 for each
+planted effect of 1.0, 0.5 and 0.25, at the start and at the end of a request, found within 5 points of
+what `FindPower` states; two units that stand in for each other read `group_effect`. `traceimportban`
+holds the package to itself until a caller is added.
 
 ### 52.6 The feasibility measure
 
@@ -15965,10 +16010,11 @@ for; a viewer of a stored request's text in the web (a download only).
   units' kinds and two-level identity; presence as a delta; the decision's classes, its HMACs and its two
   levels; `NARVI_TRACE_KEY`; `decision_trace`, pi only, never refused; the request store per turn,
   content-addressed, in Postgres, encrypted, bounded per turn; the served credential's record; the
-  estimand; K0 = 32 and K = 16; Fisher's test with Holm's correction and Newcombe's interval; the result
-  kinds; the relay's measure scope; the estimate and the hard ceiling; the measure's cost outside the
-  session's spend; one measure at a time; the aggregate with its basis; the lists of instruction files and
-  ADR paths; the launch's refusals outside Step 270's registry.
+  estimand; K0 = 32 and K = 16; Fisher's test with Holm's correction (its level shared down the tree,
+  §52.5) and Newcombe's interval; the result kinds; the relay's measure scope; the estimate and the hard
+  ceiling; the measure's cost outside the session's spend; one measure at a time; the aggregate with its
+  basis; the lists of instruction files and ADR paths; the launch's refusals outside Step 270's
+  registry.
 
 ### 52.12 Phasing
 
