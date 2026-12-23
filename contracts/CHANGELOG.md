@@ -16,8 +16,8 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 
 - Changed, a description only (PATCH, row 35):
   `ReviewEngineModels.counterReviewer` is also null on the deep path when no
-  known model wrote the pull request: the counter-review then runs on the
-  primary model.
+  known model wrote the pull request, or when the session's credentials could
+  not be read: the counter-review then runs on the primary model.
 
 ## [1.72.0]
 

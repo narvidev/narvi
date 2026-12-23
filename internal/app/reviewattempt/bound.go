@@ -42,6 +42,13 @@ func (a Attempt) Bound() (Attempt, Cuts) {
 		}
 		return text
 	}
+	// A text the render trims loses its blanks before any of its words.
+	fitTrimmed := func(field, text string, limit int) string {
+		if text = platform.StorableText([]byte(text)); len(text) > limit {
+			text = strings.TrimSpace(text)
+		}
+		return fit(field, text, limit)
+	}
 
 	a.Request.Text = fit("request.text", a.Request.Text, reviewengine.MaxRequestTextBytes)
 	a.Context.Title = fit("pullRequest.title", a.Context.Title, reviewengine.MaxTitleBytes)
@@ -52,8 +59,8 @@ func (a Attempt) Bound() (Attempt, Cuts) {
 		f := &a.Findings[i]
 		f.FilePath = fit("alreadyAnswered.filePath", f.FilePath, reviewengine.MaxAnsweredPathBytes)
 		f.Description = fit("alreadyAnswered.description", f.Description, reviewengine.MaxAnsweredTextBytes)
-		if f.RebuttalText != nil {
-			rebuttal := fit("alreadyAnswered.rebuttal", *f.RebuttalText, reviewengine.MaxAnsweredTextBytes)
+		if showsRebuttal(*f) {
+			rebuttal := fitTrimmed("alreadyAnswered.rebuttal", *f.RebuttalText, reviewengine.MaxAnsweredTextBytes)
 			f.RebuttalText = &rebuttal
 		}
 	}
@@ -61,16 +68,16 @@ func (a Attempt) Bound() (Attempt, Cuts) {
 
 	a.Patterns, cuts.Patterns = newest(a.Patterns, reviewengine.MaxFalsePositivePatterns)
 	for i := range a.Patterns {
-		a.Patterns[i].Reason = fit("falsePositivePatterns.reason", a.Patterns[i].Reason, reviewengine.MaxFalsePositiveReasonBytes)
+		a.Patterns[i].Reason = fitTrimmed("falsePositivePatterns.reason", a.Patterns[i].Reason, reviewengine.MaxFalsePositiveReasonBytes)
 	}
 
 	cuts.Decisions = max(0, len(a.Decisions)-reviewengine.MaxArchDecisions)
 	a.Decisions = slices.Clone(a.Decisions[:len(a.Decisions)-cuts.Decisions])
 	for i := range a.Decisions {
 		d := &a.Decisions[i]
-		d.Decision = fit("archDecisions.decision", d.Decision, reviewengine.MaxArchDecisionFieldBytes)
-		d.RejectedAlternative = fit("archDecisions.rejectedAlternative", d.RejectedAlternative, reviewengine.MaxArchDecisionFieldBytes)
-		d.ConventionConformance = fit("archDecisions.conventionConformance", d.ConventionConformance, reviewengine.MaxArchDecisionFieldBytes)
+		d.Decision = fitTrimmed("archDecisions.decision", d.Decision, reviewengine.MaxArchDecisionFieldBytes)
+		d.RejectedAlternative = fitTrimmed("archDecisions.rejectedAlternative", d.RejectedAlternative, reviewengine.MaxArchDecisionFieldBytes)
+		d.ConventionConformance = fitTrimmed("archDecisions.conventionConformance", d.ConventionConformance, reviewengine.MaxArchDecisionFieldBytes)
 	}
 
 	a.Prompt = a.render()

@@ -133,7 +133,7 @@ func TestValidateBundle(t *testing.T) {
 		id     = "not 12 lowercase hexadecimal characters"
 		absent = "absent, not an empty list"
 		past32 = "the bundle: encodes past 33554432 bytes"
-		redone = "the bundle: the contract's decoder refuses it"
+		redone = ": the contract's decoder refuses it"
 	)
 	type bundle = restdtos.ReviewEngineBundle
 	tests := []struct {
@@ -213,12 +213,12 @@ func TestValidateBundle(t *testing.T) {
 		{name: "a text with no bound of its own, the whole one byte past 32 MiB", mutate: func(t *testing.T, b *bundle) { padTo(t, b, 32<<20+1) }, want: past32},
 		{name: "a bundle that does not encode", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Budget.OptionalPassUsd = math.NaN() }, want: "the bundle: does not encode as JSON"},
 
-		{name: "no base branch", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Base.Ref = "" }, want: redone},
-		{name: "no commit for the default branch", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Conventions.DefaultBranch.Sha = "" }, want: redone},
-		{name: "a trigger the contract does not have", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Request.Trigger = "cron" }, want: redone},
-		{name: "a status the contract does not have", mutate: func(_ *testing.T, b *bundle) { b.AlreadyAnswered[0].Status = "closed" }, want: redone},
-		{name: "a pin the contract does not have", base: deepBundle, mutate: func(_ *testing.T, b *bundle) { b.Models.CounterReviewer.Pin = "none" }, want: redone},
-		{name: "a pull request numbered 0", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.PullRequest.Number = 0 }, want: redone},
+		{name: "no base branch", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Base.Ref = "" }, want: "base" + redone},
+		{name: "no commit for the default branch", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Conventions.DefaultBranch.Sha = "" }, want: "conventions.defaultBranch" + redone},
+		{name: "a trigger the contract does not have", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.Request.Trigger = "cron" }, want: "request.trigger" + redone},
+		{name: "a status the contract does not have", mutate: func(_ *testing.T, b *bundle) { b.AlreadyAnswered[0].Status = "closed" }, want: "alreadyAnswered" + redone},
+		{name: "a pin the contract does not have", base: deepBundle, mutate: func(_ *testing.T, b *bundle) { b.Models.CounterReviewer.Pin = "none" }, want: "models" + redone},
+		{name: "a pull request numbered 0", base: lightBundle, mutate: func(_ *testing.T, b *bundle) { b.PullRequest.Number = 0 }, want: "pullRequest" + redone},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -541,7 +541,7 @@ func withHead(b restdtos.ReviewEngineBundle, head string) restdtos.ReviewEngineB
 func TestBundleErrors_NeverQuoteContent(t *testing.T) {
 	const marker = "zq-marker-7f"
 	type planted struct {
-		path, field string // field "" for a refusal the re-decode gives
+		path, field string
 		set         func(b *restdtos.ReviewEngineBundle)
 	}
 	plants := []planted{
@@ -552,13 +552,13 @@ func TestBundleErrors_NeverQuoteContent(t *testing.T) {
 		{"Models.Primary.Model", "models.primary.model", func(b *restdtos.ReviewEngineBundle) { b.Models.Primary.Model = marker + "\n" }},
 		{"Models.Primary.Model", "models.primary.model", func(b *restdtos.ReviewEngineBundle) { b.Models.Primary.Model = marker + text200 }},
 		{"Models.CounterReviewer.Model", "models.counterReviewer.model", func(b *restdtos.ReviewEngineBundle) { b.Models.CounterReviewer.Model = marker + "\n" }},
-		{"Models.CounterReviewer.Pin", "", func(b *restdtos.ReviewEngineBundle) { b.Models.CounterReviewer.Pin = marker }},
-		{"Request.Trigger", "", func(b *restdtos.ReviewEngineBundle) { b.Request.Trigger = marker }},
+		{"Models.CounterReviewer.Pin", "models", func(b *restdtos.ReviewEngineBundle) { b.Models.CounterReviewer.Pin = marker }},
+		{"Request.Trigger", "request.trigger", func(b *restdtos.ReviewEngineBundle) { b.Request.Trigger = marker }},
 		{"Stack.UltimateBaseSha", "stack.ultimateBaseSha", func(b *restdtos.ReviewEngineBundle) { b.Stack.UltimateBaseSha = ptr(marker) }},
 		{"AlreadyAnswered.Id", "alreadyAnswered[0].id", func(b *restdtos.ReviewEngineBundle) { b.AlreadyAnswered[0].Id = marker }},
-		{"AlreadyAnswered.Status", "", func(b *restdtos.ReviewEngineBundle) { b.AlreadyAnswered[0].Status = marker }},
-		{"Conventions.DefaultBranch.Sha", "", func(b *restdtos.ReviewEngineBundle) { b.Conventions.DefaultBranch.Sha = marker }},
-		{"Conventions.Files.BlobSha", "", func(b *restdtos.ReviewEngineBundle) { b.Conventions.Files[0].BlobSha = marker }},
+		{"AlreadyAnswered.Status", "alreadyAnswered", func(b *restdtos.ReviewEngineBundle) { b.AlreadyAnswered[0].Status = marker }},
+		{"Conventions.DefaultBranch.Sha", "conventions.defaultBranch", func(b *restdtos.ReviewEngineBundle) { b.Conventions.DefaultBranch.Sha = marker }},
+		{"Conventions.Files.BlobSha", "conventions.files", func(b *restdtos.ReviewEngineBundle) { b.Conventions.Files[0].BlobSha = marker }},
 	}
 	for _, text := range bundleTexts {
 		plants = append(plants, planted{text.path, text.field, func(b *restdtos.ReviewEngineBundle) { text.set(b, marker+"\xff") }})
@@ -570,9 +570,6 @@ func TestBundleErrors_NeverQuoteContent(t *testing.T) {
 	for _, p := range plants {
 		reached["ReviewEngineBundle."+p.path] = true
 		field := p.field
-		if field == "" {
-			field = "the bundle"
-		}
 		t.Run(p.path, func(t *testing.T) {
 			b := fullBundle()
 			p.set(&b)

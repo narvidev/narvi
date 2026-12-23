@@ -20,9 +20,9 @@ type Models struct {
 	Primary string
 	Effort  *string
 	// CounterReviewer is the counter-review's on the deep path; nil on the
-	// light path, and on the deep path when nothing is opposed (no known
-	// model wrote the pull request): the counter-review then runs on
-	// Primary, and nothing is said of its family.
+	// light path, and on the deep path when no known model wrote the pull
+	// request or the session's credentials could not be read: the
+	// counter-review then runs on Primary, and nothing is said of its family.
 	CounterReviewer *CounterReviewer
 }
 
@@ -73,7 +73,7 @@ func (a Attempt) Bundle(models Models, conventions Conventions) (restdtos.Review
 			Id: f.ID(), Kind: f.Kind(), FilePath: f.FilePath, Description: f.Description,
 			Status: restdtos.ReviewEngineAnsweredFindingStatus(f.Status), Retired: f.Retired,
 		}
-		if f.Status == reviewpost.FindingStatusRebutted && f.RebuttalText != nil && strings.TrimSpace(*f.RebuttalText) != "" {
+		if showsRebuttal(f) {
 			b.AlreadyAnswered[i].Rebuttal = f.RebuttalText
 		}
 	}
@@ -86,7 +86,16 @@ func (a Attempt) Bundle(models Models, conventions Conventions) (restdtos.Review
 	for i, f := range conventions.Files {
 		b.Conventions.Files[i] = restdtos.ReviewEngineConventionsFile{Path: f.Path, BlobSha: f.BlobSHA, Content: f.Content, Truncated: f.Truncated}
 	}
-	return b, verdictwire.ValidateBundle(b)
+	if err := verdictwire.ValidateBundle(b); err != nil {
+		return restdtos.ReviewEngineBundle{}, err
+	}
+	return b, nil
+}
+
+// showsRebuttal is whether the already-answered block shows f's rebuttal
+// (reviewpost.RenderAlreadyAnsweredFacts): the bundle carries that one alone.
+func showsRebuttal(f reviewpost.ReconciledFinding) bool {
+	return f.Status == reviewpost.FindingStatusRebutted && f.RebuttalText != nil && strings.TrimSpace(*f.RebuttalText) != ""
 }
 
 // RenderBundle is the prompt of the attempt b was made from, the same bytes

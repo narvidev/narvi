@@ -2,7 +2,9 @@ package githubapi
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +24,9 @@ type TextFile struct {
 	// them when Whole, else its first ones, at least the maxBytes asked for.
 	Content string
 	Whole   bool
-	// BlobSHA is the file's git blob id.
+	// BlobSHA is Content's git blob id when Whole. For the head of a larger
+	// file it is the one the API answers, which for a symlink is the link's,
+	// not that of the file it leads to.
 	BlobSHA string
 }
 
@@ -30,6 +34,10 @@ type TextFile struct {
 // with no error, when there is no file there: nothing at that path, or a
 // directory, a submodule or a symlink that leads to no file of the
 // repository. A symlink to one reads as the file it leads to.
+//
+// A commit the repository does not have is an error, though the API answers
+// it 404 as it does a path with nothing there: "no file" and "not read" must
+// not look alike.
 //
 // The contents API answers a file over 1 MiB without its content
 // (encoding "none"). Its first maxBytes are then read apart, and the file is
@@ -44,7 +52,7 @@ func (a *Adapter) GetTextFile(ctx context.Context, owner, repo, path, ref, token
 	body, err := read("application/vnd.github.object+json", contentsResponseLimit)
 	if err != nil {
 		var apiErr *APIError
-		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && !strings.HasPrefix(apiErr.Message, "No commit found") {
 			return TextFile{}, false, nil
 		}
 		return TextFile{}, false, fmt.Errorf("githubapi: read file: %w", err)
@@ -67,7 +75,7 @@ func (a *Adapter) GetTextFile(ctx context.Context, owner, repo, path, ref, token
 		if err != nil {
 			return TextFile{}, false, fmt.Errorf("githubapi: decode the file read: %w", err)
 		}
-		return TextFile{Content: string(content), Whole: true, BlobSHA: object.SHA}, true, nil
+		return TextFile{Content: string(content), Whole: true, BlobSHA: gitBlobID(content)}, true, nil
 	case "none":
 		head, err := read("application/vnd.github.raw+json", int64(maxBytes))
 		if err != nil {
@@ -77,4 +85,10 @@ func (a *Adapter) GetTextFile(ctx context.Context, owner, repo, path, ref, token
 	default:
 		return TextFile{}, false, fmt.Errorf("githubapi: read file: an encoding this adapter does not know: %q", object.Encoding)
 	}
+}
+
+// gitBlobID is the id git gives content as a blob.
+func gitBlobID(content []byte) string {
+	sum := sha1.Sum(fmt.Appendf(nil, "blob %d\x00%s", len(content), content))
+	return hex.EncodeToString(sum[:])
 }

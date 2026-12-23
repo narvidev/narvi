@@ -16,7 +16,7 @@ import (
 // is this package's OWN impure fetch, mirroring FetchAlreadyAnswered's own
 // established "impure fetch here, pure render in a sibling domain package"
 // split exactly (falsepositive.RenderAdvisoryBlock is the pure render
-// half this function calls).
+// half, which the composer calls, internal/app/reviewattempt).
 
 // FalsePositivePatternsFetcher is the narrow slice of
 // *postgres.FalsePositivePatternStore this function needs -- a small,

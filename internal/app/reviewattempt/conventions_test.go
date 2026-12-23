@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -33,18 +34,14 @@ func (f *files) ResolveBranchSHA(ctx context.Context, spec ports.ResolveBranchSH
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolved = append(f.resolved, spec.Owner+"/"+spec.Repo+"@"+spec.Branch+" as "+spec.Token)
-	if _, bounded := ctx.Deadline(); !bounded {
-		f.noLimit = true
-	}
+	f.checkLimit(ctx)
 	return f.at, "trunk", f.resolveErr
 }
 
-func (f *files) GetTextFile(ctx context.Context, owner, repo, path, ref, token string, _ int) (githubapi.TextFile, bool, error) {
+func (f *files) GetTextFile(ctx context.Context, owner, repo, path, ref, token string, maxBytes int) (githubapi.TextFile, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, bounded := ctx.Deadline(); !bounded {
-		f.noLimit = true
-	}
+	f.checkLimit(ctx)
 	if f.fileErr != nil && path == "CLAUDE.md" {
 		return githubapi.TextFile{}, false, f.fileErr
 	}
@@ -52,7 +49,25 @@ func (f *files) GetTextFile(ctx context.Context, owner, repo, path, ref, token s
 		return githubapi.TextFile{}, false, errors.New("asked of another repository, commit or as someone else")
 	}
 	file, found := f.files[path]
+	if !file.Whole {
+		file.Content = file.Content[:min(len(file.Content), maxBytes)]
+	}
 	return file, found, nil
+}
+
+// checkLimit notes a read that does not run under conventionsLimit's own.
+func (f *files) checkLimit(ctx context.Context) {
+	if deadline, bounded := ctx.Deadline(); !bounded || time.Until(deadline) > time.Hour || time.Until(deadline) < 50*time.Minute {
+		f.noLimit = true
+	}
+}
+
+// conventionsLimit is the default timeouts with one of its own for these
+// reads, so that running under another shows.
+func conventionsLimit() platform.Timeouts {
+	timeouts := platform.DefaultTimeouts()
+	timeouts.GitHubConventionsTimeout = time.Hour
+	return timeouts
 }
 
 // TestReadConventions pins the commit the files are read at, which files,
@@ -86,6 +101,8 @@ func TestReadConventions(t *testing.T) {
 			wantBranch: "main", wantContent: "b" + strings.Repeat("é", 32767), wantCut: true},
 		{name: "the head of a large file", pr: review.PreFetchedContext{DefaultBranch: "main", BaseRef: "main", BaseSHA: base}, agents: &githubapi.TextFile{Content: "One.\nTwo, cut sho"},
 			wantBranch: "main", wantContent: "One.\n", wantCut: true},
+		{name: "a large file, as much of it as fits", pr: review.PreFetchedContext{DefaultBranch: "main", BaseRef: "main", BaseSHA: base}, agents: &githubapi.TextFile{Content: strings.Repeat(line, 70)},
+			wantBranch: "main", wantContent: strings.Repeat(line, 64), wantCut: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &files{at: base, files: map[string]githubapi.TextFile{}}
@@ -96,7 +113,7 @@ func TestReadConventions(t *testing.T) {
 				repo.files["AGENTS.md"] = file
 				want = []reviewattempt.ConventionsFile{{Path: "AGENTS.md", BlobSHA: head, Content: tc.wantContent, Truncated: tc.wantCut}}
 			}
-			got, err := reviewattempt.ReadConventions(context.Background(), repo, platform.DefaultTimeouts(), "acme/widgets", "bot-token", tc.pr)
+			got, err := reviewattempt.ReadConventions(context.Background(), repo, conventionsLimit(), "acme/widgets", "bot-token", tc.pr)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +132,7 @@ func TestReadConventions(t *testing.T) {
 
 	t.Run("both files, in their order", func(t *testing.T) {
 		repo := &files{at: base, files: map[string]githubapi.TextFile{"CLAUDE.md": {Content: "c", Whole: true}, "AGENTS.md": {Content: "a", Whole: true}, "README.md": {Content: "r", Whole: true}}}
-		got, err := reviewattempt.ReadConventions(context.Background(), repo, platform.DefaultTimeouts(), "acme/widgets", "bot-token", review.PreFetchedContext{})
+		got, err := reviewattempt.ReadConventions(context.Background(), repo, conventionsLimit(), "acme/widgets", "bot-token", review.PreFetchedContext{})
 		if err != nil || len(got.Files) != 2 || got.Files[0].Path != "AGENTS.md" || got.Files[1].Path != "CLAUDE.md" {
 			t.Errorf("read %+v (%v), want AGENTS.md then CLAUDE.md", got.Files, err)
 		}
@@ -130,7 +147,7 @@ func TestReadConventions(t *testing.T) {
 		"not an owner and name": {&files{at: base}, "widgets"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := reviewattempt.ReadConventions(context.Background(), tc.repo, platform.DefaultTimeouts(), tc.name, "bot-token", review.PreFetchedContext{})
+			got, err := reviewattempt.ReadConventions(context.Background(), tc.repo, conventionsLimit(), tc.name, "bot-token", review.PreFetchedContext{})
 			if err == nil || !reflect.DeepEqual(got, reviewattempt.Conventions{}) || (tc.name == "acme/widgets") != errors.Is(err, broken) {
 				t.Errorf("read %+v, error %v; want nothing, and why", got, err)
 			}

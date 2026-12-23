@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/verdictwire"
@@ -132,32 +136,101 @@ func TestRenderBundle_IsTheAttemptsPrompt(t *testing.T) {
 	}
 }
 
-// TestRenderBundle_EveryFieldIsClassified holds the bundle to what a prompt
-// is rendered from: a field added to one of these types, or removed, fails
-// here until it is carried by the bundle, or listed as one no render reads.
-func TestRenderBundle_EveryFieldIsClassified(t *testing.T) {
-	for _, tc := range []struct {
-		of                  any
-		carried, unrendered []string
-	}{
-		{review.PreFetchedContext{}, []string{"Diff", "DiffTruncated", "Stack", "Title", "Body", "DeepPath", "ReviewCostBudgetUSD", "CostBudgetSafetyMarginPercent"},
-			[]string{"HeadSHA", "BaseRef", "BaseSHA", "AncestorChain", "PolicyVersion", "DefaultBranch", "Additions", "Deletions", "ChangedFilesCount", "ChangedPaths", "InputRead", "Labels"}},
-		{review.StackContext{}, []string{"Position", "Size", "UltimateBaseRef", "UltimateBaseSHA"}, nil},
-		{reviewpost.ReconciledFinding{}, []string{"IdentityHash", "SentinelKind", "FilePath", "Description", "Status", "RebuttalText", "Retired"}, nil},
-		{falsepositive.Pattern{}, []string{"Reason"}, nil},
-		{knowledge.Candidate{}, []string{"PRNumber", "Decision", "RejectedAlternative", "ConventionConformance"}, []string{"ID", "VerdictID", "RepoFullName", "HeadSHA", "Tags", "Roots", "CreatedAt", "KnowledgeInfluenced"}},
-	} {
-		known := append(slices.Clone(tc.carried), tc.unrendered...)
-		var has []string
-		for _, f := range reflect.VisibleFields(reflect.TypeOf(tc.of)) {
-			has = append(has, f.Name)
+// TestRenderBundle_CarriesWhateverIsRendered changes each value an attempt
+// holds, one at a time and however deep, and pins that the prompt rendered
+// from its bundle changes with the attempt's own: a field added to any of
+// these types and shown to a reviewer fails here until the bundle carries it.
+func TestRenderBundle_CarriesWhateverIsRendered(t *testing.T) {
+	// Fields that restate another one, with which they are changed.
+	tied := map[string]func(*reviewattempt.Attempt){
+		"Context.DeepPath": func(a *reviewattempt.Attempt) { a.Depth = "light" },
+		"Request.Read":     nil, // a pull request that was not read has no head, so no bundle
+	}
+	base, _ := attempt().Bound()
+	shown := map[string]bool{}
+	var fields int
+	for n := 0; ; n++ {
+		a := attempt()
+		at, more := changeNth(reflect.ValueOf(&a).Elem(), "", n)
+		if !more {
+			break
 		}
-		slices.Sort(known)
-		slices.Sort(has)
-		if !slices.Equal(known, has) {
-			t.Errorf("%T has the fields %v; %v are classified", tc.of, has, known)
+		fields++
+		if with, isTied := tied[at]; isTied {
+			if with == nil {
+				continue
+			}
+			with(&a)
+		}
+		changed, _ := a.Bound()
+		b, err := changed.Bundle(models, conventions)
+		if err != nil {
+			continue // a commit, an id, a depth or a status that is not one
+		}
+		if reviewattempt.RenderBundle(carried(t, b)) != changed.Prompt {
+			t.Errorf("%s changes the attempt's prompt and not its bundle's, or the reverse", at)
+		}
+		if changed.Prompt != base.Prompt {
+			shown[at] = true
 		}
 	}
+	for _, at := range []string{"Request.Text", "Context.Title", "Context.Body", "Context.Diff", "Context.DiffTruncated", "Context.DeepPath", "Context.ReviewCostBudgetUSD", "Context.CostBudgetSafetyMarginPercent",
+		"Context.Stack.Position", "Context.Stack.Size", "Context.Stack.UltimateBaseRef", "Findings[0].FilePath", "Findings[0].Description", "Findings[1].RebuttalText", "Findings[0].Retired", "Findings[2].SentinelKind", "Patterns[0].Reason",
+		"Decisions[0].PRNumber", "Decisions[0].Decision", "Decisions[0].RejectedAlternative", "Decisions[0].ConventionConformance"} {
+		if !shown[at] {
+			t.Errorf("changing %s changed no prompt, of the %d values changed: this test proves nothing of it", at, fields)
+		}
+	}
+}
+
+// changeNth changes the nth value v holds, counting from 0 through its
+// structs, pointers and lists, and returns its path from at, or false when it
+// holds fewer.
+func changeNth(v reflect.Value, at string, n int) (string, bool) {
+	seen := 0
+	var walk func(reflect.Value, string) (string, bool)
+	walk = func(v reflect.Value, at string) (string, bool) {
+		switch {
+		case v.Type() == reflect.TypeFor[time.Time]() || v.Type() == reflect.TypeFor[pgtype.UUID]():
+		case v.Kind() == reflect.Pointer && !v.IsNil():
+			return walk(v.Elem(), at)
+		case v.Kind() == reflect.Struct:
+			for i := range v.NumField() {
+				if found, ok := walk(v.Field(i), strings.TrimPrefix(at+"."+v.Type().Field(i).Name, ".")); ok {
+					return found, true
+				}
+			}
+			return "", false
+		case v.Kind() == reflect.Slice && v.Len() > 0:
+			for i := range v.Len() {
+				if found, ok := walk(v.Index(i), fmt.Sprintf("%s[%d]", at, i)); ok {
+					return found, true
+				}
+			}
+			return "", false
+		}
+		if seen++; seen != n+1 {
+			return "", false
+		}
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString(v.String() + "changed")
+		case reflect.Bool:
+			v.SetBool(!v.Bool())
+		case reflect.Int, reflect.Int32, reflect.Int64:
+			v.SetInt(v.Int() + 1)
+		case reflect.Uint8:
+			v.SetUint(v.Uint() + 1)
+		case reflect.Float64:
+			v.SetFloat(v.Float() + 1)
+		case reflect.Pointer:
+			v.Set(reflect.New(v.Type().Elem()))
+		case reflect.Slice:
+			v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		}
+		return at, true
+	}
+	return walk(v, at)
 }
 
 // hostile returns text made of what a render, an encoder or a cut could
@@ -275,6 +348,31 @@ func TestBound(t *testing.T) {
 			t.Errorf("description %q, cuts %+v; want it storable, and no cut", got.Findings[0].Description, cuts)
 		}
 	})
+	t.Run("two texts of one field", func(t *testing.T) {
+		a := attempt()
+		a.Findings[0].Description, a.Findings[2].Description = strings.Repeat("a", 4097), strings.Repeat("b", 4097)
+		if _, cuts := a.Bound(); !reflect.DeepEqual(cuts, reviewattempt.Cuts{Texts: map[string]int{"alreadyAnswered.description": 2}}) {
+			t.Errorf("recorded %+v, want two descriptions", cuts)
+		}
+	})
+	t.Run("a rebuttal no prompt shows", func(t *testing.T) {
+		a := attempt()
+		long := strings.Repeat("a", 5000)
+		a.Findings[0].RebuttalText = &long
+		if got, cuts := a.Bound(); !reflect.DeepEqual(cuts, reviewattempt.Cuts{}) || *got.Findings[0].RebuttalText != long {
+			t.Errorf("cuts %+v, want none: finding 0 is not rebutted", cuts)
+		}
+	})
+	t.Run("words after more blanks than fit", func(t *testing.T) {
+		blanks := func(words string) string { return strings.Repeat(" ", 8000) + words + "\n" }
+		a := attempt()
+		rebuttal := blanks("Bounded by the caller.")
+		a.Findings[1].RebuttalText, a.Patterns[0].Reason = &rebuttal, blanks("Not a bug.")
+		a.Decisions[0].Decision, a.Decisions[0].RejectedAlternative, a.Decisions[0].ConventionConformance = blanks("One queue."), blanks("Two queues."), blanks("As documented.")
+		if got, cuts := a.Bound(); !reflect.DeepEqual(cuts, reviewattempt.Cuts{}) || got.Prompt != prompted(a) {
+			t.Errorf("cuts %+v, or another prompt: the words the prompt shows all fit", cuts)
+		}
+	})
 	t.Run("the diff is never changed", func(t *testing.T) {
 		a := attempt()
 		a.Context.Diff = "+caf\xe9\n"
@@ -328,10 +426,62 @@ func TestBound(t *testing.T) {
 	})
 }
 
+// TestBound_WhichFindingsAreLeftOut adds one finding too many at a time, and
+// pins the order they leave in: those whose file left the diff, a fixed one
+// included, then the fixed, then the oldest, whatever else their status says.
+func TestBound_WhichFindingsAreLeftOut(t *testing.T) {
+	id := func(i int) string { return fmt.Sprintf("%064d", i) }
+	leaves := []int{20, 30, 10, 0, 1}
+	for over := range len(leaves) + 1 {
+		a := attempt()
+		a.Findings = nil
+		for i := range 200 + over {
+			f := reviewpost.ReconciledFinding{IdentityHash: id(i), FilePath: "x.go", Status: reviewpost.FindingStatusOpen}
+			switch i {
+			case 0:
+				f.Status = reviewpost.FindingStatusRebutted
+			case 1:
+				f.Status = reviewpost.FindingStatusFixRecorded
+			case 10:
+				f.Status = reviewpost.FindingStatusFixed
+			case 20:
+				f.Status, f.Retired = reviewpost.FindingStatusFixed, true
+			case 30:
+				f.Retired = true
+			case 40:
+				f.Status = reviewpost.FindingStatusRebutted
+			case 50:
+				f.Status = reviewpost.FindingStatusFixRecorded
+			}
+			a.Findings = append(a.Findings, f)
+		}
+		var want []string
+		for i := range a.Findings {
+			if !slices.Contains(leaves[:over], i) {
+				want = append(want, id(i))
+			}
+		}
+		if got, cuts := a.Bound(); cuts.Findings != over || !slices.Equal(got.GivenFindings, want) {
+			t.Errorf("%d over the bound: %d left out, not %v alone", over, cuts.Findings, leaves[:over])
+		}
+	}
+}
+
+// TestCuts_JSON pins the names a turn's record of what was cut is stored
+// under.
+func TestCuts_JSON(t *testing.T) {
+	raw, err := json.Marshal(reviewattempt.Cuts{Findings: 4, Patterns: 3, Decisions: 2, Texts: map[string]int{"request.text": 1}})
+	if want := `{"alreadyAnswered":4,"falsePositivePatterns":3,"archDecisions":2,"texts":{"request.text":1}}`; err != nil || string(raw) != want {
+		t.Errorf("stored as %s (%v), want %s", raw, err, want)
+	}
+}
+
 // TestBundle pins what the bundle says beside the prompt, and what refuses
 // one: its error names the field, never what it held.
 func TestBundle(t *testing.T) {
 	a, _ := attempt().Bound()
+	a.Request.PRNumber = 13
+	conventions := reviewattempt.Conventions{Branch: conventions.Branch, SHA: conventions.SHA, Files: append(slices.Clone(conventions.Files), reviewattempt.ConventionsFile{Path: "CLAUDE.md", BlobSHA: base, Content: "Long.\n", Truncated: true})}
 	effort := "high"
 	deep := reviewattempt.Models{Primary: "anthropic/claude-opus-4-5", Effort: &effort, CounterReviewer: &reviewattempt.CounterReviewer{Model: "openai/gpt-5.6-fast", Pin: review.CounterReviewPinOpposed}}
 	b, err := a.Bundle(deep, conventions)
@@ -339,7 +489,7 @@ func TestBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 	b = carried(t, b)
-	if b.Head != head || b.Base.Ref != "main" || *b.Base.Sha != base || b.Mode != "whole" || b.Depth != "deep" || b.PullRequest.Repository != "acme/widgets" || b.PullRequest.Number != 12 || b.Request.Trigger != "mention" {
+	if b.Head != head || b.Base.Ref != "main" || *b.Base.Sha != base || b.Mode != "whole" || b.Depth != "deep" || b.PullRequest.Repository != "acme/widgets" || b.PullRequest.Number != 13 || b.Request.Trigger != "mention" {
 		t.Errorf("the bundle names another attempt: %+v", b)
 	}
 	if b.Models.Primary.Model != deep.Primary || *b.Models.Primary.Effort != effort || b.Models.CounterReviewer.Model != "openai/gpt-5.6-fast" || b.Models.CounterReviewer.Pin != "opposed" {
@@ -348,8 +498,13 @@ func TestBundle(t *testing.T) {
 	if b.AlreadyAnswered[1].Id != "222222222222" || b.AlreadyAnswered[1].Rebuttal == nil || b.AlreadyAnswered[3].Rebuttal != nil || !b.AlreadyAnswered[1].Retired || b.AlreadyAnswered[2].Kind != "coverage" || b.AlreadyAnswered[0].Kind != "general" {
 		t.Errorf("findings %+v", b.AlreadyAnswered)
 	}
-	if c := b.Conventions; c.DefaultBranch.Ref != "main" || c.DefaultBranch.Sha != base || len(c.Files) != 1 || c.Files[0].Path != "AGENTS.md" || c.Files[0].BlobSha != head || c.Files[0].Content != "Be brief.\n" || c.Files[0].Truncated {
+	if c := b.Conventions; c.DefaultBranch.Ref != "main" || c.DefaultBranch.Sha != base || len(c.Files) != 2 || !c.Files[1].Truncated || c.Files[0].Path != "AGENTS.md" || c.Files[0].BlobSha != head || c.Files[0].Content != "Be brief.\n" || c.Files[0].Truncated {
 		t.Errorf("conventions %+v", c)
+	}
+
+	same := reviewattempt.Models{Primary: deep.Primary, CounterReviewer: &reviewattempt.CounterReviewer{Model: deep.Primary, Pin: review.CounterReviewPinSameFamily}}
+	if b, err := a.Bundle(same, conventions); err != nil || b.Models.CounterReviewer.Model != deep.Primary || b.Models.CounterReviewer.Pin != "same_family" {
+		t.Errorf("a counter-reviewer of the same family gives %+v (%v)", b.Models, err)
 	}
 
 	secret := strings.Repeat("s3cret", 50)
@@ -367,14 +522,42 @@ func TestBundle(t *testing.T) {
 		"conventions.defaultBranch.ref": func(_ *reviewattempt.Attempt, _ *reviewattempt.Models, c *reviewattempt.Conventions) {
 			c.Branch = secret
 		},
-		"the bundle": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+		"request.trigger": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
 			a.Request.Trigger = "s3cret"
+		},
+		"conventions.defaultBranch:": func(_ *reviewattempt.Attempt, _ *reviewattempt.Models, c *reviewattempt.Conventions) {
+			*c = reviewattempt.Conventions{}
+		},
+		"conventions.files": func(_ *reviewattempt.Attempt, _ *reviewattempt.Models, c *reviewattempt.Conventions) {
+			c.Files = []reviewattempt.ConventionsFile{{Path: "AGENTS.md", BlobSHA: "s3cret"}}
+		},
+		"pullRequest": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Request.PRNumber = 0
+		},
+		"stack": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Context.Stack = &review.StackContext{Size: 2}
+		},
+		"budget": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Context.ReviewCostBudgetUSD = -1
+		},
+		"alreadyAnswered": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Findings = slices.Clone(a.Findings)
+			a.Findings[0].Status = "s3cret"
+		},
+		"falsePositivePatterns": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Patterns = []falsepositive.Pattern{{}}
+		},
+		"archDecisions": func(a *reviewattempt.Attempt, _ *reviewattempt.Models, _ *reviewattempt.Conventions) {
+			a.Decisions = []knowledge.Candidate{{Decision: "s3cret"}}
 		},
 	} {
 		t.Run("refused: "+field, func(t *testing.T) {
 			a, m, c := a, models, conventions
 			refuse(&a, &m, &c)
-			_, err := a.Bundle(m, c)
+			b, err := a.Bundle(m, c)
+			if !reflect.DeepEqual(b, restdtos.ReviewEngineBundle{}) {
+				t.Error("a refused bundle is returned with its error")
+			}
 			if !errors.Is(err, verdictwire.ErrBundleInvalid) || !strings.Contains(err.Error(), field) || strings.Contains(err.Error(), "s3cret") {
 				t.Errorf("error %v, want one naming %s and no value", err, field)
 			}

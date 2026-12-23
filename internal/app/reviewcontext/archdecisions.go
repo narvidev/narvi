@@ -19,7 +19,8 @@ import (
 // FetchPriorArchDecisions is this package's OWN impure fetch, exact
 // sibling of FetchFalsePositivePatterns/FetchAlreadyAnswered: "impure
 // fetch here, pure render in a sibling domain package" (knowledge.
-// RenderPriorDecisionsBlock is the pure render half this function calls).
+// RenderPriorDecisionsBlock is the pure render half, which the composer
+// calls, internal/app/reviewattempt).
 
 // gateCandidatePoolSize is the SQL gate's own LIMIT k (§31.6: "Selector
 // v1 = one sqlc query: ... ORDER BY created_at DESC LIMIT k") -- a WIDER
