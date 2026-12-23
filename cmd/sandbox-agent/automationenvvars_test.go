@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestFetchAutomationEnvVars_RealRoundTrip(t *testing.T) {
 		},
 	}
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true")
 	}
@@ -115,7 +116,7 @@ func TestFetchAutomationEnvVars_NonAutomationSession_EmptyOK(t *testing.T) {
 		},
 	}
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true (an empty map is a successful, non-degraded outcome)")
 	}
@@ -145,7 +146,7 @@ func TestFetchAutomationEnvVars_DegradesToNilOnFailure(t *testing.T) {
 		},
 	}
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
 	if ok {
 		t.Error("fetchAutomationEnvVars() ok = true, want false on a persistent 500 response")
 	}
@@ -187,7 +188,7 @@ func TestFetchAutomationEnvVars_RetriesTransientFailureThenSucceeds(t *testing.T
 	timeouts.AutomationEnvVarFetchRetryBaseDelay = 1
 	timeouts.AutomationEnvVarFetchRetryMaxDelay = 1
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, timeouts)
+	got, _, ok := fetchAutomationEnvVars(context.Background(), cfg, timeouts)
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true (the second attempt succeeds)")
 	}
@@ -227,7 +228,7 @@ func TestFetchAutomationEnvVars_TerminalStatusNeverRetries(t *testing.T) {
 	timeouts.AutomationEnvVarFetchRetryBaseDelay = 1
 	timeouts.AutomationEnvVarFetchRetryMaxDelay = 1
 
-	_, ok := fetchAutomationEnvVars(context.Background(), cfg, timeouts)
+	_, _, ok := fetchAutomationEnvVars(context.Background(), cfg, timeouts)
 	if ok {
 		t.Error("fetchAutomationEnvVars() ok = true, want false for a 403 response")
 	}
@@ -284,13 +285,16 @@ func TestFetchAutomationEnvVars_DropsReservedNamesDeliveredByControlPlane(t *tes
 		},
 	}
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
+	got, dropped, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true -- a reserved name is dropped, never a whole-payload failure")
 	}
 	for _, reserved := range []string{"ANTHROPIC_API_KEY", "OPENCODE_CONFIG", "NARVI_SOMETHING", "PI_MODEL"} {
 		if _, present := got[reserved]; present {
 			t.Errorf("fetchAutomationEnvVars() kept reserved name %q, want it dropped before injection", reserved)
+		}
+		if !slices.ContainsFunc(dropped, func(note string) bool { return strings.Contains(note, `"`+reserved+`"`) }) {
+			t.Errorf("fetchAutomationEnvVars() notes = %q, want one naming %q", dropped, reserved)
 		}
 	}
 	if got["TARGET_ENV"] != "staging" {
@@ -340,7 +344,7 @@ func TestFetchAutomationEnvVars_DropsShapeInvalidNamesDeliveredByControlPlane(t 
 		},
 	}
 
-	got, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchAutomationEnvVars(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true -- a shape-invalid name is dropped, never a whole-payload failure")
 	}
@@ -383,7 +387,7 @@ func TestFetchAutomationEnvVars_DropsShapeInvalidNamesDeliveredByControlPlane(t 
 		},
 	}
 
-	got2, ok2 := fetchAutomationEnvVars(context.Background(), emptyNameCfg, testTimeouts())
+	got2, _, ok2 := fetchAutomationEnvVars(context.Background(), emptyNameCfg, testTimeouts())
 	if !ok2 {
 		t.Fatal("fetchAutomationEnvVars() ok = false, want true -- an empty name is dropped, never a whole-payload failure")
 	}

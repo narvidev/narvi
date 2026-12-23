@@ -46,11 +46,13 @@ func priced(provider, model string, added []piruntime.ModelEntry) bool {
 }
 
 // stepCost is the wire cost of one usage report: input and output tokens,
-// cached from cache reads, and usd from pi's own cost.total, pi-ai having
-// applied the model's tiers. usd is null when the model is not priced
-// (priced, added the turn's declared models), when pi reports no total,
-// and when unreported is set: an aborted or errored message reporting zero
-// tokens, or spend recorded from a message that never ended (decision 18).
+// cached from cache reads, and usd from pi's own cost.total: pi-ai's
+// computed total, the model's tiers applied, or the cost OpenRouter reports
+// as billed, which pi-ai puts in its place. usd is null when the model is
+// not priced (priced, added the turn's declared models), when pi reports no
+// total, and when unreported is set: an aborted or errored message
+// reporting zero tokens, or spend recorded from a message that never ended
+// (decision 18).
 func stepCost(u usage, provider, model string, unreported bool, added []piruntime.ModelEntry) sandboxws.StepFinishCost {
 	cached := u.CacheRead
 	cost := sandboxws.StepFinishCost{

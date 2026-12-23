@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -254,6 +255,36 @@ func TestAgentConfig_ScopesAreSeparate(t *testing.T) {
 	var kept restdtos.AgentConfig
 	if got := rig.doJSON(t, http.MethodGet, first, nil, &kept, admin); got != http.StatusOK || !reflect.DeepEqual(kept.Document.Instructions, []string{"first"}) {
 		t.Errorf("GET first after the global DELETE = %d %v, want its document kept", got, kept.Document.Instructions)
+	}
+}
+
+// TestAgentConfig_SecretNameReservedSince: a document stored while
+// MISTRAL_API_KEY was an ordinary secret name, before Mistral's key took
+// it, is still read, so it can be corrected, and deleted with its servers
+// in the audit row; written again as it is, it is refused, naming where.
+func TestAgentConfig_SecretNameReservedSince(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, admin := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleAdmin)
+	const document = `{"mcpServers":{"docs":{"url":"https://mcp.example.test/v1","secretHeaders":{"Authorization":{"secret":"MISTRAL_API_KEY","prefix":"Bearer "}}}},"instructions":["Be brief."]}`
+	if _, err := rig.pool.Exec(ctx, `INSERT INTO agent_configs (scope, document) VALUES ('global', $1)`, document); err != nil {
+		t.Fatalf("store the document: %v", err)
+	}
+
+	var got restdtos.AgentConfig
+	if code := rig.doJSON(t, http.MethodGet, "/api/agent-config", nil, &got, admin); code != http.StatusOK || !sameAgentConfigDocument(t, got.Document, document) {
+		t.Errorf("GET = %d %s, want 200 with the stored document", code, encodeAgentConfigDocument(t, got.Document))
+	}
+	var refused agentConfigError
+	if code := rig.doJSON(t, http.MethodPut, "/api/agent-config", agentConfigBody(document), &refused, admin); code != http.StatusBadRequest || !strings.Contains(refused.Error, "mcpServers.docs.secretHeaders.Authorization.secret") {
+		t.Errorf("PUT = %d %q, want 400 naming the reference", code, refused.Error)
+	}
+	if code := rig.doJSON(t, http.MethodDelete, "/api/agent-config", nil, nil, admin); code != http.StatusNoContent {
+		t.Fatalf("DELETE = %d, want 204", code)
+	}
+	audit := agentConfigAuditRows(ctx, t, rig)
+	if len(audit) != 1 || !strings.Contains(fmt.Sprint(audit[0].detail), "docs") {
+		t.Errorf("audit rows = %+v, want the deletion alone, naming its server", audit)
 	}
 }
 

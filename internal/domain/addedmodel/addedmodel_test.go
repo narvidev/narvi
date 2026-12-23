@@ -2,10 +2,12 @@ package addedmodel_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 )
 
 // usd is a price in micro-dollars, from whole micro-dollars written as a
@@ -18,13 +20,16 @@ func prices(in, out, read, write float64) *addedmodel.Prices {
 
 // fixture is a small generated catalogue: anthropic with two priced
 // models and an unpriced one; google with one priced model that leaves
-// cache write at 0; openai with an unpriced model only.
+// cache write at 0; openai with an unpriced model only; groq, whose ids
+// name a maker; openrouter, served through more than one API.
 var fixture = addedmodel.Catalogue{
-	{Provider: "anthropic", ID: "claude-small", Prices: prices(1, 5, 0.1, 1.25)},
-	{Provider: "anthropic", ID: "claude-large", Prices: prices(3, 15, 0.3, 3.75)},
-	{Provider: "anthropic", ID: "claude-free", Prices: nil},
-	{Provider: "google", ID: "gemini-one", Prices: prices(0.1, 0.4, 0.025, 0)},
-	{Provider: "openai", ID: "gpt-free", Prices: nil},
+	{Provider: "anthropic", API: "anthropic-messages", ID: "claude-small", Prices: prices(1, 5, 0.1, 1.25)},
+	{Provider: "anthropic", API: "anthropic-messages", ID: "claude-large", Prices: prices(3, 15, 0.3, 3.75)},
+	{Provider: "anthropic", API: "anthropic-messages", ID: "claude-free", Prices: nil},
+	{Provider: "google", API: "google-generative-ai", ID: "gemini-one", Prices: prices(0.1, 0.4, 0.025, 0)},
+	{Provider: "openai", API: "openai-responses", ID: "gpt-free", Prices: nil},
+	{Provider: "groq", API: "openai-completions", ID: "some-maker/large-1", Prices: prices(1, 5, 0.1, 0)},
+	{Provider: "openrouter", ID: "some-maker/large-1", Prices: prices(1, 5, 0.1, 0)},
 }
 
 func validDraft() addedmodel.Draft {
@@ -47,16 +52,29 @@ func TestValidate(t *testing.T) {
 		edit   func(*addedmodel.Draft)
 		field  string // "" for no field error
 		listed bool
+		names  string // what ErrListed must name, when listed
 	}{
 		{name: "valid", edit: func(*addedmodel.Draft) {}},
 		{name: "valid with no name, one effort and zero cache prices", edit: func(d *addedmodel.Draft) {
 			d.Name, d.DeclaredEfforts, d.DefaultEffort, d.Prices.CacheRead, d.Prices.CacheWrite = "", []string{"off"}, "off", 0, 0
 		}},
 		{name: "valid with every level", edit: func(d *addedmodel.Draft) { d.DeclaredEfforts = addedmodel.Efforts() }},
-		{name: "unknown provider", edit: func(d *addedmodel.Draft) { d.Provider = "mistral" }, field: "provider"},
+		{name: "unknown provider", edit: func(d *addedmodel.Draft) { d.Provider = "otherlab" }, field: "provider"},
+		{name: "the ChatGPT link's provider", edit: func(d *addedmodel.Draft) { d.Provider = "openai-codex" }, field: "provider"},
+		{name: "an opened provider", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "groq", "large-2" }},
+		{name: "a provider served through two APIs", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "openrouter", "large-2" }, field: "provider"},
+		{name: "a provider the generated catalogue does not hold", edit: func(d *addedmodel.Draft) { d.Provider = "mistral" }, field: "provider"},
 		{name: "empty provider", edit: func(d *addedmodel.Draft) { d.Provider = "" }, field: "provider"},
-		{name: "id with a slash", edit: func(d *addedmodel.Draft) { d.ModelID = "anthropic/claude" }, field: "modelId"},
-		{name: "id in upper case", edit: func(d *addedmodel.Draft) { d.ModelID = "Claude" }, field: "modelId"},
+		{name: "id naming a maker", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "groq", "some-maker/large-2" }},
+		{name: "id of four segments", edit: func(d *addedmodel.Draft) { d.ModelID = "accounts/some-maker/models/large-2" }},
+		{name: "id in upper case", edit: func(d *addedmodel.Draft) { d.ModelID = "Some-Maker/Large-2.1" }},
+		{name: "id starting with a slash", edit: func(d *addedmodel.Draft) { d.ModelID = "/claude" }, field: "modelId"},
+		{name: "id ending with a slash", edit: func(d *addedmodel.Draft) { d.ModelID = "claude/" }, field: "modelId"},
+		{name: "id with an empty segment", edit: func(d *addedmodel.Draft) { d.ModelID = "some-maker//large-2" }, field: "modelId"},
+		{name: "id with a parent segment", edit: func(d *addedmodel.Draft) { d.ModelID = "some-maker/../large-2" }, field: "modelId"},
+		{name: "id with a space", edit: func(d *addedmodel.Draft) { d.ModelID = "claude next" }, field: "modelId"},
+		{name: "id ending with a newline", edit: func(d *addedmodel.Draft) { d.ModelID = "claude\n" }, field: "modelId"},
+		{name: "an id naming a maker the generated catalogue lists", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "groq", "some-maker/large-1" }, listed: true},
 		{name: "id starting with a dash", edit: func(d *addedmodel.Draft) { d.ModelID = "-claude" }, field: "modelId"},
 		{name: "empty id", edit: func(d *addedmodel.Draft) { d.ModelID = "" }, field: "modelId"},
 		{name: "id of 129 characters", edit: func(d *addedmodel.Draft) { d.ModelID = strings.Repeat("a", 129) }, field: "modelId"},
@@ -86,6 +104,9 @@ func TestValidate(t *testing.T) {
 		{name: "no probe repository", edit: func(d *addedmodel.Draft) { d.ProbeRepoURL = "" }, field: "probeRepoUrl"},
 		{name: "an id the generated catalogue lists", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-small" }, listed: true},
 		{name: "an unpriced id the generated catalogue lists", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-free" }, listed: true},
+		{name: "a listed id in other capitals", edit: func(d *addedmodel.Draft) { d.ModelID = "Claude-SMALL" }, listed: true, names: "claude-small"},
+		{name: "a listed id with one character more", edit: func(d *addedmodel.Draft) { d.ModelID = "claude-small-2" }},
+		{name: "a listed id in other capitals, under another provider", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "openai", "Claude-Small" }},
 		{name: "a listed id under another provider", edit: func(d *addedmodel.Draft) { d.Provider, d.ModelID = "openai", "claude-small" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -100,8 +121,8 @@ func TestValidate(t *testing.T) {
 					t.Fatalf("Validate = %v, want a field error naming %s", err, tc.field)
 				}
 			case tc.listed:
-				if !errors.Is(err, addedmodel.ErrListed) {
-					t.Fatalf("Validate = %v, want ErrListed", err)
+				if !errors.Is(err, addedmodel.ErrListed) || !strings.Contains(err.Error(), tc.names) {
+					t.Fatalf("Validate = %v, want ErrListed naming %q", err, tc.names)
 				}
 			case err != nil:
 				t.Fatalf("Validate = %v, want nil", err)
@@ -183,4 +204,59 @@ func TestBand(t *testing.T) {
 			t.Fatalf("Outside of in-band prices = %v, want none", got)
 		}
 	})
+}
+
+// TestValidate_TwoAPIsNamesWhy: the refusal of a provider pi serves through
+// more than one API says so, naming the provider, never that it is unknown.
+func TestValidate_TwoAPIsNamesWhy(t *testing.T) {
+	t.Parallel()
+	d := validDraft()
+	d.Provider, d.ModelID = "openrouter", "some-maker/large-2"
+	err := addedmodel.Validate(d, fixture)
+	if err == nil || !strings.Contains(err.Error(), "openrouter") || !strings.Contains(err.Error(), "more than one API") {
+		t.Errorf("Validate = %v, want a refusal naming openrouter and its APIs", err)
+	}
+}
+
+// TestProviders: a row may name exactly the providers Narvi delivers an API
+// key for, sorted.
+func TestProviders(t *testing.T) {
+	t.Parallel()
+	var want []string
+	for _, p := range providercredential.AllProviders {
+		want = append(want, string(p))
+	}
+	slices.Sort(want)
+	if got := addedmodel.Providers(); !slices.Equal(got, want) {
+		t.Errorf("Providers() = %q, want the credential table's %q", got, want)
+	}
+}
+
+// TestInFirstModelsFile: only the three first providers' models, named in
+// lower case with no slash, are read by every agent that declares models.
+func TestInFirstModelsFile(t *testing.T) {
+	t.Parallel()
+	for model, want := range map[string]bool{
+		"anthropic/claude-next-1":            true,
+		"google/a":                           true,
+		"openai/" + strings.Repeat("a", 128): true,
+		"openai/" + strings.Repeat("a", 129): false,
+		"openai/some-maker/large-1":          false,
+		"openai/Large-1":                     false,
+		"openai/":                            false,
+		"openai":                             false,
+		"groq/large-1":                       false,
+		"xopenai/large-1":                    false,
+		"openai/large-1\n":                   false,
+		"":                                   false,
+	} {
+		if got := addedmodel.InFirstModelsFile(model); got != want {
+			t.Errorf("InFirstModelsFile(%q) = %v, want %v", model, got, want)
+		}
+	}
+	for _, p := range addedmodel.Providers() {
+		if got, want := addedmodel.InFirstModelsFile(p+"/a"), p == "anthropic" || p == "google" || p == "openai"; got != want {
+			t.Errorf("InFirstModelsFile(%s/a) = %v, want %v", p, got, want)
+		}
+	}
 }

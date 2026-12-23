@@ -1306,6 +1306,11 @@ func (a *Actor) tryPlanReenqueue(
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: stamp dispatched_sandbox_gen for reenqueue: %w", err)
 	}
+	// Technical plan §26.4: what this gen was told of its counter-reviewer,
+	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+		return nil, err
+	}
 	// Technical plan §3.3's prompt receipts: this new dispatch, to a new
 	// gen, asks for a receipt only when that gen advertised the capability,
 	// and records which messageId asked in this same commit -- or records
@@ -2888,6 +2893,11 @@ func (a *Actor) tryPlanDispatch(
 		RuntimeVersion:       runtimeVersion,
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: update turn status to dispatched: %w", err)
+	}
+	// Technical plan §26.4: what this gen was told of its counter-reviewer,
+	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+		return nil, err
 	}
 	// Technical plan §50.6: the model router's record of this turn, at its
 	// first dispatch, under a savepoint whose failure changes nothing here

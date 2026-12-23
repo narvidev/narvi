@@ -34,9 +34,9 @@ const (
 
 // SandboxPredatesAddedModels is AddedFacts.Inactive for a model added in
 // Settings that is active, refused because the sandbox the turn would run
-// in runs an agent that does not declare models added in Settings to its
-// runtime (ready.capabilities.modelsFile): the session's next sandbox can
-// run it.
+// in runs an agent that cannot declare it to its runtime
+// (ready.capabilities.modelsFile, and modelsFileOpened for a model of an
+// opened provider): the session's next sandbox can run it.
 const SandboxPredatesAddedModels = "sandbox_predates_added_models"
 
 // AddedFacts is what CheckModel reads of a model added in Settings, beside
@@ -253,7 +253,7 @@ func (r ModelRefusal) Why(name Name, have Capabilities) string {
 		return "its catalogue does not list it"
 	case RefusalModelInactive:
 		if r.Inactive == SandboxPredatesAddedModels {
-			return "it was added in Settings, and this session's sandbox predates models added in Settings: the session's next sandbox can run it"
+			return "it was added in Settings, and this session's sandbox runs an agent that cannot declare it: the session's next sandbox can run it"
 		}
 		if r.Inactive == "" {
 			return "it was added in Settings and is not active"

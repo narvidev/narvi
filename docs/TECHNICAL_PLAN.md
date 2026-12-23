@@ -681,7 +681,7 @@ whether a skill, an instruction or an ADR weighed on one recorded decision, besi
 
 ## 12. Web UI (phase 7)
 
-Design mockups of twenty-two views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models and repository scopes, analytics, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
+Design mockups of twenty-four views exist (app shell, decision inbox/home, sessions list, session workspace, its share dialog and the public share page, workflow runs, code review, release review, plan mode, automations, workflow editor, settings with its general, integrations, models, model router and repository scopes, analytics, the units in a model's context, sign-in, and the self-host first run: home before the first session and the setup checklist as an admin and as a member) and are the visual spec; the five views of session sharing (§47) and the first run (§48) are drawn ahead of the code; ask the requester for the artifact if not provided. The mockups do not necessarily cover every individual screen or state phase 7 will need (an empty state, an error state, a secondary modal not explicitly drawn) — any such screen must be derived from the same visual design system the mockups establish (tokens, typography, layout, component patterns), never designed independently of it; §11's own resolve-ambiguity-against-the-mockups rule extends to this.
 
 ### 12.1 Architecture
 - **SPA, no SSR, no BFF.** Vite + React + TanStack Query/Router. Static build embedded in the control-plane binary via `go:embed`; `narvi serve` serves API + WS + UI on one port. Self-host story: one binary + Postgres.
@@ -3023,10 +3023,11 @@ no longer raises the class, while a value nobody assessed still forces `needs_hu
 coverage floor take effect. PR 2 puts the severity rubric and the reviewing rules into the review
 instruction (`review.severityRubric`, at the head of the verdict-posting block, so the turn prompt
 and the verdict reminder carry it) and records, on every publication, the rubric version the
-publishing turn's stored prompt carried (`review.PromptSeverityRubricVersion`, which counts the
+publishing turn's prompt carried (`review.PromptSeverityRubricVersion`, which counts the
 rubric only as the block opening the prompt's last verdict-posting block, which nothing untrusted
 follows, so no base text, prepended block, title, body or diff quoting it can fake it; for a
-follow-up, the lower of its prompt's and the reminded review's, 0 when either is not stored) in
+follow-up, the lower of its prompt's and the reminded review's; read off the stored prompt, or for a
+turn that stores none off what its dispatch recorded, `turns.review_prompt_facts`, 0 with neither) in
 `review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
 whether that publication rated the finding above low under the rubric (migration `000204`). From
 then on a low finding published under the rubric and never rated higher under it is optional,
@@ -3108,9 +3109,9 @@ search or a symbol, that finds them) or `rethink` (the approach itself). A `cove
 `test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
 verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
 unconstrained strings on the wire, so a later list may drop or split a class, checked by
-`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
-(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
-which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+`ValidateVerdictInput` against the list of the version the posting turn's prompt carried
+(`review.PromptDefectClassListVersion`, read as the rubric's version is, only after that prompt's
+last verdict-posting block, which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
 when that prompt carried the list, a value outside either list on any finding, a sentinel finding
 classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
 the list still posts without them. `ValidateFindingInput` never asks for either, since it also
@@ -3415,11 +3416,16 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   configures a gen records with that gen the outcome, `opposed` or `same_family` (the authoring
   model is known, but no model of another family is runnable there, so nothing is pinned), and the
   model pinned (`sandboxes.counter_review_pin`, migration `000195`); a resume carries the record of
-  the gen it resumes. The verdict a gen posts copies the record when it is that gen's own
-  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted;
-  another gen's record, or none, is "not recorded". A deep review whose reviewer reported the
-  counter-review done on a `same_family` gen says so in its posted comment, between "Risks to the
-  stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
+  the gen it resumes. The verdict copies the record of the gen that ran the review
+  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted: the
+  one on the turn it is attributed to, the reminded review's for a follow-up, which may post from a
+  later gen; and, for a turn that carries none, the posting gen's own, another gen's being "not
+  recorded". The dispatch that sends a review session's turn
+  to a gen copies that gen's record onto the turn too (`turns.counter_review_pin`,
+  `counter_reviewer_model`, `counter_review_gen`, `000227`): what its gen was told, whether or not it posts a verdict,
+  which names the counter-reviewer that ran for a deep review alone (§26.9). A deep review whose
+  reviewer reported the counter-review done on a `same_family` gen says so in its posted comment,
+  between "Risks to the stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
   `R` runs no model of another family with the credentials it resolves._" Nothing is said when the
   counter-review was skipped, on the light path, when it was opposed, or when nothing was recorded.
 - **Synthesis**: only findings surviving counter-review are published. Inter-agent disagreements
@@ -3790,7 +3796,8 @@ As shipped:
   (`turns.prompt`): both paths' source lines open with one exported marker,
   `review.FindingSourceFieldMarker`, which the renderer builds them from and
   `review.PromptInstructsFindingSource` looks for, so a later prompt edit cannot desynchronise
-  the two; and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
+  the two (each dispatch also records this fact and the two versions §26.1 reads off the prompt,
+  `turns.review_prompt_facts`, read for a turn that stores no prompt); and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
   payload on its own. From any other turn an absent source is refused with `400`, like a garbled
   one: an addition its reviewer forgot to label is never published as an ordinary finding. A
   `counter_review` source, or a
@@ -4084,7 +4091,8 @@ user-configurable value into `BuildImage` — rule (a), boot-time injection only
 ### 27.1 Repo/environment/global secrets
 
 **A second table, deliberately — not an extension of `provider_credentials`.** Step 53's table is
-narrow by design: its identity column is a closed Postgres ENUM of three provider names, each
+narrow by design: its identity column is a closed Postgres ENUM of three provider names (eighteen
+since Step 272's pull request 7f, the ENUM still closed), each
 mapped to fixed env-var name(s) by domain code (`providercredential.EnvVarNames`), consumed by
 exactly one process (the `opencode serve` env, `spawn.go`). A general secret inverts both
 properties: its identity IS a user-chosen env-var name, and its consumers are the whole supervised
@@ -4118,7 +4126,12 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   pi exports `PI_*` variables to the commands it runs and reads `PI_*` switches itself); the exact names `providercredential.EnvVarNames` covers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the three Google names) rejected too, so every env-var
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
-  unrepresentable.
+  unrepresentable. **(Amended 2026-12-22, Step 272's pull request 7f: the table holds the providers
+  opened to pi, so their key variables, `HF_TOKEN` and `GROQ_API_KEY` among them, are rejected too.
+  A secret stored under one before is dropped at injection, by the rule below; `AGENTS.md`'s boot
+  notes name it, never its value, with the provider the name is reserved for, as they name an
+  automation's variable or a generic cloud identity binding's dropped the same way; and
+  `control-plane runtime-references` names it with who may edit it.)**
 - **The same validation runs again at the injection boundary**, not only at save time:
   sandbox-agent re-runs it over the map the delivery endpoint returns and drops what fails,
   per-entry, warn-and-continue. Save-time validation alone would make the reservation a rule
@@ -4290,7 +4303,10 @@ change, Step 272's PR 9):
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
-  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  write refuses a name no sandbox secret could have, never one not created yet; a document stored
+  before its name was reserved (a provider's key variable, §27.1) is still read
+  (`agentconfig.ParseStored`), and that secret is one no session has, which the warning below says,
+  naming the provider; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
@@ -13052,8 +13068,8 @@ no migration.
 catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
 (Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
 administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
-alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
-never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+alone, a provider among the three Narvi delivers keys for (amended below by Step 272's pull request
+7f), the provider's model id (no prefix, and never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
 subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
 10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
 more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
@@ -13115,7 +13131,8 @@ automation's Health and its decision-inbox row name the model and why. **Not che
 provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
 1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
 field for it, so the probe records none; comparing it with the computed cost is filed for the day
-such a provider is added.
+such a provider is added (`openrouter`, since Step 272's pull request 7f, takes no added model, so no
+probe runs on it; docs/DECISIONS.md).
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
@@ -13209,6 +13226,30 @@ under an admitted provider's variable still does until pull request 7f reserves 
 declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
 `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
 pi declares them (pull request 7f).
+
+**Amendment (2026-12-22, Step 272's pull request 7f, docs/DECISIONS.md): Narvi's credential table
+holds the opened providers, and pi runs their models.** The fifteen join
+`provider_credential_provider` and `providercredential.AllProviders`, from which pi's declaration
+and the reserved names derive: a key is stored for one in Settings at the three scopes, as for
+`anthropic`, and its generated models pass `CheckModel` and may be `NARVI_PI_DEFAULT_MODEL`. Their
+key variables are reserved (§27.1), so every variable of `piruntime`'s key table is unset in the
+commands pi runs after the session's entries, and a sandbox secret or an automation variable stored
+under one before reaches no session: the sandbox agent drops it, says so in `AGENTS.md`, and
+`control-plane runtime-references` names each, never its value, with the provider whose credential
+replaces it, and each MCP server, generic cloud identity binding and static cluster binding that
+names such a variable. A key holding a line break or a NUL is refused at the write (400), for every
+provider; one stored before leaves its own provider out of pi's environment, logged by the
+provider's name, where it stopped every pi turn. A model may be added in Settings under any of the
+eighteen that pi serves through one API (not `fireworks` or `openrouter`), its id at most 128
+characters of segments split by `/`, in either case, and not one of the generated catalogue's in
+other capitals (409). **An agent built before this reads none of these entries, and drops the whole
+prompt that carries one**, so the control plane sends an entry of an opened provider, or whose id
+holds a slash or a capital, only to a gen whose `ready` advertised `capabilities.modelsFileOpened`;
+any other gen's turn on such a model is refused before it starts, or failed forward when re-sent,
+naming that the session's next sandbox can run it. `SESSION_CONFIG.agentRuntime.defaultModel` admits
+a slash in the id too, and is written before any agent has spoken: a sandbox image whose agent
+predates it does not boot on such a default, as it does not on any its own catalogue does not list,
+so the image is updated before the variable is set.
 
 **Amendment (2026-12-23, Step 272's pull request 7h, docs/DECISIONS.md): the release composition pass
 runs on pi.** A review session's turn needs `verdict_tool`, `review_sub_agents` and `sub_tasks`, so
@@ -14611,7 +14652,7 @@ Words used in this section:
   without changing this one.
 - Nothing else gates enforcing: no live run, no measured purpose, no measured skill set. A live run
   of the bench stamped with the active version (§50.2), once a run environment exists to make one, is
-  information to show beside the trigger, never a gate; until then the Settings card says the version
+  information to show beside the trigger, never a gate; until then the Settings page says the version
   was not measured by a live run and names its stamp value, so a run made elsewhere can be matched to
   it.
 
@@ -14802,21 +14843,24 @@ Words used in this section:
   requires, a model is picked only when a credential that is not a person's own is served for its
   provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
   no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
-  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  content and the suggested calibration: the Settings page needs no route of its own. Nothing a
   session runs reads the label or the readout (contracts 1.70.0).
 
 ### 50.7 What a person sees
 
-- Settings, Models, gains a model router card: the three-state trigger, with a reason and a
-  confirmation for enforcing; the active version, its stamp value, its author and note, and "not
-  measured by a live run"; the versions, each with an Activate action; a form for a new version,
-  prefilled from the active one, offering for each level the active priced models and the efforts
-  each serves; and the readout, with a version to compare and the suggested factors.
+- Settings, Models, gains a second page, Model router, beside the added models: the three-state
+  trigger, with a reason, and a confirmation for enforcing; the active version, its stamp value, its
+  author and note, and "not measured by a live run"; the versions, each with an Activate action; a
+  form for a new version, prefilled from the active one, offering for each level the active priced
+  models and the efforts each serves; and the readout, with a version to compare and the suggested
+  factors.
 - The Session view's header carries a chip, for everyone: in enforcing "Routed · M · `<model>`
   `<effort>`", in shadow "Router (shadow) · M · would run `<model>` `<effort>`", and none for a
-  session the router did not consider. Its popover gives the reason, the version and the calibrated
-  distribution and, to an administrator, the label select. The chip is drawn in the mockups first,
-  under the next free decision number.
+  session the router did not consider or did not route. In enforcing, when the last turn did not run
+  the pick (its `router.applied` is false), "not turn N" takes the model's place, so the chip never
+  names a model that did not run. Its popover gives the reason, the version and the calibrated
+  distribution and, to an administrator, the label select.
+- The mockups draw both: the page under decisions 84 to 86, the chip under decision 87.
 
 ### 50.8 What the shipped code does not give, and what this does not do
 
@@ -14844,6 +14888,10 @@ Words used in this section:
   measure of difficulty.
 - **Decided by the owner on 2026-12-18: everyone sees the decision's chip**, in shadow and in
   enforcing. **Rejected: the chip in shadow for administrators only.**
+- **Decided by the owner on 2026-12-23, on the mockups: the router is a page of its own under Models,
+  and the chip says "not turn N" when the last turn did not run the pick** (§50.7). **Rejected: a card
+  under the added models**, which the readout's length would bury; **the chip's two plain texts
+  alone**, which would name the pick over a turn that ran another model.
 - Accepted with the design on 2026-12-18, each recorded in docs/DECISIONS.md by the pull request
   that builds it: three states, `shadow` the default; one trigger per deployment; immutable versions
   named by their content's hash, none shipped; every candidate checked when saved and again when
@@ -14856,7 +14904,7 @@ Words used in this section:
 
 Step 274, Phase 23, after Steps 273 and 211, in six pull requests: this section and the plan's
 amendments; the trigger and the versions, `enforcing` refused until the fourth; the rating and the
-shadow record; enforcing; the readout and the labels; the Settings card and the chip.
+shadow record; enforcing; the readout and the labels; the Settings page and the chip.
 
 ## 51. Telemetry completeness: what an operator can see (new capability)
 

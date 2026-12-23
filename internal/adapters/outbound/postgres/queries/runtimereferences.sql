@@ -51,3 +51,63 @@ FROM automations a
 LEFT JOIN users u ON u.id = a.created_by
 WHERE a.model_id IS NOT NULL
 ORDER BY a.name, a.id;
+
+-- name: ListSandboxSecretNames :many
+-- Every sandbox secret's name with its scope, by scope then target then
+-- name: the subcommand names the ones the sandbox agent drops. Never a
+-- value, encrypted or not.
+SELECT s.id, s.scope, s.scope_target_id, s.name
+FROM sandbox_secrets s
+ORDER BY s.scope, s.scope_target_id NULLS FIRST, s.name;
+
+-- name: ListAutomationEnvVarNames :many
+-- Every automation's environment variable names, with its owner, by
+-- automation then in the order stored: the subcommand names the ones the
+-- sandbox agent drops. Never a value.
+SELECT a.id, a.name AS automation_name, (v.entry->>'name')::text AS env_var_name,
+       a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
+FROM automations a
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(a.env_vars) = 'array' THEN a.env_vars ELSE '[]'::jsonb END
+) WITH ORDINALITY AS v(entry, position)
+LEFT JOIN users u ON u.id = a.created_by
+WHERE v.entry->>'name' IS NOT NULL
+ORDER BY a.name, a.id, v.position;
+
+-- name: ListAgentConfigSecretNames :many
+-- Every sandbox secret an agent configuration document names for an MCP
+-- server, by scope then target, server and value: the subcommand names the
+-- references no session resolves. The document's literal values are never
+-- read.
+SELECT c.id, c.scope, c.scope_target_id, s.server_name::text AS server_name,
+       r.value_kind::text AS value_kind, r.value_name::text AS value_name, (r.reference->>'secret')::text AS secret_name
+FROM agent_configs c
+CROSS JOIN LATERAL jsonb_each(
+    CASE WHEN jsonb_typeof(c.document->'mcpServers') = 'object' THEN c.document->'mcpServers' ELSE '{}'::jsonb END
+) AS s(server_name, server)
+CROSS JOIN LATERAL (
+    SELECT 'env' AS value_kind, e.value_name, e.reference
+    FROM jsonb_each(CASE WHEN jsonb_typeof(s.server->'secretEnv') = 'object' THEN s.server->'secretEnv' ELSE '{}'::jsonb END) AS e(value_name, reference)
+    UNION ALL
+    SELECT 'header', h.value_name, h.reference
+    FROM jsonb_each(CASE WHEN jsonb_typeof(s.server->'secretHeaders') = 'object' THEN s.server->'secretHeaders' ELSE '{}'::jsonb END) AS h(value_name, reference)
+) AS r
+WHERE r.reference->>'secret' IS NOT NULL
+ORDER BY c.scope, c.scope_target_id NULLS FIRST, s.server_name, r.value_kind, r.value_name;
+
+-- name: ListCloudIdentityBindingEnvVarNames :many
+-- The variable every generic cloud identity binding publishes its token's
+-- path under, by scope then target: the subcommand names the ones the
+-- sandbox agent refuses, leaving the binding out.
+SELECT b.id, b.scope, b.scope_target_id, (b.params->>'envVar')::text AS env_var_name
+FROM cloud_identity_bindings b
+WHERE b.kind = 'generic' AND b.params->>'envVar' IS NOT NULL
+ORDER BY b.scope, b.scope_target_id NULLS FIRST, b.id;
+
+-- name: ListClusterBindingSecretNames :many
+-- The sandbox secret every static cluster binding reads its kubeconfig
+-- from, by environment: the subcommand names the ones no session resolves.
+SELECT b.id, b.environment_id, b.name AS cluster_name, (b.params->>'secretName')::text AS secret_name
+FROM cluster_bindings b
+WHERE b.auth_kind = 'static' AND b.params->>'secretName' IS NOT NULL
+ORDER BY b.environment_id, b.id;
