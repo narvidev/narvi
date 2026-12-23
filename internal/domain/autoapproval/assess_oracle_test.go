@@ -2,6 +2,8 @@ package autoapproval
 
 import (
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -343,6 +345,76 @@ func gridBaseline() MergeInput {
 	}
 }
 
+// gridFail reports one failing grid case, naming the case.
+type gridFail func(format string, args ...any)
+
+// runGrid runs a check on every combination of the grid's dimensions. The
+// grid is large (12,480,000 cases on 2026-12-23) and each case is
+// independent, so the first dimension's variants run as parallel subtests:
+// newCheck makes the check of one of them, which may keep state of its own
+// without a lock. runGrid returns once every case has run, and fails unless
+// it ran as many as the dimensions multiply to, so splitting the grid
+// cannot lose a case.
+func runGrid(t *testing.T, newCheck func() func(in MergeInput, fail gridFail)) {
+	t.Helper()
+	dims := gridDimensions()
+	want := 1
+	for _, dim := range dims {
+		want *= len(dim)
+	}
+	var cases atomic.Int64
+	t.Run("grid", func(t *testing.T) {
+		for first := range dims[0] {
+			t.Run(dims[0][first].name, func(t *testing.T) {
+				t.Parallel()
+				check := newCheck()
+				idx := make([]int, len(dims))
+				idx[0] = first
+				ran, failures := 0, 0
+				fail := func(format string, args ...any) {
+					failures++
+					if failures <= 20 {
+						names := make([]string, len(dims))
+						for d, i := range idx {
+							names[d] = dims[d][i].name
+						}
+						t.Errorf("[%s] "+format, append([]any{strings.Join(names, ", ")}, args...)...)
+					}
+				}
+				for {
+					ran++
+					in := gridBaseline()
+					for d, i := range idx {
+						dims[d][i].set(&in)
+					}
+					check(in, fail)
+
+					d := len(dims) - 1
+					for d > 0 {
+						idx[d]++
+						if idx[d] < len(dims[d]) {
+							break
+						}
+						idx[d] = 0
+						d--
+					}
+					if d == 0 {
+						break
+					}
+				}
+				cases.Add(int64(ran))
+				if failures > 0 {
+					t.Errorf("%d failures over %d grid cases", failures, ran)
+				}
+			})
+		}
+	})
+	if got := cases.Load(); got != int64(want) {
+		t.Errorf("%d grid cases ran, the dimensions multiply to %d", got, want)
+	}
+	t.Logf("%d grid cases ran", cases.Load())
+}
+
 // TestAssessMerge_EquivalentToSequentialOracle pins "empty exactly when
 // the engine answers eligible" against the decision AssessMerge
 // replaced, over every combination of the grid's dimensions: the same
@@ -353,90 +425,64 @@ func gridBaseline() MergeInput {
 func TestAssessMerge_EquivalentToSequentialOracle(t *testing.T) {
 	t.Parallel()
 	cfg := DefaultEligibilityConfig()
-	dims := gridDimensions()
 	order := map[Criterion]int{}
 	for i, c := range Criteria() {
 		order[c] = i
 	}
+	clearPath := gridBaseline().Path
 
-	idx := make([]int, len(dims))
-	failures, cases := 0, 0
+	var mu sync.Mutex
 	seenRefusedBy := map[Criterion]bool{}
-	fail := func(format string, args ...any) {
-		failures++
-		if failures <= 20 {
-			names := make([]string, len(dims))
-			for d, i := range idx {
-				names[d] = dims[d][i].name
+	runGrid(t, func() func(MergeInput, gridFail) {
+		seen := map[Criterion]bool{} // this subtest's own part of seenRefusedBy
+		return func(in MergeInput, fail gridFail) {
+			got := AssessMerge(in, cfg)
+			wantEligible, wantVia, refusedBy := frozenMergeDecision(in, cfg)
+			if got.Eligible() != wantEligible || got.ViaAcceptance() != wantVia {
+				fail("Eligible %v, ViaAcceptance %v, the sequential decision %v, %v (listed %+v)", got.Eligible(), got.ViaAcceptance(), wantEligible, wantVia, got.Unmet)
 			}
-			t.Errorf("[%s] "+format, append([]any{strings.Join(names, ", ")}, args...)...)
-		}
-	}
-	for {
-		cases++
-		in := gridBaseline()
-		for d, i := range idx {
-			dims[d][i].set(&in)
-		}
-
-		got := AssessMerge(in, cfg)
-		wantEligible, wantVia, refusedBy := frozenMergeDecision(in, cfg)
-		if got.Eligible() != wantEligible || got.ViaAcceptance() != wantVia {
-			fail("Eligible %v, ViaAcceptance %v, the sequential decision %v, %v (listed %+v)", got.Eligible(), got.ViaAcceptance(), wantEligible, wantVia, got.Unmet)
-		}
-		if got.Empty() != (wantEligible && !wantVia) {
-			fail("Empty %v, the sequential decision eligible %v via acceptance %v", got.Empty(), wantEligible, wantVia)
-		}
-		if !wantEligible {
-			seenRefusedBy[refusedBy] = true
-			found := false
-			for _, u := range got.Unmet {
-				if u.Criterion == refusedBy && !u.Waived {
-					found = true
+			if got.Empty() != (wantEligible && !wantVia) {
+				fail("Empty %v, the sequential decision eligible %v via acceptance %v", got.Empty(), wantEligible, wantVia)
+			}
+			if !wantEligible {
+				if !seen[refusedBy] {
+					seen[refusedBy] = true
+					mu.Lock()
+					seenRefusedBy[refusedBy] = true
+					mu.Unlock()
+				}
+				found := false
+				for _, u := range got.Unmet {
+					if u.Criterion == refusedBy && !u.Waived {
+						found = true
+					}
+				}
+				if !found {
+					fail("the sequential decision refused on %q, which is not listed unwaived in %+v", refusedBy, got.Unmet)
 				}
 			}
-			if !found {
-				fail("the sequential decision refused on %q, which is not listed unwaived in %+v", refusedBy, got.Unmet)
+			last := -1
+			for _, u := range got.Unmet {
+				pos, known := order[u.Criterion]
+				if !known || pos < last {
+					fail("%q out of Criteria's order in %+v", u.Criterion, got.Unmet)
+					break
+				}
+				last = pos
+			}
+			if in.Path == clearPath {
+				e1, r1, v1 := ComputeEligibleWithAcceptance(in.Eligibility, cfg, in.Accepted)
+				e2, r2, v2 := frozenEngine(in.Eligibility, cfg, in.Accepted)
+				if e1 != e2 || r1 != r2 || v1 != v2 {
+					fail("ComputeEligibleWithAcceptance = (%v, %q, %v), the frozen engine (%v, %q, %v)", e1, r1, v1, e2, r2, v2)
+				}
 			}
 		}
-		last := -1
-		for _, u := range got.Unmet {
-			pos, known := order[u.Criterion]
-			if !known || pos < last {
-				fail("%q out of Criteria's order in %+v", u.Criterion, got.Unmet)
-				break
-			}
-			last = pos
-		}
-		if in.Path == gridBaseline().Path {
-			e1, r1, v1 := ComputeEligibleWithAcceptance(in.Eligibility, cfg, in.Accepted)
-			e2, r2, v2 := frozenEngine(in.Eligibility, cfg, in.Accepted)
-			if e1 != e2 || r1 != r2 || v1 != v2 {
-				fail("ComputeEligibleWithAcceptance = (%v, %q, %v), the frozen engine (%v, %q, %v)", e1, r1, v1, e2, r2, v2)
-			}
-		}
-
-		d := len(dims) - 1
-		for d >= 0 {
-			idx[d]++
-			if idx[d] < len(dims[d]) {
-				break
-			}
-			idx[d] = 0
-			d--
-		}
-		if d < 0 {
-			break
-		}
-	}
-	if failures > 0 {
-		t.Fatalf("%d of %d grid cases disagree with the sequential decision", failures, cases)
-	}
+	})
 	// The grid decides every criterion: each one refuses somewhere.
 	for _, c := range Criteria() {
 		if !seenRefusedBy[c] {
 			t.Errorf("no grid case is refused first on %q -- a criterion the grid never decides", c)
 		}
 	}
-	t.Logf("%d grid cases agree with the sequential decision", cases)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -116,7 +117,7 @@ func step(t *testing.T, calls ...toolCall) []string {
 func tracedTurn(workDir string, skills ...DeliveredSkill) (*turnState, *collector) {
 	c := &collector{}
 	ts := newTurnState(testCmd(), c.sink, "anthropic", "claude-haiku-4-5")
-	ts.trace = newLaneTrace(newTraceEnv(workDir, skills))
+	ts.trace = newLaneTrace(newTraceEnv(workDir, skills, slog.New(slog.DiscardHandler)))
 	return ts, c
 }
 

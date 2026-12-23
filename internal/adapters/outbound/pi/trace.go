@@ -42,8 +42,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -55,6 +57,7 @@ import (
 	"syscall"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
+	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/piruntime"
@@ -106,6 +109,7 @@ type traceSpan struct {
 // traceEntry is one request's entry (trace.ts, TraceEntry).
 type traceEntry struct {
 	V           int         `json:"v"`
+	N           int64       `json:"n"`
 	API         string      `json:"api"`
 	Segmented   bool        `json:"segmented"`
 	SHA256      string      `json:"sha256"`
@@ -234,10 +238,11 @@ type traceEnv struct {
 	workDir string
 	skills  []DeliveredSkill
 	facts   *traceFacts
+	log     *slog.Logger
 }
 
-func newTraceEnv(workDir string, skills []DeliveredSkill) *traceEnv {
-	env := &traceEnv{workDir: filepath.Clean(workDir), facts: &traceFacts{}}
+func newTraceEnv(workDir string, skills []DeliveredSkill, log *slog.Logger) *traceEnv {
+	env := &traceEnv{workDir: filepath.Clean(workDir), facts: &traceFacts{}, log: log}
 	for _, s := range skills {
 		if s.Name == "" || !filepath.IsAbs(s.Path) || filepath.Base(s.Path) != "SKILL.md" {
 			continue
@@ -289,6 +294,11 @@ type laneTrace struct {
 	prev    *listing
 	chained bool
 	next    int
+	// spool holds the lane's requests on a turn that stores them
+	// (technical plan §52.4), nil otherwise.
+	spool interface {
+		ReadSpool(n, size int64) ([]byte, error)
+	}
 }
 
 func newLaneTrace(env *traceEnv) *laneTrace {
@@ -764,6 +774,53 @@ func (lt *laneTrace) manifest(stepID, lane string, d *stepDraft) decisiontrace.M
 	return m
 }
 
+// request is the request e describes, cut at its spans, on a turn that
+// stores its requests: its layout as the manifest carries it and its
+// segments. Both are nil when the turn does not store, when e labels no
+// span, and when the spooled bytes are not the ones e describes: anything
+// the runtime's user writes there is untrusted, and the step is then
+// recorded with no layout.
+func (lt *laneTrace) request(stepID string, e *traceEntry) ([]sandboxws.RequestPart, []ports.RequestSegment) {
+	if lt.spool == nil || e == nil || !e.Segmented {
+		return nil, nil
+	}
+	parts, segments, err := lt.cut(e)
+	if err != nil {
+		lt.env.log.Warn("pi: a step's request is not stored", "stepId", stepID, "error", err)
+	}
+	return parts, segments
+}
+
+func (lt *laneTrace) cut(e *traceEntry) ([]sandboxws.RequestPart, []ports.RequestSegment, error) {
+	body, err := lt.spool.ReadSpool(e.N, e.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	spans := make([]decisiontrace.RequestSpan, len(e.Spans))
+	for i, sp := range e.Spans {
+		spans[i] = decisiontrace.RequestSpan{Kind: sp.Kind, Ref: sp.Ref, Start: sp.Start, End: sp.End}
+	}
+	layout, cut, err := decisiontrace.Cut(body, spans)
+	if err != nil {
+		return nil, nil, err
+	}
+	if layout.SHA256 != e.SHA256 {
+		return nil, nil, errors.New("pi: the spooled request is not the one its entry describes")
+	}
+	parts := make([]sandboxws.RequestPart, len(layout.Parts))
+	for i, p := range layout.Parts {
+		parts[i] = sandboxws.RequestPart{Sha256: p.SHA256, Bytes: int(p.Bytes), Kind: p.Kind}
+		if p.Ref != "" {
+			parts[i].Ref = &p.Ref
+		}
+	}
+	segments := make([]ports.RequestSegment, len(cut))
+	for i, seg := range cut {
+		segments[i] = ports.RequestSegment(seg)
+	}
+	return parts, segments, nil
+}
+
 // unsegmented is m with its units replaced by one background unit, a full
 // listing, for a manifest too large to send whole.
 func (lt *laneTrace) unsegmented(m decisiontrace.Manifest) decisiontrace.Manifest {
@@ -818,7 +875,9 @@ func callsOf(blocks []block) []decisiontrace.Call {
 // the caller holds mu. One too large to send, or that does not validate,
 // goes as one unsegmented unit; one that still does not validate (a
 // decision over its bound) is not sent, as the control plane would refuse
-// it, and the turn goes on.
+// it, and the turn goes on. On a turn that stores its requests the step's
+// segments go before it, and it carries their layout, unless the layout
+// makes it too large: the manifest is worth more than the stored request.
 func (ts *turnState) emitManifest(messageID string, d *stepDraft) {
 	if ts.trace == nil || d == nil {
 		return
@@ -834,6 +893,15 @@ func (ts *turnState) emitManifest(messageID string, d *stepDraft) {
 		payload = wireManifest(m, messageID, ts.cmd.SessionId, ts.cmd.Gen)
 		if m.Validate() != nil {
 			return
+		}
+	}
+	if parts, segments := ts.trace.request(m.StepID, d.step.entry); parts != nil {
+		payload.RequestParts = parts
+		if data, err := json.Marshal(payload); err != nil || len(data) > maxManifestBytes {
+			ts.trace.env.log.Warn("pi: a step's request is not stored: its manifest would be too large", "stepId", m.StepID, "parts", len(parts))
+			payload.RequestParts = nil
+		} else {
+			ts.emit(ports.RequestSegments{PromptMessageID: ts.cmd.MessageId, Segments: segments})
 		}
 	}
 	ts.emit(payload)

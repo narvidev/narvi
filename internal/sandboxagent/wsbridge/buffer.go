@@ -38,11 +38,6 @@ type outboundEntry struct {
 	// replay would never catch up
 	// (TestFlushBuffer_BoundBelowAWarning_ReplayEndsWarnedOnce).
 	notice bool
-	// requestSegment marks a request_segment event (technical plan §52.4),
-	// set by enqueue: it is written, live or replayed, only on a connection
-	// whose control plane stated that it consumes them (connTerms.admits),
-	// and otherwise stays buffered for a later one that does.
-	requestSegment bool
 	// seq is the entry's position in send order, assigned by add and never
 	// reused: flushBuffer uses it to pick up exactly the entries added
 	// while it was already writing, and eviction/ack never reorder it.

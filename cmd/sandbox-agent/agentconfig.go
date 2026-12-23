@@ -64,9 +64,10 @@ type piAgentConfig struct {
 // not be fetched.
 const agentConfigFetchFailed = "The agent configuration could not be fetched when this sandbox booted: no configured MCP server and no configured instruction reach this session."
 
-// buildPiAgentConfig reads delivery's documents (agentconfig.Parse, as the
-// control plane did before storing them: a document it refuses, written by
-// a control plane of another version, is left out and warned of), merges
+// buildPiAgentConfig reads delivery's documents (agentconfig.ParseStored,
+// the rules the control plane stored them by: a document it refuses,
+// written by a control plane of another version, is left out and warned
+// of), merges
 // them (agentconfig.Merge), and builds the MCP configuration against
 // secrets, the session's sandbox secrets, with runtimeHome as a command
 // server's HOME. fetchOK false gives nothing but the fetch's warning.
@@ -79,7 +80,7 @@ func buildPiAgentConfig(delivery credentials.AgentConfigDelivery, fetchOK bool, 
 		if len(raw) == 0 {
 			return agentconfig.Document{}
 		}
-		doc, err := agentconfig.Parse(raw)
+		doc, err := agentconfig.ParseStored(raw)
 		if err != nil {
 			slog.Warn("sandbox-agent: an agent configuration document is refused, left out", "scope", scope, "error", err)
 			out.Warnings = append(out.Warnings, fmt.Sprintf("The %s agent configuration document was left out of this sandbox: this agent cannot read it (%v).", scope, err))

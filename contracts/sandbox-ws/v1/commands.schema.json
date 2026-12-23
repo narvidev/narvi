@@ -46,8 +46,8 @@
       "description": "Technical plan §45.3, contracts 1.44.0: one model added in Settings, as the agent declares it to pi. The closed set of facts its models-file entry is built from: the agent derives the entry's chat API from its own generated catalogue's provider, hides every level not in efforts, and writes nothing else, so no key, header, base URL or command can reach pi through it. An entry whose id the agent's generated catalogue lists for the provider is left out, never declared, since a models-file entry with a built-in id would replace that model: the catalogue's model serves a turn naming it, at the catalogue's prices. The agent refuses (the turn ends failed before pi is asked anything) input and output not above 0, contextWindow above 10000000, and a set whose models file would exceed 4 MiB.",
       "required": ["provider", "id", "name", "efforts", "defaultLevel", "contextWindow", "cost"],
       "properties": {
-        "provider": { "type": "string", "enum": ["anthropic", "google", "openai"], "description": "The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication. An OPEN enum (manifest.json's openEnums): a later version may add a provider, which an agent that predates it refuses with the whole command." },
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._:-]{0,127}$", "description": "The model's id at the provider, the one a turn names after 'provider/'. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, and an agent that predates it refuses such a value with the whole command." },
+        "provider": { "type": "string", "enum": ["anthropic", "baseten", "cerebras", "deepseek", "fireworks", "google", "groq", "huggingface", "minimax", "minimax-cn", "mistral", "moonshotai", "openai", "openrouter", "together", "vercel-ai-gateway", "xai", "xiaomi"], "description": "The built-in provider pi adds the model to, keeping that provider's own endpoint and authentication. An OPEN enum (manifest.json's openEnums): a later version may add a provider, which an agent that predates it refuses with the whole command." },
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$", "description": "The model's id at the provider, the one a turn names after 'provider/', slashes included where the provider names a maker's model ('<maker>/<model>'): the agent refuses one with a segment that is empty or does not start with a letter or a digit. One the agent's generated catalogue lists for the provider leaves the entry out, the catalogue's model serving instead. An OPEN pattern (manifest.json's openPatterns): a later version may accept more, never less, and an agent that predates it refuses such a value with the whole command." },
         "name": { "type": "string", "description": "The model's display name. Empty: the agent declares its id as its name." },
         "efforts": {
           "type": "array",
@@ -141,7 +141,7 @@
     "Ack": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol).",
+      "description": "Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1 ack protocol), or a request_segment whose chunks' fate is settled (§52.4).",
       "required": ["type", "messageId", "sessionId", "gen", "ackId"],
       "properties": {
         "type": { "type": "string", "const": "ack" },

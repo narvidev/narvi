@@ -442,7 +442,7 @@ func (a *Actor) handleEnsureDispatched(ctx context.Context) error {
 		// Technical plan §50.4: the model router's consideration of the
 		// session's first turn, made in the evaluation that just committed;
 		// its rating starts now, while the sandbox boots (modelrouter.go).
-		a.settleRouting()
+		a.settleRouting(ctx)
 		if repick {
 			continue
 		}
@@ -1306,6 +1306,11 @@ func (a *Actor) tryPlanReenqueue(
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: stamp dispatched_sandbox_gen for reenqueue: %w", err)
 	}
+	// Technical plan §26.4: what this gen was told of its counter-reviewer,
+	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+		return nil, err
+	}
 	// Technical plan §3.3's prompt receipts: this new dispatch, to a new
 	// gen, asks for a receipt only when that gen advertised the capability,
 	// and records which messageId asked in this same commit -- or records
@@ -2142,6 +2147,14 @@ func (a *Actor) endTurnsOnSpawnRefusal(ctx context.Context, tx pgx.Tx, sessionRo
 	return nil
 }
 
+// replacedBy is what a claim that applies trigger records for the gen it
+// supersedes (sandbox_history.replaced_by, technical plan §51.5),
+// wasRotating being whether that gen was rotating.
+func replacedBy(trigger sandbox.Trigger, wasRotating bool) *string {
+	replacement := string(sandbox.ReplacementFor(trigger.Kind, wasRotating))
+	return &replacement
+}
+
 // planFreshSpawn implements design decision 3a's own write (token mint,
 // upsert, arm connecting_deadline, assemble a Fresh-boot-mode
 // SessionConfig) for the plain SpawnActionSpawn case -- pulled out of
@@ -2234,6 +2247,7 @@ func (a *Actor) planFreshSpawn(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: lifetimeSeconds,
+		ReplacedBy:      replacedBy(chosenTrigger, hasSandbox && rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for spawn: %w", err)
@@ -2306,7 +2320,8 @@ func (a *Actor) planRestore(
 	// have changed sandboxRow.Gen between planDispatch's own read and this
 	// call.
 	newGen := int(sandboxRow.Gen) + 1
-	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), sandbox.RestoreTrigger(newGen)); err != nil {
+	trigger := sandbox.RestoreTrigger(newGen)
+	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), trigger); err != nil {
 		return nil, fmt.Errorf("sessionactor: sandbox transition restore (stopped/failed/stale->spawning): %w", err)
 	}
 
@@ -2327,6 +2342,7 @@ func (a *Actor) planRestore(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: lifetimeSeconds,
+		ReplacedBy:      replacedBy(trigger, rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for restore: %w", err)
@@ -2438,7 +2454,8 @@ func (a *Actor) planResume(
 	// concurrent write can have changed sandboxRow.Gen between
 	// planDispatch's own read and this call.
 	newGen := int(sandboxRow.Gen) + 1
-	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), sandbox.ResumeTrigger(newGen)); err != nil {
+	trigger := sandbox.ResumeTrigger(newGen)
+	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), trigger); err != nil {
 		return nil, fmt.Errorf("sessionactor: sandbox transition resume (stopped/stale->spawning): %w", err)
 	}
 
@@ -2457,6 +2474,7 @@ func (a *Actor) planResume(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: nil,
+		ReplacedBy:      replacedBy(trigger, rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for resume: %w", err)
@@ -2875,6 +2893,11 @@ func (a *Actor) tryPlanDispatch(
 		RuntimeVersion:       runtimeVersion,
 	}); err != nil {
 		return nil, fmt.Errorf("sessionactor: update turn status to dispatched: %w", err)
+	}
+	// Technical plan §26.4: what this gen was told of its counter-reviewer,
+	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+		return nil, err
 	}
 	// Technical plan §50.6: the model router's record of this turn, at its
 	// first dispatch, under a savepoint whose failure changes nothing here

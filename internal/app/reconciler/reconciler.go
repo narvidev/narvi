@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -130,18 +131,22 @@ func NewReconciler(sandboxes *postgres.SandboxStore, repoSettings *postgres.Repo
 func (r *Reconciler) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.timeouts.ReconcilerInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerReconciler)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := r.ReconcileOnce(ctx); err != nil {
-				platform.Logger(ctx).Error("reconciler: tick failed", "error", err)
+			reaped := r.ReconcileOnce(ctx)
+			if reaped != nil {
+				platform.Logger(ctx).Error("reconciler: tick failed", "error", reaped)
 			}
-			if err := r.ReconcileDemotions(ctx); err != nil {
-				platform.Logger(ctx).Error("reconciler: demotion-sweep tick failed", "error", err)
+			demoted := r.ReconcileDemotions(ctx)
+			if demoted != nil {
+				platform.Logger(ctx).Error("reconciler: demotion-sweep tick failed", "error", demoted)
 			}
+			ticks.Count(ctx, errors.Join(reaped, demoted))
 		}
 	}
 }

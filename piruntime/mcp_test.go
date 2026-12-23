@@ -249,6 +249,10 @@ func TestBuildMCP_Unresolved(t *testing.T) {
 		"d-newline-header": {URL: "https://h.test", SecretHeaders: map[string]agentconfig.SecretRef{"X": {Secret: "MULTILINE"}}},
 		"e-newline-env":    {Command: "e", SecretEnv: map[string]agentconfig.SecretRef{"PEM": {Secret: "MULTILINE"}}},
 		"f-kept":           {Command: "f"},
+		// Named before the names were reserved: no session is given them.
+		"g-provider-key-header": {URL: "https://h.test", SecretHeaders: map[string]agentconfig.SecretRef{"Authorization": {Secret: "MISTRAL_API_KEY"}}},
+		"h-provider-key-env":    {Command: "h", SecretEnv: map[string]agentconfig.SecretRef{"T": {Secret: "HF_TOKEN"}}},
+		"i-reserved-env":        {Command: "i", SecretEnv: map[string]agentconfig.SecretRef{"T": {Secret: "NARVI_TOKEN"}}},
 	}}
 	secrets := map[string]string{"WITH_NUL": "a\x00b", "MULTILINE": "line one\nline two"}
 	got, unresolved, err := BuildMCP(MCPInput{Document: doc, Secrets: secrets, RuntimeHome: "/home/runtime"})
@@ -263,6 +267,9 @@ func TestBuildMCP_Unresolved(t *testing.T) {
 		{Server: "b-missing-header", Value: "header Authorization", Secret: "ALSO_MISSING", Why: "this session does not have"},
 		{Server: "c-nul-env", Value: "env T", Secret: "WITH_NUL", Why: "holds a NUL character, not allowed in an environment variable"},
 		{Server: "d-newline-header", Value: "header X", Secret: "MULTILINE", Why: "holds a NUL character or a line break, not allowed in a header"},
+		{Server: "g-provider-key-header", Value: "header Authorization", Secret: "MISTRAL_API_KEY", Why: "no session is given: the name is reserved for the key of provider mistral, so store the value under another name and name that one"},
+		{Server: "h-provider-key-env", Value: "env T", Secret: "HF_TOKEN", Why: "no session is given: the name is reserved for the key of provider huggingface, so store the value under another name and name that one"},
+		{Server: "i-reserved-env", Value: "env T", Secret: "NARVI_TOKEN", Why: "no session is given: the name is reserved, so store the value under another name and name that one"},
 	}
 	if !reflect.DeepEqual(unresolved, want) {
 		t.Errorf("unresolved =\n%#v\nwant\n%#v", unresolved, want)

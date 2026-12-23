@@ -236,8 +236,8 @@ func TestDispatch_ProbeTurnNeedsAGenThatDeclaresModels(t *testing.T) {
 	if got.Status != sqlcgen.TurnStatusFailed || got.DispatchedAt.Valid {
 		t.Fatalf("probe turn on an old agent: %s dispatched %v, want refused before it started", got.Status, got.DispatchedAt.Valid)
 	}
-	if reason := terminalReason(ctx, t, pool, sessionID, first.ID); !strings.Contains(reason, "does not declare models added in Settings") {
-		t.Fatalf("reason %q, want it to name the models file", reason)
+	if reason := terminalReason(ctx, t, pool, sessionID, first.ID); !strings.Contains(reason, "cannot declare the model") {
+		t.Fatalf("reason %q, want it to name the agent and the model", reason)
 	}
 	if n := len(sentPayloads(rig.commander)); n != 0 {
 		t.Fatalf("%d commands sent, want none", n)

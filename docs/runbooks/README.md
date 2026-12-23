@@ -37,6 +37,11 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [api-errors.md](api-errors.md) | `APIServerErrorShareHigh` | none (see entry) |
 | [webhook-rejections.md](webhook-rejections.md) | `WebhookSignatureRejectedHigh` | none (see entry) |
 | [github-api-errors.md](github-api-errors.md) | `GitHubAPIErrorsHigh` | none (see entry) |
+| [stuck-turns-and-timers.md](stuck-turns-and-timers.md) | `TurnProcessingStuck`, `TimerPumpBehind` | #1 (control-plane pod killed mid-turn) and #22 (a lost prompt): no turn is left processing |
+| [worker-stalled.md](worker-stalled.md) | `WorkerStalled` | none (see entry) |
+| [model-router-ratings.md](model-router-ratings.md) | `ModelRouterRatingFailureShareHigh` | none (see entry) |
+| [sandbox-history.md](sandbox-history.md) | none (a query, one session at a time, see entry) | none |
+| [review-latency.md](review-latency.md) | none (a query, see entry) | none |
 
 ## Cross-references, not duplicated here
 

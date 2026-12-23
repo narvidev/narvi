@@ -102,10 +102,6 @@ func (b *Bridge) dial(ctx context.Context) (*websocket.Conn, *http.Response, err
 	return websocket.Dial(dialCtx, b.dialURL, &websocket.DialOptions{HTTPClient: b.httpClient, HTTPHeader: header})
 }
 
-// requestSegmentEventType is the event admits holds back (technical plan
-// §52.4).
-const requestSegmentEventType = "request_segment"
-
 // connTerms is what the control plane stated of one connection in the
 // response to its handshake: how this agent may write on it.
 type connTerms struct {
@@ -113,7 +109,7 @@ type connTerms struct {
 	// (frameWriteBound).
 	bound int
 	// requestSegments: the control plane consumes request_segment events
-	// (platform.RequestSegmentsHeader).
+	// (platform.RequestSegmentsHeader), so SendRequestSegments writes them.
 	requestSegments bool
 }
 
@@ -126,13 +122,6 @@ func termsOf(resp *http.Response) connTerms {
 		requestSegments: resp != nil &&
 			strings.TrimSpace(resp.Header.Get(platform.RequestSegmentsHeader)) == platform.RequestSegmentsHeaderValue,
 	}
-}
-
-// admits reports whether entry may be written on a connection of terms t:
-// every entry but a request_segment, which needs a control plane that
-// stated it consumes them.
-func (t connTerms) admits(entry outboundEntry) bool {
-	return t.requestSegments || !entry.requestSegment
 }
 
 // frameWriteBound returns the largest message the control plane reads on
@@ -199,9 +188,9 @@ func nextBackoff(current, maxBackoff time.Duration) time.Duration {
 //
 // terms is what conn's handshake stated (termsOf), published with conn for
 // live sends: every buffered entry written on conn, replayed or live, is
-// fitted to its bound (Fit), and a request_segment is written only when it
-// says so (admits). ready and heartbeats are written as they are: each is
-// far below the smallest bound a control plane has ever read at.
+// fitted to its bound (Fit). ready and heartbeats are written as they are:
+// each is far below the smallest bound a control plane has ever read at. A
+// request_segment is never buffered (SendRequestSegments).
 func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, terms connTerms) error {
 	defer b.setConn(nil)
 	defer func() { _ = conn.CloseNow() }()
@@ -253,8 +242,8 @@ func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, terms 
 // CheckoutHandler, the one way a checkout command is ever run, and
 // capabilities.skipRepoHooks once AdvertiseSkipRepoHooks was called, and
 // capabilities.controlPlanePush once AdvertiseControlPlanePush was, and
-// capabilities.modelsFile once AdvertiseModelsFile was. It states
-// runtimeName once AdvertiseRuntimeName was called.
+// capabilities.modelsFile and modelsFileOpened once AdvertiseModelsFile
+// was. It states runtimeName once AdvertiseRuntimeName was called.
 //
 // It carries lifetimeRemainingSeconds when the provider stated a deadline
 // (SetLifetimeDeadline), counted at the ready's own timestamp, and
@@ -293,6 +282,7 @@ func (b *Bridge) sendReady(ctx context.Context, conn *websocket.Conn) error {
 	if b.modelsFile {
 		modelsFile := true
 		msg.Capabilities.ModelsFile = &modelsFile
+		msg.Capabilities.ModelsFileOpened = &modelsFile
 	}
 	if b.runtimeName != "" {
 		runtimeName := b.runtimeName
@@ -335,9 +325,7 @@ func (b *Bridge) sendReady(ctx context.Context, conn *websocket.Conn) error {
 // stays buffered for a later connection that reads more, and the replay
 // goes on to the next entry, so nothing behind it waits -- and a warning
 // naming it goes out once (warnOnce), which this replay writes itself,
-// after every older entry. A request_segment is skipped the same way, with
-// no warning, on a connection whose control plane did not state that it
-// consumes them (terms.admits), whatever an earlier one was written.
+// after every older entry.
 func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, terms connTerms) (err error) {
 	b.connMu.Lock()
 	b.replayDone = make(chan struct{})
@@ -374,9 +362,6 @@ func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, terms co
 
 		for _, entry := range pending {
 			nextSeq = entry.seq + 1
-			if !terms.admits(entry) {
-				continue
-			}
 			payload, _, ok := Fit(entry.payload, terms.bound, entry.cutPath)
 			if !ok {
 				b.warnOnce(entry, terms.bound)

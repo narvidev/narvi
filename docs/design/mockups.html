@@ -1,4 +1,4 @@
-<title>UI Redesign · 23 Views</title>
+<title>UI Redesign · 24 Views</title>
 <style>
   :root{
     --ground:#E0E5ED; --surface:#F1F5F9; --surface-2:#FFFFFF; --field:#FFFFFF;
@@ -289,6 +289,7 @@
 
   .finding{border-left:3px solid var(--warn)}
   .finding.high{border-left-color:var(--crit)}
+  @media (max-width:1200px){.finding .who{flex-wrap:wrap}}
   .finding .loc{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
   .finding p{margin:6px 0 10px;color:var(--muted);font-size:var(--text-body)}
 
@@ -933,9 +934,9 @@
   }
 
   /* the units' presence, under Analytics (decision 82): the page at the frame's width or a phone's */
-  #v-ctxunits .agdev{container:agdev/inline-size;width:100%;margin:0 auto;background:var(--ground)}
-  #v-ctxunits[data-frame="390"] .agdev{width:min(390px,100%);margin:16px auto;border:1px solid var(--line-strong);border-radius:14px;overflow:hidden}
-  #v-ctxunits .svbar{border-bottom:1px solid var(--line);background:var(--ground)}
+  :is(#v-ctxunits,#v-set-router) .agdev{container:agdev/inline-size;width:100%;margin:0 auto;background:var(--ground)}
+  :is(#v-ctxunits,#v-set-router)[data-frame="390"] .agdev{width:min(390px,100%);margin:16px auto;border:1px solid var(--line-strong);border-radius:14px;overflow:hidden}
+  :is(#v-ctxunits,#v-set-router) .svbar{border-bottom:1px solid var(--line);background:var(--ground)}
   .agfilters{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
   .agfilters label{font-family:var(--mono);font-size:var(--text-label);color:var(--muted);display:inline-flex;align-items:center;gap:6px}
   .agline{margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
@@ -991,6 +992,147 @@
     .vt td{display:block;border:none;padding:0;white-space:nowrap;text-align:left}
     .vt td:first-child{flex-basis:100%;padding-left:0}
   }
+  /* the model router, a page of Settings → Models (decisions 84 to 86): the page at the frame's width or a phone's */
+  .btn.sm{padding:2px 9px;font-size:var(--text-label)}
+  #v-set-router[data-reader="other"] .setbody .adm,#v-set-router:not([data-reader="other"]) .setbody .oth{display:none}
+  #v-set-router .agsheet{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #v-set-router .agsheet>.wide{grid-column:1/-1}
+  #v-set-router .svcol .dialog{margin:14px 18px}
+  .rp{margin:0;font-size:var(--text-body);color:var(--muted);max-width:92ch}
+  .rp.ink{color:var(--ink)}
+  .panel>.rp{margin:0 0 10px}
+  .rn{font-size:var(--text-label);color:var(--muted);margin:0}
+  .rn b{color:var(--ink)}
+  .rlab{font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  a.lk{color:var(--accent);font-weight:600;text-decoration:none}
+  /* the trigger: three rows, the one in force under the selection's 2px accent bar */
+  .rmodes{border:1px solid var(--line);border-radius:8px}
+  .rmode{display:grid;grid-template-columns:92px minmax(0,1fr) auto;gap:2px 14px;align-items:baseline;padding:10px 13px;border-bottom:1px solid var(--line)}
+  .rmode:last-child{border-bottom:none}
+  .rmode.on{box-shadow:inset 2px 0 0 var(--accent)}
+  .rmode .rd{color:var(--muted)}
+  .rmode.on .rd{color:var(--ink)}
+  .rnow{font-family:var(--mono);font-size:var(--text-label);font-weight:700;letter-spacing:.12em;text-transform:uppercase}
+  .rmode .rw{grid-column:2/-1;font-size:var(--text-label);color:var(--muted)}
+  .rform{display:flex;flex-direction:column;align-items:stretch;gap:6px;white-space:normal;text-align:left;font-family:var(--sans)}
+  .rmode .rform{grid-column:2/-1;margin-top:6px}
+  /* the versions and what a level runs */
+  .rvh{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin:0 0 8px}
+  .rv{font-family:var(--mono);font-size:var(--text-label);font-weight:700;color:var(--ink);white-space:nowrap}
+  .agt td:first-child .chip{margin-left:4px}
+  .agt td.rl{color:var(--ink)}
+  .agt :is(th,td).tx,.rfm :is(th,td){text-align:left}
+  .agt td .ak{font-family:var(--sans)}
+  .rread .cards2{align-items:stretch}
+  .rpt td:first-child>b{display:inline-block;min-width:22px}
+  .rpt td .ak,.rvt td .ak{white-space:normal}
+  .rins{margin:8px 0 10px}
+  .rins>summary{list-style:none;width:fit-content}
+  .rins>summary::-webkit-details-marker{display:none}
+  .rins>summary::before{content:"▸ "}
+  .rins[open]>summary::before{content:"▾ "}
+  /* a refused field: the server's words under it, its edge and words in --crit */
+  .rerr{margin:0;font-family:var(--mono);font-size:var(--text-label);color:var(--crit);overflow-wrap:anywhere;white-space:normal}
+  .sel.bad{border-color:var(--crit);color:var(--ink)}
+  .rfm td{vertical-align:middle}
+  .rfm .sel,.rfm .inp{font-size:var(--text-label);white-space:nowrap}
+  .rfm tr.bad td{border-bottom:none}
+  .rfm tr.rerrw td{padding-top:0;text-align:left}
+  .rfs{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .rf{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
+  .rinst{font-size:var(--text-label)}
+  /* the readout: a sentence, then questions, each answered by one drawing */
+  .rread{display:flex;flex-direction:column;gap:12px}
+  .rread>h4,.rread>.ph,.rread>.rp{margin:0}
+  .rread>h4+.ph{margin-top:-8px}
+  .rlead{margin:0;font-size:var(--text-title);font-weight:600;line-height:1.4;letter-spacing:-.01em;max-width:70ch;text-wrap:pretty}
+  .rs{border:1px solid var(--line);border-radius:8px;padding:12px 14px;min-width:0;display:flex;flex-direction:column;gap:8px}
+  .rs>h5{margin:0;font-size:var(--text-body);font-weight:700}
+  .rk{margin:2px 0 0;font-family:var(--mono);font-size:var(--text-label);color:var(--muted)}
+  .rread .tile{background:none}
+  .hbar.rh{grid-template-columns:minmax(0,206px) minmax(0,1fr) 34px}
+  .hbar.rh .hl{white-space:normal;font-family:var(--sans)}
+  .hbar.rh .hl b{color:var(--ink);font-family:var(--mono);display:inline-block;min-width:22px}
+  .hbar.rh.two{grid-template-columns:28px minmax(0,1fr) 34px}
+  .hbar.rh.two .track{height:auto;flex-direction:column;gap:2px}
+  .hbar.rh.two .fill{height:11px}
+  .hbar .fill.s-a{background:var(--ink)}
+  .rs .kv{margin:0;grid-template-columns:72px minmax(0,1fr)}
+  .rs .kv dd{font-family:var(--sans)}
+  .lgrid{border-collapse:separate;border-spacing:3px;font-family:var(--mono);font-size:var(--text-label);font-variant-numeric:tabular-nums;width:fit-content}
+  .lgrid caption{text-align:left;padding:0 0 4px 62px;color:var(--muted);white-space:nowrap}
+  .lgrid th{color:var(--muted);font-weight:600;padding:0 6px;text-align:center}
+  .lgrid tbody th{text-align:right;min-width:52px}
+  .lgrid td{width:44px;height:30px;text-align:center;border:1px solid var(--line);border-radius:5px;color:var(--ink)}
+  .lgrid td.dg{border:1.5px solid var(--ink);font-weight:700}
+  .lgrid td.z{color:var(--muted);font-weight:400}
+  .rkey{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;color:var(--muted)}
+  .rkey b{color:var(--ink)}
+  .agt td.acts2{white-space:nowrap}
+  @container agdev (max-width:980px){
+    .settings{grid-template-columns:minmax(0,1fr)}
+    .settings>.setnav{display:none}
+    #v-set-router .agsheet,.cards2{grid-template-columns:minmax(0,1fr)}
+  }
+  @container agdev (max-width:720px){
+    #v-set-router .setbody{padding:12px}
+    .rmode{grid-template-columns:minmax(0,1fr) auto}
+    .rmode .rd,.rmode .rw,.rmode .rform{grid-column:1/-1}
+    .rmode>:is(.btn,.rnow){grid-column:2;grid-row:1}
+    .agt td.acts2{grid-column:1/-1;white-space:normal;padding-top:4px}
+    .agt td.acts2:empty{display:none}
+    .rfm tr{grid-template-columns:repeat(6,minmax(0,1fr))}
+    .rfm td{grid-column:span 2;order:2}
+    .rfm td.wide{grid-column:span 3;order:1}
+    .rfm td:first-child{order:0}
+    .rfm td:is([data-l="limit"],[data-l="factor"]){grid-column:span 3}
+    .rfm .rerrw td.wide{grid-column:1/-1}
+    .rfm tr.bad{border-bottom:none}
+    .agt tr.rerrw{display:block;padding-top:0}
+    .agt tr.rerrw td:first-child{display:none}
+    .hbar.rh:not(.two){grid-template-columns:minmax(0,150px) minmax(0,1fr) 30px}
+    .rpk tr{grid-template-columns:minmax(0,1fr) auto auto}
+    .agt.rpk td:first-child{grid-column:1}
+    .rpk td[data-l="sessions"]::before{display:none}
+    .rft tr{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .agt.rft td:first-child{grid-column:1;order:-2}
+    .agt.rft td.wide{order:-1}
+    #v-set-router .agt>tbody:last-child>tr:last-child{border-bottom:none}
+    .lgrid{border-spacing:2px}
+    .lgrid caption{padding-left:46px;white-space:normal}
+    .lgrid tbody th{min-width:40px}
+    .lgrid td{width:40px}
+  }
+
+  /* the model router's chip on a session, and its detail (decision 87): the chip is a control, so its edge is
+     --line-strong; the detail floats at level 2 under the header */
+  .rchip{border-color:var(--line-strong);cursor:pointer;line-height:inherit;max-width:100%}
+  .rchip::after{content:"▾";margin-left:2px}
+  .rchip[aria-expanded="true"]::after{content:"▴"}
+  .rchip:hover{border-color:var(--accent);box-shadow:0 0 0 3px var(--hover-ring)}
+  .rchip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .rchip>span:last-child{margin-left:2px}
+  .sv .sess-head{position:relative}
+  .rpop{gap:12px}
+  .rpop[hidden]{display:none}
+  .sess-head>.rpop{position:absolute;top:calc(100% - 4px);left:18px;z-index:7;border-color:var(--faint);width:min(460px,calc(100% - 36px))}
+  .rpop:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .rpop .lbl,.rcase .lbl{margin:0}
+  .rpop .lbl .raw,.rcase .lbl .raw{color:var(--muted)}
+  .rsec{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+  .rdist{display:flex;flex-direction:column;gap:4px;width:100%}
+  .rd5{display:grid;grid-template-columns:26px minmax(0,1fr) 38px;gap:8px;align-items:center;font-family:var(--mono);font-size:var(--text-label);
+       color:var(--muted);font-variant-numeric:tabular-nums}
+  .rd5>span:last-child{text-align:right}
+  .rd5 .track{height:10px;display:flex}
+  .rd5 .track i{background:var(--line-strong);border-radius:0 3px 3px 0}
+  .rd5.on{color:var(--ink);font-weight:700}
+  .rd5.on .track i{background:var(--ink)}
+  .rcase{padding:14px 18px;display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--line);background:var(--surface)}
+  .svcol>.rcase:first-child{border-top:none}
+  .rcase>.rpop{border-color:var(--faint);width:min(460px,100%)}
+  #sheet-router{grid-template-columns:repeat(auto-fill,min(590px,100%))}
+  @container svdev (max-width:520px){.rchip .rm{display:none}}
 </style>
 
 <!-- The logo's gradients, from the brand kit's transparent-light and transparent-dark horizontal logos
@@ -1078,11 +1220,11 @@
   </defs>
 </svg>
 <div class="wrap">
-  <p class="eyebrow">UI redesign proposal · 23 views</p>
+  <p class="eyebrow">UI redesign proposal · 24 views</p>
   <h1>The new UI, screen by screen</h1>
   <p class="lede">The app shell and a decision inbox as the home screen, plus the sessions list, session, its share dialog
   and the public share page, workflow runs, code review, release review, plan mode, automations, the workflow editor,
-  settings (organization-wide, general, integrations, models, and one repository's own), analytics and the units that were in
+  settings (organization-wide, general, integrations, models, the model router, and one repository's own), analytics and the units that were in
   a model's context, sign-in, and the self-host
   first run (home before the first session, and the setup checklist as an admin and as a member) — a thin SPA rendering the typed events of
   the generated contracts, embedded in the Go binary. Every numbered marker maps to a design decision justified
@@ -1105,6 +1247,7 @@
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-general">Settings · general</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-integrations">Settings · integrations</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-models">Settings · models</button>
+    <button class="tab" role="tab" aria-selected="false" data-v="v-set-router">Settings · model router</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-set-repo">Settings · repository</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-analytics">Analytics</button>
     <button class="tab" role="tab" aria-selected="false" data-v="v-ctxunits">Analytics · context units</button>
@@ -1443,7 +1586,7 @@
 
     <!-- ================= VIEW 1 : SESSION ================= -->
     <div class="view" id="v-session" data-frame="1440" data-story="live">
-    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship · specified in §52.8 for a step's context and what weighed on its decision (Steps 325 and 332), not built: drawn ahead of the web from Step 322's route and §52.5, decision 82</div>
+    <div class="specnote">specified in §12.2 item 1 as Phase 28 amends it (Steps 313 to 316, with Steps 317 and 319 for the sidebar's chips), built · specified in §49 for each turn's request, a question waiting on a person and the linked sessions (Steps 309 to 312), not built yet: drawn ahead of the code from their routes and wording, the web showing no request, question or link until Steps 310 to 312 ship · specified in §52.8 for a step's context and what weighed on its decision (Steps 325 and 332), not built: drawn ahead of the web from Step 322's route and §52.5, decision 82 · specified in §50 for the model router's chip and its detail (Step 274), its fields served, not built in the web: drawn ahead of it, decision 87</div>
     <div class="svbar">
       <span>window</span>
       <span class="themeseg" role="group" aria-label="Window width">
@@ -1516,7 +1659,14 @@
             <a href="#" onclick="return false">PR #1204</a>
             <span class="chip warn"><span class="dot"></span>review: needs a person</span>
             <span class="mk" title="Decision 71">71</span>
+            <button type="button" class="chip rchip ink" aria-expanded="false" aria-controls="rpop-live"><span class="dot"></span>Routed · M<span class="rm">· claude-sonnet-5 medium</span></button><span class="mk" title="Decision 87">87</span>
           </div>
+          <section class="dialog rpop" id="rpop-live" hidden tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level M</b><span class="mk" title="Decision 87">87</span><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as a feature or a fix over a few files, with tests, and runs its turns on claude-sonnet-5 at medium.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 1%, S 20%, M 68%, L 9%, XL 1%"><div class="rd5"><b>XS</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>S</b><span class="track"><i style="width:20%"></i></span><span>20%</span></div><div class="rd5 on"><b>M</b><span class="track"><i style="width:68%"></i></span><span>68%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:9%"></i></span><span>9%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div></div><p class="rn">11% chance that it is harder than M. This version stops at M when that is 25% or less.</p></div><dl class="ikv"><dt>ran it</dt><dd>turns 1, 2 and 3</dd><dt>picked</dt><dd>anthropic/claude-sonnet-5 at medium, the level’s model</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
+            
+          </section>
         </header>
 
         <section class="spanel" aria-label="Where the session stands">
@@ -1691,8 +1841,8 @@
           <p class="cstat">Turn 3 is open: Send unlocks when it ends <span class="mk" title="Decision 5">5</span></p>
           <textarea aria-label="Reply" placeholder="Write your reply…"></textarea>
           <div class="comp-row">
-            <span class="sel" title="On a pi session the list adds the models added in Settings and active, each marked &quot;added in Settings&quot;, at the efforts its probe kept; never on an OpenCode session">Claude Sonnet 5 ▾</span> <span class="mk" title="Decision 62">62</span>
-            <span class="sel">Effort · medium ▾</span>
+            <span class="sel" title="On a pi session the list adds the models added in Settings and active, each marked &quot;added in Settings&quot;, at the efforts its probe kept; never on an OpenCode session">Default model ▾</span> <span class="mk" title="Decision 62">62</span>
+            <span class="sel">Effort · default ▾</span>
             <label class="toggle"><span class="tk"></span>Plan mode</label>
             <button class="btn" aria-label="Attach a file">Attach</button>
             <span class="spacer" style="flex:1"></span>
@@ -2971,6 +3121,99 @@
           </ul>
           <p class="rhint">The list is cut: some linked sessions are not shown.</p>
         </div></div>
+      </div>
+    </div>
+
+    <div class="svsheet" id="sheet-router">
+      <h3>What the model router decided, in every state</h3>
+      <p>read from <code>Session.routing</code> and each turn's <code>router</code>, by every reader of the session; the label is an administrator's · decision 87</p>
+      <div class="svcase">
+        <p class="cap"><b>shadow, read by a member</b> · <code>mode</code> shadow: what it would run, and what ran instead (<code>router.ranModel</code>)</p>
+        <div class="svcol"><header class="sess-head"><span class="title">Rename the retry flag in the CLI help</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · agent/retry-flag</span><button type="button" class="chip rchip neutral" aria-expanded="true"><span class="dot"></span>Router (shadow) · S<span class="rm">· would run claude-haiku-5-5 high</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Level S, in shadow</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as a small, well-located change in one or two files. It only records: every turn ran the model it would have run without it.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 10%, S 78%, M 8%, L 2%, XL 2%"><div class="rd5"><b>XS</b><span class="track"><i style="width:10%"></i></span><span>10%</span></div><div class="rd5 on"><b>S</b><span class="track"><i style="width:78%"></i></span><span>78%</span></div><div class="rd5"><b>M</b><span class="track"><i style="width:8%"></i></span><span>8%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:2%"></i></span><span>2%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:2%"></i></span><span>2%</span></div></div><p class="rn">12% chance that it is harder than S. This version stops at S when that is 30% or less.</p></div><dl class="ikv"><dt>would run</dt><dd>anthropic/claude-haiku-5-5 at high, the level’s model</dd><dt>ran</dt><dd>anthropic/claude-sonnet-5, turns 1 and 2</dd><dt>version</dt><dd><span class="num">rp-a8ff3034d395</span></dd></dl>
+            
+          </section></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>the same, read by an administrator who labelled it</b> · <code>rated</code> true, <code>label</code> S · a fact for everyone else: <i>labelled S by an administrator</i></p>
+        <div class="svcol"><header class="sess-head"><span class="title">Rename the retry flag in the CLI help</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · agent/retry-flag</span><button type="button" class="chip rchip neutral" aria-expanded="true"><span class="dot"></span>Router (shadow) · S<span class="rm">· would run claude-haiku-5-5 high</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Level S, in shadow</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as a small, well-located change in one or two files. It only records: every turn ran the model it would have run without it.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 10%, S 78%, M 8%, L 2%, XL 2%"><div class="rd5"><b>XS</b><span class="track"><i style="width:10%"></i></span><span>10%</span></div><div class="rd5 on"><b>S</b><span class="track"><i style="width:78%"></i></span><span>78%</span></div><div class="rd5"><b>M</b><span class="track"><i style="width:8%"></i></span><span>8%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:2%"></i></span><span>2%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:2%"></i></span><span>2%</span></div></div><p class="rn">12% chance that it is harder than S. This version stops at S when that is 30% or less.</p></div><dl class="ikv"><dt>would run</dt><dd>anthropic/claude-haiku-5-5 at high, the level’s model</dd><dt>ran</dt><dd>anthropic/claude-sonnet-5, turns 1 and 2</dd><dt>version</dt><dd><span class="num">rp-a8ff3034d395</span></dd></dl>
+            <div class="rsec"><h5 class="lbl">How hard was it really? <span class="raw">admin only</span></h5>
+              <span class="themeseg" role="group" aria-label="Your label"><button type="button" aria-pressed="false">XS</button><button type="button" aria-pressed="true">S</button><button type="button" aria-pressed="false">M</button><button type="button" aria-pressed="false">L</button><button type="button" aria-pressed="false">XL</button></span>
+              <p class="rn">Saved. Your label changes no turn. It tells the readout whether the router was right.</p></div>
+          </section></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no usable rating</b> · <code>reason</code> rating_late, <code>late</code> true, <code>calibrated</code> null: the level the version falls back to, and why · the three others: <i>the rating call failed</i>, <i>the answer was not a rating</i>, <i>this version has no factors yet</i></p>
+        <div class="svcol"><header class="sess-head"><span class="title">Why does the nightly sweep skip Sundays?</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · main</span><button type="button" class="chip rchip ink" aria-expanded="true"><span class="dot"></span>Routed · L<span class="rm">· claude-opus-5 high</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level L, without a rating</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The rating came after the sandbox was ready, too late to count, so this session was taken at level L, the level its version sets for that.</p>
+            <dl class="ikv"><dt>ran it</dt><dd>turn 1</dd><dt>picked</dt><dd>anthropic/claude-opus-5 at high, the level’s model</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
+            <div class="rsec"><h5 class="lbl">How hard was it really? <span class="raw">admin only</span></h5>
+              <span class="themeseg" role="group" aria-label="Your label"><button type="button" aria-pressed="false">XS</button><button type="button" aria-pressed="false">S</button><button type="button" aria-pressed="false">M</button><button type="button" aria-pressed="false">L</button><button type="button" aria-pressed="false">XL</button></span>
+              <p class="rn">Its rating still came, so it can be labelled.</p></div>
+          </section></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>a turn off the pick</b> · <code>routing.mode</code> enforcing, the last turn’s <code>router.applied</code> false: the chip never claims a model that did not run</p>
+        <div class="svcol"><header class="sess-head"><span class="title">Split the ledger rounding helper</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/payroll · agent/rounding</span><button type="button" class="chip rchip ink" aria-expanded="true"><span class="dot"></span>Routed · M<span>· not turn 3</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level M, but not turn 3</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">Turns 1 and 2 ran on the router’s pick. Turn 3 named its own model and ran it; the next turn that names none returns to the pick.</p>
+            <dl class="ikv"><dt>turns 1, 2</dt><dd>anthropic/claude-sonnet-5 at medium, the pick</dd><dt>turn 3</dt><dd>anthropic/claude-opus-5, chosen</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
+            
+          </section>
+          <ul class="rkey"><li><b>the trigger left enforcing:</b> Turn 3 ran without the pick: the router no longer enforces.</li><li><b>a key added since:</b> Turn 3 ran without the pick: its provider now uses a person’s own key, and the router never spends on one.</li></ul></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>the pick is not the level’s model</b> · <code>source</code> fallback, then default · the pick shown is always the model that can run</p>
+        <div class="svcol"><header class="sess-head"><span class="title">Draft the multi-region failover design</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · agent/failover</span><button type="button" class="chip rchip ink" aria-expanded="true"><span class="dot"></span>Routed · XL<span class="rm">· claude-sonnet-5 xhigh</span></button></div></header><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level XL</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as an ambiguous goal, or a redesign that needs a plan. That level’s model could not be picked, so it runs on the level’s fallback.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 1%, S 0%, M 1%, L 31%, XL 66%"><div class="rd5"><b>XS</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>S</b><span class="track"><i style="width:1%"></i></span><span>&lt;1%</span></div><div class="rd5"><b>M</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:31%"></i></span><span>31%</span></div><div class="rd5 on"><b>XL</b><span class="track"><i style="width:66%"></i></span><span>66%</span></div></div><p class="rn">No lower level was sure enough.</p></div><dl class="ikv"><dt>ran it</dt><dd>turn 1</dd><dt>picked</dt><dd>anthropic/claude-sonnet-5 at xhigh, the level’s fallback</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
+            
+          </section>
+          <ul class="rkey"><li><b>default:</b> No model could be picked for that level, so it runs the model it would have run without the router.</li></ul></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>being rated</b> · <code>reason</code> null: no level yet, and no detail to open · at enforcing the first turn waits for it, briefly</p>
+        <div class="svcol"><header class="sess-head"><span class="title">Cache the repository list</span><span class="chip warn"><span class="dot"></span>queued</span><div class="sh-meta"><span class="repo">acme/narvi · agent/repo-cache</span><span class="chip neutral"><span class="dot"></span>Router · rating the request</span></div></header></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no chip</b> · <code>routing</code> null (the trigger was off), or not routed: a code review, a session another one started, a model or an effort chosen, another runtime, no version active, a person’s own key · Settings counts them by reason</p>
+        <div class="svcol"><header class="sess-head"><span class="title">Bump pgx to v5.6 across services</span><span class="chip ok"><span class="dot"></span>completed</span><div class="sh-meta"><span class="repo">acme/narvi · agent/pgx-5-6</span></div></header></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>labelling: saving, refused, not sent</b> · <code>PUT /api/model-router/sessions/{sessionID}/label</code> · on a refusal the last saved label stays pressed · a session whose rater stated nothing (<code>rated</code> false) shows no label to an administrator either</p>
+        <div class="svcol"><div class="rcase"><p class="rk">saving</p><div class="rsec"><h5 class="lbl">How hard was it really? <span class="raw">admin only</span></h5>
+              <span class="themeseg" role="group" aria-label="Your label"><button type="button" aria-pressed="false">XS</button><button type="button" aria-pressed="false">S</button><button type="button" aria-pressed="true">M</button><button type="button" aria-pressed="false">L</button><button type="button" aria-pressed="false">XL</button></span>
+              <p class="rn">Saving M…</p></div><p class="rk">refused (409)</p><div class="rsec"><h5 class="lbl">How hard was it really? <span class="raw">admin only</span></h5>
+              <span class="themeseg" role="group" aria-label="Your label"><button type="button" aria-pressed="false">XS</button><button type="button" aria-pressed="true">S</button><button type="button" aria-pressed="false">M</button><button type="button" aria-pressed="false">L</button><button type="button" aria-pressed="false">XL</button></span>
+              <p class="rn">Your label changes no turn. It tells the readout whether the router was right.</p><p class="rerr" role="alert">the model router has no stated distribution for this session to label</p></div><p class="rk">not sent</p><div class="rsec"><h5 class="lbl">How hard was it really? <span class="raw">admin only</span></h5>
+              <span class="themeseg" role="group" aria-label="Your label"><button type="button" aria-pressed="false">XS</button><button type="button" aria-pressed="true">S</button><button type="button" aria-pressed="false">M</button><button type="button" aria-pressed="false">L</button><button type="button" aria-pressed="false">XL</button></span>
+              <p class="rn">Your label changes no turn. It tells the readout whether the router was right.</p><p class="rerr" role="alert">Couldn’t save the label. S is still the one on record.</p></div></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>the version was not read</b> · the chip comes with the session, the limit from <code>GET /api/model-router</code>: without it the detail leaves the limit out and says so</p>
+        <div class="svcol"><div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level M</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as a feature or a fix over a few files, with tests, and runs its turns on claude-sonnet-5 at medium.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 1%, S 20%, M 68%, L 9%, XL 1%"><div class="rd5"><b>XS</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>S</b><span class="track"><i style="width:20%"></i></span><span>20%</span></div><div class="rd5 on"><b>M</b><span class="track"><i style="width:68%"></i></span><span>68%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:9%"></i></span><span>9%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div></div><p class="rn">11% chance that it is harder than M.</p></div><dl class="ikv"><dt>ran it</dt><dd>turns 1, 2 and 3</dd><dt>picked</dt><dd>anthropic/claude-sonnet-5 at medium, the level’s model</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span><span class="why">couldn’t read its limits</span></dd></dl>
+            
+          </section></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>on a phone</b> · 390 px: the chip keeps its level, and <i>not turn 3</i> when it applies; the model moves into the detail, which spans the screen under the header</p>
+        <div class="phonecase"><header class="sess-head"><span class="title">Add retry with backoff to scheduler sweep</span><span class="chip run"><span class="dot"></span>running</span><div class="sh-meta"><span class="repo">acme/narvi · agent/scheduler-backoff</span><span class="cost">$1.05</span><a href="#" onclick="return false">PR #1204</a><button type="button" class="chip rchip ink" aria-expanded="true"><span class="dot"></span>Routed · M<span class="rm">· claude-sonnet-5 medium</span></button></div></header>
+        <div class="rcase"><section class="dialog rpop" tabindex="-1" aria-label="What the model router decided">
+            <div class="dlg-head"><b>Routed at level M</b><span style="flex:1"></span><button type="button" class="btn sm rclose">Close</button></div>
+            <p class="rp ink">The router read this session’s first request as a feature or a fix over a few files, with tests, and runs its turns on claude-sonnet-5 at medium.</p>
+            <div class="rsec"><h5 class="lbl">How hard it looked</h5><div class="rdist" role="img" aria-label="Chance of each level: XS 1%, S 20%, M 68%, L 9%, XL 1%"><div class="rd5"><b>XS</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div><div class="rd5"><b>S</b><span class="track"><i style="width:20%"></i></span><span>20%</span></div><div class="rd5 on"><b>M</b><span class="track"><i style="width:68%"></i></span><span>68%</span></div><div class="rd5"><b>L</b><span class="track"><i style="width:9%"></i></span><span>9%</span></div><div class="rd5"><b>XL</b><span class="track"><i style="width:1%"></i></span><span>1%</span></div></div><p class="rn">11% chance that it is harder than M. This version stops at M when that is 25% or less.</p></div><dl class="ikv"><dt>ran it</dt><dd>turns 1, 2 and 3</dd><dt>picked</dt><dd>anthropic/claude-sonnet-5 at medium, the level’s model</dd><dt>version</dt><dd><span class="num">rp-fcab40c7bcc6</span></dd></dl>
+            
+          </section></div></div>
       </div>
     </div>
 
@@ -4362,16 +4605,18 @@
             </div>
           </div>
 
-          <button class="appendix" aria-expanded="true">▾ Findings (4 total, 2 blocking, 1 for a person)</button>
+          <button class="appendix" aria-expanded="true">▾ Findings (5 total, 2 blocking, 1 for a person)</button>
 
           <div class="card finding high">
             <div class="who"><b>== on the HMAC digest leaks timing. Failure scenario: an attacker measures response…</b>
               <span class="chip crit" style="margin-left:auto"><span class="dot"></span>high</span>
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="mk" title="Decision 9">9</span></div>
-            <span class="loc">internal/webhooks/verify.go:41</span>
+            <span class="loc">internal/webhooks/verify.go:41 · authorization and identity</span>
             <p><code>==</code> on the HMAC digest leaks timing. Failure scenario: an attacker measures response
             times to forge a valid signature byte by byte. Use <code>hmac.Equal</code>.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair every place the same cause shows:
+            <code>rg -n 'sig ==' internal/webhooks</code> <span class="mk" title="Decision 83">83</span></p>
             <pre class="snippet diff"><span class="dl del"><b>-</b>	if sig == expected {</span>
 <span class="dl add"><b>+</b>	if hmac.Equal([]byte(sig), []byte(expected)) {</span></pre>
             <div class="btnrow">
@@ -4383,9 +4628,14 @@
           <div class="card finding">
             <div class="who"><b>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of…</b>
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
-              <span class="chip crit"><span class="dot"></span>open</span></div>
-            <span class="loc">internal/webhooks/verify.go:58</span>
+              <span class="chip crit"><span class="dot"></span>open</span>
+              <span class="chip warn"><span class="dot"></span>rethink</span>
+              <span class="mk" title="Decision 83">83</span></div>
+            <span class="loc">internal/webhooks/verify.go:58 · input validation</span>
             <p>Timestamp tolerance accepts any past value. Bound it (±5 min) to close replay of captured payloads.</p>
+            <p style="color:var(--muted);font-size:var(--text-label)">Repair: rethink the approach, not this place. Its class,
+            input validation, came back after finding <code>a2f6c8e0d317</code> (<code>internal/webhooks/routes.go</code>) was
+            fixed at <code>7c41e9a</code>; the review said local.</p>
             <pre class="snippet diff"><span class="dl add"><b>+</b>	if now.Sub(ts) &gt; 5*time.Minute || ts.Sub(now) &gt; 5*time.Minute {</span>
 <span class="dl add"><b>+</b>		return errStaleTimestamp</span>
 <span class="dl add"><b>+</b>	}</span></pre>
@@ -4401,7 +4651,7 @@
               <span class="chip neutral"><span class="dot"></span>rebutted</span>
               <span class="chip warn"><span class="dot"></span>dismissed: holds auto-merge</span>
               <span class="mk" title="Decision 80">80</span></div>
-            <span class="loc">docs/webhooks.md:12</span>
+            <span class="loc">docs/webhooks.md:12 · contract and compatibility</span>
             <p>The signature header name is not documented in the webhook setup guide.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">rebuttal: the guide is generated from the handler's
             constants and was regenerated in this PR.</p>
@@ -4412,7 +4662,7 @@
               <span class="chip warn" style="margin-left:auto"><span class="dot"></span>medium</span>
               <span class="chip ok"><span class="dot"></span>fixed at 7c41e9a</span>
               <span class="mk" title="Decision 81">81</span></div>
-            <span class="loc">internal/webhooks/routes.go:44</span>
+            <span class="loc">internal/webhooks/routes.go:44 · input validation</span>
             <p>A delivery with no signature header is treated as unsigned instead of refused.</p>
           </div>
 
@@ -4422,7 +4672,7 @@
               <span class="chip crit"><span class="dot"></span>open</span>
               <span class="chip warn"><span class="dot"></span>a person decides</span>
               <span class="mk" title="Decision 72">72</span></div>
-            <span class="loc">internal/webhooks/verify.go:22</span>
+            <span class="loc">internal/webhooks/verify.go:22 · authorization and identity</span>
             <p>The check trusts the signing library to refuse an empty secret. If it does not, a deployment with no
             secret set accepts any signature.</p>
             <p style="color:var(--muted);font-size:var(--text-label)">Rests on <code>github.com/acme/signing v3.2.0, hmac.go</code>
@@ -5297,6 +5547,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       </nav>
 
       <div class="setbody">
+        <nav class="appnav" aria-label="Models"><a href="#" class="on" onclick="return false">Added models</a><a href="#" data-goto="v-set-router">Model router</a></nav>
         <div class="panel">
           <h4>Models added in Settings <span class="mk" title="Decision 62">62</span></h4>
           <p class="ph">pi only · audited · the generated catalogue is never edited</p>
@@ -5348,6 +5599,7 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             </tbody>
           </table>
           <p class="ph" style="margin:10px 0 0"><i>the other chips:</i> <span class="chip warn"><span class="dot"></span>probe pending</span> <span class="chip warn"><span class="dot"></span>runtime changed</span> <span class="chip crit"><span class="dot"></span>probe inconclusive</span> <span class="chip neutral"><span class="dot"></span>superseded</span> · <i>the administrator who set the prices sees, in place of Confirm prices:</i> Another administrator must confirm these prices.</p>
+          <p class="ph" style="margin:6px 0 0"><i>under the chip of a model whose cache price of 0 looks like a mistake <span class="mk" title="Decision 88">88</span>, that price in the same color:</i> <span style="color:var(--warn)">cache write is $0.00, which counts as free: if the provider charges for it, this model's recorded cost is too low.</span></p>
           <p class="ph" style="margin:6px 0 0"><i>any other role reads the table, and in place of the form and the row actions:</i> Admin only. Your role can see the models but not add or change them, enforced by the server, not merely hidden on this screen.</p>
         </div>
 
@@ -5364,7 +5616,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
           <div class="fieldrow"><label>Context window (tokens)</label><span class="inp">200000</span>
             <span style="color:var(--muted);font-size:var(--text-label)">from 1,024 to 10,000,000</span></div>
           <div class="fieldrow"><label>Prices (USD per million tokens)</label>
-            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span></div>
+            <span class="inp">input 3000</span><span class="inp">output 15</span><span class="inp">cache read 0.3</span><span class="inp">cache write 3.75</span>
+            <span style="color:var(--muted);font-size:var(--text-label)">a cache price of 0 means free: enter it only if the provider charges nothing for it</span></div>
           <div class="fieldrow"><label>Probe repository</label><span class="inp">https://github.com/acme/narvi</span>
             <span style="color:var(--muted);font-size:var(--text-label)">the probe runs there, on the deployment's credentials only</span></div>
           <p style="margin:8px 0;color:var(--muted);font-size:var(--text-label)">Input and output must be above 0, cache prices 0 or more, at most six decimals. A price outside the band (from a tenth of the provider's lowest to ten times its highest price in pi's catalogue) waits for a second administrator's confirmation, and the model is never probed until then.</p>
@@ -5373,6 +5626,261 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
             <span style="color:var(--crit);font-size:var(--text-label);font-family:var(--mono)"><i style="color:var(--muted)">a refusal shows the server's text:</i> modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit</span></div>
         </div>
       </div>
+    </div>
+    </div>
+
+    <!-- ================= VIEW 6e : SETTINGS · MODEL ROUTER ================= -->
+    <div class="view" id="v-set-router" data-frame="full" data-reader="admin">
+    <div class="specnote">the routes are built (§50, Step 274: <code>GET /api/model-router</code> and its writes, <code>GET /api/model-router/readout</code>); this page is not yet: drawn ahead of the web from their fields</div>
+    <div class="svbar">
+      <span>window</span>
+      <span class="themeseg" role="group" aria-label="Window width"><button type="button" data-agframe="full" aria-pressed="true">the frame</button><button type="button" data-agframe="390" aria-pressed="false">390 px</button></span>
+      <span>read by</span>
+      <span class="themeseg" role="group" aria-label="Reader"><button type="button" data-reader="admin" aria-pressed="true">an administrator</button><button type="button" data-reader="other" aria-pressed="false">any other role</button></span>
+      <span>on 18 Dec, 17:40</span>
+    </div>
+    <div class="agdev">
+    <div class="settings">
+      <nav class="setnav" aria-label="Settings sections">
+        <div class="scope"><span>Scope</span><span class="sel">Organization ▾</span></div>
+        <a href="#" onclick="return false">General</a>
+        <a href="#" onclick="return false">Environments</a>
+        <a href="#" onclick="return false">Secrets</a>
+        <a href="#" onclick="return false">Members &amp; access</a>
+        <a href="#" onclick="return false">Integrations</a>
+        <a href="#" onclick="return false" class="on">Models</a>
+        <a href="#" onclick="return false">Prompt templates</a>
+        <a href="#" onclick="return false">Image builds</a>
+      </nav>
+
+      <div class="setbody">
+        <nav class="appnav" aria-label="Models"><a href="#" data-goto="v-set-models">Added models</a><a href="#" class="on" onclick="return false">Model router</a></nav>
+        <div class="panel">
+          <h4>Model router <span class="mk" title="Decision 84">84</span></h4>
+          <p class="ph">one trigger for this deployment · audited · read at each decision, so a change needs no restart</p>
+          <p class="rp">When nobody chose a model, the router rates how hard a pi session's first request is, once, and picks a model and an effort for the whole session. The trigger says whether that pick runs.</p>
+          <div class="rmodes" role="list" aria-label="The trigger's three states">
+            <div class="rmode" role="listitem"><b>Off</b><span class="rd">Does nothing: rates nothing, records nothing, calls nothing.</span><button class="btn sm adm">Turn off</button></div>
+            <div class="rmode on" role="listitem" aria-current="true"><b>Shadow</b><span class="rd">Rates each session and records its pick. Every turn runs on the model it would have run without the router.</span><span class="rnow">now</span><span class="rw">since 2026-12-04 10:20, set by Mira Tanaka: “factors saved from the first labels; enforcing waits until the levels agree with ours”</span></div>
+            <div class="rmode" role="listitem"><b>Enforcing</b><span class="rd">Rates each session, and one that names no model runs on its pick.</span><button class="btn sm adm">Turn on enforcing…</button></div>
+          </div>
+          <p class="ph oth" style="margin:10px 0 0">Admin only. Your role can see the trigger but not change it, enforced by the server, not merely hidden on this screen.</p>
+        </div>
+
+        <div class="panel">
+          <h4>Parameters <span class="mk" title="Decision 85">85</span></h4>
+          <p class="ph">versions are never edited, and each is named by its content · saving one activates nothing · audited</p>
+          <div class="rvh"><b class="rv">rp-a8ff3034d395</b><span class="chip ok"><span class="dot"></span>active</span><span class="rn">factors from the first 19 labels · saved by Mira Tanaka, 2026-12-04 10:12</span></div>
+          <p class="rp">Every session is decided under the active version. Its rater, <span class="cmd">claude-haiku-5-5</span>, reads the first 8,000 characters of the request and says how likely each level is. The router then takes the first level whose chance that the work is <i>harder</i> is at most that level's limit. Without a usable rating, a session is taken at level L.</p>
+          <table class="agt rpt">
+            <thead><tr><th>Level</th><th class="tx">Runs</th><th class="tx">Effort range</th><th class="tx">If it cannot be picked</th><th>Limit</th><th>Factor</th></tr></thead>
+            <tbody>
+              <tr><td><b>XS</b> <span class="ak">a question, or a trivial edit in one place</span></td><td class="wide rl tx" data-l="runs">claude-haiku-5-5 · low</td><td class="wide tx" data-l="effort range">low to medium</td><td class="wide tx" data-l="fallback">claude-sonnet-5</td><td data-l="limit">30%</td><td data-l="factor">× 1.43</td></tr>
+              <tr><td><b>S</b> <span class="ak">a small, well-located change in one or two files</span></td><td class="wide rl tx" data-l="runs">claude-haiku-5-5 · high</td><td class="wide tx" data-l="effort range">medium to high</td><td class="wide tx" data-l="fallback">claude-sonnet-5</td><td data-l="limit">30%</td><td data-l="factor">× 0.49</td></tr>
+              <tr><td><b>M</b> <span class="ak">a feature or a fix over a few files, with tests</span></td><td class="wide rl tx" data-l="runs">claude-sonnet-5 · medium</td><td class="wide tx" data-l="effort range">medium to high</td><td class="wide tx" data-l="fallback">gpt-5.5</td><td data-l="limit">25%</td><td data-l="factor">× 1.14</td></tr>
+              <tr><td><b>L</b> <span class="ak">work across packages, a migration, security, or a cause not yet known</span></td><td class="wide rl tx" data-l="runs">claude-opus-5 · high</td><td class="wide tx" data-l="effort range">medium to xhigh</td><td class="wide tx" data-l="fallback">claude-sonnet-5</td><td data-l="limit">20%</td><td data-l="factor">× 1.03</td></tr>
+              <tr><td><b>XL</b> <span class="ak">an ambiguous goal, or a redesign that needs a plan</span></td><td class="wide rl tx" data-l="runs">claude-opus-5 · xhigh</td><td class="wide tx" data-l="effort range">high to max</td><td class="wide tx" data-l="fallback">claude-sonnet-5</td><td data-l="limit">none</td><td data-l="factor">× 1.00</td></tr>
+            </tbody>
+          </table>
+          <details class="rins"><summary class="fold">The rater's instruction</summary><div class="snippet">Rate how hard the requested work is, not how many tool calls it might take.
+XS: a question, or a trivial edit in one place.
+S: a small, well-located change in one or two files.
+M: a feature or a fix over a few files, with tests.
+L: work across packages, a migration, concurrency, authentication or security, or a cause not yet known.
+XL: an ambiguous goal, or a redesign that needs a plan.</div></details>
+          <p class="ctx-note"><span><b>Not measured by a live run.</b> The router works without one. A live run made elsewhere carries this version's name, <code>rp-a8ff3034d395</code>, in its stamp.</span></p>
+          <h5 class="lbl" style="margin-top:14px">Every version <span class="raw">the newest first</span></h5>
+          <table class="agt rvt">
+            <thead><tr><th>Version</th><th class="tx">Saved</th><th class="tx">Factors</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><b class="rv">rp-655209c4d2a0</b><span class="ak">a shorter instruction, to see if it rates the same</span></td><td class="wide tx" data-l="saved">2026-12-16 15:41<br>Benoît L.</td><td class="wide tx" data-l="factors">yes</td><td class="acts2"><button class="btn sm adm">Activate</button> <button class="btn sm adm">New from this one</button></td></tr>
+              <tr><td><b class="rv">rp-a8ff3034d395</b> <span class="chip ok"><span class="dot"></span>active</span><span class="ak">factors from the first 19 labels</span></td><td class="wide tx" data-l="saved">2026-12-04 10:12<br>Mira Tanaka</td><td class="wide tx" data-l="factors">yes</td><td class="acts2"><button class="btn sm adm">New from this one</button></td></tr>
+              <tr><td><b class="rv">rp-44310c22071a</b><span class="ak">first set, no factors: every session goes to L</span></td><td class="wide tx" data-l="saved">2026-11-28 09:30<br>Mira Tanaka</td><td class="wide tx" data-l="factors">none</td><td class="acts2"><button class="btn sm adm">Activate</button> <button class="btn sm adm">New from this one</button></td></tr>
+            </tbody>
+          </table>
+          <p class="ph oth" style="margin:10px 0 0">Admin only. Your role can see the versions but not save or activate one, enforced by the server, not merely hidden on this screen.</p>
+        </div>
+
+        <div class="panel rread">
+          <h4>What it would do <span class="mk" title="Decision 86">86</span></h4>
+          <p class="ph">counts only, never a request's text · every role reads it</p>
+          <div class="agfilters">
+            <label>Version <span class="sel">rp-a8ff3034d395 · active ▾</span></label>
+            <label>Compared with <span class="sel">none ▾</span></label>
+            <label>Since <span class="sel">18 Nov, 30 days ▾</span></label>
+          </div>
+          <p class="rlead">Had it been deciding, the router would have run 523 of 1,012 turns on another model, and it found the right level for 42 of the 64 sessions an administrator labelled.</p>
+          <p class="rp">When it was wrong, it rated the work too hard 16 times, so a stronger model than needed, and too easy 6 times, so a model that may fall short. The trigger is at shadow: none of this changed what ran.</p>
+          <div class="kpis">
+            <div class="tile"><span class="tl">Routed</span><span class="big">231</span><span class="delta">of 417 sessions considered, 1 still being rated</span></div>
+            <div class="tile"><span class="tl">Right level</span><span class="big">42 of 64</span><span class="delta">labelled by an administrator</span></div>
+            <div class="tile"><span class="tl">Another model</span><span class="big">523 of 1,012</span><span class="delta">turns whose pick is not what they ran</span></div>
+            <div class="tile"><span class="tl">No usable rating</span><span class="big">23</span><span class="delta">taken at level L</span></div>
+          </div>
+          <div class="cards2">
+            <section class="rs"><h5>Which sessions it routed</h5>
+              <p class="rk">Routed · 231</p><div class="hbars"><div class="hbar rh"><span class="hl">rated in time</span><span class="track"><i class="fill" style="width:100%"></i></span><span class="hv">208</span></div><div class="hbar rh"><span class="hl">the rating came too late</span><span class="track"><i class="fill" style="width:8%"></i></span><span class="hv">17</span></div><div class="hbar rh"><span class="hl">the rating call failed</span><span class="track"><i class="fill" style="width:2%"></i></span><span class="hv">4</span></div><div class="hbar rh"><span class="hl">the answer was not a rating</span><span class="track"><i class="fill" style="width:1%"></i></span><span class="hv">2</span></div></div>
+              <p class="rk">Not routed, run as today · 185</p><div class="hbars"><div class="hbar rh"><span class="hl">a code review</span><span class="track"><i class="fill nr" style="width:46%"></i></span><span class="hv">96</span></div><div class="hbar rh"><span class="hl">started by another session</span><span class="track"><i class="fill nr" style="width:16%"></i></span><span class="hv">34</span></div><div class="hbar rh"><span class="hl">a model or an effort was chosen</span><span class="track"><i class="fill nr" style="width:23%"></i></span><span class="hv">47</span></div><div class="hbar rh"><span class="hl">on a person's own key</span><span class="track"><i class="fill nr" style="width:4%"></i></span><span class="hv">8</span></div></div>
+            </section>
+            <section class="rs"><h5>How hard it found the work</h5>
+              <p class="rk">The 208 rated in time, by level</p><div class="hbars"><div class="hbar rh"><span class="hl"><b>XS</b> a question</span><span class="track"><i class="fill" style="width:21%"></i></span><span class="hv">22</span></div><div class="hbar rh"><span class="hl"><b>S</b> a small change</span><span class="track"><i class="fill" style="width:33%"></i></span><span class="hv">35</span></div><div class="hbar rh"><span class="hl"><b>M</b> a feature, with tests</span><span class="track"><i class="fill" style="width:100%"></i></span><span class="hv">107</span></div><div class="hbar rh"><span class="hl"><b>L</b> across packages, risky</span><span class="track"><i class="fill" style="width:28%"></i></span><span class="hv">30</span></div><div class="hbar rh"><span class="hl"><b>XL</b> a redesign</span><span class="track"><i class="fill" style="width:13%"></i></span><span class="hv">14</span></div></div>
+              <h5 style="margin-top:14px">The rating calls</h5>
+              <dl class="kv"><dt>answered</dt><dd>225, 15 of them too late to count</dd><dt>failed</dt><dd>6</dd><dt>time</dt><dd>0.64 s for half, under 1.91 s for 95%</dd><dt>cost</dt><dd>$0.04 in all, paid by the deployment, in no session's spend</dd></dl>
+            </section>
+            <section class="rs"><h5>Was the level right?</h5>
+              <table class="lgrid"><caption>how hard an administrator says it was</caption><thead><tr><th scope="col">router</th><th scope="col">XS</th><th scope="col">S</th><th scope="col">M</th><th scope="col">L</th><th scope="col">XL</th></tr></thead><tbody><tr><th scope="row">XS</th><td class="dg">4</td><td class="hd">2</td><td class="hd z">·</td><td class="hd z">·</td><td class="hd z">·</td></tr><tr><th scope="row">S</th><td class="ez z">·</td><td class="dg">8</td><td class="hd">1</td><td class="hd z">·</td><td class="hd z">·</td></tr><tr><th scope="row">M</th><td class="ez z">·</td><td class="ez">13</td><td class="dg">14</td><td class="hd">3</td><td class="hd z">·</td></tr><tr><th scope="row">L</th><td class="ez">1</td><td class="ez">1</td><td class="ez">1</td><td class="dg">13</td><td class="hd z">·</td></tr><tr><th scope="row">XL</th><td class="ez z">·</td><td class="ez z">·</td><td class="ez z">·</td><td class="ez z">·</td><td class="dg">3</td></tr></tbody></table>
+              <ul class="rkey"><li><b>42 right</b>, on the outlined diagonal</li><li><b>6 too easy</b>, right of it: the work was harder than the router said</li><li><b>16 too hard</b>, left of it: the work was easier than the router said</li></ul>
+              <p class="rn">An administrator labels a session from its chip, in the Session view.</p>
+            </section>
+            <section class="rs"><h5>What it picked</h5>
+              <table class="agt rpk"><thead><tr><th>Model · effort</th><th>sessions</th></tr></thead><tbody><tr><td><span class="ao">claude-sonnet-5 · medium</span><span class="ak">the level's model</span></td><td class="agc" data-l="sessions">107</td></tr><tr><td><span class="ao">claude-opus-5 · high</span><span class="ak">the level's model</span></td><td class="agc" data-l="sessions">50</td></tr><tr><td><span class="ao">claude-haiku-5-5 · high</span><span class="ak">the level's model</span></td><td class="agc" data-l="sessions">35</td></tr><tr><td><span class="ao">claude-haiku-5-5 · low</span><span class="ak">the level's model</span></td><td class="agc" data-l="sessions">22</td></tr><tr><td><span class="ao">claude-opus-5 · xhigh</span><span class="ak">the level's model</span></td><td class="agc" data-l="sessions">14</td></tr><tr><td><span class="ao">claude-sonnet-5 · high</span><span class="ak">the level's fallback: its model could not be picked</span></td><td class="agc" data-l="sessions">3</td></tr></tbody></table>
+              <p class="rn">What these picks would have cost: <b>not measured</b>. No turn's tokens are recorded yet to price them.</p>
+            </section>
+          </div>
+          <section class="rs"><h5>What the labels suggest</h5>
+            <p class="rp">A factor corrects a rater that says a level too often or too rarely: under 1 makes the level less likely, over 1 more likely. These come from 83 labelled sessions this rater rated, under any version; about 80 is a useful start.</p>
+            <table class="agt rft"><thead><tr><th>Level</th><th>Labels</th><th class="tx">The rater says it</th><th>Now</th><th>Suggested</th></tr></thead><tbody><tr><td><b>XS</b></td><td data-l="labels">9</td><td class="wide tx" data-l="the rater says it">a little too often</td><td data-l="now">× 1.43</td><td class="agc" data-l="suggested">× 0.90</td></tr><tr><td><b>S</b></td><td data-l="labels">26</td><td class="wide tx" data-l="the rater says it">a little too rarely</td><td data-l="now">× 0.49</td><td class="agc" data-l="suggested">× 1.09</td></tr><tr><td><b>M</b></td><td data-l="labels">25</td><td class="wide tx" data-l="the rater says it">too often</td><td data-l="now">× 1.14</td><td class="agc" data-l="suggested">× 0.84</td></tr><tr><td><b>L</b></td><td data-l="labels">20</td><td class="wide tx" data-l="the rater says it">too rarely</td><td data-l="now">× 1.03</td><td class="agc" data-l="suggested">× 1.24</td></tr><tr><td><b>XL</b></td><td data-l="labels">3</td><td class="wide tx" data-l="the rater says it">about right</td><td data-l="now">× 1.00</td><td class="agc" data-l="suggested">× 0.97</td></tr></tbody></table>
+              <div class="btnrow adm" style="margin-top:8px"><button class="btn">Use these factors</button><span class="rn">saves a new version, the active one with these factors, and activates nothing</span></div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <div class="agsheet rsheet">
+      <h3>The trigger, the versions and the readout in every state</h3>
+      <p>each read from one answer of the server, in its words where it refuses · decisions 84 to 86</p>
+      <div class="svcase">
+        <p class="cap"><b>turning enforcing on asks first</b> · one sentence says what changes for the next sessions, then what each level will run · <code>PUT /api/model-router/mode</code></p>
+        <div class="svcol"><div class="dialog" role="dialog" aria-label="Turn on enforcing?">
+          <div class="dlg-head"><b>Turn on enforcing?</b><span class="mk" title="Decision 84">84</span></div>
+          <p class="rp ink">From the next session on, a pi session that names no model runs on the model and effort the router picks for it; a session already started keeps the model it has.</p>
+          <dl class="ikv"><dt>version</dt><dd><span class="num">rp-a8ff3034d395</span><span class="why">not measured by a live run</span></dd>
+            <dt>XS, S</dt><dd>claude-haiku-5-5 at low, high</dd><dt>M</dt><dd>claude-sonnet-5 at medium</dd><dt>L, XL</dt><dd>claude-opus-5 at high, xhigh</dd></dl>
+          <span class="rlab">Reason (required, at most 500 characters)</span><span class="inp area">Levels agree with our labels often enough; we read the Session chips daily this week.</span>
+          <div class="btnrow"><button class="btn primary">Turn on enforcing</button><button class="btn">Cancel</button></div>
+          <p class="ph">Setting it back to shadow or off applies at every session's next turn.</p>
+        </div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>at enforcing, going back</b> · no dialog: the row opens on what it stops and a reason · the same for off</p>
+        <div class="svcol"><div class="frag"><div class="rmodes" role="list" aria-label="The trigger's three states">
+            <div class="rmode" role="listitem"><b>Off</b><span class="rd">Does nothing: rates nothing, records nothing, calls nothing.</span><button class="btn sm adm">Turn off</button></div>
+            <div class="rmode" role="listitem"><b>Shadow</b><span class="rd">Rates each session and records its pick. Every turn runs on the model it would have run without the router.</span><div class="rform"><span class="rp">At its next turn, every session goes back to the model it would run without the router.</span><span class="rlab">Reason (required, at most 500 characters)</span><span class="inp area">Two sessions went to XS and stalled; back to shadow to look at the labels.</span><div class="btnrow"><button class="btn">Set to shadow</button><button class="btn">Cancel</button></div></div></div>
+            <div class="rmode on" role="listitem" aria-current="true"><b>Enforcing</b><span class="rd">Rates each session, and one that names no model runs on its pick.</span><span class="rnow">now</span><span class="rw">since 2026-12-19 09:05, set by Mira Tanaka: “levels agree with our labels often enough”</span></div>
+          </div></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>never changed, no version yet</b> · <code>modeChange</code> null, <code>activeVersionId</code> null, <code>versions</code> empty: shadow is the default and costs nothing</p>
+        <div class="svcol"><div class="frag"><div class="rmodes" role="list" aria-label="The trigger's three states">
+            <div class="rmode" role="listitem"><b>Off</b><span class="rd">Does nothing: rates nothing, records nothing, calls nothing.</span><button class="btn sm adm">Turn off</button></div>
+            <div class="rmode on" role="listitem" aria-current="true"><b>Shadow</b><span class="rd">Rates each session and records its pick. Every turn runs on the model it would have run without the router.</span><span class="rnow">now</span><span class="rw">the default: nobody has changed it</span></div>
+            <div class="rmode" role="listitem"><b>Enforcing</b><span class="rd">Rates each session, and one that names no model runs on its pick.</span><button class="btn sm adm">Turn on enforcing…</button></div>
+          </div><p class="ctx-note"><span><b>No version is active.</b> The router has nothing to decide with: it records that, and calls nothing. Turning enforcing on would change no session.</span></p><div class="btnrow"><button class="btn primary">Create the first version</button><span class="rn">nothing is chosen for you but level L without a usable rating</span></div></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>loading, not read, refused</b> · someone else changed it first (409): the row shows the server’s words, then the state it reads again</p>
+        <div class="svcol"><div class="frag"><p class="rk">loading</p><p class="rn">Loading…</p><p class="rk">not read</p><p class="ctx-note"><span><b>Couldn’t read the model router.</b> Each decision reads the trigger itself, and a read that fails is never taken as enforcing. <a href="#" onclick="return false" class="lk">Try again</a></span></p><p class="rk">refused</p><p class="rerr" role="alert">the model router is already enforcing</p></div></div>
+      </div>
+      <div class="svcase wide">
+        <p class="cap"><b>a new version, one field refused</b> · prefilled from the active one · 422 <code>parameters.levels.M.effortMax</code>: the message sits under the field, in the server’s words · <code>POST /api/model-router/parameters</code></p>
+        <div class="svcol"><div class="frag">
+          <div class="rvh"><b>New version, from rp-a8ff3034d395</b><span class="mk" title="Decision 85">85</span><span class="rn">every field starts at the active version's value</span></div>
+          <h5 class="lbl">What each level runs</h5>
+          <table class="agt rfm"><thead><tr><th>Level</th><th>Model</th><th>Starts at</th><th>From</th><th>To</th><th>If it cannot be picked</th><th>Limit</th><th>Factor</th></tr></thead><tbody>
+              <tr><td><b>XS</b></td><td class="wide" data-l="model"><span class="sel">claude-haiku-5-5 ▾</span></td><td data-l="start"><span class="sel">low ▾</span></td><td data-l="from"><span class="sel">low ▾</span></td><td data-l="to"><span class="sel">medium ▾</span></td><td class="wide" data-l="fallback"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="limit"><span class="inp">0.3</span></td><td data-l="factor"><span class="inp">1.43</span></td></tr>
+              <tr><td><b>S</b></td><td class="wide" data-l="model"><span class="sel">claude-haiku-5-5 ▾</span></td><td data-l="start"><span class="sel">high ▾</span></td><td data-l="from"><span class="sel">medium ▾</span></td><td data-l="to"><span class="sel">high ▾</span></td><td class="wide" data-l="fallback"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="limit"><span class="inp">0.3</span></td><td data-l="factor"><span class="inp">0.49</span></td></tr>
+              <tr class="bad"><td><b>M</b></td><td class="wide" data-l="model"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="start"><span class="sel">medium ▾</span></td><td data-l="from"><span class="sel">low ▾</span></td><td data-l="to"><span class="sel bad">low ▾</span></td><td class="wide" data-l="fallback"><span class="sel">gpt-5.5 ▾</span></td><td data-l="limit"><span class="inp">0.25</span></td><td data-l="factor"><span class="inp">1.14</span></td></tr><tr class="rerrw"><td></td><td colspan="7" class="wide"><span class="rerr">effortMax: must not be below the effort, in pi's order: off, minimal, low, medium, high, xhigh, max</span></td></tr>
+              <tr><td><b>L</b></td><td class="wide" data-l="model"><span class="sel">claude-opus-5 ▾</span></td><td data-l="start"><span class="sel">high ▾</span></td><td data-l="from"><span class="sel">medium ▾</span></td><td data-l="to"><span class="sel">xhigh ▾</span></td><td class="wide" data-l="fallback"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="limit"><span class="inp">0.2</span></td><td data-l="factor"><span class="inp">1.03</span></td></tr>
+              <tr><td><b>XL</b></td><td class="wide" data-l="model"><span class="sel">claude-opus-5 ▾</span></td><td data-l="start"><span class="sel">xhigh ▾</span></td><td data-l="from"><span class="sel">high ▾</span></td><td data-l="to"><span class="sel">max ▾</span></td><td class="wide" data-l="fallback"><span class="sel">claude-sonnet-5 ▾</span></td><td data-l="limit"><span class="rn">none</span></td><td data-l="factor"><span class="inp">1</span></td></tr>
+            </tbody></table>
+          <p class="rn">Models: the priced ones pi runs, and those added in Settings and active; each effort list is that model's. A level can be set to <i>no model</i>: its sessions run as today. A limit is above 0 and below 1: 0.25 stops at a level when the chance of harder work is 25% or less.</p>
+          <div class="cards2"><div class="rfs">
+            <div class="rf"><span class="rlab">Factors</span><span class="cb"><i></i>none yet: every session is then taken at the level below</span></div>
+            <div class="rf"><span class="rlab">Without a usable rating, take level</span><span class="sel">L ▾</span></div>
+            <div class="rf"><span class="rlab">Rater</span><span class="sel">claude-haiku-5-5 ▾</span></div>
+            <div class="rf"><span class="rlab">Characters of the request it reads</span><span class="inp">8000</span><span class="rn">at most 32,000</span></div>
+            <div class="rf"><span class="rlab">Note (optional)</span><span class="inp area">M stays on low effort</span></div>
+          </div><div class="rfs"><div class="rf"><span class="rlab">Instruction, at most 8,000 characters</span><span class="inp area rinst">Rate how hard the requested work is, not how many tool calls it might take.
+XS: a question, or a trivial edit in one place.
+S: a small, well-located change in one or two files.
+M: a feature or a fix over a few files, with tests.
+L: work across packages, a migration, concurrency, authentication or security, or a cause not yet known.
+XL: an ambiguous goal, or a redesign that needs a plan.</span></div></div></div>
+          <div class="btnrow"><button class="btn primary">Save version</button><button class="btn">Cancel</button><span class="rn">saving activates nothing · the server names the first field it refuses, and nothing was saved</span></div></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>activating</b> · in shadow or off, one click; at enforcing it asks first, since it changes what the next sessions run</p>
+        <div class="svcol"><div class="frag"><table class="agt rvt">
+            <thead><tr><th>Version</th><th class="tx">Saved</th><th class="tx">Factors</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><b class="rv">rp-fcab40c7bcc6</b><span class="ak">factors from 83 labels</span></td><td class="wide tx" data-l="saved">2026-12-18 17:52<br>Mira Tanaka</td><td class="wide tx" data-l="factors">yes</td><td class="acts2"><span class="rform"><span class="rp">The next sessions are decided under this version; a session already decided keeps its pick.</span><span class="btnrow"><button class="btn sm">Activate it</button><button class="btn sm">Cancel</button></span></span></td></tr>
+            </tbody>
+          </table></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>refused</b> · activating checks the version again (422): a model it names was edited since, and waits on its probe · saving content already saved (409) names its version</p>
+        <div class="svcol"><div class="frag"><table class="agt rvt">
+            <thead><tr><th>Version</th><th class="tx">Saved</th><th class="tx">Factors</th><th></th></tr></thead>
+            <tbody>
+              <tr><td><b class="rv">rp-0d9c41e7b2f6</b><span class="ak">XL on the model we are trying</span></td><td class="wide tx" data-l="saved">2026-12-20 10:05<br>Benoît L.</td><td class="wide tx" data-l="factors">yes</td><td class="acts2"><button class="btn sm">Activate</button></td></tr>
+            </tbody>
+          </table><p class="rk">activating it</p><p class="rerr" role="alert">this version can no longer be activated: parameters.levels.XL.model: anthropic/claude-next-1 is not active: probe_pending</p><p class="rk">saving the same content again</p><p class="rerr" role="alert">these parameters are already saved as version rp-655209c4d2a0</p></div></div>
+      </div>
+      <div class="svcase wide">
+        <p class="cap"><b>two versions compared</b> · <code>compare</code>: the second one replayed over the first one’s sessions, like for like</p>
+        <div class="svcol"><div class="frag">
+          <div class="agfilters">
+            <label>Version <span class="sel">rp-a8ff3034d395 · active ▾</span></label>
+            <label>Compared with <span class="sel">rp-fcab40c7bcc6 ▾</span></label>
+            <label>Since <span class="sel">18 Nov, 30 days ▾</span></label>
+          </div>
+          <p class="rlead">On the same 231 sessions, <span class="nw">rp-fcab40c7bcc6</span> would have given 45 another level and 48 another model or effort.</p>
+          <p class="rp">It sends more work to S and less to M. Each session is decided again from the rating it had, with the models that can be picked today; that is why 3 more picks change than levels: their level's model can be picked again.</p>
+          <div class="cards2"><section class="rs"><h5>Levels</h5><div class="legend"><span><i style="background:var(--ink)"></i>as decided, rp-a8ff3034d395</span><span><i style="background:var(--line-strong)"></i>decided again, rp-fcab40c7bcc6</span></div><div class="hbars"><div class="hbar rh two"><span class="hl"><b>XS</b></span><span class="track"><i class="fill s-a" style="width:21%"></i><i class="fill nr" style="width:9%"></i></span><span class="hv">22<br>10</span></div><div class="hbar rh two"><span class="hl"><b>S</b></span><span class="track"><i class="fill s-a" style="width:33%"></i><i class="fill nr" style="width:70%"></i></span><span class="hv">35<br>75</span></div><div class="hbar rh two"><span class="hl"><b>M</b></span><span class="track"><i class="fill s-a" style="width:100%"></i><i class="fill nr" style="width:69%"></i></span><span class="hv">107<br>74</span></div><div class="hbar rh two"><span class="hl"><b>L</b></span><span class="track"><i class="fill s-a" style="width:50%"></i><i class="fill nr" style="width:54%"></i></span><span class="hv">53<br>58</span></div><div class="hbar rh two"><span class="hl"><b>XL</b></span><span class="track"><i class="fill s-a" style="width:13%"></i><i class="fill nr" style="width:13%"></i></span><span class="hv">14<br>14</span></div></div><p class="rn">Both count the 23 sessions without a usable rating, taken at L.</p></section>
+          <section class="rs"><h5>Picks</h5><table class="agt rpk"><thead><tr><th>Model · effort</th><th>as decided</th><th>again</th></tr></thead><tbody><tr><td><span class="ao">claude-haiku-5-5 · low</span><span class="ak">level XS</span></td><td class="agc" data-l="as decided">22</td><td class="agc" data-l="again">10</td></tr><tr><td><span class="ao">claude-haiku-5-5 · high</span><span class="ak">level S</span></td><td class="agc" data-l="as decided">35</td><td class="agc" data-l="again">75</td></tr><tr><td><span class="ao">claude-sonnet-5 · medium</span><span class="ak">level M</span></td><td class="agc" data-l="as decided">107</td><td class="agc" data-l="again">74</td></tr><tr><td><span class="ao">claude-opus-5 · high</span><span class="ak">level L</span></td><td class="agc" data-l="as decided">50</td><td class="agc" data-l="again">58</td></tr><tr><td><span class="ao">claude-opus-5 · xhigh</span><span class="ak">level XL</span></td><td class="agc" data-l="as decided">14</td><td class="agc" data-l="again">14</td></tr><tr><td><span class="ao">claude-sonnet-5 · high</span><span class="ak">level L's fallback</span></td><td class="agc" data-l="as decided">3</td><td class="agc" data-l="again">0</td></tr></tbody></table></section></div>
+          <p class="rn">Whether rp-fcab40c7bcc6 would agree better with the labels is not shown: the server counts labels against the levels sessions were decided at, never against a replay.</p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>after Use these factors</b> · the version exists, nothing else moved</p>
+        <div class="svcol"><div class="frag"><div class="rvh"><span class="chip neutral"><span class="dot"></span>saved, not active</span><b class="rv">rp-fcab40c7bcc6</b></div><p class="rp">The active version with the factors of 83 labels. Sessions are still decided under <span class="nw">rp-a8ff3034d395</span>.</p><div class="btnrow"><button class="btn">Compare the two</button><button class="btn">Activate</button></div></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>two versions that cannot be compared</b> · <code>notComparable</code> instruction · the two others: <i>rated by two different models</i>, <i>shown a different share of a long request</i></p>
+        <div class="svcol"><div class="frag"><div class="agfilters">
+            <label>Version <span class="sel">rp-a8ff3034d395 · active ▾</span></label>
+            <label>Compared with <span class="sel">rp-655209c4d2a0 ▾</span></label>
+            <label>Since <span class="sel">18 Nov, 30 days ▾</span></label>
+          </div><p class="ctx-note"><span><b>These two cannot be compared.</b> Their raters were given different instructions, so each answered another question, and one’s ratings cannot be read under the other’s limits and factors. To compare, save a version with the same rater.</span></p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no session yet</b> · a version saved and active, nothing decided under it</p>
+        <div class="svcol"><div class="frag"><div class="agfilters">
+            <label>Version <span class="sel">rp-a8ff3034d395 · active ▾</span></label>
+            <label>Compared with <span class="sel">none ▾</span></label>
+            <label>Since <span class="sel">18 Nov, 30 days ▾</span></label>
+          </div><p class="rlead">No session has been decided under this version yet.</p><p class="rp">The next pi session that names no model will be the first.</p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no version active</b> · the readout answers 404 until one is, or until one is named</p>
+        <div class="svcol"><div class="frag"><p class="ctx-note"><span><b>Nothing to read yet.</b> No version is active. Activate one, or pick a saved version above to read what it decided.</span></p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>no label yet</b> · <code>labels.count</code> 0, <code>suggestion.factors</code> null: the sentence says it, and no factor is drawn</p>
+        <div class="svcol"><div class="frag"><p class="rlead">Had it been deciding, the router would have run 61 of 118 turns on another model. Nobody has checked a level yet, so whether it is right is not known.</p><p class="rp">Label a session from its chip, in the Session view. About 80 labels is a useful start.</p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>more than it reads</b> · <code>truncated</code>, <code>suggestion.truncated</code>: said beside what it cuts</p>
+        <div class="svcol"><div class="frag"><p class="ctx-note"><span><b>Older sessions are left out.</b> More than 10,000 were decided under this version in these 30 days: every count below is over the newest 10,000.</span></p><p class="ctx-note"><span><b>Older labels are left out.</b> These factors read the newest 10,000.</span></p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>at enforcing</b> · the same counts, another sentence: what ran, not what would have</p>
+        <div class="svcol"><div class="frag"><p class="rlead">1,204 of 1,310 turns ran on the model the router picked, and it found the right level for 42 of the 64 sessions an administrator labelled.</p><p class="rp">The other 106 ran what they would have run without it: their session was decided while the trigger was at shadow, or a person’s own key was added since.</p></div></div>
+      </div>
+      <div class="svcase">
+        <p class="cap"><b>loading, not read</b> · the trigger and the versions stay readable: each part reads alone</p>
+        <div class="svcol"><div class="frag"><p class="rk">loading</p><p class="rn">Loading the readout…</p><p class="rk">not read</p><p class="ctx-note"><span><b>Couldn’t load the readout.</b> The router goes on deciding and recording. <a href="#" onclick="return false" class="lk">Try again</a></span></p></div></div>
+      </div>
+    </div>
     </div>
     </div>
 
@@ -6416,6 +6924,16 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         the calm tone of a fix that landed, and the posted comment lists it under "Confirmed fixed by this review". The
         confirmation lapses: the next review checks it again and a restatement makes it open, a head back where it was
         stated makes it open, and a rebuttal makes it rebutted. Silence never confirms anything.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">83</span><b>A finding says how wide its fix must be, and why</b></div>
+        <p>Decided by the owner on 2026-12-21 (Step 269). A finding's location is followed by its defect class, one of the
+        reviewer's closed list (<code>ReviewReadoutFinding.defectClass</code>); a class this build does not know shows as it
+        arrives. How wide the fix must be is the server's answer (<code>repairScope</code>), never derived: a
+        <code>pattern</code> adds a line with the search that finds every place the same cause shows, a
+        <code>rethink</code> a chip and a line, a <code>local</code> one nothing. When it is the server that asks for the
+        rethink, the defect class having come back after another finding was fixed, the line says so in the posted comment's
+        words: the class, the earlier finding by its short id and its file, the short head its fix reached, and what the review
+        had said. A finding that is fixed, being fixed or dismissed keeps its class and loses the rest: it asks for nothing.
+        Display only: a scope changes no severity, count or merge.</p></div>
     </div>
 
     <h2>Session</h2>
@@ -6630,7 +7148,8 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         composer's status line sits above its field (decision 5). Amended on 2026-12-18 by decisions 77 and 78: the header's chip
         reads awaiting · answer when <code>activity</code> is <code>awaiting_approval</code>, <code>awaiting.kind</code> is
         <code>question</code> and no turn is open or queued, as decision 1 has it, and Linked sessions lists each link, what it is and the other session's status as recorded, or says No linked
-        session.</p></div>
+        session. Amended on 2026-12-23 by decision 87: on a session the model router decided for, its chip closes the header's
+        line.</p></div>
       <div class="dcard"><div class="dh"><span class="mk">73</span><b>A turn opens with its request, as it was recorded where it came in</b></div>
         <p>Specified by §49.1 (Steps 300, 301 and 310), drawn here. Each turn's head, in the Timeline and in the Summary's open
         turn, shows one card read from <code>TurnRequest</code> (<code>GET /<wbr>api/<wbr>sessions/<wbr>{sessionID}/<wbr>requests</code>,
@@ -6802,6 +7321,21 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         order, by step 1 for a later turn's first listing, the floor and its warning, the chips' hues, and the page's groups.
         Rejected: dating a unit at a later turn's first step as if it entered there, which would understate how long it was in
         context and skip its warning; a hue per result from the accent, which means live and only live (decision 65).</p></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">87</span><b>The session says what the router decided, to everyone, and never claims a model that did not run</b></div>
+        <p>Decided by the owner on 2026-12-18: every reader of a session sees the chip, in shadow as at enforcing; and on
+        2026-12-23, that it says when a turn is off the pick. It closes the header's line and is a button: "Routed · M ·
+        claude-sonnet-5 medium" in ink, "Router (shadow) · S · would run claude-haiku-5-5 high" in neutral. When the last turn
+        did not run the pick (it named its own model, the trigger left enforcing, or the provider now resolves a person's own
+        key) the chip says "not turn 3" in the model's place, read from that turn's <code>router.applied</code>. While the
+        request is rated it says so and opens nothing. A session not routed has no chip: its reason is counted in
+        Settings.</p>
+        <p>Its detail floats under the header: why this level, in the level's own words; the chance of each level, and the chance
+        of harder work against the version's limit; what was picked and from where, what ran, and the version. Without a
+        usable rating it says what happened and draws no chances. An administrator, and only one, also answers "How hard was
+        it really?" on a session whose rater stated a distribution (<code>rated</code>), a late one included; the answer
+        changes no turn. On a phone the chip drops the model alone, never the level nor a turn off the pick, and the detail
+        spans the screen. A turn's own line (decision 44) stays as it is: at enforcing it names the pick, in shadow a turn
+        that named no model shows none, and the detail says what ran.</p></div>
     </div>
 
     <h2>Session sharing</h2>
@@ -7083,6 +7617,45 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
         its model beside its runtime, and while that model is inactive its launches are held, never struck, its Health and an
         inbox row naming the model and why, until the probe passes. A price wrong by a factor of a million still reads positive,
         and it would misprice every session that names the model.</p></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">84</span><b>The model router is one trigger, and only turning it on asks first</b></div>
+        <p>Settings → Models gains a second page, Model router, beside the added models (the owner, 2026-12-23, over a card
+        under them: the readout is long): the trigger, its parameters, then what it would do. The trigger is three rows, off,
+        shadow and enforcing, each saying what it does in one sentence; the one in force sits under the selection's bar with
+        who set it, when and why (<code>modeChange</code>), or says that shadow is the default nobody has changed. Every role
+        reads it; an administrator changes it, with a required reason, and any other role reads why it cannot (decision
+        48).</p>
+        <p>Enforcing asks first, in a dialog whose one sentence says what changes for the next sessions, then what each level
+        will run. Shadow and off are the brake: their row opens on what stops and the reason, with no dialog in the way.
+        Nothing blocks enforcing: a version no live run measured says so beside its name, and no version active says that
+        turning it on would change no session. A trigger that reads on or off alone would hide that shadow already rates every
+        session and pays for it.</p></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">85</span><b>A version is saved, never edited, and saving activates nothing</b></div>
+        <p>The active version reads as one table: per level the work it means, the model and effort it runs, its effort range,
+        its fallback, the limit under which the router stops there, and the rater's factor. A change is a new version,
+        prefilled from the one it starts from. A field the server refuses (422) shows the server's words under that field, its
+        edge in <code>--crit</code>, and nothing was saved; content already saved (409) names its version.</p>
+        <p>Activating is its own act: one click in shadow or off, and asked first at enforcing, where it changes what the next
+        sessions run. The server checks the version again then, so a model retired since is refused on the row. An edit in
+        place, or a save that also activated, would leave the readout unable to say which settings decided a session.</p></div>
+      <div class="dcard paras"><div class="dh"><span class="mk">86</span><b>The readout says in a sentence what its numbers mean, then answers one question at a time</b></div>
+        <p>The reader may never have seen a calibration table. The readout opens on one sentence: how many turns would have run
+        another model, and how often the router found the level an administrator labelled; at enforcing it says what ran, and
+        with no label that nobody has checked. A second says which way it was wrong: too hard costs a stronger model than
+        needed, too easy a model that may fall short. Then each drawing answers its title: which sessions it routed, how hard
+        it found the work, whether the level was right, what it picked, what the labels suggest.</p>
+        <p>Two versions are compared on the same sessions, as decided and decided again, both counting the sessions without a
+        usable rating at their version's level, or not at all: raters that were asked something else are not comparable, and
+        the page says which difference it is. Use these factors saves a version and activates nothing. What the server does
+        not have is said, not drawn: the picks' cost is not measured, a cut list says it is cut, and whether the second
+        version would agree better with the labels is not known, since labels are counted only against the levels sessions
+        were decided at. Every bar is steel (decision 65): a count here is no state.</p></div>
+      <div class="dcard"><div class="dh"><span class="mk">88</span><b>A cache price of 0 is the administrator's claim, never the form's</b></div>
+        <p>The form fills in no price: the two cache prices start empty and are required, and one line says what 0 means. A cache
+        price of 0 is accepted, always in band, and makes every token of that kind cost nothing, when most of a long session's
+        input is cached; so a row where it looks like a mistake marks that price and says so under its chip, to every role and
+        whatever its state. Beside a paid input, a cache read of 0 looks wrong for any provider, and a cache write of 0 for
+        Anthropic alone, the one provider whose every model in pi's catalogue prices it: no Google model does, nor most OpenAI
+        ones. It is a warning and stops nothing.</p></div>
     </div>
 
     <h2>Analytics</h2>
@@ -7223,9 +7796,17 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
     pick('frame');pick('story');
     window.addEventListener('resize',settle);
   })();
+  // the model router's chip (decision 87) opens its detail under the header; Close and Escape return to the chip
+  document.querySelectorAll('.rchip[aria-controls]').forEach(function(b){
+    var p=document.getElementById(b.getAttribute('aria-controls'));
+    function set(open){p.hidden=!open;b.setAttribute('aria-expanded',open?'true':'false');(open?p:b).focus()}
+    b.addEventListener('click',function(){set(p.hidden)});
+    p.querySelector('.rclose').addEventListener('click',function(){set(false)});
+    p.addEventListener('keydown',function(e){if(e.key==='Escape')set(false)});
+  });
   // a step's Context entry (decision 82): its template filled into its slot when it first opens, toggled in place, Close
-  // returning to the button; at a phone width an open entry fills the frame; the units' page switches its width and
-  // opens an origin's versions; Analytics' sub-nav goes to the other page
+  // returning to the button; at a phone width an open entry fills the frame; the units' page and the model router's
+  // switch their width, and the router's its reader; an origin's versions open; a sub-nav goes to the other page
   (function(){
     function fill(slot,key){
       if(!slot.firstElementChild){slot.appendChild(document.getElementById('ctx-'+key).content.cloneNode(true))}
@@ -7243,10 +7824,12 @@ List each requirement the build misses, then report ok, needs_fix or blocked.</d
       });
     });
     var u=document.getElementById('v-ctxunits');
-    u.querySelectorAll('.svbar button[data-agframe]').forEach(function(b){
-      b.addEventListener('click',function(){
-        u.dataset.frame=b.dataset.agframe;
-        b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+    [['agframe','frame'],['reader','reader']].forEach(function(p){
+      document.querySelectorAll('.svbar button[data-'+p[0]+']').forEach(function(b){
+        b.addEventListener('click',function(){
+          b.closest('.view').dataset[p[1]]=b.dataset[p[0]];
+          b.parentNode.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false')});
+        });
       });
     });
     u.querySelectorAll('.agvb').forEach(function(b){

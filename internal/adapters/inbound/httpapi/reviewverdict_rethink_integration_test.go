@@ -457,3 +457,95 @@ func TestPostReviewVerdict_LiveRethinkWithholdsAShadowOnlyPath(t *testing.T) {
 		t.Errorf("a live comment shows a file only shadow reviews named:\n%s", comment)
 	}
 }
+
+// TestGetReviewReadout_ServesRepairAndRethink proves what the readout says
+// of a finding's repair (§26.1): its class, the scope the server answers
+// beside the one the reviewer wrote, a pattern's locator as it was written,
+// and, for an escalated finding, the earlier one and the head its fix
+// reached. Once that fix no longer holds, it serves the reviewer's scope
+// alone, though the row still names the earlier finding, as the comment
+// does. A finding that names no class or scope is served none.
+func TestGetReviewReadout_ServesRepairAndRethink(t *testing.T) {
+	ctx := context.Background()
+	a := rethinkFinding(rethinkPathA, rethinkTextA, "error_path")
+	const locator = "rg -n '<-done' internal/queue"
+	b := `{"severity": "medium", "filePath": "` + rethinkPathB + `", "description": "` + rethinkTextB + `", "source": "primary", "defectClass": "error_path", "repairScope": "pattern", "repairLocator": "` + locator + `"}`
+	const lowPath, lowText = "docs/queue.md", "The guide names a flag that was renamed."
+	low := `{"severity": "low", "filePath": "` + lowPath + `", "description": "` + lowText + `", "source": "primary"}`
+	s := newRethinkScene(ctx, t, "acme/readout-repair", a)
+	s.applyA(ctx, t)
+	s.post(ctx, t, "sha-2", "v2", true, nil, reporting(b, rethinkFinding(rethinkPathC, rethinkTextC, "resource_bounds"), low))
+
+	_, token := s.rig.createAuthenticatedUser(ctx, t)
+	// repairOf is what the readout serves of each finding's repair:
+	// class/scope/reported/locator/earlier@head, "-" for an absent field.
+	repairOf := func() map[string]string {
+		t.Helper()
+		var readout struct {
+			Findings []struct {
+				IdentityHash        string  `json:"identityHash"`
+				DefectClass         *string `json:"defectClass"`
+				RepairScope         *string `json:"repairScope"`
+				ReportedRepairScope *string `json:"reportedRepairScope"`
+				RepairLocator       *string `json:"repairLocator"`
+				RethinkAfter        *struct {
+					IdentityHash string  `json:"identityHash"`
+					HeadSha      *string `json:"headSha"`
+				} `json:"rethinkAfter"`
+			} `json:"findings"`
+		}
+		if status := s.rig.doJSON(t, http.MethodGet, "/api/sessions/"+s.session.String()+"/review", nil, &readout, token); status != http.StatusOK {
+			t.Fatalf("readout status = %d, want %d", status, http.StatusOK)
+		}
+		text := func(p *string) string {
+			if p == nil {
+				return "-"
+			}
+			return *p
+		}
+		got := make(map[string]string, len(readout.Findings))
+		for _, f := range readout.Findings {
+			after := "-"
+			if f.RethinkAfter != nil {
+				after = f.RethinkAfter.IdentityHash + "@" + text(f.RethinkAfter.HeadSha)
+			}
+			got[f.IdentityHash] = strings.Join([]string{text(f.DefectClass), text(f.RepairScope), text(f.ReportedRepairScope), text(f.RepairLocator), after}, "/")
+		}
+		return got
+	}
+	expect := func(when string, want map[string]string) {
+		t.Helper()
+		got := repairOf()
+		for hash, w := range want {
+			if got[hash] != w {
+				t.Errorf("%s: finding %s is served %q, want %q", when, hash[:12], got[hash], w)
+			}
+		}
+		if len(got) != len(want) {
+			t.Errorf("%s: the readout lists %d findings, want %d", when, len(got), len(want))
+		}
+	}
+	want := map[string]string{
+		rethinkHashA: "error_path/local/local/-/-",
+		rethinkHashB: "error_path/rethink/pattern/" + locator + "/" + rethinkHashA + "@new-commit-sha",
+		rethinkHashC: "resource_bounds/local/local/-/-",
+		reviewpost.ComputeFindingIdentity(nil, lowPath, lowText): "-/-/-/-/-",
+	}
+	expect("B's class came back after A's fix", want)
+
+	if _, err := s.rig.pool.Exec(ctx, `UPDATE review_findings SET fixed_head_sha = NULL WHERE repo_full_name = $1 AND identity_hash = $2`, s.repo, rethinkHashA); err != nil {
+		t.Fatalf("forget the head A's fix reached: %v", err)
+	}
+	if _, err := s.rig.pool.Exec(ctx, `UPDATE review_findings SET rethink_after_head_sha = NULL WHERE repo_full_name = $1 AND identity_hash = $2`, s.repo, rethinkHashB); err != nil {
+		t.Fatalf("forget the head B names: %v", err)
+	}
+	want[rethinkHashB] = "error_path/rethink/pattern/" + locator + "/" + rethinkHashA + "@-"
+	expect("no head was recorded", want)
+
+	s.post(ctx, t, "sha-3", "v3", true, nil, reporting(a))
+	if after := s.rethinkOf(ctx, t, rethinkHashB); after[0] != rethinkHashA {
+		t.Fatalf("B's row names %v; the test needs it to still name A", after)
+	}
+	want[rethinkHashB] = "error_path/pattern/pattern/" + locator + "/-"
+	expect("A's fix did not hold", want)
+}

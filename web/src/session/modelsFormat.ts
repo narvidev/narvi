@@ -20,15 +20,16 @@ import type { ChipTone } from './reviewFormat'
 /** pi's thinking levels, in pi's order: a model's efforts are a non-empty subset kept in this order. */
 export const EFFORT_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 
-/** The providers a model can be added under: the three pi's generated catalogue covers and Narvi delivers keys for. */
-export const ADDED_MODEL_PROVIDERS = ['anthropic', 'google', 'openai'] as const
+/** The providers a model can be added under: those Narvi stores keys for, less the ones pi serves through more than one API (fireworks and openrouter), which the server refuses since the added model's own API is not known. modelsFormat.test.ts reads both facts from the generated catalogue. */
+export const ADDED_MODEL_PROVIDERS = ['anthropic', 'baseten', 'cerebras', 'deepseek', 'google', 'groq', 'huggingface', 'minimax', 'minimax-cn', 'mistral', 'moonshotai', 'openai', 'together', 'vercel-ai-gateway', 'xai', 'xiaomi'] as const
 
 export const MIN_CONTEXT_WINDOW = 1_024
 export const MAX_CONTEXT_WINDOW = 10_000_000
 const MAX_NAME_CHARS = 200
 const MAX_PRICE = 999_999.999999
 
-const MODEL_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,127}$/
+const MAX_MODEL_ID_CHARS = 128
+const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*(\/[A-Za-z0-9][A-Za-z0-9._:-]*)*$/
 const PRICE_LITERAL = /^\d+(\.\d+)?$/
 // A control character (Go's unicode.IsControl: the Cc category), which the server refuses in a name.
 const CONTROL_CHAR = /\p{Cc}/u
@@ -212,6 +213,28 @@ export function rowActions(model: AddedModel, caller: { isAdmin: boolean; userId
 
 const PRICE_KIND_LABEL: Record<string, string> = { input: 'input', output: 'output', cacheRead: 'cache read', cacheWrite: 'cache write' }
 
+/**
+ * freeCacheKinds is the cache prices of 0 that look like a mistake, in
+ * display order: the server accepts them, always in band, and every token of
+ * that kind then costs nothing. Beside a paid input, a cache read of 0 looks
+ * wrong for any provider; a cache write of 0 only for Anthropic, the one
+ * provider whose every model in pi's catalogue prices it (no Google model
+ * does, nor most OpenAI ones).
+ */
+export function freeCacheKinds(model: Pick<AddedModel, 'provider' | 'prices'>): ('cacheRead' | 'cacheWrite')[] {
+  const { provider, prices } = model
+  if (prices.input <= 0) return []
+  return (provider === 'anthropic' ? (['cacheRead', 'cacheWrite'] as const) : (['cacheRead'] as const)).filter((kind) => prices[kind] === 0)
+}
+
+/** freeCacheText warns of freeCacheKinds under a model's chip, whatever its state; null when there is none. */
+export function freeCacheText(model: Pick<AddedModel, 'provider' | 'prices'>): string | null {
+  const kinds = freeCacheKinds(model)
+  if (kinds.length === 0) return null
+  const [are, them] = kinds.length === 1 ? ['is', 'it'] : ['are', 'them']
+  return `${kinds.map((kind) => PRICE_KIND_LABEL[kind]).join(' and ')} ${are} ${formatUsd(0)}, which counts as free: if the provider charges for ${them}, this model's recorded cost is too low.`
+}
+
 /** formatUsd renders a price per million tokens: at least two decimals, at most six, grouped thousands. */
 export function formatUsd(value: number): string {
   return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`
@@ -271,6 +294,7 @@ export interface AddedModelDraft {
   probeRepoUrl: string
 }
 
+/** EMPTY_DRAFT is the add form's starting point. No price is filled in, a cache price included: one of 0 is a claim that the provider charges nothing, which only the administrator can make. */
 export const EMPTY_DRAFT: AddedModelDraft = {
   provider: 'anthropic',
   modelId: '',
@@ -278,7 +302,7 @@ export const EMPTY_DRAFT: AddedModelDraft = {
   efforts: ['low', 'medium', 'high'],
   defaultEffort: 'medium',
   contextWindow: '200000',
-  prices: { input: '', output: '', cacheRead: '0', cacheWrite: '0' },
+  prices: { input: '', output: '', cacheRead: '', cacheWrite: '' },
   probeRepoUrl: '',
 }
 
@@ -357,8 +381,8 @@ export function draftErrors(draft: AddedModelDraft, opts: { forEdit?: boolean } 
   const errors: DraftError[] = []
   if (!opts.forEdit) {
     if (!(ADDED_MODEL_PROVIDERS as readonly string[]).includes(draft.provider)) errors.push({ field: 'provider', message: `provider: must be one of ${ADDED_MODEL_PROVIDERS.join(', ')}` })
-    if (!MODEL_ID_PATTERN.test(draft.modelId)) {
-      errors.push({ field: 'modelId', message: "modelId: must be 1 to 128 characters of a-z, 0-9, '.', '_', ':' or '-', starting with a letter or digit" })
+    if (draft.modelId.length > MAX_MODEL_ID_CHARS || !MODEL_ID_PATTERN.test(draft.modelId)) {
+      errors.push({ field: 'modelId', message: "modelId: must be 1 to 128 characters: letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting with a letter or digit" })
     }
   }
   if (draft.name !== '') {

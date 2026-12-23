@@ -108,26 +108,28 @@ func (c Capabilities) Accepts(provider providercredential.Provider, kind provide
 // apiKeyOnly is every provider of Narvi's credential table, run with an
 // API key alone.
 func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
-	return map[providercredential.Provider][]providercredential.Kind{
-		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
-		providercredential.ProviderGoogle:    {providercredential.KindAPIKey},
-		providercredential.ProviderOpenAI:    {providercredential.KindAPIKey},
+	out := make(map[providercredential.Provider][]providercredential.Kind, len(providercredential.AllProviders))
+	for _, p := range providercredential.AllProviders {
+		out[p] = []providercredential.Kind{providercredential.KindAPIKey}
 	}
+	return out
 }
 
 // declared is the table. OpenCode declares everything but skills, accepts
 // the ChatGPT link (§29) for openai, and runs providers outside the table
 // on keys from sandbox secrets. pi declares what its adapter
-// implements so far, accepts API keys for the three providers, and the
-// ChatGPT link for openai-codex alone, the models pi-ai serves a linked
-// ChatGPT account, read from the session's openai credential
-// (docs/DECISIONS.md): a model id is never rewritten from one to the
-// other; the sandbox agent writes the link's access token into pi's auth
-// file. sub_tasks is narvi_task's sub-agents, each within its turn's
+// implements so far, accepts an API key for every provider of the table,
+// each in its generated catalogue, and the ChatGPT link for openai-codex
+// alone, the models pi-ai serves a linked ChatGPT account, read from the
+// session's openai credential (docs/DECISIONS.md): a model id is never
+// rewritten from one to the other; the sandbox agent writes the link's
+// access token into pi's auth file. sub_tasks is narvi_task's sub-agents, each within its turn's
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
-// from the review engine's passes on pi, never from this adapter.
+// from the review engine's passes on pi, never from this adapter: of a
+// review session's turns it runs the release composition pass alone, which
+// needs none of them.
 // decision_trace is pi's alone: Narvi's extension and pi's adapter record
 // each step's manifest (§52.2), and OpenCode, inside whose process Narvi
 // has no code, never declares it. pi's catalogue is closed: it runs only
@@ -193,8 +195,13 @@ type TurnFacts struct {
 	PlanMode bool
 	// SentinelFix is a sentinel auto-fix child session's turn (§17.2).
 	SentinelFix bool
-	// Review is a review or composition-review session's turn.
+	// Review is a turn of a pull request's review session.
 	Review bool
+	// CompositionPass is a review session's release composition pass
+	// (§15.3, turn.IsCompositionPass): it posts its findings to a tool of
+	// its own, with a command, and neither posts a verdict nor runs a
+	// review sub-agent.
+	CompositionPass bool
 	// Skills is a turn of a session that loads at least one skill.
 	Skills bool
 }
@@ -205,8 +212,8 @@ var baseline = []Capability{Compaction, CostPerStep, Resume}
 // Needs returns what a turn needs from its runtime, sorted: the baseline
 // every turn needs, plus plan_mode for a plan-mode turn,
 // sentinel_fix_restriction for a sentinel fix, the verdict tool, the
-// review sub-agents and sub-tasks for a review, and skills for a session
-// that loads one.
+// review sub-agents and sub-tasks for a review session's turn unless it is
+// the release composition pass, and skills for a session that loads one.
 func Needs(t TurnFacts) []Capability {
 	need := slices.Clone(baseline)
 	if t.PlanMode {
@@ -215,7 +222,7 @@ func Needs(t TurnFacts) []Capability {
 	if t.SentinelFix {
 		need = append(need, SentinelFixRestriction)
 	}
-	if t.Review {
+	if t.Review && !t.CompositionPass {
 		need = append(need, VerdictTool, ReviewSubAgents, SubTasks)
 	}
 	if t.Skills {

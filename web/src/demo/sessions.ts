@@ -23,6 +23,10 @@ export const SESSION_IDS = {
   folded: '4b7e2d91-6a3c-4f8e-9d10-7c2b5e8f1a24',
   /** More turns than GET /api/sessions/:id/turns lists (platform.MaxTurnsListed): its read is truncated, so no turn is named by its number. */
   long: '5c8f3ea2-7b4d-4a9f-8e21-8d3c6f9a2b35',
+  /** Decided by the model router in shadow (./router.ts): its chip says what it would have run. */
+  routedInShadow: '6d9a4fb3-8c5e-4bad-9f32-9e4d7a0b3c46',
+  /** Routed at enforcing, its third turn naming its own model: its chip says the pick did not run that turn. */
+  routedOffPick: '7eab50c4-9d6f-4cbe-8a43-af5e8b1c4d57',
 } as const
 
 /** The folded session's pull request head, which its stored review was posted against (./review.ts). */
@@ -62,6 +66,9 @@ const COST_TINY: StepCostSpec = { input: 3_100, output: 140, cached: 2_600, usd:
 function turn(modelId: string, effort: string | null, options: { turnId?: string; planMode?: boolean } = {}): DemoTurn {
   return { turnId: options.turnId ?? null, modelId: `anthropic/${modelId}`, effort, planMode: options.planMode ?? false }
 }
+
+/** A turn that names no model: what a routed session's turns are, one at a time. */
+const UNNAMED_TURN: DemoTurn = { turnId: null, modelId: null, effort: null, planMode: false }
 
 const BOOT = [
   { phase: 'cloning the repository', ms: 1_600 },
@@ -469,5 +476,50 @@ export const SESSION_SEEDS: readonly DemoSessionSeed[] = [
     startedAgoMs: (LONG_SESSION_TURNS + 30) * MINUTE,
     correlationId: '9e3a6c1f4b8d257a0c3e6f9b2d5a8c14',
     history: longSessionHistory,
+  },
+  {
+    session: { ...base(SESSION_IDS.routedInShadow, 'Rename the retry flag in the CLI help', 'acme/payroll-api', PERSONAS.member.id, 'web', 'completed'), runtime: 'pi' },
+    startedAgoMs: 6 * HOUR,
+    correlationId: 'b1f4d7a0c3e6925b8e1d4a7f0c3b6e91',
+    history: (b) => {
+      b.boot(BOOT)
+      b.dispatch(UNNAMED_TURN)
+      b.message().stepStart()
+      b.say('The flag is named in the help text and in one test. Renaming both.')
+      b.tool('edit', { filePath: 'cmd/payroll/flags.go', change: '--retry-count becomes --max-retries' }, 'Applied 1 edit (+2 -2)', { ms: 600 })
+      b.stepFinish(COST_SMALL)
+      b.end('completed')
+      b.wait(4 * MINUTE).dispatch(UNNAMED_TURN)
+      b.message().stepStart()
+      b.say('Kept the old name as a hidden alias, so a script that still passes it works.')
+      b.stepFinish(COST_TINY)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
+  },
+  {
+    session: { ...base(SESSION_IDS.routedOffPick, 'Split the ledger rounding helper', 'acme/payroll-api', PERSONAS.maintainer.id, 'web', 'completed'), runtime: 'pi' },
+    startedAgoMs: 3 * HOUR,
+    correlationId: 'c2a5e8b1d4f7036c9f2e5b8a1d4c7fa2',
+    history: (b) => {
+      b.boot(BOOT)
+      b.dispatch(UNNAMED_TURN)
+      b.message().stepStart()
+      b.say('The helper rounds and formats in one function. Splitting it in two, with the callers moved over.')
+      b.tool('edit', { filePath: 'internal/ledger/round.go', change: 'split rounding from formatting' }, 'Applied 1 edit (+34 -19)', { ms: 900 })
+      b.stepFinish(COST_MEDIUM)
+      b.end('completed')
+      b.wait(6 * MINUTE).dispatch(UNNAMED_TURN)
+      b.message().stepStart()
+      b.say('Added table-driven tests for halves, negatives and zero-decimal currencies.')
+      b.stepFinish(COST_SMALL)
+      b.end('completed')
+      b.wait(9 * MINUTE).dispatch(turn('claude-opus-5', 'high'))
+      b.message().stepStart()
+      b.say('Read every caller again: none rounds twice any more, and the totals of the last three months are unchanged.')
+      b.stepFinish(COST_LARGE)
+      b.end('completed')
+      b.wait(10 * MINUTE).sandbox('stopped')
+    },
   },
 ]

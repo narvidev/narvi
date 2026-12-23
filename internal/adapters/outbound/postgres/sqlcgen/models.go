@@ -899,9 +899,24 @@ func (ns NullProviderCredentialKind) Value() (driver.Value, error) {
 type ProviderCredentialProvider string
 
 const (
-	ProviderCredentialProviderGoogle    ProviderCredentialProvider = "google"
-	ProviderCredentialProviderAnthropic ProviderCredentialProvider = "anthropic"
-	ProviderCredentialProviderOpenai    ProviderCredentialProvider = "openai"
+	ProviderCredentialProviderGoogle          ProviderCredentialProvider = "google"
+	ProviderCredentialProviderAnthropic       ProviderCredentialProvider = "anthropic"
+	ProviderCredentialProviderOpenai          ProviderCredentialProvider = "openai"
+	ProviderCredentialProviderBaseten         ProviderCredentialProvider = "baseten"
+	ProviderCredentialProviderCerebras        ProviderCredentialProvider = "cerebras"
+	ProviderCredentialProviderDeepseek        ProviderCredentialProvider = "deepseek"
+	ProviderCredentialProviderFireworks       ProviderCredentialProvider = "fireworks"
+	ProviderCredentialProviderGroq            ProviderCredentialProvider = "groq"
+	ProviderCredentialProviderHuggingface     ProviderCredentialProvider = "huggingface"
+	ProviderCredentialProviderMinimax         ProviderCredentialProvider = "minimax"
+	ProviderCredentialProviderMinimaxCn       ProviderCredentialProvider = "minimax-cn"
+	ProviderCredentialProviderMistral         ProviderCredentialProvider = "mistral"
+	ProviderCredentialProviderMoonshotai      ProviderCredentialProvider = "moonshotai"
+	ProviderCredentialProviderOpenrouter      ProviderCredentialProvider = "openrouter"
+	ProviderCredentialProviderTogether        ProviderCredentialProvider = "together"
+	ProviderCredentialProviderVercelAiGateway ProviderCredentialProvider = "vercel-ai-gateway"
+	ProviderCredentialProviderXai             ProviderCredentialProvider = "xai"
+	ProviderCredentialProviderXiaomi          ProviderCredentialProvider = "xiaomi"
 )
 
 func (e *ProviderCredentialProvider) Scan(src interface{}) error {
@@ -2593,6 +2608,7 @@ type Sandbox struct {
 	CounterReviewerModel           *string              `json:"counter_reviewer_model"`
 	CounterReviewPinGen            *int32               `json:"counter_review_pin_gen"`
 	ModelsFileGen                  *int32               `json:"models_file_gen"`
+	ModelsFileOpenedGen            *int32               `json:"models_file_opened_gen"`
 }
 
 type SandboxGenCredential struct {
@@ -2614,6 +2630,8 @@ type SandboxHistory struct {
 	ArchivedAt                 pgtype.Timestamptz `json:"archived_at"`
 	SnapshotID                 *string            `json:"snapshot_id"`
 	SnapshotSuppressedInShadow bool               `json:"snapshot_suppressed_in_shadow"`
+	ReplacedBy                 *string            `json:"replaced_by"`
+	LastSeenAt                 pgtype.Timestamptz `json:"last_seen_at"`
 }
 
 type SandboxSecret struct {
@@ -2797,6 +2815,10 @@ type Turn struct {
 	RequestStore              bool                  `json:"request_store"`
 	RequestStoreRepos         []string              `json:"request_store_repos"`
 	RequestStoreBytes         int64                 `json:"request_store_bytes"`
+	CounterReviewPin          *string               `json:"counter_review_pin"`
+	CounterReviewerModel      *string               `json:"counter_reviewer_model"`
+	CounterReviewGen          *int32                `json:"counter_review_gen"`
+	ReviewPromptFacts         []byte                `json:"review_prompt_facts"`
 }
 
 type TurnRequestSegment struct {

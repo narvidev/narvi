@@ -39,15 +39,18 @@ func New(deps Deps) *Pump {
 func (p *Pump) Run(ctx context.Context) error {
 	ticker := time.NewTicker(p.deps.Timeouts.DigestPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerDigest)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := p.PumpOnce(ctx, time.Now()); err != nil {
+			err := p.PumpOnce(ctx, time.Now())
+			if err != nil {
 				platform.Logger(ctx).Error("digest: pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

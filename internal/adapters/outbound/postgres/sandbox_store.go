@@ -220,9 +220,18 @@ func (s *SandboxStore) BootingElapsed(ctx context.Context, sessionID pgtype.UUID
 // UpsertForSpawn creates the sandbox row (if none exists) or bumps its gen
 // and resets it to spawning (if one already does) -- see
 // UpsertSandboxForSpawnParams' generated doc comment (§9.3, design
-// decision 3a).
+// decision 3a). The gen it replaces is archived in sandbox_history by the
+// same statement, under arg.ReplacedBy (§51.5).
 func (s *SandboxStore) UpsertForSpawn(ctx context.Context, arg sqlcgen.UpsertSandboxForSpawnParams) (sqlcgen.Sandbox, error) {
 	return s.q.UpsertSandboxForSpawn(ctx, arg)
+}
+
+// MarkReplacedByFreshLineage records that the spawn which replaced gen
+// started a fresh lineage (§51.5, §35.5). A gen recorded as replaced by
+// anything but a plain spawn is left as it is.
+func (s *SandboxStore) MarkReplacedByFreshLineage(ctx context.Context, sessionID pgtype.UUID, gen int32) error {
+	_, err := s.q.MarkSandboxReplacedByFreshLineage(ctx, sqlcgen.MarkSandboxReplacedByFreshLineageParams{SessionID: sessionID, Gen: gen})
+	return err
 }
 
 // UpdateProviderID records the provider's own opaque handle once
@@ -445,9 +454,9 @@ func nullIfEmpty(s string) *string {
 }
 
 // RecordReadyModelsFile records whether gen's ready advertised
-// capabilities.modelsFile (technical plan §45.3), when gen is still the
-// sandbox's live gen -- see RecordSandboxReadyModelsFile's own generated
-// doc comment.
-func (s *SandboxStore) RecordReadyModelsFile(ctx context.Context, sessionID pgtype.UUID, gen int32, modelsFile bool) error {
-	return s.q.RecordSandboxReadyModelsFile(ctx, sqlcgen.RecordSandboxReadyModelsFileParams{ModelsFile: modelsFile, SessionID: sessionID, Gen: gen})
+// capabilities.modelsFile and capabilities.modelsFileOpened (technical plan
+// §45.3), when gen is still the sandbox's live gen -- see
+// RecordSandboxReadyModelsFile's own generated doc comment.
+func (s *SandboxStore) RecordReadyModelsFile(ctx context.Context, sessionID pgtype.UUID, gen int32, modelsFile, opened bool) error {
+	return s.q.RecordSandboxReadyModelsFile(ctx, sqlcgen.RecordSandboxReadyModelsFileParams{ModelsFile: modelsFile, ModelsFileOpened: opened, SessionID: sessionID, Gen: gen})
 }

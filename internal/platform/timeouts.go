@@ -414,6 +414,17 @@ type Timeouts struct {
 	// (invented).
 	HealthCheckTimeout time.Duration
 
+	// StallReadTimeout bounds the one Postgres read behind
+	// turn_processing_oldest_seconds and session_timer_due_oldest_seconds
+	// (technical plan §51.5), made at each metric collection. Past it the
+	// collection records neither: a late read is a failed one, never a 0. A
+	// collection waits for it, so it stays well under the 30 s the metrics
+	// SDK gives one, connection wait included.
+	//
+	// The spec names no value; this is a chosen default. Validate keeps it
+	// positive.
+	StallReadTimeout time.Duration
+
 	// PostgresVersionCheckTimeout bounds boot's read of the Postgres
 	// server's version (controlplane's requireSupportedPostgres, technical
 	// plan §5.1), and a read that runs out refuses boot. It is the first
@@ -4852,6 +4863,22 @@ type Timeouts struct {
 	// given-up call is still answered within its window. Not specified in
 	// the plan; chosen as 2s, far above a chunk's write (milliseconds).
 	RequestStoreCallTimeout time.Duration
+	// RequestSegmentSendBudget is how long a step of a pi turn goes on
+	// sending its request's segments (technical plan §52.4), read between
+	// two events: the control plane reads the next frame once it has
+	// written the last to the store, so on a slow store the step, its
+	// turn's end and a Stop would wait for all of them. Past it the rest
+	// goes with the next step. An event being written then is waited for,
+	// so a step holds for a little more on such a store. Not specified in the plan; chosen as 1s: a
+	// request of 16 MiB takes a fifth of it on a healthy store.
+	RequestSegmentSendBudget time.Duration
+	// PiSpoolRemovalTimeout bounds each removal of a turn's spool directory
+	// (internal/sandboxagent/piproc, technical plan §52.4), which a command
+	// left running can keep filling: the next prompt waits for it. What is
+	// left goes when the process stops, its commands killed, within this
+	// bound again, or with the next launch in its slot. Not specified in the
+	// plan; chosen as 2s, far above what a turn leaves there.
+	PiSpoolRemovalTimeout time.Duration
 
 	// ModelRelayCallTimeout is the most one call through the model relay
 	// (technical plan §45.5) may run, from its reservation to its end. The
@@ -5044,6 +5071,30 @@ func (t Timeouts) ActorLockServerReapTime() time.Duration {
 	return t.ActorLockServerKeepaliveIdle + t.ActorLockServerKeepaliveInterval*time.Duration(t.ActorLockServerKeepaliveCount)
 }
 
+// turnStuckRedeliveries and timerPumpBehindTicks are how many of the timer
+// pump's own steps an alert waits past: chosen, long enough for a restart, a
+// lost lock connection or a full batch to pass, short enough that a person
+// learns of the rest within minutes.
+const (
+	turnStuckRedeliveries = 10
+	timerPumpBehindTicks  = 12
+)
+
+// TurnProcessingStuckAfter is the age past which a processing turn is stuck
+// (TurnProcessingStuck, technical plan §51.5): TurnDeadline, at which its
+// turn_deadline timer ends it, plus ten times TimerClaimDuration, after
+// which the pump delivers a timer again whose delivery failed.
+func (t Timeouts) TurnProcessingStuckAfter() time.Duration {
+	return t.TurnDeadline + turnStuckRedeliveries*t.TimerClaimDuration
+}
+
+// TimerPumpBehindAfter is how long the oldest due timer may stay unclaimed
+// before the pump is behind (TimerPumpBehind, technical plan §51.5): twelve
+// times TimerPumpInterval, within one of which a due timer is claimed.
+func (t Timeouts) TimerPumpBehindAfter() time.Duration {
+	return timerPumpBehindTicks * t.TimerPumpInterval
+}
+
 // NoProgressBudget is the no-progress budget NoProgressActiveTime,
 // NoProgressMaxTurns and NoProgressSpendCents set, as the session guard
 // compares it (technical plan §40.3's amendment): the spend converted from
@@ -5112,6 +5163,7 @@ func DefaultTimeouts() Timeouts {
 		HMACWindow:          5 * time.Minute,  // §5.2, explicit
 		ShutdownGracePeriod: 10 * time.Second, // not specified; invented
 		HealthCheckTimeout:  2 * time.Second,  // not specified; invented
+		StallReadTimeout:    5 * time.Second,  // §51.5; not specified, chosen
 
 		PostgresVersionCheckTimeout: 15 * time.Second, // not specified; chosen -- a slow first dial, well inside the liveness probe
 
@@ -5488,6 +5540,8 @@ func DefaultTimeouts() Timeouts {
 		RequestStoreRetention:     14 * 24 * time.Hour, // §52.4; the owner's 14 days
 		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
 		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
+		RequestSegmentSendBudget:  time.Second,         // §52.4; chosen
+		PiSpoolRemovalTimeout:     2 * time.Second,     // §52.4; chosen
 
 		ModelRelayCallTimeout:       15 * time.Minute, // §45.5; chosen
 		ModelRelayIdleTimeout:       5 * time.Minute,  // §45.5; chosen
@@ -5728,6 +5782,10 @@ func (t Timeouts) Validate() error {
 		}
 	}
 	mustBePositive("AutomationDispatchThrottleWindow", t.AutomationDispatchThrottleWindow)
+
+	// §51.5: a zero bound would fail every read of the stall gauges, and
+	// their alerts would fall silent with nothing else wrong.
+	mustBePositive("StallReadTimeout", t.StallReadTimeout)
 
 	// §21.2's required checks: a zero bound would fail every read of a
 	// base's requirements, and every pull request would read ineligible
