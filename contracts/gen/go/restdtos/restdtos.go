@@ -17020,7 +17020,9 @@ type ReviewReadoutFinding struct {
 	AdditionCheck ReviewReadoutFindingAdditionCheck `json:"additionCheck" yaml:"additionCheck" mapstructure:"additionCheck"`
 
 	// Technical plan 26.1: what the finding's claim rests on that the reviewer could
-	// not read, as its latest publication named it; absent or null when nothing.
+	// not read, as its latest publication named it; absent or null when nothing. Its
+	// reference is served as the reviewer wrote it, less placeholder tokens: a
+	// consumer renders it as text.
 	CouldNotRead *ReviewReadoutFindingCouldNotRead `json:"couldNotRead,omitempty,omitzero" yaml:"couldNotRead,omitempty" mapstructure:"couldNotRead,omitempty"`
 
 	// Technical plan 26.1: what fails, from the reviewer's closed list, as the
@@ -17129,7 +17131,9 @@ type ReviewReadoutFinding struct {
 type ReviewReadoutFindingAdditionCheck *string
 
 // Technical plan 26.1: what the finding's claim rests on that the reviewer could
-// not read, as its latest publication named it; absent or null when nothing.
+// not read, as its latest publication named it; absent or null when nothing. Its
+// reference is served as the reviewer wrote it, less placeholder tokens: a
+// consumer renders it as text.
 type ReviewReadoutFindingCouldNotRead struct {
 	// What kind of thing was not read. An open enum: the server refuses a kind it
 	// does not list on a posted finding, and a later kind is added without a MAJOR,

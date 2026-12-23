@@ -493,6 +493,15 @@ func carriedOverNote(f StoredFinding, repair string) string {
 // to stored reviewer text ('<' and '>' as entities, escapeFindingDescription).
 var storedAngleBracketDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">")
 
+// StoredTextAsWritten is stored reviewer text that names something to
+// search or read (a pattern's locator, a could-not-read reference) with the
+// angle brackets its storage escaped restored, for a reader that renders it
+// as text and never as markup: `rg -n '<-done'` read as `&lt;-done` would,
+// copied, find nothing.
+func StoredTextAsWritten(stored string) string {
+	return storedAngleBracketDecoder.Replace(stored)
+}
+
 // storedTextInCodeSpan renders stored reviewer text that names something
 // to search or read (a pattern's locator, a could-not-read reference)
 // inside a code span, as it was written. Such text is stored with '<' and
@@ -505,7 +514,7 @@ var storedAngleBracketDecoder = strings.NewReplacer("&lt;", "<", "&gt;", ">")
 // its opening backtick. A literal "&lt;" the
 // reviewer typed reads as "<": the one ambiguity of decoding stored text.
 func storedTextInCodeSpan(s string) string {
-	return escapeFilePathForCodeSpan(storedAngleBracketDecoder.Replace(s))
+	return escapeFilePathForCodeSpan(StoredTextAsWritten(s))
 }
 
 // repairNote says how wide a finding's fix must be (§26.1) when it reaches

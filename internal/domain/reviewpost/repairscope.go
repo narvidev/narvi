@@ -130,14 +130,6 @@ func sanitizeRepairLocator(s string) string {
 	return strings.TrimSpace(SanitizeWhyLine(s))
 }
 
-// RepairLocatorAsWritten is a stored locator with the angle brackets its
-// storage escaped restored, for a reader that renders it as text and never
-// as markup: `rg -n '<-done'` read as `&lt;-done` would, copied, find
-// nothing.
-func RepairLocatorAsWritten(stored string) string {
-	return storedAngleBracketDecoder.Replace(stored)
-}
-
 // buildRepairFields is a validated finding's class, its version, its scope
 // and its locator as BuildFindings stores them: the class with the version
 // it was read under (0 and "" when none), the locator sanitized and kept

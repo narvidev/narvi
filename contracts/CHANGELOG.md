@@ -22,6 +22,9 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `pattern`'s search. `rethinkAfter` (`FindingRethinkAfter`) is the earlier
   finding whose class came back after its fix, and the head that fix
   reached. Each is absent when there is nothing to say.
+- Changed: `ReviewReadoutFinding.couldNotRead`'s `reference` is served as
+  the reviewer wrote it, `<` and `>` no longer entity-escaped, as
+  `repairLocator` is. A consumer renders both as text.
 
 ### manifest.json
 

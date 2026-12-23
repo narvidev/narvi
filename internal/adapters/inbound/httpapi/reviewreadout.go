@@ -403,7 +403,7 @@ func repairToReadoutWire(out *restdtos.ReviewReadoutFinding, f reviewpost.Findin
 		out.RepairScope, out.ReportedRepairScope = &scope, &reported
 	}
 	if f.RepairLocator != "" {
-		locator := reviewpost.RepairLocatorAsWritten(f.RepairLocator)
+		locator := reviewpost.StoredTextAsWritten(f.RepairLocator)
 		out.RepairLocator = &locator
 	}
 	if cause, ok := rethink[f.IdentityHash]; ok {
@@ -448,7 +448,7 @@ func findingToReadoutWire(f reviewpost.Finding, standing reviewpost.Standing, ro
 	if f.CouldNotRead != nil {
 		out.CouldNotRead = &restdtos.ReviewReadoutFindingCouldNotRead{
 			Kind:      restdtos.FindingCouldNotReadKind(f.CouldNotRead.Kind),
-			Reference: f.CouldNotRead.Reference,
+			Reference: reviewpost.StoredTextAsWritten(f.CouldNotRead.Reference),
 		}
 	}
 	if f.Line != nil {

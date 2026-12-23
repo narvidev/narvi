@@ -3157,7 +3157,7 @@
         },
         "couldNotRead": {
           "anyOf": [{ "$ref": "#/$defs/FindingCouldNotRead" }, { "type": "null" }],
-          "description": "Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing."
+          "description": "Technical plan 26.1: what the finding's claim rests on that the reviewer could not read, as its latest publication named it; absent or null when nothing. Its reference is served as the reviewer wrote it, less placeholder tokens: a consumer renders it as text."
         },
         "fixedHeadSha": {
           "type": ["string", "null"],
