@@ -193,6 +193,32 @@ func TestIsNarrowedRequest_Exhaustive(t *testing.T) {
 	}
 }
 
+// TestIsCompositionPass_Exhaustive: only a review session's turn with a
+// head and the composition prompt, no attempt, no recorded trigger and no
+// follow-up is the release composition pass, and no turn is both it and a
+// narrowed request.
+func TestIsCompositionPass_Exhaustive(t *testing.T) {
+	t.Parallel()
+	for mask := 0; mask < 1<<6; mask++ {
+		bit := func(i int) bool { return mask&(1<<i) != 0 }
+		f := turn.NarrowedRequestFacts{
+			ReviewSession:     bit(0),
+			IsReviewAttempt:   bit(1),
+			HasReviewHead:     bit(2),
+			HasRequestTrigger: bit(3),
+			IsReminder:        bit(4),
+			CompositionPass:   bit(5),
+		}
+		want := mask == 1|1<<2|1<<5
+		if got := turn.IsCompositionPass(f); got != want {
+			t.Errorf("IsCompositionPass(%+v) = %v, want %v", f, got, want)
+		}
+		if turn.IsCompositionPass(f) && turn.IsNarrowedRequest(f) {
+			t.Errorf("%+v reads as both the composition pass and a narrowed request", f)
+		}
+	}
+}
+
 // TestMissingArtifactWarning names each artifact and what it means for the
 // turn: a broken mandate fails it, a missing answer does not.
 func TestMissingArtifactWarning(t *testing.T) {

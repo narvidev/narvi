@@ -1196,6 +1196,33 @@ func (q *Queries) MarkSandboxFreshLineage(ctx context.Context, arg MarkSandboxFr
 	return err
 }
 
+const markSandboxReplacedByFreshLineage = `-- name: MarkSandboxReplacedByFreshLineage :execrows
+UPDATE sandbox_history
+SET replaced_by = 'fresh_lineage'
+WHERE session_id = $1
+  AND gen = $2::integer
+  AND replaced_by = 'spawn'
+`
+
+type MarkSandboxReplacedByFreshLineageParams struct {
+	SessionID pgtype.UUID `json:"session_id"`
+	Gen       int32       `json:"gen"`
+}
+
+// Technical plan §51.5, §35.5: the spawn that replaced gen started a fresh
+// lineage -- the agent's context and the work it had not pushed are gone --
+// which the claim knows only after its upsert (sessionactor's
+// decideFreshLineage, in the claim's transaction). Only a gen recorded as
+// replaced by a plain spawn: a rotation or a sandbox given up on as stuck
+// says more about why the gen went, and both are kept.
+func (q *Queries) MarkSandboxReplacedByFreshLineage(ctx context.Context, arg MarkSandboxReplacedByFreshLineageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSandboxReplacedByFreshLineage, arg.SessionID, arg.Gen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordReadyRuntimeName = `-- name: RecordReadyRuntimeName :execrows
 UPDATE sandboxes
 SET ready_runtime_name = $1::text,
@@ -2527,6 +2554,18 @@ func (q *Queries) UpdateSandboxStatusToSuspect(ctx context.Context, arg UpdateSa
 }
 
 const upsertSandboxForSpawn = `-- name: UpsertSandboxForSpawn :one
+WITH superseded AS (
+    INSERT INTO sandbox_history (session_id, gen, status, created_at, last_seen_at,
+                                 snapshot_id, snapshot_suppressed_in_shadow, replaced_by)
+    SELECT s.session_id, s.gen, s.status,
+           COALESCE((SELECT max(h.archived_at) FROM sandbox_history AS h
+                     WHERE h.session_id = s.session_id AND h.gen = s.gen - 1),
+                    CASE WHEN s.gen = 1 THEN s.created_at END),
+           s.last_seen_at, s.snapshot_id, s.snapshot_suppressed_in_shadow,
+           $4::text
+    FROM sandboxes AS s
+    WHERE s.session_id = $1
+)
 INSERT INTO sandboxes (session_id, gen, status, token_hash,
                        lifetime_deadline_at, lifetime_seconds, lifetime_deadline_gen)
 VALUES ($1, 1, 'spawning', $2,
@@ -2573,6 +2612,7 @@ type UpsertSandboxForSpawnParams struct {
 	SessionID       pgtype.UUID `json:"session_id"`
 	TokenHash       *string     `json:"token_hash"`
 	LifetimeSeconds *int32      `json:"lifetime_seconds"`
+	ReplacedBy      *string     `json:"replaced_by"`
 }
 
 // §9.3 ("e2e happy path"), design decision 3a: creates the sandbox row
@@ -2684,8 +2724,26 @@ type UpsertSandboxForSpawnParams struct {
 // was not -- a gen the previous binary created reads "deadline unknown"
 // (the migration's rolling-deploy section). Named arguments only: sqlc
 // does not mix them with $n.
+//
+// superseded (technical plan §3.2, §51.5, migrations/000223): the gen this
+// claim replaces, archived in sandbox_history by the same statement, so no
+// claim can replace a gen and leave no row, nor leave a row for a gen a
+// rolled-back claim did not replace. It reads the row as it was before the
+// update below, as every part of one statement does; the claim's
+// transaction holds the session's row lock, so no other claim is between
+// the two. A session's first claim finds no row and archives nothing.
+// created_at is when that gen began: when the one before it was archived,
+// or for gen 1 the row's own creation, and NULL when neither is known.
+// replaced_by is what replaces it (internal/domain/sandbox.Replacement),
+// which MarkSandboxReplacedByFreshLineage may make more precise. The token
+// hash is never copied.
 func (q *Queries) UpsertSandboxForSpawn(ctx context.Context, arg UpsertSandboxForSpawnParams) (Sandbox, error) {
-	row := q.db.QueryRow(ctx, upsertSandboxForSpawn, arg.SessionID, arg.TokenHash, arg.LifetimeSeconds)
+	row := q.db.QueryRow(ctx, upsertSandboxForSpawn,
+		arg.SessionID,
+		arg.TokenHash,
+		arg.LifetimeSeconds,
+		arg.ReplacedBy,
+	)
 	var i Sandbox
 	err := row.Scan(
 		&i.ID,

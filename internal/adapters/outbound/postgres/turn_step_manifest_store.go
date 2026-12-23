@@ -65,6 +65,14 @@ func (s *TurnStore) RecordStepManifest(ctx context.Context, sessionID pgtype.UUI
 	})
 }
 
+// StepManifestTurn returns the turn stepID's manifest is recorded on, in
+// sessionID, and whether that turn stores its requests (technical plan
+// §52.4): pgx.ErrNoRows when none is.
+func (s *TurnStore) StepManifestTurn(ctx context.Context, sessionID pgtype.UUID, stepID string) (turnID pgtype.UUID, storing bool, err error) {
+	row, err := s.q.GetStepManifestTurn(ctx, sqlcgen.GetStepManifestTurnParams{SessionID: sessionID, StepID: stepID})
+	return row.TurnID, row.RequestStore, err
+}
+
 // ListStepManifests returns the step manifests of turnID, a turn of
 // sessionID, main lane first and in step order, at most maxSteps of them
 // (technical plan §52.3).

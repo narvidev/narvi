@@ -225,6 +225,12 @@
 //     skipped best-effort entry stays subject to eviction like any other,
 //     so it can be dropped without ever having been written: the soft cap
 //     above, applied to an entry no connection so far could read.
+//   - Request segments. A request_segment (technical plan §52.4) is
+//     written, live or replayed, only on a connection whose handshake
+//     stated that the control plane consumes the event
+//     (platform.RequestSegmentsHeader; connTerms.admits, run.go). On any
+//     other it is skipped, with no warning, and stays buffered for a later
+//     connection that states it, evictable like any best-effort entry.
 //   - Critical events. None is ever cut, so none may be larger than every
 //     control plane reads: SendCritical refuses one over
 //     platform.DefaultFrameReadLimitBytes, buffering nothing, sends the

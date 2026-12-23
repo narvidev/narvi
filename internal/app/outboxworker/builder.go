@@ -231,15 +231,18 @@ func (b *Builder) ShutdownBegun() bool {
 func (b *Builder) Run(ctx context.Context) error {
 	ticker := time.NewTicker(b.timeouts.OutboxPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerOutbox)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := b.PumpOnce(ctx); err != nil {
+			err := b.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("outboxworker: tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

@@ -2,7 +2,7 @@ package autoapproval
 
 import (
 	"reflect"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/review"
@@ -27,65 +27,34 @@ func frozenUnmet(in MergeInput, cfg EligibilityConfig) []UnmetCriterion {
 func TestAssessMerge_EvaluatedLeavesUnmetUnchanged(t *testing.T) {
 	t.Parallel()
 	cfg := DefaultEligibilityConfig()
-	dims := gridDimensions()
 	order := map[Criterion]int{}
 	for i, c := range Criteria() {
 		order[c] = i
 	}
-	idx := make([]int, len(dims))
-	failures, cases := 0, 0
-	fail := func(format string, args ...any) {
-		failures++
-		if failures <= 20 {
-			names := make([]string, len(dims))
-			for d, i := range idx {
-				names[d] = dims[d][i].name
+	runGrid(t, func() func(MergeInput, gridFail) {
+		evaluated := make([]bool, len(order)) // by the criterion's place in order
+		return func(in MergeInput, fail gridFail) {
+			got := AssessMerge(in, cfg)
+			if want := frozenUnmet(in, cfg); (got.Unmet == nil) != (want == nil) || !slices.Equal(got.Unmet, want) {
+				fail("Unmet %+v, before Evaluated %+v", got.Unmet, want)
 			}
-			t.Errorf("[%s] "+format, append([]any{strings.Join(names, ", ")}, args...)...)
-		}
-	}
-	for {
-		cases++
-		in := gridBaseline()
-		for d, i := range idx {
-			dims[d][i].set(&in)
-		}
-		got := AssessMerge(in, cfg)
-		if want := frozenUnmet(in, cfg); !reflect.DeepEqual(got.Unmet, want) {
-			fail("Unmet %+v, before Evaluated %+v", got.Unmet, want)
-		}
-		evaluated := map[Criterion]bool{}
-		last := -1
-		for _, c := range got.Evaluated() {
-			if evaluated[c] || order[c] <= last {
-				fail("Evaluated %v is not in Criteria's order, once each", got.Evaluated())
-				break
+			clear(evaluated)
+			last := -1
+			for _, c := range got.Evaluated() {
+				pos, known := order[c]
+				if !known || pos <= last {
+					fail("Evaluated %v is not in Criteria's order, once each", got.Evaluated())
+					break
+				}
+				evaluated[pos], last = true, pos
 			}
-			evaluated[c], last = true, order[c]
-		}
-		for _, u := range got.Unmet {
-			if !evaluated[u.Criterion] {
-				fail("%q is listed unmet but not evaluated (%v)", u.Criterion, got.Evaluated())
+			for _, u := range got.Unmet {
+				if pos, known := order[u.Criterion]; !known || !evaluated[pos] {
+					fail("%q is listed unmet but not evaluated (%v)", u.Criterion, got.Evaluated())
+				}
 			}
 		}
-
-		d := len(dims) - 1
-		for d >= 0 {
-			idx[d]++
-			if idx[d] < len(dims[d]) {
-				break
-			}
-			idx[d] = 0
-			d--
-		}
-		if d < 0 {
-			break
-		}
-	}
-	if failures > 0 {
-		t.Fatalf("%d of %d grid cases", failures, cases)
-	}
-	t.Logf("%d grid cases: Unmet unchanged, every unmet criterion evaluated", cases)
+	})
 }
 
 // TestAssessMerge_Evaluated pins which criteria AssessMerge reads, by the

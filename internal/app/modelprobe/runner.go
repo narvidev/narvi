@@ -163,10 +163,13 @@ func New(d Deps) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.d.Timeouts.AddedModelProbePumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerModelProbe)
 	tick := func() {
-		if err := r.PumpOnce(ctx); err != nil && ctx.Err() == nil {
+		err := r.PumpOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			platform.Logger(ctx).Error("modelprobe: probe tick failed", "error", err)
 		}
+		ticks.Count(ctx, err)
 	}
 	tick()
 	for {

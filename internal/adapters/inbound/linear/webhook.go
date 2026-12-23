@@ -345,6 +345,7 @@ func NewWebhookHandler(deps Deps) http.HandlerFunc {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		rawBody = platform.StorableJSON(rawBody)
 
 		var payload agentSessionEventWebhookPayload
 		if err := json.Unmarshal(rawBody, &payload); err != nil {

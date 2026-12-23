@@ -408,6 +408,10 @@ func (a *Actor) executeReceiptResend(ctx context.Context, plan *dispatchPlan) er
 		a.recordPromptResend(ctx, promptResendOutcomeRefused)
 		return nil
 	}
+	// Technical plan §52.4: the re-send asks for the turn's requests when
+	// its first send recorded that the turn stores, deciding nothing itself
+	// (askForRequests, requeststore.go).
+	a.askForRequests(ctx, plan)
 	if size, bound := len(plan.payload), plan.promptFrameBound(); size > bound {
 		a.logger.Warn("sessionactor: prompt re-send refused: the frame is larger than this sandbox's agent reads; the turn stays processing",
 			"turn_id", plan.turnID.String(), "gen", rr.gen, "message_id", rr.messageID,
