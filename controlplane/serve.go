@@ -1622,6 +1622,11 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		httpapi.SandboxSecretsDelivery(sessionStore, sandboxStore, githubPRSessionStore, sandboxSecretStore, cfg.TokenEncryptionKey))
 	router.Post("/sessions/{sessionID}/opencode-config",
 		httpapi.OpenCodeConfigDelivery(sessionStore, sandboxStore, openCodeConfigStore))
+	// agent-config (§27.2): the agent configuration documents, delivered
+	// the same way to a pi session's sandbox agent, never to a review
+	// session (httpapi/agentconfigdelivery.go).
+	router.Post("/sessions/{sessionID}/agent-config",
+		httpapi.AgentConfigDelivery(sessionStore, sandboxStore, githubPRSessionStore, agentConfigStore))
 
 	// automation-env-vars ("automation env vars reach the process,
 	// not just the prompt", §8 item 4): deliberately mounted OUTSIDE

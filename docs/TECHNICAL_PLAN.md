@@ -4242,17 +4242,27 @@ change, Step 272's PR 9):
 - **A closed shape**, unlike the open document above: a JSON object holding `mcpServers`,
   `instructions`, or both, and nothing else. A server is named by lowercase letters and digits
   joined by single `-` or `_` (two names differing only there are one, as pi reads them), and is
-  a command (`command`, one executable with no whitespace; `args`; `env`) or a url (an absolute
-  `http` or `https` `url` carrying no credentials; `headers`), never both. `instructions` are
+  a command (`command`, one executable with no whitespace; `args`; `env`; `secretEnv`) or a url
+  (an absolute `http` or `https` `url` carrying no credentials; `headers`; `secretHeaders`), never
+  both. `instructions` are
   non-blank texts appended to the agent's own, in order. `internal/domain/agentconfig.Parse`
   checks every level before a write and refuses anything else with a `400` naming where; two
   CHECKs hold the top level in the table too. Bounds: 256 KiB in all, 32 servers, 32
   instructions of 64 KiB, one-line values of 4 KiB, 64 `args`, `env` or `headers` entries. Every
   value is literal: no runtime's substitution applies, so neither OpenCode's `{env:VAR}` nor pi's
-  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read.
-  A credential, a header's or an environment variable's value, may instead name a sandbox secret
-  (§27.1), resolved at delivery so the document never holds its value; Step 272's PR 7d adds that
-  reference (docs/DECISIONS.md "Where an MCP server's credential comes from").
+  `${NAME}` and `!cmd` mean anything here, and the delivery escapes what a runtime would read; a
+  `command` or an `args` entry starting with `~`, which pi reads as its own home and no escape
+  keeps, is refused.
+  A credential, a header's or an environment variable's value, is instead named in `secretEnv` or
+  `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
+  session's commands see under that name, read at delivery so the document never holds its value,
+  after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
+  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  session does not have at delivery leaves its server out of that sandbox, with one warning at the
+  session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
+  an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
+  with `secretHeaders` has an `https` url, or an `http` one to loopback: a secret never crosses
+  the network in clear.
 - **Routes and RBAC**: `GET`/`PUT`/`DELETE /api/agent-config` (admin only,
   `ActionManageGlobalSecrets`) and `/api/environments/{environmentID}/agent-config` (maintainer+,
   `ActionManageEnvSecrets`), the rows above. Each write and its `audit_log` row (`agent_config.set`,
@@ -4260,12 +4270,28 @@ change, Step 272's PR 9):
   value) commit together, and a write is refused to a request carrying an MCP grant: an
   agent-held credential never changes what every agent runs. Settings -> Environments edits both
   scopes.
-- **Delivery to pi** (Step 272's PR 7d, not yet shipped): an MCP configuration in pi's read-only
-  agent directory, `--no-mcp` lifted only for a session with a configured server and the tool
-  allowlist naming its tools, and the instructions appended to pi's instructions file; never in a
-  review session (Step 257 (1)). Until then the document is stored and edited, and reaches no
-  agent. The trust note above holds unchanged: a configured server is code an organization's
-  administrator or maintainer chose to run in its sandboxes.
+- **Delivery to pi** (Step 272's PR 7d; docs/DECISIONS.md "How pi is given the agent
+  configuration"): fetched once at a pi session's boot over `POST /sessions/{sessionID}/agent-config`
+  (the delivery handshake), never for a pull request's review session (Step 257 (1)), which the
+  control plane answers with neither document. The sandbox agent merges the two documents (an
+  environment server replaces global's of its name; global's instructions first), appends the
+  instructions to pi's instructions file after the manifest, and writes `mcp.json` (root's, readable
+  by the runtime's group alone) into the agent directory of each build or sentinel-fix process and
+  general sub-agent, never a plan-mode process or an explore sub-agent: every server exposed
+  `direct`, codemode never turned on, every value escaped as pi reads it literally, a command
+  server's `HOME` the runtime's, pi's provider key variables emptied for it and `BASH_ENV` too (a
+  server that is a bash script would read the session's environment over its own), before the
+  document's own values, so a key the document gives it reaches it. Such a process
+  loads Narvi's MCP loader (`--extension <extension>/mcp.ts`: pi's own MCP extension, run with no
+  `/mcp` command, so a prompt starting with `/mcp` reaches the model as written, and with an empty
+  store of sign-ins, so a url server is reached whatever header it is given), every process
+  keeps `--no-mcp`, which holds pi's built-in MCP extension off, and its tool list gains
+  `mcp__<server>__*` per server. A server pi cannot start is not silent: its name, its state and
+  a cause, both of closed lists, never the text of its error, are a warning of the turn running
+  then, or of the process's next, and the sandbox log has them with each server's state, its
+  declared tools counted. An OpenCode session never reads this document. The trust note above holds
+  unchanged: a configured server is code an organization's administrator or maintainer chose to run
+  in its sandboxes.
 
 ### 27.3 Cloud credentials via OIDC (provider-agnostic)
 
