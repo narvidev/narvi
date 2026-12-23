@@ -70,11 +70,24 @@ func TestSupervisor_ForgetsAFinishedProcess(t *testing.T) {
 	}
 }
 
+// TestSupervisor_ForgetsOnlyTheFinishedProcess: one that still runs when
+// another finishes stays tracked, and StopAll stops it.
+func TestSupervisor_ForgetsOnlyTheFinishedProcess(t *testing.T) {
+	t.Parallel()
+	sup := New()
+	running := spawnShell(t, sup, "exec sleep 30")
+	waitExit(t, spawnShell(t, sup, "exit 0"))
+	stopAtOnce(context.Background(), t, sup.StopAll)
+	if _, exited := running.Exited(); !exited {
+		t.Error("StopAll left the process that still ran")
+	}
+}
+
 // TestStop_SignalsNothingOnceTheLeaderLeftAnEmptyGroup: a leader that ends
 // on SIGTERM and leaves nothing gets no SIGKILL after it.
 func TestStop_SignalsNothingOnceTheLeaderLeftAnEmptyGroup(t *testing.T) {
 	t.Parallel()
-	proc := spawnShell(t, New(), "exec sleep 60")
+	proc := spawnShell(t, New(), "exec sleep 30")
 	sent := countSignals(proc)
 	stopAtOnce(context.Background(), t, proc.Stop)
 	if n := sent.Load(); n != 1 {
@@ -114,8 +127,8 @@ func TestStop_KillsAMemberLeftThatIgnoresTERM(t *testing.T) {
 			if err := proc.Stop(context.Background(), grace); err != nil {
 				t.Errorf("Stop: %v", err)
 			}
-			if took := time.Since(start); took < grace {
-				t.Errorf("Stop took %s, under its grace of %s", took, grace)
+			if took := time.Since(start); took < grace || took > atOnce {
+				t.Errorf("Stop took %s, want its grace of %s and little more", took, grace)
 			}
 		},
 		"with the context": func(t *testing.T, proc *Process) { stopAtOnce(done, t, proc.Stop) },

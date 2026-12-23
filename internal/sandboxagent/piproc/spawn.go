@@ -581,26 +581,13 @@ var beforeReaperStop = func(*Process) {}
 
 // stopReaper stops the reaper through the supervisor and returns once it
 // has exited: SIGTERM, then SIGKILL after ReaperExit, which ctx never
-// shortens. The reaper can exit on its own after Stop saw it running (pi
-// died at start, or mid-session as its stream ended, or Kill landed): the
-// reaper's group holds the reaper alone, so the supervisor's wait also ends
-// once the reaper has exited.
+// shortens. The reaper's process group holds the reaper alone: pi runs in a
+// group of its own, so this SIGTERM reaches pi only as the reaper forwards
+// it, and a reaper that has exited on its own since Stop saw it running (pi
+// died at start, or mid-session as its stream ended, or Kill landed) leaves
+// the supervisor nothing to wait for.
 func (p *Process) stopReaper(ctx context.Context) error {
-	stopCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancel()
-	var watch errgroup.Group
-	watch.Go(func() error {
-		_, _ = p.proc.Wait(stopCtx)
-		cancel()
-		return nil
-	})
-	// The reaper's process group holds the reaper alone: pi runs in a
-	// group of its own, so this SIGTERM reaches pi only as the reaper
-	// forwards it.
-	err := p.proc.Stop(stopCtx, p.timeouts.ReaperExit)
-	cancel()
-	_ = watch.Wait()
-	return err
+	return p.proc.Stop(context.WithoutCancel(ctx), p.timeouts.ReaperExit)
 }
 
 // Kill SIGKILLs pi's reaper's process group, which holds the reaper
