@@ -3383,9 +3383,11 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   configures a gen records with that gen the outcome, `opposed` or `same_family` (the authoring
   model is known, but no model of another family is runnable there, so nothing is pinned), and the
   model pinned (`sandboxes.counter_review_pin`, migration `000195`); a resume carries the record of
-  the gen it resumes. The verdict a gen posts copies the record when it is that gen's own
-  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted;
-  another gen's record, or none, is "not recorded". The dispatch that sends a review session's turn
+  the gen it resumes. The verdict copies the record of the gen that ran the review
+  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted: the
+  one on the turn it is attributed to, the reminded review's for a follow-up, which may post from a
+  later gen; and, for a turn that carries none, the posting gen's own, another gen's being "not
+  recorded". The dispatch that sends a review session's turn
   to a gen copies that gen's record onto the turn too (`turns.counter_review_pin`,
   `counter_reviewer_model`, `counter_review_gen`, `000226`): what its gen was told, whether or not it posts a verdict,
   which names the counter-reviewer that ran for a deep review alone (§26.9). A deep review whose

@@ -693,16 +693,15 @@ func PostReviewVerdict(
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		}
 
-		// Technical plan §45.2, §26.4: what the posting gen was told of its
-		// counter-reviewer, recorded with that gen when it was configured
-		// (sessionactor's spawn, migrations/000195), read from the sandbox
-		// row the bearer token was checked against above: sandboxRow.Gen is
-		// the gen this request presented. A record of another gen is "not
-		// recorded" (CounterReviewRecordForGen), and nothing is recomputed
+		// Technical plan §45.2, §26.4: what the gen that ran the review was
+		// told of its counter-reviewer (CounterReviewRecordForVerdict): the
+		// attributed turn's own record, the reminded review's for a
+		// follow-up, else the posting gen's, read from the sandbox row the
+		// bearer token was checked against above. Nothing is recomputed
 		// here. The verdict stores it, and a deep review whose
 		// counter-review ran same_family says so in its comment, naming the
 		// session's runtime -- read only then.
-		counterReviewRecord := appreviewverdict.CounterReviewRecordForGen(sandboxRow, sandboxRow.Gen)
+		counterReviewRecord := appreviewverdict.CounterReviewRecordForVerdict(attributed, sandboxRow, sandboxRow.Gen)
 		counterReviewFamily := reviewpost.CounterReviewFamily{Path: reviewDepth, Reported: input.CounterReview, Pin: counterReviewRecord.Pin}
 		if counterReviewFamily.NotCrossFamily() {
 			if sessionRow, sessErr := sessions.Get(ctx, sessionID); sessErr != nil {
