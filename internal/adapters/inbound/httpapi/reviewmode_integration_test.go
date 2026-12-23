@@ -117,7 +117,7 @@ func TestCreateTurn_RecordsNoReviewMode(t *testing.T) {
 	ctx := context.Background()
 	owner, token := rig.createAuthenticatedUser(ctx, t)
 	session := rig.createOwnedGitHubReviewSession(ctx, t, owner.ID, "acme/typed", 2310)
-	if status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/turns", []byte(`{"prompt":"what does finding 2 mean?","modelId":null,"planMode":false}`), nil, token); status != http.StatusCreated {
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/turns", []byte(`{"prompt":"what does finding 2 mean?","modelId":null,"effort":null,"planMode":false}`), nil, token); status != http.StatusCreated {
 		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
 	}
 	var mode pgtype.Text

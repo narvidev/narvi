@@ -292,7 +292,7 @@ func TestReviewBundle_Models(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&attempt)
 			}
-			params := sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusPending, Prompt: &attempt.Prompt, IsReviewAttempt: true}
+			params := sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusPending, Prompt: &attempt.Prompt, IsReviewAttempt: true, ReviewMode: strPtr(string(turn.ReviewModeWhole))}
 			if tc.turnModel != "" {
 				params.ModelID = &tc.turnModel
 			}
