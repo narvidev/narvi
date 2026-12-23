@@ -958,8 +958,9 @@ describe('buildTimelineModel -- cut frames', () => {
 // they pin what the page draws from the rows it is given, and cannot see a
 // loss on the server -- the server's own tests do
 // (TestResilience_ToolEventsOfOneMessage_EachStoredOnce, test/resilience,
-// which writes fixtures/toolEventsOfOneMessage.json from the rows the real
-// handler stores; TestEvents_ToolEventsOfOneMessage_ReturnedByEventsAndHistory).
+// which writes fixtures/toolEventsOfOneMessage.json, and its twin on pi
+// toolEventsOfOneMessageOnPi.json, from the rows the real handler stores;
+// TestEvents_ToolEventsOfOneMessage_ReturnedByEventsAndHistory).
 describe('buildTimelineModel -- the tool events of a real turn', () => {
   const sub = (subTaskId: string, parentMessageId: string, parentCallId?: string) =>
     env('sub_task_start', { messageId: `start-${subTaskId}`, subTaskId, label: subTaskId, parentMessageId, ...(parentCallId ? { parentCallId } : {}) })
@@ -986,6 +987,25 @@ describe('buildTimelineModel -- the tool events of a real turn', () => {
     expect(step!.cost).toEqual({ inputTokens: 1200, outputTokens: 80, cachedTokens: 300, usd: 0.42 })
     expect(step!.live).toBe(false)
     expect(step!.tokens.map((tk) => tk.text)).toEqual(['Reading the file, then asking for a second opinion.'])
+  })
+
+  it("on pi, the same turn: the sub-agent's own message under its task call, the answer to the results as a second step", () => {
+    const events = JSON.parse(readFileSync(new URL('./fixtures/toolEventsOfOneMessageOnPi.json', import.meta.url), 'utf8')) as EventEnvelope[]
+    const model = buildTimelineModel(events)
+    expect(model.turns).toHaveLength(1)
+    const [turn] = model.turns
+    expect([turn!.live, turn!.outcome?.outcome, turn!.subTasks]).toEqual([false, 'completed', []])
+    expect(turn!.steps).toHaveLength(2)
+    const [step, answer] = turn!.steps
+    expect(step!.toolCalls.map((c) => [c.toolName, c.callId, c.result?.output])).toEqual([
+      ['read', 'call_read', { content: [{ type: 'text', text: 'package main' }] }],
+      ['narvi_task', 'call_task', { content: [{ type: 'text', text: 'Looks right.' }] }],
+    ])
+    expect(lanes(model)).toEqual({ call_read: [], call_task: ['sub-task-1'] })
+    expect(step!.toolCalls[1]!.subTasks[0]!.status).toBe('completed')
+    expect(step!.cost).toEqual({ inputTokens: 1200, outputTokens: 80, cachedTokens: 300, usd: 0.00163 })
+    expect([step!.live, answer!.live]).toEqual([false, false])
+    expect([step, answer].map((s) => s!.tokens.map((tk) => tk.text))).toEqual([['Reading the file, then asking for a second opinion.'], ['Both agree.']])
   })
 
   it('each tool call shows with its result, paired by callId under the one message id they share', () => {

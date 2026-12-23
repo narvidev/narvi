@@ -42,9 +42,10 @@ tool wrote for each.
 ## 2. CI is green on the exact commit being deployed
 
 Not "CI passed at some point on `main`" — the specific commit SHA this
-deployment is built from. Confirm on GitHub: the `checks` job (`go vet`,
-`golangci-lint`, `narvichecks`, `go test -race ./...`, `make
-contracts-check`), the `test-integration` job (all four matrix groups)
+deployment is built from. Confirm on GitHub: the `fast-checks` job (`go
+build`, `go vet`, `golangci-lint`, `narvichecks`, `make
+contracts-check`), the `checks` job (`go test -race ./...`), the
+`test-integration` job (all four matrix groups)
 and the `test-integration-postgres-floor` job (item 13) all green for that
 SHA. `go test -race ./...` is where
 `internal/ops`'s own `TestNoMetricDrift`, `TestEveryInstrumentIsRead` and

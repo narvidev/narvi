@@ -19,6 +19,10 @@
 // /api/members, which only an administrator may read, so only they are
 // told; a count that could not be read says nothing either way.
 //
+// A cache price of 0 is accepted, in band, and makes those tokens cost
+// nothing: the form fills none in, and a row where it looks like a mistake
+// (freeCacheKinds) says so to every role, active or not (decision 88).
+//
 // Model ids, names and the probe repository are administrator-typed free
 // text; each renders as React text, never markup, and no href is built
 // from any of it. The one link is to a probe's session, by its
@@ -48,6 +52,8 @@ import {
   draftToUpdateRequest,
   formatTokens,
   formatUsd,
+  freeCacheKinds,
+  freeCacheText,
   lastProbeLines,
   oneAdministrator,
   orderEfforts,
@@ -233,6 +239,7 @@ export function ModelForm({ model, adminCount, onDone, initialDraft }: { model?:
             <input aria-label={`${label} price`} className="inp" inputMode="decimal" value={draft.prices[kind]} onChange={(e) => setPrice(kind, e.target.value)} />
           </span>
         ))}
+        <span className="hint">a cache price of 0 means free: enter it only if the provider charges nothing for it</span>
       </div>
       <div className="fieldrow">
         <label htmlFor={`${idPrefix}-repo`}>Probe repository</label>
@@ -322,10 +329,12 @@ export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { m
   const reason = addedModelReasonText(model, { adminCount, userId })
   const actions = rowActions(model, { isAdmin, userId })
   const outside = outsideKinds(model)
+  const free = new Set<string>(freeCacheKinds(model))
+  const freeCache = freeCacheText(model)
   const removed = removedEfforts(model.lastProbe)
   const probe = lastProbeLines(model.lastProbe, nowMs)
   const price = (kind: 'input' | 'output' | 'cacheRead' | 'cacheWrite', label: string) => (
-    <span className={outside.has(kind) ? 'outband' : undefined}>{`${label} ${formatUsd(model.prices[kind])}`}</span>
+    <span className={outside.has(kind) ? 'outband' : free.has(kind) ? 'warntext' : undefined}>{`${label} ${formatUsd(model.prices[kind])}`}</span>
   )
   const anyAction = actions.edit || actions.confirmPrices || actions.pickDefault || actions.probeAgain || actions.retire || actions.restore
 
@@ -389,6 +398,7 @@ export function AddedModelRow({ model, isAdmin, userId, adminCount, nowMs }: { m
             {chip.label}
           </span>
           {reason !== null && <div className="idline">{reason}</div>}
+          {freeCache !== null && <div className="idline warntext">{freeCache}</div>}
           {actions.confirmBySomeoneElse && <div className="idline">You set these prices, so another administrator must confirm them.</div>}
         </td>
         <td className="num">

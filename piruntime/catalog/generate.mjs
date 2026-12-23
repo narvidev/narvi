@@ -27,8 +27,8 @@ import { getBuiltinModelDataGeneratedAt, getBuiltinModels } from "@earendil-work
 
 const PACKAGE = "@earendil-works/pi-ai";
 
-// The providers pi runs a model of: the three Narvi delivers an API key
-// for (technical plan §25.1); openai-codex, pi-ai's provider for the
+// The providers pi runs a model of: anthropic, google and openai
+// (technical plan §25.1); openai-codex, pi-ai's provider for the
 // models a linked ChatGPT account serves, run on the session's openai
 // credential when it is the ChatGPT link (§29, docs/DECISIONS.md); and the
 // providers OpenCode ran on a key from a sandbox secret that one deployment
@@ -135,10 +135,14 @@ function entry(provider, model) {
   if (!Number.isInteger(model.contextWindow) || model.contextWindow <= 0) {
     fail(`${provider}/${model.id}: context window ${model.contextWindow}`);
   }
+  if (!Number.isInteger(model.maxTokens) || model.maxTokens <= 0) {
+    fail(`${provider}/${model.id}: at most ${model.maxTokens} output tokens`);
+  }
   return {
     id: model.id,
     name: model.name,
     contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
     reasoning: model.reasoning === true,
     toolCall: true,
     variants: getSupportedThinkingLevels(model),

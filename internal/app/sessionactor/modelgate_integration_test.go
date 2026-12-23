@@ -480,7 +480,7 @@ func TestDispatchGate_OpenCodeUnchanged(t *testing.T) {
 		model  string
 		effort *string
 	}{
-		{name: "a provider outside the three", model: "otherlab/large-1"},
+		{name: "a provider outside the credential table", model: "otherlab/large-1"},
 		{name: "an effort pi's catalogue lists for no model", model: runtimeTestPiModel, effort: strPtr("none")},
 		{name: "the empty effort", model: runtimeTestPiModel, effort: strPtr("")},
 		{name: "an oauth winner for its oauth provider", linked: true, model: modelGateOpenAI},

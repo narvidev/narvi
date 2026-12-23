@@ -69,6 +69,7 @@ import (
 
 	"github.com/narvidev/narvi/contracts/gen/go/sandboxws"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/sandboxagent/piproc/pitest"
 )
 
 const pushTestTimeout = 45 * time.Second
@@ -87,6 +88,66 @@ func buildSandboxAgentBinary(t *testing.T) string {
 		t.Fatalf("go build sandbox-agent: %v\n%s", err, stderr.String())
 	}
 	return binPath
+}
+
+// wholeAgent is a sandbox-agent binary these tests run as a process, and
+// the agent runtime its sessions name.
+type wholeAgent struct {
+	path string
+	// agentRuntime is SESSION_CONFIG.agentRuntime; nil leaves the key out,
+	// which names OpenCode.
+	agentRuntime map[string]any
+	env          []string
+	// started is a log line only a boot that started this runtime writes.
+	started string
+}
+
+// openCodeAgent is the agent on OpenCode, which must be on PATH.
+func openCodeAgent(t *testing.T) wholeAgent {
+	t.Helper()
+	return wholeAgent{path: buildSandboxAgentBinary(t), started: "sandbox-agent: boot fingerprint (post-opencode-spawn)"}
+}
+
+// piAgent is the agent on the pinned pi installed in piruntime/: an
+// integration build, the only one that reads where pi is from its
+// environment (piinstall_integration.go). Each test has its own
+// directories, servers and process, so those that measure no delay run in
+// parallel.
+func piAgent(t *testing.T) wholeAgent {
+	t.Helper()
+	install, _ := testPiInstall(t)
+	path, err := integrationAgentBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(install)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wholeAgent{
+		path:         path,
+		agentRuntime: map[string]any{"name": "pi", "defaultModel": "anthropic/" + pitest.RealModel},
+		env:          []string{testPiInstallEnvVar + "=" + string(raw)},
+		started:      "sandbox-agent: pi is ready to start at the first prompt",
+	}
+}
+
+// sessionConfig is doc, a SESSION_CONFIG, naming the agent's runtime.
+func (a wholeAgent) sessionConfig(t *testing.T, doc string) string {
+	t.Helper()
+	if a.agentRuntime == nil {
+		return doc
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(doc), &fields); err != nil {
+		t.Fatalf("the test's SESSION_CONFIG: %v", err)
+	}
+	fields["agentRuntime"] = a.agentRuntime
+	named, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(named)
 }
 
 // mustRunGit runs git with args in dir, configured with a throwaway
@@ -501,7 +562,7 @@ func (b *syncBuffer) String() string {
 // repositories: beside workspaceDir, which is a t.TempDir() of the test's.
 func testGitDirRoot(workspaceDir string) string { return workspaceDir + "-gitdirs" }
 
-func runSandboxAgent(t *testing.T, binPath, gitServerURL, workspaceDir string, fcp *fakeControlPlane) (out *syncBuffer, exited <-chan struct{}) {
+func runSandboxAgent(t *testing.T, agent wholeAgent, gitServerURL, workspaceDir string, fcp *fakeControlPlane) (out *syncBuffer, exited <-chan struct{}) {
 	t.Helper()
 
 	sessionConfigJSON := fmt.Sprintf(`{
@@ -515,14 +576,14 @@ func runSandboxAgent(t *testing.T, binPath, gitServerURL, workspaceDir string, f
 		"sessionId": %q
 	}`, fcp.wsURL(), gitServerURL+"/repo.git", fcp.sessionID)
 
-	return startSandboxAgent(t, binPath, sessionConfigJSON, workspaceDir)
+	return startSandboxAgent(t, agent, sessionConfigJSON, workspaceDir)
 }
 
 // startSandboxAgent is runSandboxAgent's process half, for a caller that
 // writes its own SESSION_CONFIG: the real binary, booting in fresh mode
 // against sessionConfigJSON, with every other setting runSandboxAgent's
 // own comments explain.
-func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir string) (out *syncBuffer, exited <-chan struct{}) {
+func startSandboxAgent(t *testing.T, agent wholeAgent, sessionConfigJSON, workspaceDir string) (out *syncBuffer, exited <-chan struct{}) {
 	t.Helper()
 
 	credCacheDir := t.TempDir()
@@ -532,10 +593,10 @@ func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir st
 	ctx, cancel := context.WithTimeout(context.Background(), pushTestTimeout)
 	t.Cleanup(cancel)
 
-	cmd := exec.CommandContext(ctx, binPath)
+	cmd := exec.CommandContext(ctx, agent.path)
 	cmd.Env = append(os.Environ(),
 		"NARVI_BOOT_MODE=fresh",
-		"NARVI_SESSION_CONFIG="+sessionConfigJSON,
+		"NARVI_SESSION_CONFIG="+agent.sessionConfig(t, sessionConfigJSON),
 		"NARVI_WORKSPACE_DIR="+workspaceDir,
 		"NARVI_CREDENTIAL_CACHE_DIR="+credCacheDir,
 		// §30.5: boot.Config.GitDirRoot defaults to
@@ -581,6 +642,7 @@ func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir st
 		// would hide them. os/exec keeps the last value of a duplicated key.
 		"NARVI_LOG_LEVEL=info",
 	)
+	cmd.Env = append(cmd.Env, agent.env...)
 	// syncBuffer, not bytes.Buffer: os/exec writes this from its own copier
 	// goroutine while the tests below read it back from the test goroutine.
 	// See syncBuffer's own doc comment. Assigning the SAME writer to both
@@ -638,6 +700,9 @@ func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir st
 
 	t.Cleanup(func() {
 		stopProcessGroup(cmd.Process.Pid, waitDone, timeouts.SupervisorShutdownTimeout)
+		if !t.Failed() && !strings.Contains(out.String(), agent.started) {
+			t.Errorf("sandbox-agent never logged %q: it did not start the runtime this test names; output:\n%s", agent.started, out.String())
+		}
 	})
 
 	return out, waitDone
@@ -648,12 +713,21 @@ func startSandboxAgent(t *testing.T, binPath, sessionConfigJSON, workspaceDir st
 // scm-credentials round trip) succeeds and produces a real PushComplete
 // carrying the actual resulting HEAD sha.
 func TestHandlePush_RealGitPush_Success(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushRealGitPushSuccess(t, openCodeAgent(t))
+}
+
+func TestHandlePush_RealGitPush_Success_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushRealGitPushSuccess(t, piAgent(t))
+}
+
+func checkHandlePushRealGitPushSuccess(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL := setUpBareRepoAndServer(t)
 	workspaceDir := t.TempDir()
 
 	fcp := newFakeControlPlane(t, "push-success-session", false /* credentialShouldFail */)
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 
 	waitForBootComplete(t, out, exited)
 
@@ -706,12 +780,21 @@ func TestHandlePush_RealGitPush_Success(t *testing.T) {
 // credential the fake CP server refuses to provide produces a real
 // PushError -- not a panic or a hang.
 func TestHandlePush_CredentialRefused_ProducesPushError(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushCredentialRefusedProducesPushError(t, openCodeAgent(t))
+}
+
+func TestHandlePush_CredentialRefused_ProducesPushError_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushCredentialRefusedProducesPushError(t, piAgent(t))
+}
+
+func checkHandlePushCredentialRefusedProducesPushError(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL := setUpBareRepoAndServer(t)
 	workspaceDir := t.TempDir()
 
 	fcp := newFakeControlPlane(t, "push-failure-session", true /* credentialShouldFail */)
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 
 	waitForBootComplete(t, out, exited)
 
@@ -762,12 +845,21 @@ func TestHandlePush_CredentialRefused_ProducesPushError(t *testing.T) {
 // with that token. The push asks for the credential, is refused, ends in
 // push_error, and the repository is not moved.
 func TestHandlePush_ReviewSessionsReadOnlyCredential_RefusedByTheServer(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushReviewSessionsReadOnlyCredentialRefusedByTheServer(t, openCodeAgent(t))
+}
+
+func TestHandlePush_ReviewSessionsReadOnlyCredential_RefusedByTheServer_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushReviewSessionsReadOnlyCredentialRefusedByTheServer(t, piAgent(t))
+}
+
+func checkHandlePushReviewSessionsReadOnlyCredentialRefusedByTheServer(t *testing.T, agent wholeAgent) {
+	t.Helper()
 	gitServerURL := setUpBareRepoAndServer(t)
 	workspaceDir := t.TempDir()
 
 	fcp := newFakeControlPlaneServing(t, "push-read-only-session", false /* credentialShouldFail */, "read-only-installation-token")
-	out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 
 	waitForBootComplete(t, out, exited)
 
@@ -818,7 +910,16 @@ func TestHandlePush_ReviewSessionsReadOnlyCredential_RefusedByTheServer(t *testi
 // sandbox's boot fetch usually brought it there. What the runtime fetched
 // into its own tree changes nothing. All three are run.
 func TestHandlePush_BehindItsRemote_RefusedNotForced(t *testing.T) {
-	binPath := buildSandboxAgentBinary(t)
+	checkHandlePushBehindItsRemoteRefusedNotForced(t, openCodeAgent(t))
+}
+
+func TestHandlePush_BehindItsRemote_RefusedNotForced_OnPi(t *testing.T) {
+	t.Parallel()
+	checkHandlePushBehindItsRemoteRefusedNotForced(t, piAgent(t))
+}
+
+func checkHandlePushBehindItsRemoteRefusedNotForced(t *testing.T, agent wholeAgent) {
+	t.Helper()
 
 	tests := []struct {
 		name string
@@ -844,7 +945,7 @@ func TestHandlePush_BehindItsRemote_RefusedNotForced(t *testing.T) {
 			workspaceDir := t.TempDir()
 
 			fcp := newFakeControlPlane(t, "push-behind-its-remote-session", false /* credentialShouldFail */)
-			out, exited := runSandboxAgent(t, binPath, gitServerURL, workspaceDir, fcp)
+			out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
 			waitForBootComplete(t, out, exited)
 
 			// C2: someone else's push to main, after the sandbox's clone.

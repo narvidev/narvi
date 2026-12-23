@@ -378,7 +378,7 @@ func TestDispatch_SupersededRowNeverDelivered(t *testing.T) {
 // TestDispatch_GenWithoutModelsFileRefusesAnAddedModel: a turn on an
 // active model added in Settings, bound for a gen whose ready did not
 // advertise the models file, is refused before it starts, naming why: the
-// session's sandbox predates models added in Settings.
+// session's sandbox cannot declare it.
 func TestDispatch_GenWithoutModelsFileRefusesAnAddedModel(t *testing.T) {
 	ctx := context.Background()
 	pool := newTestPool(t)
@@ -389,7 +389,87 @@ func TestDispatch_GenWithoutModelsFileRefusesAnAddedModel(t *testing.T) {
 	settle(ctx, t, rig.actor)
 	requireRefused(ctx, t, pool, rig, sessionID, target.ID,
 		"this session's runtime `pi` cannot run the model `"+servedModelName+"`: it was added in Settings, "+
-			"and this session's sandbox predates models added in Settings: the session's next sandbox can run it")
+			"and this session's sandbox runs an agent that cannot declare it: the session's next sandbox can run it")
+}
+
+// openedReady is servedReady of a gen that declares models, advertising
+// that it reads the opened providers' entries when opened.
+func openedReady(gen int, opened bool) SandboxEvent {
+	evt := servedReady(gen, true)
+	if opened {
+		evt.Raw = json.RawMessage(strings.Replace(string(evt.Raw), `"modelsFile":true`, `"modelsFile":true,"modelsFileOpened":true`, 1))
+	}
+	return evt
+}
+
+// TestDispatch_OpenedModelOnlyToAGenThatReadsIt: a turn on an active model
+// of an opened provider, or whose id an agent built before them does not
+// read, a probe's turn on one included, is refused before it starts by a
+// gen whose ready advertised the models file alone, since that agent would
+// drop the whole prompt, and is sent, declaring the model, once the gen's
+// ready says it reads them. A ready that no longer does clears it.
+func TestDispatch_OpenedModelOnlyToAGenThatReadsIt(t *testing.T) {
+	for _, tc := range []struct{ name, provider, id string }{
+		{"an opened provider", "groq", "large-1"},
+		{"an id with a slash", "openai", "some-maker/large-1"},
+		{"an id with a capital", "google", "Large-1"},
+	} {
+		for _, probe := range []bool{false, true} {
+			t.Run(tc.name+map[bool]string{false: "", true: ", probed"}[probe], func(t *testing.T) {
+				ctx := context.Background()
+				pool := newTestPool(t)
+				model := tc.provider + "/" + tc.id
+				var sessionID pgtype.UUID
+				if probe {
+					sessionID, _ = probeSession(ctx, t, pool, "running", false, false)
+					if _, err := pool.Exec(ctx, `UPDATE added_models SET provider = $1, model_id = $2`, tc.provider, tc.id); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					modelID := addAddedModel(ctx, t, pool, addedModelOpts{provider: tc.provider, id: tc.id})
+					// A second administrator confirms the prices, whatever
+					// the provider's band.
+					if _, err := pool.Exec(ctx, `WITH second AS (INSERT INTO users (primary_email, display_name, role) VALUES ($2, 'Second', 'admin') RETURNING id)
+						UPDATE added_models SET price_confirmed_by = second.id, price_confirmed_revision = revision FROM second WHERE added_models.id = $1`,
+						modelID, "second-"+uuid.NewString()+"@example.com"); err != nil {
+						t.Fatal(err)
+					}
+					addProbe(ctx, t, pool, modelID, thisPin(t), "passed", "medium")
+					sessionID = modelGateSession(ctx, t, pool, agentruntime.Pi, "web", pgtype.UUID{})
+				}
+				rig := newRuntimeRigWithOffer(ctx, t, pool, sessionID, modelGateOffer(t, runtimeTestPiModel, nil))
+				turns := narvipg.NewTurnStore(pool)
+
+				sendSandboxEvent(ctx, t, rig.actor, openedReady(1, true))
+				sendSandboxEvent(ctx, t, rig.actor, openedReady(1, false))
+				refused := servedTurn(ctx, t, pool, sessionID, model, "medium", false)
+				sendSandboxEvent(ctx, t, rig.actor, openedReady(1, false))
+				settle(ctx, t, rig.actor)
+				waitForTurnStatus(ctx, t, turns, refused.ID, sqlcgen.TurnStatusFailed)
+				if got, err := turns.Get(ctx, refused.ID); err != nil || got.DispatchedAt.Valid {
+					t.Fatalf("turn dispatched %v (err %v), want refused before it started", got.DispatchedAt.Valid, err)
+				}
+				if reason := terminalReason(ctx, t, pool, sessionID, refused.ID); !strings.Contains(reason, "cannot declare") || !strings.Contains(reason, model) {
+					t.Fatalf("reason %q, want it to name the agent and the model", reason)
+				}
+				if n := len(sentPromptsOf(t, rig.commander)); n != 0 {
+					t.Fatalf("%d prompts sent to an agent that would drop them, want none", n)
+				}
+
+				sent := servedTurn(ctx, t, pool, sessionID, model, "medium", false)
+				sendSandboxEvent(ctx, t, rig.actor, openedReady(1, true))
+				settle(ctx, t, rig.actor)
+				waitUntil(t, 5*time.Second, func() bool { return len(sentPromptsOf(t, rig.commander)) >= 1 })
+				p := sentPromptsOf(t, rig.commander)[0]
+				if len(p.Models) != 1 || string(p.Models[0].Provider) != tc.provider || p.Models[0].Id != tc.id {
+					t.Fatalf("prompt declares %+v, want %s alone", p.Models, model)
+				}
+				if got, err := turns.Get(ctx, sent.ID); err != nil || got.Status != sqlcgen.TurnStatusProcessing {
+					t.Fatalf("turn %v (err %v), want dispatched", got.Status, err)
+				}
+			})
+		}
+	}
 }
 
 // TestDispatch_GeneratedModelReadsNoAddedRow: a turn on a model pi's
@@ -492,7 +572,7 @@ func TestDispatch_ReSentAddedModelTurnIsRebuiltForItsNewGen(t *testing.T) {
 				if prompts := sentPromptsOf(t, rig.commander); len(prompts) != 0 {
 					t.Fatalf("prompts %+v re-sent to a gen that cannot declare the model, want none", prompts)
 				}
-				if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%predates models added in Settings%'`, sessionID); n != 1 {
+				if n := countRows(ctx, t, pool, `SELECT count(*) FROM events WHERE session_id = $1 AND type = 'warning' AND payload::text LIKE '%runs an agent that cannot declare it%'`, sessionID); n != 1 {
 					t.Fatalf("%d warnings naming why, want 1", n)
 				}
 				return

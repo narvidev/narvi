@@ -442,7 +442,7 @@ func (a *Actor) handleEnsureDispatched(ctx context.Context) error {
 		// Technical plan §50.4: the model router's consideration of the
 		// session's first turn, made in the evaluation that just committed;
 		// its rating starts now, while the sandbox boots (modelrouter.go).
-		a.settleRouting()
+		a.settleRouting(ctx)
 		if repick {
 			continue
 		}
