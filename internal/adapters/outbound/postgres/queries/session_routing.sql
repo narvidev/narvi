@@ -87,3 +87,100 @@ SET reason = sqlc.arg('reason'),
     default_cause = sqlc.narg('default_cause')
 WHERE session_id = sqlc.arg('session_id') AND decided_at IS NULL
 RETURNING *;
+
+-- name: LockSessionRoutingForLabel :one
+-- The session's stated distribution and label, its row locked until the
+-- transaction ends, so a label and its audit row read the label they
+-- replace (PUT /api/model-router/sessions/{sessionID}/label).
+-- pgx.ErrNoRows when the router never considered the session.
+SELECT raw_distribution, label_level
+FROM session_routing
+WHERE session_id = sqlc.arg('session_id')
+FOR UPDATE;
+
+-- name: LabelSessionRouting :exec
+-- Sets an administrator's calibration label on the session (technical
+-- plan §50.6, migrations/000220). The label changes no decision and no
+-- turn.
+UPDATE session_routing
+SET label_level = sqlc.arg('label_level')::text,
+    labelled_at = now(),
+    labelled_by = sqlc.arg('labelled_by')
+WHERE session_id = sqlc.arg('session_id');
+
+-- name: ListSessionRoutingReadout :many
+-- The newest sessions the router considered under one version since an
+-- instant, at most row_limit of them, newest first, as the readout counts
+-- them (GET /api/model-router/readout): never a prompt, an answer's text
+-- or a session's id. A backward range of
+-- session_routing_parameters_considered_idx (migrations/000220), stopped
+-- by the limit: the caller asks one row past its bound to know whether it
+-- left any out.
+SELECT
+    reason,
+    answer,
+    late,
+    latency_ms,
+    cost_usd,
+    raw_distribution,
+    level,
+    pick_model,
+    pick_effort,
+    pick_source,
+    label_level
+FROM session_routing
+WHERE parameters_id = sqlc.arg('parameters_id')
+  AND considered_at >= sqlc.arg('since')::timestamptz
+ORDER BY considered_at DESC, session_id DESC
+LIMIT sqlc.arg('row_limit');
+
+-- name: ListLabelledSessionRatings :many
+-- The newest labelled sessions considered since an instant, at most
+-- row_limit of them, newest first, each with the rater of the version it
+-- was considered under: the suggested factors keep those of one rater
+-- (modelrouter.SuggestFactors). A backward range of
+-- session_routing_labelled_considered_idx (migrations/000220), which holds
+-- the labelled sessions alone; a label needs a stated distribution
+-- (session_routing_label_rated).
+SELECT
+    r.raw_distribution,
+    r.label_level,
+    (v.content -> 'rater')::jsonb AS rater
+FROM session_routing r
+JOIN model_router_parameters v ON v.id = r.parameters_id
+WHERE r.label_level IS NOT NULL
+  AND r.considered_at >= sqlc.arg('since')::timestamptz
+ORDER BY r.considered_at DESC, r.session_id DESC
+LIMIT sqlc.arg('row_limit');
+
+-- name: CountSessionRoutingTurnPicks :one
+-- Of the turns of the sessions ListSessionRoutingReadout reads (the newest
+-- row_limit considered under one version since an instant), how many
+-- recorded the session's pick, and how many of them ran the pick's model.
+-- The sessions are the same range of the same index, in a MATERIALIZED CTE,
+-- which the planner gives no parallel worker: the generic plan otherwise
+-- scanned session_routing whole across workers while its visibility map was
+-- unset. Each session's turns are counted on their own, in a LATERAL that
+-- aggregates, which the planner cannot turn into a join: it probes
+-- turns_session_id_dispatched_message_id_idx once per session counted, at
+-- most row_limit times, where a plain join could read the whole of turns.
+WITH counted AS MATERIALIZED (
+    SELECT session_id
+    FROM session_routing
+    WHERE parameters_id = sqlc.arg('parameters_id')
+      AND considered_at >= sqlc.arg('since')::timestamptz
+    ORDER BY considered_at DESC, session_id DESC
+    LIMIT sqlc.arg('row_limit')
+)
+SELECT
+    COALESCE(sum(picks.with_pick), 0)::bigint AS with_pick,
+    COALESCE(sum(picks.ran_pick), 0)::bigint AS ran_pick
+FROM counted c
+CROSS JOIN LATERAL (
+    SELECT
+        count(*) AS with_pick,
+        count(*) FILTER (WHERE t.router_ran_model = t.router_pick_model) AS ran_pick
+    FROM turns t
+    WHERE t.session_id = c.session_id
+      AND t.router_pick_model IS NOT NULL
+) picks;

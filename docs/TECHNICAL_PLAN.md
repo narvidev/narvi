@@ -1743,7 +1743,9 @@ counter-review additions included, each marked by its row or its source; a verdi
 recorded no head gets no row and records neither. Nothing is backfilled, and a finding's history is
 complete exactly when it holds the finding's first publication. Nothing that decides or answers reads
 either yet. Each fact-check run's counts and the counter-review's removals come later, from the
-engine's run record (Steps 276 and 278).
+engine's run record: each `ReviewRunPass`'s `inputFindings`, `killed` and `added`, read by
+`reviewengine.ReadRunRecord` (Step 276), written by the engine (Step 278) and recorded at ingest
+(Step 281).
 
 **The primary fact-check run, read in the trace (amendment, Step 207).** For a verdict whose
 reviewer reported the primary fact-check run done, the verdict endpoint reads the turn's own
@@ -3493,7 +3495,14 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
 **Amendment (D-15, Phase 24):** the passes this section describes are run by the review engine, not
 orchestrated by the primary reviewer, each with a fixed instruction and its inputs passed as data
 (Step 278); whether a pass ran is stated by the engine's run record and checked at ingest against the
-relay's calls (Step 276), no longer corroborated from the persisted trace.
+relay's calls (Step 276), no longer corroborated from the persisted trace. The engine reads a
+`ReviewEngineBundle` and returns a `PostReviewRunRecordRequest`, both `$defs` of
+`contracts/rest/v1/dtos.schema.json`; the bundle is bounded in Go (`reviewengine`'s bundle limits,
+and `verdictwire.MaxBundleBytes`, the prompt frame's 32 MiB, for the whole), checked by
+`verdictwire.ValidateBundle` where it is composed and where it is run. `reviewengine.ReadRunRecord` reads a record against the
+attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step 283), and fills the
+three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
+with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
 
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
@@ -14594,6 +14603,28 @@ Words used in this section:
   picked; a turn dispatched before its session's decision lands gets the pick written when it lands;
   a calibration label's columns come with the readout. `Session.routing` and `SessionTurn.router`
   serve the records (contracts 1.62.0).
+
+- **As shipped (the Step's fifth pull request):** `PUT /api/model-router/sessions/{sessionID}/label`
+  takes `{level}` under the trigger's action, from an interactive session, and writes the label
+  (`session_routing.label_level`, `labelled_at`, `labelled_by`, migration 000220) and its
+  `model_router.session_labelled` audit row (resource `session/<id>`) in one transaction; a session
+  can be labelled when its rater stated a distribution the router can read, on time or late, and
+  answers 409 otherwise; the label it already has writes nothing; `Session.routing` serves the label
+  and whether the session can be labelled. The readout is read in one read-only transaction, reads the
+  active version when none is named, and counts by nearest rank. It is bounded as every analytics read
+  is: a 30-day window (`ModelRouterReadoutWindow`, a `since` further back read as its start), the
+  version's newest 10,000 sessions and the newest 10,000 labels (`MaxModelRouterReadoutSessions`,
+  `MaxModelRouterReadoutLabels`), each a backward range of an index the migration adds, with
+  `truncated` when more were left out; the turns and the replay are those sessions'. A late answer
+  counts as late only when it is an answer, never a failure. "One rater" is the same model,
+  instruction and input cap. The replay decides each routed session again from its rating as it was
+  decided (a late one late, a failed one failed) with what can be picked now and the model a turn
+  would run now, and counts the sessions whose level and whose pick differ. As a session's pick
+  requires, a model is picked only when a credential that is not a person's own is served for its
+  provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and
+  no person's own, and does not depend on who asks. "Use these factors" is `POST /api/model-router/parameters` with the active version's
+  content and the suggested calibration: the Settings card needs no route of its own. Nothing a
+  session runs reads the label or the readout (contracts 1.70.0).
 
 ### 50.7 What a person sees
 

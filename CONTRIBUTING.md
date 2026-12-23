@@ -55,6 +55,7 @@ holds nothing else.
 make build            # go build ./...
 make lint             # golangci-lint + the project's custom analyzers (tools/lint/narvichecks)
 make test             # go test -race ./...
+make sqlc-generate    # regenerate the Go code of the SQL queries, after changing a query or a migration (CI fails if it differs)
 make test-integration # integration suite (needs the local test database; runs packages serially)
 ```
 
