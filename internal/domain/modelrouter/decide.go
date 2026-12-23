@@ -44,6 +44,16 @@ const (
 	ReasonUncalibrated Reason = "uncalibrated"
 )
 
+// reasons is every Reason, the sessions not routed first, in the order
+// the wire lists them.
+var reasons = []Reason{
+	ReasonReview, ReasonChildSession, ReasonExplicitChoice, ReasonRuntimeNotRouted, ReasonNoParameters, ReasonPersonalCredential,
+	ReasonRated, ReasonRatingLate, ReasonRatingFailed, ReasonRatingInvalid, ReasonUncalibrated,
+}
+
+// Reasons returns every Reason, in the order the wire lists them.
+func Reasons() []Reason { return slices.Clone(reasons) }
+
 // Source is where a routed session's pick came from (§50.5).
 type Source string
 
@@ -171,15 +181,8 @@ func Rate(r Rating, p Parameters) (level Level, calibrated map[Level]float64, re
 	case RatingLate:
 		return p.NoRatingLevel, nil, ReasonRatingLate
 	}
-	sum := 0.0
-	for _, l := range levels {
-		v, ok := r.Raw[l]
-		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-			return p.NoRatingLevel, nil, ReasonRatingInvalid
-		}
-		sum += v
-	}
-	if len(r.Raw) != len(levels) || math.Abs(sum-1) > rawSumTolerance+rawSumSlack {
+	stated, ok := Stated(r.Raw)
+	if !ok {
 		return p.NoRatingLevel, nil, ReasonRatingInvalid
 	}
 	if p.Calibration == nil {
@@ -188,7 +191,7 @@ func Rate(r Rating, p Parameters) (level Level, calibrated map[Level]float64, re
 	calibrated = make(map[Level]float64, len(levels))
 	total := 0.0
 	for _, l := range levels {
-		calibrated[l] = r.Raw[l] / sum * p.Calibration[l]
+		calibrated[l] = stated[l] * p.Calibration[l]
 		total += calibrated[l]
 	}
 	if total <= 0 {
@@ -207,6 +210,30 @@ func Rate(r Rating, p Parameters) (level Level, calibrated map[Level]float64, re
 		}
 	}
 	return LevelXL, calibrated, ReasonRated
+}
+
+// Stated is raw read as a distribution (§50.4): one number per level and
+// no other key, none negative or not finite, summing from 0.98 to 1.02,
+// returned renormalised to sum to 1, and true; nil and false otherwise.
+// Rate reads a rating through it, and so do the readout's suggested
+// factors, so a stated answer Rate refuses is never counted.
+func Stated(raw map[Level]float64) (map[Level]float64, bool) {
+	sum := 0.0
+	for _, l := range levels {
+		v, ok := raw[l]
+		if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return nil, false
+		}
+		sum += v
+	}
+	if len(raw) != len(levels) || math.Abs(sum-1) > rawSumTolerance+rawSumSlack {
+		return nil, false
+	}
+	out := make(map[Level]float64, len(levels))
+	for _, l := range levels {
+		out[l] = raw[l] / sum
+	}
+	return out, true
 }
 
 // Candidate is what the router knows of a model when it picks (§50.5):

@@ -1,5 +1,6 @@
 // This file (modelrouter.go) implements the routes of the model router's
-// trigger and parameter versions (technical plan §50.1, §50.2):
+// trigger and parameter versions (technical plan §50.1, §50.2); its
+// readout and calibration labels (§50.6) are modelrouterreadout.go's:
 //
 //   - GET  /api/model-router                                  (every role that reads the analytics)
 //   - PUT  /api/model-router/mode                             (set the trigger, with a reason; admin)
@@ -37,6 +38,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -69,11 +71,31 @@ const (
 	modelRouterContentAlreadySavedMessageStart = "these parameters are already saved as version "
 )
 
-// ModelRouterDeps is what the four routes read and write.
+// ModelRouterDeps is what the model router's routes read and write: the
+// four of this file, and the readout and the label of
+// modelrouterreadout.go.
 type ModelRouterDeps struct {
 	Pool     *pgxpool.Pool
 	Settings *postgres.PlatformSettingsStore
 	AuditLog *postgres.AuditLogStore
+	// Routing is what the router recorded of each session
+	// (session_routing): the readout reads it, the label writes its label.
+	Routing *postgres.SessionRoutingStore
+	// Sessions reads a session the label names, and the session's routing
+	// decision the label answers.
+	Sessions *postgres.SessionStore
+	// PiDefaultModel is the model a turn naming none runs on pi without the
+	// router (agentruntime.Offer.EffectiveModel): a replay's default, ""
+	// when pi has none.
+	PiDefaultModel string
+	// ProviderCredentials reads, for a replay, the providers a credential
+	// that is not a person's own is served for (ServedNonPersonalKinds),
+	// never a credential's value.
+	ProviderCredentials *postgres.ProviderCredentialStore
+	// ReadoutWindow is the readout's window
+	// (platform.Timeouts.ModelRouterReadoutWindow): it counts nothing
+	// considered further back.
+	ReadoutWindow time.Duration
 	// Added is the models added in Settings, read to judge a version's
 	// models (modelcatalog.AddedReader).
 	Added modelcatalog.AddedReader

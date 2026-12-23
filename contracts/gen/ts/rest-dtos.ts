@@ -170,6 +170,14 @@ export interface SessionRoutingDecision {
    * Whether the rating answered after the decision's deadline, and was recorded but not applied.
    */
   late: boolean;
+  /**
+   * Whether the session's rater stated a distribution the router can read, on time or late: only such a session can be labelled (PUT /api/model-router/sessions/{sessionID}/label, technical plan §50.6).
+   */
+  rated: boolean;
+  /**
+   * An administrator's calibration label, the level the session's work truly was, read by the readout's suggested factors; null while unlabelled. It changes no decision and no turn.
+   */
+  label: 'XS' | 'S' | 'M' | 'L' | 'XL' | null;
 }
 /**
  * One calibration factor per level, each above 0 and at most 100 (technical plan §50.4).
@@ -6234,6 +6242,314 @@ export interface CreateModelRouterVersionRequest {
    * Optional: what the version is for, 1 to 500 characters after trimming, no NUL. Absent, null or blank for none. Not part of the content its name is derived from.
    */
   note?: string | null;
+}
+/**
+ * PUT /api/model-router/sessions/{sessionID}/label's request body (technical plan §50.6; admin only, authz.ActionManageModelRouter, from an interactive session, never through an agent-held credential): an administrator's calibration label on a session the router rated, the level its work truly was. A key the schema does not name, or a level that is none of XS to XL, is refused 400; a session that does not exist 404; one the router never considered, or whose rater stated no distribution the router can read (not routed, failed, or not a distribution), 409. Answers 200 with the session's SessionRoutingDecision; the label and its model_router.session_labelled audit row (resource session/<id>, the level before and after) commit together. Setting the label the session already has answers 200 and writes nothing. The label changes no decision, no pick and no turn.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "LabelModelRouterSessionRequest".
+ */
+export interface LabelModelRouterSessionRequest {
+  /**
+   * The level the session's work truly was.
+   */
+  level: 'XS' | 'S' | 'M' | 'L' | 'XL';
+}
+/**
+ * GET /api/model-router/readout's response body (technical plan §50.6): what the model router recorded under one version within the readout's window, counted, and, when another version is named, that version replayed over the same sessions. Bounded: never further back than windowDays, and at most the newest 10,000 sessions of the version (truncated says when more were left out). Readable by every role that reads the analytics (authz.ActionViewAnalytics). It carries no content: no prompt, no answer's text, no rater instruction and no session's id, only counts, models, levels and numbers. Query: parameters, a version's id (the active one when absent: 404 when none is active), compare, another version's id, and since, an RFC 3339 instant, read as the window's start when it is further back; a malformed one is refused 400 and a version that does not exist 404.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadout".
+ */
+export interface ModelRouterReadout {
+  version: ModelRouterReadoutVersion;
+  /**
+   * The instant the counts start from: since as asked, or the window's start (windowDays back from the request) when since is absent or further back.
+   */
+  since: string;
+  /**
+   * The readout's window, in days (platform.Timeouts.ModelRouterReadoutWindow): no count reaches further back.
+   */
+  windowDays: number;
+  /**
+   * Whether the window held more sessions under the version than the readout reads (platform.MaxModelRouterReadoutSessions, 10,000): it then counts the newest of them, and turns and compare are those sessions'.
+   */
+  truncated: boolean;
+  sessions: ModelRouterReadoutSessions;
+  ratedByLevel: ModelRouterLevelCounts;
+  ratings: ModelRouterReadoutRatings;
+  /**
+   * The routed sessions' picks, by model, effort and source, the most frequent first.
+   */
+  picks: ModelRouterReadoutPickCount[];
+  turns: ModelRouterReadoutTurns;
+  labels: ModelRouterReadoutLabels;
+  suggestion: ModelRouterReadoutSuggestion;
+  /**
+   * The version named by compare, replayed over this version's routed sessions; null when none is named.
+   */
+  compare: ModelRouterReadoutReplay | null;
+  estimatedPickCost: ModelRouterReadoutCost;
+}
+/**
+ * A version the readout reads.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutVersion".
+ */
+export interface ModelRouterReadoutVersion {
+  id: string;
+  /**
+   * Its name, the stamp a bench run carries.
+   */
+  version: string;
+}
+/**
+ * The sessions the router considered under the version.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutSessions".
+ */
+export interface ModelRouterReadoutSessions {
+  total: number;
+  /**
+   * Those whose rating is in flight.
+   */
+  undecided: number;
+  /**
+   * The decided ones, by reason, in SessionRoutingDecision.reason's order; a reason no session has is left out.
+   */
+  byReason: ModelRouterReadoutReasonCount[];
+}
+/**
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutReasonCount".
+ */
+export interface ModelRouterReadoutReasonCount {
+  /**
+   * As SessionRoutingDecision.reason. An open enum.
+   */
+  reason:
+    | 'review'
+    | 'child_session'
+    | 'explicit_choice'
+    | 'runtime_not_routed'
+    | 'no_parameters'
+    | 'personal_credential'
+    | 'rated'
+    | 'rating_late'
+    | 'rating_failed'
+    | 'rating_invalid'
+    | 'uncalibrated';
+  count: number;
+}
+/**
+ * The sessions a usable rating decided (reason rated), by level.
+ */
+export interface ModelRouterLevelCounts {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
+}
+/**
+ * The rating calls of the version's sessions. Their cost is the deployment's, never a session's spend.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutRatings".
+ */
+export interface ModelRouterReadoutRatings {
+  /**
+   * Calls that returned a body.
+   */
+  answered: number;
+  /**
+   * Calls that failed.
+   */
+  failed: number;
+  /**
+   * Answers that came after the decision's deadline, recorded and never applied; a call that failed after it counts in failed alone.
+   */
+  answeredLate: number;
+  /**
+   * The priced calls' total, in USD.
+   */
+  costUsd: number;
+  /**
+   * Calls that ended with no price, not in costUsd.
+   */
+  unpricedCalls: number;
+  /**
+   * The ended calls' median latency, by nearest rank; null when none ended.
+   */
+  latencyMedianMs: number | null;
+  /**
+   * Their 95th-percentile latency, by nearest rank; null when none ended.
+   */
+  latencyP95Ms: number | null;
+}
+/**
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutPickCount".
+ */
+export interface ModelRouterReadoutPickCount {
+  /**
+   * "provider/model"; null when the default the turn would have run is the runtime's own choice.
+   */
+  model: string | null;
+  /**
+   * null for the runtime's default level.
+   */
+  effort: string | null;
+  /**
+   * As SessionRoutingDecision.source. An open enum.
+   */
+  source: 'level' | 'fallback' | 'default';
+  count: number;
+}
+/**
+ * The turns of the version's sessions that recorded the session's pick (TurnRouterRecord.pickModel): how many, and how many ran the pick's model. In shadow, the share whose pick is what they would have run anyway; in enforcing, the share that ran it.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutTurns".
+ */
+export interface ModelRouterReadoutTurns {
+  withPick: number;
+  ranPick: number;
+}
+/**
+ * The version's sessions an administrator labelled.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutLabels".
+ */
+export interface ModelRouterReadoutLabels {
+  count: number;
+  /**
+   * The level each labelled session was decided at against its label, a cell no session falls in left out, in level order.
+   */
+  byLevel: ModelRouterReadoutLabelCell[];
+}
+/**
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutLabelCell".
+ */
+export interface ModelRouterReadoutLabelCell {
+  /**
+   * The level the session was decided at.
+   */
+  level: 'XS' | 'S' | 'M' | 'L' | 'XL';
+  /**
+   * The level it was labelled with.
+   */
+  label: 'XS' | 'S' | 'M' | 'L' | 'XL';
+  count: number;
+}
+/**
+ * Calibration factors suggested from the labelled sessions rated by the version's rater (the same model, instruction and input cap), whichever version they were considered under, since the readout's instant: each level's labelled share over its mean stated probability. A level with no label keeps 1. An administrator saves them as a new version from the active one (POST /api/model-router/parameters, its calibration replaced). Fewer labels are never refused; about 80 is a useful start.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutSuggestion".
+ */
+export interface ModelRouterReadoutSuggestion {
+  /**
+   * The rater the labelled sessions were rated by.
+   */
+  raterModel: string;
+  /**
+   * The labelled sessions counted.
+   */
+  labels: number;
+  labelsByLevel: ModelRouterLevelCounts1;
+  /**
+   * The suggested factors, a calibration a version may save; null when no labelled session was counted.
+   */
+  factors: ModelRouterCalibration | null;
+  /**
+   * Whether more sessions were labelled within the window, under any version, than the suggestion reads (platform.MaxModelRouterReadoutLabels, 10,000): it then reads the newest of them.
+   */
+  truncated: boolean;
+}
+/**
+ * Of them, how many were labelled at each level.
+ */
+export interface ModelRouterLevelCounts1 {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
+}
+/**
+ * Another version replayed over the readout version's routed sessions (technical plan §50.6): each decided again from its rating as it was when it was decided (late and failed again, otherwise the distribution its rater stated), with what can be picked now at this binary's pin and the model a turn would run now without the router. As in a session, a model is picked only when a credential that is not a person's own is served for its provider, at any scope, of a kind the runtime takes; the replay reads no session's credentials and no person's own, and does not depend on who asks. Two versions whose raters differ are not comparable, and nothing is replayed.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutReplay".
+ */
+export interface ModelRouterReadoutReplay {
+  version: ModelRouterReadoutVersion;
+  comparable: boolean;
+  /**
+   * Why the two raters' answers cannot be compared: another rater model, another instruction, or another input cap; null when they can. An open enum.
+   */
+  notComparable: 'rater_model' | 'instruction' | 'input_cap' | null;
+  /**
+   * The sessions decided again; 0 when not comparable.
+   */
+  sessions: number;
+  levels: ModelRouterLevelCounts2;
+  /**
+   * Their picks under it, the most frequent first.
+   */
+  picks: ModelRouterReadoutPickCount[];
+  /**
+   * Those decided at another level than they were.
+   */
+  levelDiffers: number;
+  /**
+   * Those decided with another model or effort than they were.
+   */
+  pickDiffers: number;
+}
+/**
+ * Their levels under the replayed version.
+ */
+export interface ModelRouterLevelCounts2 {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
+}
+/**
+ * What the picks would have cost at their prices. Not measured until a turn's tokens are recorded on the turn (technical plan §46.4).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterReadoutCost".
+ */
+export interface ModelRouterReadoutCost {
+  /**
+   * not_measured: no turn's tokens are recorded to price. An open enum.
+   */
+  status: 'not_measured';
+  /**
+   * Null while not measured.
+   */
+  usd: number | null;
+}
+/**
+ * A count per level.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterLevelCounts".
+ */
+export interface ModelRouterLevelCounts3 {
+  XS: number;
+  S: number;
+  M: number;
+  L: number;
+  XL: number;
 }
 /**
  * Technical plan §46.4, §46.5: the facts of one ended turn, as the turn itself records them at dispatch and as its events land: what it was for, what ran it, which skills it was given and activated, its tokens, its cost, its duration and how it ended. It carries no content: every string is an enum, an identifier bound by a pattern (anchored at both ends, identifier characters only, its length bounded), a uuid carrying such a pattern, or a hash, never a prompt, a response, a file, a tool's input or output, a secret or a skill's description, and contractstest walks this definition and refuses any other string, any keyword it does not understand and any $ref it cannot resolve as written. Each property names the OTel attribute it maps to. Exported metrics carry only narvi.runtime.name, gen_ai.request.model, narvi.turn.purpose, narvi.skill.trigger and narvi.turn.end_state as attributes, never a repository, a session, a skill's name or a version (§46.5). It names no consumer (§46.9): whoever reads it, reads it as published here.

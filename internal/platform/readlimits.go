@@ -70,3 +70,31 @@ const (
 	MaxDecisionTraceOriginsListed  = 500
 	MaxDecisionTraceVersionsListed = 20
 )
+
+// The bounds of GET /api/model-router/readout (technical plan §50.6), on
+// top of its window (Timeouts.ModelRouterReadoutWindow). It is recomputed
+// on each request from session_routing, so these bound the work one
+// request can do, as the decision trace's aggregate bounds its own.
+//
+// MaxModelRouterReadoutSessions is the most sessions it counts of the
+// version it reads: the newest of the window, read through
+// session_routing's (parameters_id, considered_at) index, the response's
+// truncated set when the window holds more. The replay decides the same
+// sessions again, so it is bounded by the same count. A session is a
+// handful of short columns and a five-level distribution, and the replay
+// one pure decision each: a readout of 10,000 sessions and 10,000 labels,
+// replayed, answers in about half a second with the race detector on
+// (TestModelRouterReadout_Bounds logs it), and 10,000 are more than a month
+// of a deployment's sessions at the hundreds a day the router is designed
+// for.
+//
+// MaxModelRouterReadoutLabels is the most labelled sessions the suggested
+// factors read: the newest of the window, whichever version decided them,
+// through the labelled sessions' own partial index, the suggestion's
+// truncated set when there are more. A label is an administrator's, one
+// session at a time, and about 80 are a useful start: the bound is reached
+// only by a deployment labelling far past what calibration needs.
+const (
+	MaxModelRouterReadoutSessions = 10000
+	MaxModelRouterReadoutLabels   = 10000
+)
