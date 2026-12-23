@@ -23,9 +23,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,11 +230,16 @@ type transportRig struct {
 // builds an actor with no store. edits change the actor's timeouts.
 func newTransportRig(ctx context.Context, t *testing.T, storing, wired bool, edits ...func(*platform.Timeouts)) *transportRig {
 	t.Helper()
+	return newTransportRigOn(ctx, t, newTestPool(t), storing, wired, edits...)
+}
+
+// newTransportRigOn is newTransportRig on pool.
+func newTransportRigOn(ctx context.Context, t *testing.T, pool *pgxpool.Pool, storing, wired bool, edits ...func(*platform.Timeouts)) *transportRig {
+	t.Helper()
 	timeouts := platform.DefaultTimeouts()
 	for _, edit := range edits {
 		edit(&timeouts)
 	}
-	pool := newTestPool(t)
 	store, keyer := requestStoreForTest(t, pool, true)
 	rig := &transportRig{pool: pool, store: store, promptID: uuid.NewString()}
 	rig.sessionID = createSessionWithRepos(ctx, t, pool, "["+appRepo+"]")
@@ -898,7 +906,8 @@ func TestRequestStore_CallGivenUpPausesTheNext(t *testing.T) {
 
 // TestRequestSegment_AckedOnceItsFateIsSettled proves what a chunk's ack
 // says: the chunk is held, or never will be. One the store holds, a replay
-// of it and one past the turn's bound are acked; one whose write failed is
+// of it, one past the turn's bound and one of a turn whose repository was
+// turned off since are acked; one whose write failed is
 // not, its step reads incomplete, and once it is sent again the step reads
 // stored, though its manifest came before.
 func TestRequestSegment_AckedOnceItsFateIsSettled(t *testing.T) {
@@ -951,6 +960,60 @@ func TestRequestSegment_AckedOnceItsFateIsSettled(t *testing.T) {
 	send("past the turn's bound", past[0], true)
 	if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != len(chunks) {
 		t.Fatalf("%d chunks held, want the request's %d", n, len(chunks))
+	}
+
+	exec(`UPDATE turns SET request_store_bytes = 0 WHERE id = $1`, rig.turnID)
+	setRequestStore(ctx, t, rig.store, "acme/app", false)
+	send("its repository turned off since", past[0], true)
+	if n := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`); n != 0 {
+		t.Fatalf("%d chunks held once the store is off", n)
+	}
+}
+
+// commitCutter closes the next connection that commits once armed, before
+// the COMMIT leaves.
+type commitCutter struct{ armed atomic.Bool }
+
+type cutConn struct {
+	net.Conn
+	cutter *commitCutter
+}
+
+func (c cutConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("commit\x00")) && c.cutter.armed.CompareAndSwap(true, false) {
+		_ = c.Close()
+		return 0, errors.New("connection lost")
+	}
+	return c.Conn.Write(b)
+}
+
+// TestRequestSegment_NotAckedWhenItsEventIsLost proves that an event whose
+// own transaction failed at its commit, so that its chunks were never handed
+// to the store, is not acked: the agent sends them again, and they are held.
+func TestRequestSegment_NotAckedWhenItsEventIsLost(t *testing.T) {
+	ctx := context.Background()
+	cutter := &commitCutter{}
+	config := newTestPool(t).Config()
+	config.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, network, addr)
+		return cutConn{conn, cutter}, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatalf("NewWithConfig: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	rig := newTransportRigOn(ctx, t, pool, true, true)
+	sum := sha256.Sum256([]byte("one"))
+	chunk := standInSegments(rig.sessionID.String(), rig.promptID, []decisiontrace.RequestSegment{{SHA256: hex.EncodeToString(sum[:]), Data: []byte("one")}})[0]
+	cutter.armed.Store(true)
+	for i, want := range []string{"", *chunk.AckId} {
+		out := rig.send(ctx, t, 1, chunk)
+		held := rig.count(ctx, t, `SELECT count(*) FROM turn_request_segments`)
+		if out.AckID != want || held != i || cutter.armed.Load() {
+			t.Fatalf("send %d: acked %q with %d chunks held (commit cut: %v), want %q and %d", i+1, out.AckID, held, !cutter.armed.Load(), want, i)
+		}
 	}
 }
 
