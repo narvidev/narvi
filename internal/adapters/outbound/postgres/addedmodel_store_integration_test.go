@@ -120,10 +120,14 @@ func TestAddedModels_TableConstraints(t *testing.T) {
 		constraint string
 	}{
 		{"opencode", "", map[string]string{"runtime": "'opencode'"}, "added_models_runtime_pi"},
-		{"an unknown provider", "", map[string]string{"provider": "'mistral'"}, "added_models_provider_known"},
-		{"an id with a slash", "anthropic/claude", nil, "added_models_model_id_shape"},
-		{"an id in upper case", "Claude", nil, "added_models_model_id_shape"},
+		{"a provider outside the credential table", "", map[string]string{"provider": "'nvidia'"}, "added_models_provider_known"},
+		{"an id with an empty segment", "some-maker//large-1", nil, "added_models_model_id_shape"},
+		{"an id starting with a slash", "/large-1", nil, "added_models_model_id_shape"},
+		{"an id ending with a slash", "some-maker/", nil, "added_models_model_id_shape"},
+		{"an id whose segment starts with a dot", "some-maker/../large-1", nil, "added_models_model_id_shape"},
+		{"an id with a space", "large 1", nil, "added_models_model_id_shape"},
 		{"an id of 129 characters", strings.Repeat("a", 129), nil, "added_models_model_id_shape"},
+		{"an id of 129 characters in segments", strings.Repeat("a", 64) + "/" + strings.Repeat("a", 64), nil, "added_models_model_id_shape"},
 		// Postgres checks a row's CHECKs in name order, so an empty list
 		// fails the default's CHECK first: no default is declared in it.
 		{"no effort", "", map[string]string{"declared_efforts": "ARRAY[]::TEXT[]"}, "added_models_default_declared"},
@@ -148,6 +152,13 @@ func TestAddedModels_TableConstraints(t *testing.T) {
 				t.Fatalf("insert %s: %v, want %s to refuse it", tc.name, err, tc.constraint)
 			}
 		})
+	}
+
+	for _, id := range []string{"some-maker/Large-3.1", "Large-1", strings.Repeat("a", 63) + "/" + strings.Repeat("A", 64)} {
+		stmt, args := addedModelInsert(setter.ID, id, map[string]string{"provider": "'groq'"})
+		if _, err := pool.Exec(ctx, stmt, args...); err != nil {
+			t.Fatalf("groq's model %q: %v, want it admitted", id, err)
+		}
 	}
 
 	stmt, args := addedModelInsert(setter.ID, "shape-confirmed", map[string]string{"price_confirmed_by": otherID, "price_confirmed_revision": "1"})

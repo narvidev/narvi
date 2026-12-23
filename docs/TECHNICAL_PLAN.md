@@ -4084,7 +4084,8 @@ user-configurable value into `BuildImage` — rule (a), boot-time injection only
 ### 27.1 Repo/environment/global secrets
 
 **A second table, deliberately — not an extension of `provider_credentials`.** Step 53's table is
-narrow by design: its identity column is a closed Postgres ENUM of three provider names, each
+narrow by design: its identity column is a closed Postgres ENUM of three provider names (eighteen
+since Step 272's pull request 7f, the ENUM still closed), each
 mapped to fixed env-var name(s) by domain code (`providercredential.EnvVarNames`), consumed by
 exactly one process (the `opencode serve` env, `spawn.go`). A general secret inverts both
 properties: its identity IS a user-chosen env-var name, and its consumers are the whole supervised
@@ -4118,7 +4119,12 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   pi exports `PI_*` variables to the commands it runs and reads `PI_*` switches itself); the exact names `providercredential.EnvVarNames` covers
   (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, the three Google names) rejected too, so every env-var
   name has exactly one owning mechanism and a shadowing conflict between the two tables is
-  unrepresentable.
+  unrepresentable. **(Amended 2026-12-22, Step 272's pull request 7f: the table holds the providers
+  opened to pi, so their key variables, `HF_TOKEN` and `GROQ_API_KEY` among them, are rejected too.
+  A secret stored under one before is dropped at injection, by the rule below; `AGENTS.md`'s boot
+  notes name it, never its value, with the provider the name is reserved for, as they name an
+  automation's variable or a generic cloud identity binding's dropped the same way; and
+  `control-plane runtime-references` names it with who may edit it.)**
 - **The same validation runs again at the injection boundary**, not only at save time:
   sandbox-agent re-runs it over the map the delivery endpoint returns and drops what fails,
   per-entry, warn-and-continue. Save-time validation alone would make the reservation a rule
@@ -4290,7 +4296,10 @@ change, Step 272's PR 9):
   `secretHeaders` as `{"secret": NAME, "prefix": TEXT}`: a sandbox secret (§27.1), the one the
   session's commands see under that name, read at delivery so the document never holds its value,
   after the optional literal prefix (`Bearer `). A name is literal or a secret's, never both. A
-  write refuses a name no sandbox secret could have, never one not created yet; a secret the
+  write refuses a name no sandbox secret could have, never one not created yet; a document stored
+  before its name was reserved (a provider's key variable, §27.1) is still read
+  (`agentconfig.ParseStored`), and that secret is one no session has, which the warning below says,
+  naming the provider; a secret the
   session does not have at delivery leaves its server out of that sandbox, with one warning at the
   session's first turn there naming the server, the value and the secret (docs/DECISIONS.md "Where
   an MCP server's credential comes from" and "How a document names a sandbox secret"). A server
@@ -13052,8 +13061,8 @@ no migration.
 catalogue from Settings only once a turn has run on it with a price.** The generated catalogue
 (Step 271) stays the floor and is never edited; beside it, `added_models` holds the models an
 administrator added (`ActionManageAddedModels`, admin only, the owner's decision): runtime `pi`
-alone, a provider among the three Narvi delivers keys for, the provider's model id (no prefix, and
-never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
+alone, a provider among the three Narvi delivers keys for (amended below by Step 272's pull request
+7f), the provider's model id (no prefix, and never one the generated catalogue lists, 409), an optional name, the declared efforts (a non-empty
 subset of pi's seven levels, in pi's order) and a default among them, a context window from 1,024 to
 10,000,000 tokens, four base prices per million tokens (input and output above 0, cache prices 0 or
 more, exact to the micro-dollar, no tiers), and the probe repository. Nothing else reaches pi: no
@@ -13115,7 +13124,8 @@ automation's Health and its decision-inbox row name the model and why. **Not che
 provider's own billed cost. None of the three providers reports one to the pinned pi-ai (1.8.0, then
 1.10.0), which reads one only from a provider Narvi delivers no key for, and `StepFinish` has no
 field for it, so the probe records none; comparing it with the computed cost is filed for the day
-such a provider is added.
+such a provider is added (`openrouter`, since Step 272's pull request 7f, takes no added model, so no
+probe runs on it; docs/DECISIONS.md).
 **Known limits**: activation is proven on the probe repository's deployment credential, and a
 session in another repository may resolve another; an id the provider resolves as an alias of
 another model runs at the row's prices, undetected; base prices undercount a model priced higher
@@ -13209,6 +13219,30 @@ under an admitted provider's variable still does until pull request 7f reserves 
 declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
 `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
 pi declares them (pull request 7f).
+
+**Amendment (2026-12-22, Step 272's pull request 7f, docs/DECISIONS.md): Narvi's credential table
+holds the opened providers, and pi runs their models.** The fifteen join
+`provider_credential_provider` and `providercredential.AllProviders`, from which pi's declaration
+and the reserved names derive: a key is stored for one in Settings at the three scopes, as for
+`anthropic`, and its generated models pass `CheckModel` and may be `NARVI_PI_DEFAULT_MODEL`. Their
+key variables are reserved (§27.1), so every variable of `piruntime`'s key table is unset in the
+commands pi runs after the session's entries, and a sandbox secret or an automation variable stored
+under one before reaches no session: the sandbox agent drops it, says so in `AGENTS.md`, and
+`control-plane runtime-references` names each, never its value, with the provider whose credential
+replaces it, and each MCP server, generic cloud identity binding and static cluster binding that
+names such a variable. A key holding a line break or a NUL is refused at the write (400), for every
+provider; one stored before leaves its own provider out of pi's environment, logged by the
+provider's name, where it stopped every pi turn. A model may be added in Settings under any of the
+eighteen that pi serves through one API (not `fireworks` or `openrouter`), its id at most 128
+characters of segments split by `/`, in either case, and not one of the generated catalogue's in
+other capitals (409). **An agent built before this reads none of these entries, and drops the whole
+prompt that carries one**, so the control plane sends an entry of an opened provider, or whose id
+holds a slash or a capital, only to a gen whose `ready` advertised `capabilities.modelsFileOpened`;
+any other gen's turn on such a model is refused before it starts, or failed forward when re-sent,
+naming that the session's next sandbox can run it. `SESSION_CONFIG.agentRuntime.defaultModel` admits
+a slash in the id too, and is written before any agent has spoken: a sandbox image whose agent
+predates it does not boot on such a default, as it does not on any its own catalogue does not list,
+so the image is updated before the variable is set.
 
 **Amendment (2026-12-23, Step 272's pull request 7h, docs/DECISIONS.md): the release composition pass
 runs on pi.** A review session's turn needs `verdict_tool`, `review_sub_agents` and `sub_tasks`, so

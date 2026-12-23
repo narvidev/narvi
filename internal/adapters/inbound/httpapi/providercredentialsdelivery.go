@@ -96,8 +96,8 @@ import (
 )
 
 // providerCredentialsResponse is this Step's own invented, documented
-// response shape: a plain map from provider name ("google"/"anthropic"/
-// "openai") to its resolved credential value. Mirrors scmCredentialsResponse
+// response shape: a plain map from provider name (one of
+// providercredential.AllProviders) to its resolved credential value. Mirrors scmCredentialsResponse
 // 's own "small, explicit, invented wire shape" precedent (scmcredentials.go)
 // -- internal/sandboxagent/credentials' own client-side type must match
 // this exactly, the same reconciliation scmcredentials.go's own top doc

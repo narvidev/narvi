@@ -96,17 +96,20 @@ import (
 // the two; that is exactly why this returns a separate bool rather than
 // overloading a nil map to mean "failed".
 //
+// dropped is one note for AGENTS.md per variable delivered under a name no
+// session is given (droppednames.go).
+//
 // Never logs any resolved value, at any point -- only names, for
 // observability, matching fetchSandboxSecrets'/fetchProviderCredentials'
 // own identical discipline (this file's own top doc comment: not because
 // these particular values are confidential, but as the same blanket habit
 // every value threaded into a customer's own process environment gets
 // regardless).
-func fetchAutomationEnvVars(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, fetchOK bool) {
+func fetchAutomationEnvVars(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, dropped []string, fetchOK bool) {
 	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.AutomationEnvVarFetchTimeout)
 	if err != nil {
 		slog.Warn("sandbox-agent: build automation-env-vars CP client failed, booting with no automation env vars", "error", err)
-		return nil, false
+		return nil, nil, false
 	}
 
 	retryErr := platform.Retry(ctx, timeouts.AutomationEnvVarFetchMaxAttempts, timeouts.AutomationEnvVarFetchRetryBaseDelay, timeouts.AutomationEnvVarFetchRetryMaxDelay, func() error {
@@ -122,18 +125,16 @@ func fetchAutomationEnvVars(ctx context.Context, cfg boot.Config, timeouts platf
 	})
 	if retryErr != nil {
 		slog.Warn("sandbox-agent: fetch automation env vars exhausted every retry attempt, booting with no automation env vars", "error", retryErr)
-		return nil, false
+		return nil, nil, false
 	}
 
 	// Defense in depth -- see this file's own top doc comment for the
 	// full "why ValidateEnvVarShapeAndReservation, not sandboxsecret.
 	// ValidateName" reasoning (W3 fix: shape AND reservation, not
 	// reservation alone).
-	for name := range resolved {
-		if err := automation.ValidateEnvVarShapeAndReservation(name); err != nil {
-			slog.Warn("sandbox-agent: dropping delivered automation env var whose name is not injectable", "name", name, "error", err)
-			delete(resolved, name)
-		}
+	dropped = dropRefusedNames(droppedAutomationVar, resolved, automation.ValidateEnvVarShapeAndReservation)
+	for _, note := range dropped {
+		slog.Warn("sandbox-agent: dropping a delivered automation env var whose name is not injectable", "note", note)
 	}
 
 	if len(resolved) > 0 {
@@ -144,7 +145,7 @@ func fetchAutomationEnvVars(ctx context.Context, cfg boot.Config, timeouts platf
 		sort.Strings(names)
 		slog.Info("sandbox-agent: resolved automation env vars", "names", names)
 	}
-	return resolved, true
+	return resolved, dropped, true
 }
 
 // automationEnvVarSpawnEnv maps every entry in envVars onto its own

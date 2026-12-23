@@ -1,0 +1,20 @@
+-- sandboxes.models_file_opened_gen: the gen whose latest ready advertised
+-- capabilities.modelsFileOpened (technical plan §45.3), recorded as
+-- models_file_gen is (migrations/000201). An agent built before the opened
+-- providers decodes a models-file entry of the first three alone, in lower
+-- case and with no slash, and drops the whole prompt on any other: a turn
+-- on such a model is sent only to a gen recorded here.
+--
+-- # Locks
+--
+-- A nullable column with no default: a catalog change, no row rewritten.
+-- It is not in 000225's file because dispatch reads sandboxes, then
+-- added_models, in one transaction, and one file altering both in the
+-- other order could deadlock with it.
+--
+-- # Rolling deploy and rolling back
+--
+-- An older replica records nothing here, so a gen whose ready it handled
+-- runs no opened model until its next ready. The down drops the column;
+-- each gen's next ready records it again.
+ALTER TABLE sandboxes ADD COLUMN IF NOT EXISTS models_file_opened_gen INTEGER;

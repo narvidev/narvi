@@ -11,6 +11,117 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const listAgentConfigSecretNames = `-- name: ListAgentConfigSecretNames :many
+SELECT c.id, c.scope, c.scope_target_id, s.server_name::text AS server_name,
+       r.value_kind::text AS value_kind, r.value_name::text AS value_name, (r.reference->>'secret')::text AS secret_name
+FROM agent_configs c
+CROSS JOIN LATERAL jsonb_each(
+    CASE WHEN jsonb_typeof(c.document->'mcpServers') = 'object' THEN c.document->'mcpServers' ELSE '{}'::jsonb END
+) AS s(server_name, server)
+CROSS JOIN LATERAL (
+    SELECT 'env' AS value_kind, e.value_name, e.reference
+    FROM jsonb_each(CASE WHEN jsonb_typeof(s.server->'secretEnv') = 'object' THEN s.server->'secretEnv' ELSE '{}'::jsonb END) AS e(value_name, reference)
+    UNION ALL
+    SELECT 'header', h.value_name, h.reference
+    FROM jsonb_each(CASE WHEN jsonb_typeof(s.server->'secretHeaders') = 'object' THEN s.server->'secretHeaders' ELSE '{}'::jsonb END) AS h(value_name, reference)
+) AS r
+WHERE r.reference->>'secret' IS NOT NULL
+ORDER BY c.scope, c.scope_target_id NULLS FIRST, s.server_name, r.value_kind, r.value_name
+`
+
+type ListAgentConfigSecretNamesRow struct {
+	ID            pgtype.UUID `json:"id"`
+	Scope         string      `json:"scope"`
+	ScopeTargetID *string     `json:"scope_target_id"`
+	ServerName    string      `json:"server_name"`
+	ValueKind     string      `json:"value_kind"`
+	ValueName     string      `json:"value_name"`
+	SecretName    string      `json:"secret_name"`
+}
+
+// Every sandbox secret an agent configuration document names for an MCP
+// server, by scope then target, server and value: the subcommand names the
+// references no session resolves. The document's literal values are never
+// read.
+func (q *Queries) ListAgentConfigSecretNames(ctx context.Context) ([]ListAgentConfigSecretNamesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentConfigSecretNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentConfigSecretNamesRow
+	for rows.Next() {
+		var i ListAgentConfigSecretNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ScopeTargetID,
+			&i.ServerName,
+			&i.ValueKind,
+			&i.ValueName,
+			&i.SecretName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAutomationEnvVarNames = `-- name: ListAutomationEnvVarNames :many
+SELECT a.id, a.name AS automation_name, (v.entry->>'name')::text AS env_var_name,
+       a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
+FROM automations a
+CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(a.env_vars) = 'array' THEN a.env_vars ELSE '[]'::jsonb END
+) WITH ORDINALITY AS v(entry, position)
+LEFT JOIN users u ON u.id = a.created_by
+WHERE v.entry->>'name' IS NOT NULL
+ORDER BY a.name, a.id, v.position
+`
+
+type ListAutomationEnvVarNamesRow struct {
+	ID             pgtype.UUID `json:"id"`
+	AutomationName string      `json:"automation_name"`
+	EnvVarName     string      `json:"env_var_name"`
+	OwnerID        pgtype.UUID `json:"owner_id"`
+	OwnerEmail     *string     `json:"owner_email"`
+	OwnerName      *string     `json:"owner_name"`
+}
+
+// Every automation's environment variable names, with its owner, by
+// automation then in the order stored: the subcommand names the ones the
+// sandbox agent drops. Never a value.
+func (q *Queries) ListAutomationEnvVarNames(ctx context.Context) ([]ListAutomationEnvVarNamesRow, error) {
+	rows, err := q.db.Query(ctx, listAutomationEnvVarNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAutomationEnvVarNamesRow
+	for rows.Next() {
+		var i ListAutomationEnvVarNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AutomationName,
+			&i.EnvVarName,
+			&i.OwnerID,
+			&i.OwnerEmail,
+			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAutomationModelReferences = `-- name: ListAutomationModelReferences :many
 SELECT a.id, a.name, a.model_id,
        a.created_by AS owner_id, u.primary_email AS owner_email, u.display_name AS owner_name
@@ -48,6 +159,89 @@ func (q *Queries) ListAutomationModelReferences(ctx context.Context) ([]ListAuto
 			&i.OwnerID,
 			&i.OwnerEmail,
 			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCloudIdentityBindingEnvVarNames = `-- name: ListCloudIdentityBindingEnvVarNames :many
+SELECT b.id, b.scope, b.scope_target_id, (b.params->>'envVar')::text AS env_var_name
+FROM cloud_identity_bindings b
+WHERE b.kind = 'generic' AND b.params->>'envVar' IS NOT NULL
+ORDER BY b.scope, b.scope_target_id NULLS FIRST, b.id
+`
+
+type ListCloudIdentityBindingEnvVarNamesRow struct {
+	ID            pgtype.UUID               `json:"id"`
+	Scope         CloudIdentityBindingScope `json:"scope"`
+	ScopeTargetID *string                   `json:"scope_target_id"`
+	EnvVarName    string                    `json:"env_var_name"`
+}
+
+// The variable every generic cloud identity binding publishes its token's
+// path under, by scope then target: the subcommand names the ones the
+// sandbox agent refuses, leaving the binding out.
+func (q *Queries) ListCloudIdentityBindingEnvVarNames(ctx context.Context) ([]ListCloudIdentityBindingEnvVarNamesRow, error) {
+	rows, err := q.db.Query(ctx, listCloudIdentityBindingEnvVarNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCloudIdentityBindingEnvVarNamesRow
+	for rows.Next() {
+		var i ListCloudIdentityBindingEnvVarNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ScopeTargetID,
+			&i.EnvVarName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listClusterBindingSecretNames = `-- name: ListClusterBindingSecretNames :many
+SELECT b.id, b.environment_id, b.name AS cluster_name, (b.params->>'secretName')::text AS secret_name
+FROM cluster_bindings b
+WHERE b.auth_kind = 'static' AND b.params->>'secretName' IS NOT NULL
+ORDER BY b.environment_id, b.id
+`
+
+type ListClusterBindingSecretNamesRow struct {
+	ID            pgtype.UUID `json:"id"`
+	EnvironmentID string      `json:"environment_id"`
+	ClusterName   string      `json:"cluster_name"`
+	SecretName    string      `json:"secret_name"`
+}
+
+// The sandbox secret every static cluster binding reads its kubeconfig
+// from, by environment: the subcommand names the ones no session resolves.
+func (q *Queries) ListClusterBindingSecretNames(ctx context.Context) ([]ListClusterBindingSecretNamesRow, error) {
+	rows, err := q.db.Query(ctx, listClusterBindingSecretNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClusterBindingSecretNamesRow
+	for rows.Next() {
+		var i ListClusterBindingSecretNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvironmentID,
+			&i.ClusterName,
+			&i.SecretName,
 		); err != nil {
 			return nil, err
 		}
@@ -107,6 +301,46 @@ func (q *Queries) ListPendingTurnModelReferences(ctx context.Context) ([]ListPen
 			&i.OwnerID,
 			&i.OwnerEmail,
 			&i.OwnerName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSandboxSecretNames = `-- name: ListSandboxSecretNames :many
+SELECT s.id, s.scope, s.scope_target_id, s.name
+FROM sandbox_secrets s
+ORDER BY s.scope, s.scope_target_id NULLS FIRST, s.name
+`
+
+type ListSandboxSecretNamesRow struct {
+	ID            pgtype.UUID        `json:"id"`
+	Scope         SandboxSecretScope `json:"scope"`
+	ScopeTargetID *string            `json:"scope_target_id"`
+	Name          string             `json:"name"`
+}
+
+// Every sandbox secret's name with its scope, by scope then target then
+// value, encrypted or not.
+func (q *Queries) ListSandboxSecretNames(ctx context.Context) ([]ListSandboxSecretNamesRow, error) {
+	rows, err := q.db.Query(ctx, listSandboxSecretNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSandboxSecretNamesRow
+	for rows.Next() {
+		var i ListSandboxSecretNamesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ScopeTargetID,
+			&i.Name,
 		); err != nil {
 			return nil, err
 		}

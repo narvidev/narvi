@@ -13,10 +13,10 @@ import (
 // counter-reviewer sub-task's own opposing-model-family override (§26.4:
 // "family opposed to the PR's authoring model... via the engine's own
 // per-sub-agent model selection, using §25.1's credential injection +
-// §8.8's model catalog"). Exactly the three providers §25.1 wires
-// credential injection for (providercredential.AllProviders): a provider
-// Narvi delivers no credential for is never a candidate, since nothing
-// says the session can run it.
+// §8.8's model catalog"). The three providers whose every model is one
+// maker's, so a pick's family is its provider: one opened to pi since
+// (docs/DECISIONS.md, the opened providers) mostly serves several makers'
+// models, and is never a candidate.
 var counterReviewerProviderPreference = []providercredential.Provider{
 	providercredential.ProviderAnthropic,
 	providercredential.ProviderOpenAI,
@@ -38,9 +38,9 @@ var counterReviewerProviderPreference = []providercredential.Provider{
 //     NarviAuthored, session.build_model_id); most PRs are human-authored,
 //     with nothing to oppose, and nothing is recorded.
 //   - (model, review.CounterReviewPinOpposed) when a candidate of a
-//     provider other than the authoring model's was pinned. An authoring
-//     provider outside the three never excludes any of them, so any
-//     candidate opposes it.
+//     provider other than the authoring model's maker was pinned
+//     (sameFamily). An authoring model none of the three is known to make
+//     excludes none of them, so any candidate opposes it.
 //   - ("", review.CounterReviewPinSameFamily) when the authoring model is
 //     known but no candidate of another provider is left: the
 //     counter-reviewer then runs on the review's own model, which the
@@ -69,13 +69,12 @@ var counterReviewerProviderPreference = []providercredential.Provider{
 // purely because '3' precedes '4').
 func ResolveCounterReviewerModel(authoringModel string, candidates CounterCandidates) (string, review.CounterReviewPin) {
 	authoringProvider, _, ok := strings.Cut(authoringModel, "/")
-	authoringProvider = strings.ToLower(strings.TrimSpace(authoringProvider))
-	if !ok || authoringProvider == "" {
+	if !ok || strings.TrimSpace(authoringProvider) == "" {
 		return "", ""
 	}
 
 	for _, provider := range counterReviewerProviderPreference {
-		if string(provider) == authoringProvider {
+		if sameFamily(authoringModel, provider) {
 			continue
 		}
 		if modelID, ok := pickReasoningOrFirst(candidates[provider]); ok {
@@ -83,6 +82,28 @@ func ResolveCounterReviewerModel(authoringModel string, candidates CounterCandid
 		}
 	}
 	return "", review.CounterReviewPinSameFamily
+}
+
+// sameFamily reports whether provider, one of the three, is known to make
+// authoringModel: it is the model's provider, or, for a model served by
+// another, the maker its id names before the model's own name
+// ("openrouter/anthropic/claude-fable-5", "groq/openai/gpt-oss-120b"; an
+// alias of openrouter's starts with "~"). openai-codex serves OpenAI's
+// models on a linked ChatGPT account (technical plan §29). A model served
+// under a bare name says nothing of its maker ("cerebras/gpt-oss-120b"),
+// and is of no family here.
+func sameFamily(authoringModel string, provider providercredential.Provider) bool {
+	segments := strings.Split(strings.ToLower(authoringModel), "/")
+	for _, s := range segments[:len(segments)-1] {
+		s = strings.TrimPrefix(strings.TrimSpace(s), "~")
+		if s == "openai-codex" {
+			s = string(providercredential.ProviderOpenAI)
+		}
+		if s == string(provider) {
+			return true
+		}
+	}
+	return false
 }
 
 // pickReasoningOrFirst returns the counter-reviewer's own single best
