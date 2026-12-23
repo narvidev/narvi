@@ -171,37 +171,14 @@ func TestDecideArtifactEnd_Scenarios(t *testing.T) {
 	}
 }
 
-// TestIsNarrowedRequest_Exhaustive: only a mention on an existing review
-// session -- a head, no attempt, no trigger, no reminder, no composition
-// pass -- is narrowed.
-func TestIsNarrowedRequest_Exhaustive(t *testing.T) {
-	t.Parallel()
-	for mask := 0; mask < 1<<6; mask++ {
-		bit := func(i int) bool { return mask&(1<<i) != 0 }
-		f := turn.NarrowedRequestFacts{
-			ReviewSession:     bit(0),
-			IsReviewAttempt:   bit(1),
-			HasReviewHead:     bit(2),
-			HasRequestTrigger: bit(3),
-			IsReminder:        bit(4),
-			CompositionPass:   bit(5),
-		}
-		want := mask == 1|1<<2
-		if got := turn.IsNarrowedRequest(f); got != want {
-			t.Errorf("IsNarrowedRequest(%+v) = %v, want %v", f, got, want)
-		}
-	}
-}
-
 // TestIsCompositionPass_Exhaustive: only a review session's turn with a
 // head and the composition prompt, no attempt, no recorded trigger and no
-// follow-up is the release composition pass, and no turn is both it and a
-// narrowed request.
+// follow-up is the release composition pass.
 func TestIsCompositionPass_Exhaustive(t *testing.T) {
 	t.Parallel()
 	for mask := 0; mask < 1<<6; mask++ {
 		bit := func(i int) bool { return mask&(1<<i) != 0 }
-		f := turn.NarrowedRequestFacts{
+		f := turn.CompositionPassFacts{
 			ReviewSession:     bit(0),
 			IsReviewAttempt:   bit(1),
 			HasReviewHead:     bit(2),
@@ -212,9 +189,6 @@ func TestIsCompositionPass_Exhaustive(t *testing.T) {
 		want := mask == 1|1<<2|1<<5
 		if got := turn.IsCompositionPass(f); got != want {
 			t.Errorf("IsCompositionPass(%+v) = %v, want %v", f, got, want)
-		}
-		if turn.IsCompositionPass(f) && turn.IsNarrowedRequest(f) {
-			t.Errorf("%+v reads as both the composition pass and a narrowed request", f)
 		}
 	}
 }

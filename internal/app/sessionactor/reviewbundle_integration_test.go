@@ -72,10 +72,14 @@ func bundleRow(ctx context.Context, t *testing.T, pool *pgxpool.Pool, turnID pgt
 	return &row
 }
 
-// assertStoredBundle fails unless attempt, a lane's turn, has a bundle that
-// renders the very text the turn stores, and returns it.
+// assertStoredBundle fails unless attempt, a lane's turn, records a whole
+// review and has a bundle that renders the very text the turn stores, and
+// returns it.
 func assertStoredBundle(ctx context.Context, t *testing.T, pool *pgxpool.Pool, attempt sqlcgen.Turn) restdtos.ReviewEngineBundle {
 	t.Helper()
+	if stringOrEmpty(attempt.ReviewMode) != string(turn.ReviewModeWhole) {
+		t.Errorf("the attempt records the mode %q, want whole", stringOrEmpty(attempt.ReviewMode))
+	}
 	row := bundleRow(ctx, t, pool, attempt.ID)
 	if row == nil || row.Refused != nil {
 		t.Fatalf("the attempt's bundle row is %+v, want a bundle", row)

@@ -788,7 +788,7 @@ func PostReviewVerdict(
 		// reader, a failed read of the findings or of a file all leave the
 		// change unread, which never confirms and never fails the verdict.
 		// The transaction re-checks the baselines against its own read.
-		kind := reviewverdict.KindOf("", attributed.IsReviewAttempt)
+		kind := reviewverdict.KindOf(stringOrEmpty(attributed.ReviewMode), attributed.IsReviewAttempt)
 		var codeReads map[string]appreviewverdict.CodeRead
 		if kind == reviewverdict.KindWhole && verdictHeadSHA != "" && fileReader != nil && statesFixed(matchedOutcomes) {
 			if outboundNow := appplatformswitch.GitHubOutbound(ctx, switches, outbound, platformswitch.SiteReviewVerdict); outboundNow == nil {

@@ -1506,9 +1506,10 @@ not of the context: two attempts on identical code still share a context. **One 
 verdict's kind**, applied once by the verdict endpoint and recorded, and every reader reads the
 recorded kind rather than re-deriving it: a verdict takes the kind of the turn it is attributed to (a
 reminder's verdict is the reminded turn's, §36.2), and a turn records its review mode (whole, narrowed,
-delta) when it is inserted, whole exactly when it is a review attempt (`turns.is_review_attempt`: the
-mention that opens the review session, the label, the button, the automatic lane), a delta turn never
-being one. Verdicts recorded before the mode exists read as whole, which is today's behavior. Every
+delta: `turns.review_mode`, migration `000230`) when it is inserted, whole exactly when it is a review
+attempt (`turns.is_review_attempt`: the mention that opens the review session, the label, the button,
+the automatic lane), which a CHECK holds it to, so a delta turn is never one; a mention that opens a
+session whose pull request could not be read is narrowed, there being no head to review. Verdicts recorded before the mode exists read as whole, which is today's behavior. Every
 reader that orders verdicts or attempts (the check publisher's supersession, the latest-verdict
 reads, and through them MCP's result, acceptance applicability and auto-merge discovery, the
 automatic lane's comparison, a train's gate, the lifting of a block) reads whole verdicts only, since
@@ -1739,9 +1740,10 @@ and 201) appears in the readouts once recorded.
 **Each verdict's kind and each finding's presence in it (amendment, Step 207).** The verdict endpoint
 records, in the verdict's own transaction, the verdict's kind (`review_verdicts.kind`, migration
 `000207`) by §21.1b's one rule applied to the turn the verdict is attributed to: `whole` for a review
-attempt, and, until a turn records its review mode (Step 212), `unknown` for any other turn, since a
-follow-up mention is never a review attempt whether it asks for the whole pull request or a part; a
-reader that needs a whole verdict never counts `unknown`, nor a row recorded before the column (NULL).
+attempt, `narrowed` for a follow-up mention's turn and for one no review was asked of, and `unknown`
+for a turn whose recorded mode (`turns.review_mode`) this release does not know, or a follow-up
+mention's before turns recorded one (Step 212); a reader that needs a whole verdict never counts
+`unknown`, nor a row recorded before the column (NULL).
 Right after the verdict's row it records the verdict's finding history (`review_verdict_findings`):
 one row per finding the verdict reported and per stored finding it counted without restating it
 (carried over), with the severity it published or counted, the stored status and the standing the
@@ -1822,10 +1824,8 @@ atomically with the stored status, and it then stands as a fresh finding does
 still sticky). `fix_pending` and `fix_open` are kept, their fix not having landed; so are
 `fix_recorded`, which already blocks, and `rebutted`. A verdict that does not restate a finding writes
 nothing to its row: silence reopens nothing. Every verdict that restates it reopens it, whatever its
-turn: the endpoint cannot yet tell a whole re-review from a narrowed one (a follow-up mention's turn is
-never a review attempt, whether it asks for the whole pull request or a part; the verdict kind of
-§21.1b is Step 212's), reading the unknown as narrowed would leave a reverted fix non-blocking, and a
-narrowed verdict's findings weigh for eligibility like a whole one's. A counter-review addition is
+turn and its kind (§21.1b): a narrowed verdict's findings weigh for eligibility like a whole one's, and
+leaving a reverted fix non-blocking because a question found it again would lose it. A counter-review addition is
 part of its verdict, and a shadow verdict's findings count like a live one's (§30.8). Each
 publication records the head its verdict's turn was reviewed at, `review_findings.last_seen_head_sha`
 (migration `000206`, NULL when the turn recorded none, overwritten by every re-report like severity):
@@ -8920,10 +8920,8 @@ review session, so §24.9's hold covers it.
 
 **As built, for the verdict contract (the step-outcome mandate follows).** One pure decision,
 `turn.DecideArtifactEnd`, over evidence the session actor reads in the transaction that ends the turn,
-before its status is written (`artifactend.go`): whether the turn is a whole review attempt (today
-`is_review_attempt`) or a narrowed request (`turn.IsNarrowedRequest`: a mention on an existing review
-session -- a head, no attempt, no request trigger, no reminder, and not the release composition pass,
-which also records a head there); whether a verdict was recorded for it (`turns.verdict_posted_at`,
+before its status is written (`artifactend.go`): whether the turn is a whole review attempt
+(`is_review_attempt`) or a narrowed request (`review_mode`, §21.1b); whether a verdict was recorded for it (`turns.verdict_posted_at`,
 stamped by the verdict endpoint in the transaction of its outbox row, on the turn the verdict is
 attributed to, read under a row lock that stamp also takes); and what would drop a reminder. The
 evidence is read inside a savepoint: a read that fails, or a correlator that is missing, rolls back to it
@@ -13322,7 +13320,7 @@ turn of a pull request's review session with a head recorded, no review attempt,
 and no reminder, whose stored prompt names the composition findings tool and not the verdict tool. The
 verdict tool's block follows the text of every review request, and a release's diff is stripped of
 every placeholder, so neither a person's text nor a pull request's content makes one read as the
-other. A follow-up mention on a review session (`turn.IsNarrowedRequest`) stays refused on pi until
+other. A follow-up mention on a review session (`turn.ReviewModeNarrowed`) stays refused on pi until
 Step 212, which comes before Step 272's flip.
 
 ### 45.4 Phasing
