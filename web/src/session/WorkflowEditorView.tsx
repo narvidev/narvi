@@ -632,10 +632,10 @@ export function WorkflowEditorView() {
           <section className="wfmain">
             {selectedDefinition && draft ? (
               // One canvas per definition: the canvas frames its graph once,
-              // when it mounts (fitView), so the key mounts a new one, framed
-              // on its own steps, each time another definition is shown, and
-              // never for an edit, a drag, a save or a refetch of the same
-              // one. The key is the definition the draft was loaded from,
+              // when its cards are first measured, so the key mounts a new
+              // one, framed on its own steps, each time another definition
+              // is shown, and never for an edit, a drag, a save or a
+              // refetch of the same one. The key is the definition the draft was loaded from,
               // not the one picked: on the render a pick lands, the draft
               // still holds the previous definition's steps, and the new
               // canvas must never mount on them.
