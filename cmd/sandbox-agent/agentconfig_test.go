@@ -52,7 +52,7 @@ func TestBuildPiAgentConfig(t *testing.T) {
 			global:           `{"mcpServers":{"docs":{"url":"https://g.test","secretHeaders":{"Authorization":{"secret":"MISTRAL_API_KEY"}}},"gh":{"command":"gh-mcp"}},"instructions":["kept"]}`,
 			wantServers:      []string{"gh"},
 			wantInstructions: []string{"kept"},
-			wantWarnings:     []string{"names the sandbox secret MISTRAL_API_KEY, which this session does not have"},
+			wantWarnings:     []string{"names the sandbox secret MISTRAL_API_KEY, which no session is given: the name is reserved for the key of provider mistral"},
 		},
 		{
 			name: "a document this agent cannot read", fetchOK: true,

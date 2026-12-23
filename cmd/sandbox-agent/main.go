@@ -1766,8 +1766,9 @@ func run() error {
 		// for why a failed fetch deliberately does NOT add an AGENTS.md
 		// warning the way the sandbox-secrets/opencode-config fetches
 		// below still do.
-		resolvedAutomationEnvVars, automationEnvVarsFetchOK := fetchAutomationEnvVars(ctx, cfg, timeouts)
+		resolvedAutomationEnvVars, automationEnvVarsDropped, automationEnvVarsFetchOK := fetchAutomationEnvVars(ctx, cfg, timeouts)
 		bootDegradeNotes = append(bootDegradeNotes, automationEnvVarDegradeNotes(automationEnvVarsFetchOK)...)
+		bootDegradeNotes = append(bootDegradeNotes, automationEnvVarsDropped...)
 
 		// §27.1 ("sandbox secrets & opencode config", §27.1/§27.2):
 		// resolve this session's own general sandbox secrets and OpenCode
@@ -1792,7 +1793,8 @@ func run() error {
 		// var. See that function's own doc comment for why this call
 		// (not a test-reconstructed slice) is what a regression test
 		// exercises.
-		resolvedSandboxSecrets, sandboxSecretsFetchOK := fetchSandboxSecrets(ctx, cfg, timeouts)
+		resolvedSandboxSecrets, sandboxSecretsDropped, sandboxSecretsFetchOK := fetchSandboxSecrets(ctx, cfg, timeouts)
+		bootDegradeNotes = append(bootDegradeNotes, sandboxSecretsDropped...)
 		sandboxSecretEnv = automationAndSandboxSecretEnv(resolvedAutomationEnvVars, resolvedSandboxSecrets)
 		if !sandboxSecretsFetchOK {
 			// §27.1: "recorded in the boot log [already done, inside
@@ -1853,6 +1855,7 @@ func run() error {
 		if !cloudIdentityFetchOK {
 			bootDegradeNotes = append(bootDegradeNotes, "cloud identity/kubeconfig: boot-time fetch failed after retrying; this session booted with NO cloud identity env vars or kubeconfig injected (warn-and-continue degrade policy, §27.3/§27.4)")
 		} else {
+			bootDegradeNotes = append(bootDegradeNotes, cloudIdentityNameNotes(cloudIdentityDelivery.Bindings)...)
 			client, clientErr := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.CloudIdentityTokenMintTimeout)
 			if clientErr != nil {
 				slog.Warn("sandbox-agent: build cloud-identity-token CP client failed, skipping cloud identity/kubeconfig injection", "error", clientErr)
