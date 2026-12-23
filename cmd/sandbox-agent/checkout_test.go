@@ -2,7 +2,9 @@
 // running turn (checkout.go), driven through the real commandHandler with
 // a real *opencode.Adapter against a fake OpenCode whose prompt_async
 // holds the turn open until the test releases it -- handleprompt_test.go's
-// own method, with the request held instead of failed at once.
+// own method, with the request held instead of failed at once. The tests
+// that run a turn take any runtime (heldRuntime): checkout_pi_integration_
+// test.go runs them on the pinned pi.
 package main
 
 import (
@@ -71,6 +73,22 @@ func newHeldOpenCodeServer(t *testing.T) *heldOpenCodeServer {
 
 func (f *heldOpenCodeServer) release() { f.releaseOnce.Do(func() { close(f.releaseCh) }) }
 
+// heldRuntime is an agent runtime whose turn, once started, runs until
+// release is called, then ends; received is closed when the turn's prompt
+// reaches the runtime.
+type heldRuntime struct {
+	adapter  runtimeAdapter
+	received <-chan struct{}
+	release  func()
+}
+
+// newHeldOpenCode is a heldRuntime on OpenCode's adapter.
+func newHeldOpenCode(t *testing.T) heldRuntime {
+	t.Helper()
+	oc := newHeldOpenCodeServer(t)
+	return heldRuntime{adapter: newTestAdapter(t, oc.srv.URL), received: oc.received, release: oc.release}
+}
+
 // recordedBootSignals is a bootSignals that records MarkBootComplete, and
 // whether h's boot was already marked complete when it was called.
 type recordedBootSignals struct {
@@ -90,7 +108,7 @@ func (s *recordedBootSignals) MarkBootComplete() {
 // newCheckoutTestHandler is a commandHandler for one session with one repo,
 // "widgets", and a never-dialed bridge (handleprompt_test.go explains why
 // its sends are safe no-ops). adapter may be nil when no turn is run.
-func newCheckoutTestHandler(t *testing.T, adapter *opencode.Adapter) *commandHandler {
+func newCheckoutTestHandler(t *testing.T, adapter runtimeAdapter) *commandHandler {
 	t.Helper()
 	sessionCfg := sessionconfig.SessionConfig{
 		ControlPlaneWsUrl: "ws://127.0.0.1:9/sessions/test-session/ws?type=sandbox",
@@ -168,22 +186,27 @@ func TestHandleCheckout_BeforeBootCompletes(t *testing.T) {
 // TestHandleCheckout_BusyWhileATurnRuns: while a turn runs, a checkout
 // answers busy and touches nothing; once the turn has returned, it runs.
 func TestHandleCheckout_BusyWhileATurnRuns(t *testing.T) {
-	oc := newHeldOpenCodeServer(t)
-	h := newCheckoutTestHandler(t, newTestAdapter(t, oc.srv.URL))
+	checkBusyWhileTurnRuns(t, newHeldOpenCode(t))
+}
+
+// checkBusyWhileTurnRuns is the test above on rt, whatever its runtime.
+func checkBusyWhileTurnRuns(t *testing.T, rt heldRuntime) {
+	t.Helper()
+	h := newCheckoutTestHandler(t, rt.adapter)
 	checkoutBootSignals{bootSignals: &recordedBootSignals{}, handler: h}.MarkBootComplete()
 
 	h.HandlePrompt(context.Background(), sandboxws.Prompt{Type: "prompt", MessageId: "p1", SessionId: "test-session", Gen: 4, Text: "review this"})
 	select {
-	case <-oc.received:
+	case <-rt.received:
 	case <-time.After(30 * time.Second):
-		t.Fatal("the turn never reached OpenCode")
+		t.Fatal("the turn never reached the runtime")
 	}
 
 	if outcome, errText := soleRepoResult(t, h.checkout(checkoutOf("c1", "widgets"))); outcome != sandboxws.CheckoutResultReposElemOutcomeBusy || !strings.Contains(errText, "turn") {
 		t.Fatalf("while a turn runs: outcome %q, error %q, want busy because a turn is running", outcome, errText)
 	}
 
-	oc.release()
+	rt.release()
 	if err := h.group.Wait(); err != nil {
 		t.Fatalf("h.group.Wait(): %v", err)
 	}
@@ -197,24 +220,29 @@ func TestHandleCheckout_BusyWhileATurnRuns(t *testing.T) {
 // The checkout is stood in for by holding checkoutMu, as one does for its
 // whole run.
 func TestHandleCheckout_ATurnWaitsForACheckoutInProgress(t *testing.T) {
-	oc := newHeldOpenCodeServer(t)
-	h := newCheckoutTestHandler(t, newTestAdapter(t, oc.srv.URL))
+	checkTurnWaitsForCheckoutInProgress(t, newHeldOpenCode(t))
+}
+
+// checkTurnWaitsForCheckoutInProgress is the test above on rt, whatever its runtime.
+func checkTurnWaitsForCheckoutInProgress(t *testing.T, rt heldRuntime) {
+	t.Helper()
+	h := newCheckoutTestHandler(t, rt.adapter)
 
 	h.checkoutMu.Lock()
 	h.HandlePrompt(context.Background(), sandboxws.Prompt{Type: "prompt", MessageId: "p1", SessionId: "test-session", Gen: 4, Text: "review this"})
 	select {
-	case <-oc.received:
-		t.Fatal("the turn reached OpenCode while a checkout held the worktree")
+	case <-rt.received:
+		t.Fatal("the turn reached the runtime while a checkout held the worktree")
 	case <-time.After(500 * time.Millisecond):
 	}
 	h.checkoutMu.Unlock()
 
 	select {
-	case <-oc.received:
+	case <-rt.received:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the turn never started once the checkout was done")
 	}
-	oc.release()
+	rt.release()
 	if err := h.group.Wait(); err != nil {
 		t.Fatalf("h.group.Wait(): %v", err)
 	}
@@ -234,7 +262,7 @@ func newTestAdapter(t *testing.T, baseURL string) *opencode.Adapter {
 // newRepoCheckoutHandler is newCheckoutTestHandler with a real repo,
 // "widgets", in its workspace, its agent git-dir seeded, so a checkout runs
 // real git up to its fetch.
-func newRepoCheckoutHandler(t *testing.T, adapter *opencode.Adapter) *commandHandler {
+func newRepoCheckoutHandler(t *testing.T, adapter runtimeAdapter) *commandHandler {
 	t.Helper()
 	h := newCheckoutTestHandler(t, adapter)
 	h.sup = supervisor.New()
@@ -343,8 +371,13 @@ func TestHandleCheckout_RunsOffTheReadLoop(t *testing.T) {
 // only once the checkout has finished, because the checkout holds the lock
 // every turn takes to start.
 func TestHandleCheckout_ATurnWaitsForARealCheckout(t *testing.T) {
-	oc := newHeldOpenCodeServer(t)
-	h := newRepoCheckoutHandler(t, newTestAdapter(t, oc.srv.URL))
+	checkTurnWaitsForRealCheckout(t, newHeldOpenCode(t))
+}
+
+// checkTurnWaitsForRealCheckout is the test above on rt, whatever its runtime.
+func checkTurnWaitsForRealCheckout(t *testing.T, rt heldRuntime) {
+	t.Helper()
+	h := newRepoCheckoutHandler(t, rt.adapter)
 	fetches := holdFetches(t)
 	checkoutBootSignals{bootSignals: &recordedBootSignals{}, handler: h}.MarkBootComplete()
 
@@ -352,18 +385,18 @@ func TestHandleCheckout_ATurnWaitsForARealCheckout(t *testing.T) {
 	fetches.waitStarted(t)
 	h.HandlePrompt(context.Background(), sandboxws.Prompt{Type: "prompt", MessageId: "p1", SessionId: "test-session", Gen: 4, Text: "review this"})
 	select {
-	case <-oc.received:
-		t.Fatal("the turn reached OpenCode while a checkout was rewriting the worktree")
+	case <-rt.received:
+		t.Fatal("the turn reached the runtime while a checkout was rewriting the worktree")
 	case <-time.After(500 * time.Millisecond):
 	}
 
 	fetches.release()
 	select {
-	case <-oc.received:
+	case <-rt.received:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the turn never started once the checkout was done")
 	}
-	oc.release()
+	rt.release()
 	if err := h.group.Wait(); err != nil {
 		t.Fatalf("h.group.Wait(): %v", err)
 	}
