@@ -640,8 +640,8 @@ func TestKill_EndsTheReaper(t *testing.T) {
 
 // TestStop_ReaperExitsOnItsOwn: a reaper that exits on its own after Stop
 // saw it running, before the supervisor stops it, ends Stop at its exit,
-// well inside the reaper-exit bound the supervisor otherwise waits out for
-// a leader it finds already gone.
+// well inside the reaper-exit bound: it leaves nothing in its group for the
+// supervisor to wait for.
 func TestStop_ReaperExitsOnItsOwn(t *testing.T) {
 	tests := []struct {
 		name string

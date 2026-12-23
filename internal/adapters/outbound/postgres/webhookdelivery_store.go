@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // WebhookDeliveryStore is a thin, pass-through wrapper around the
@@ -66,9 +67,22 @@ func (s *WebhookDeliveryStore) GetLastInboundAt(ctx context.Context, provider st
 // webhookdeliveries.sql) for why this exists: without it, a claim that
 // wins but is never followed by successful processing would silently and
 // permanently swallow every future redelivery of that same id.
+//
+// It runs even when ctx is already cancelled (claimReleaseContext).
 func (s *WebhookDeliveryStore) Release(ctx context.Context, provider, deliveryID string) error {
+	ctx, cancel := claimReleaseContext(ctx)
+	defer cancel()
 	return s.q.ReleaseWebhookDelivery(ctx, sqlcgen.ReleaseWebhookDeliveryParams{
 		Provider:   provider,
 		DeliveryID: deliveryID,
 	})
+}
+
+// claimReleaseContext is what a claim is released on: ctx's values, without
+// its cancellation or its deadline, bounded by WebhookClaimReleaseTimeout. A
+// provider that gives up on a slow delivery closes the connection, which
+// cancels the request: that is often why the delivery failed, and a release
+// on the same context would fail with it.
+func claimReleaseContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), platform.DefaultTimeouts().WebhookClaimReleaseTimeout)
 }
