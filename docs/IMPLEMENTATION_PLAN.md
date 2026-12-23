@@ -1077,7 +1077,8 @@ beside its full review, experimentally (214, D-12).
 
 Execution order: **{206, 207} → 208**; **209 and 210 in either order → 211**, Step 210 after Step 271 (Phase 23, D-14); **190 → 213**;
 **142, 207 and 212 → 214** (a delta review is paired through 207's records, starts from the last whole
-verdict, and stays out of the readers and effects 212 sets; 208's readout shows the pairing); **212** and **215** any time. Whichever of 207 and 212 lands first adds the
+verdict, and stays out of the readers and effects 212 sets; 208's readout shows the pairing); **212** before Step 272's
+flip; **215** any time. Whichever of 207 and 212 lands first adds the
 verdict-kind column the other uses.
 
 | Step | Title | Content | Ref. |

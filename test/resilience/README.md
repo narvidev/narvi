@@ -951,6 +951,13 @@ message's `step_start` is stored in that turn.
   `web/src/session/__tests__/fixtures/toolEventsOfOneMessage.json`, which
   the web timeline, cost and header tests read.
   — in `tool_events_test.go`
+- `TestResilience_ToolEventsOfOneMessageOnPi_EachStoredOnce`: the same on
+  the pinned pi (`piruntime/`, run `npm ci` there first), its provider a
+  loopback fake. The sub-agent's message and the primary's answer to the
+  results are messages of their own, and the rows are pinned against
+  `toolEventsOfOneMessageOnPi.json`, which the web timeline and cost tests
+  read too.
+  (in `tool_events_test.go`, the runtime built in `pi_runtime_test.go`)
 
 ## Summary
 
