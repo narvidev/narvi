@@ -1057,6 +1057,9 @@ A pure decision function (same style as the domain decision functions, §3.2/§9
 
 When triggered, run one review pass over the full diff `baseRef..headRef` — not per constituent PR — with a prompt **distinct from the standard risk-map verdict**: explicitly framed around composition ("do these already-individually-correct changes conflict, duplicate, or invalidate each other's assumptions"), never re-litigating logic already approved per PR. Reuses the same LLM/review pipeline (§4.3, §8.2) with a separate, versioned prompt template (same mechanism as §8.3/§12.2 item 5).
 
+The pass runs on either agent runtime, on the release pull request's own review session: it needs no
+review capability of its runtime (§45.3's amendment of 2026-12-23).
+
 ### 15.4 Premise/shippable enrichment: a later extension, not now
 Neither the manifest check (§15.2) nor the aggregate diff review (§15.3) computes or consumes the per-PR `Shippable`/`PremiseState` structured verdict (§8.2/Step 45, §21) — both stay exactly the mechanical/compositional passes specified above, with no release-level premise or shippable score. Enriching either pass with that structured type later — e.g., rolling the constituent PRs' `Shippable` states into an aggregate read on the release cut itself — is a possible later extension if experience with the manifest/aggregate-diff passes shows it's needed. It is explicitly not part of this design and not scheduled.
 
@@ -13193,6 +13196,19 @@ under an admitted provider's variable still does until pull request 7f reserves 
 declaration is unchanged: an admitted provider's model is refused `provider_not_run`, and
 `NARVI_PI_DEFAULT_MODEL` may not name one, until Narvi's credential table holds the providers and
 pi declares them (pull request 7f).
+
+**Amendment (2026-12-23, Step 272's pull request 7h, docs/DECISIONS.md): the release composition pass
+runs on pi.** A review session's turn needs `verdict_tool`, `review_sub_agents` and `sub_tasks`, so
+pi, which declares neither of the first two, refuses it at dispatch. The release
+composition pass (§15.3) is a turn of that session and needs none of the three: it posts its findings
+to its own tool with a command. `agentruntime.Needs` asks no review capability for it
+(`TurnFacts.CompositionPass`), and the dispatch gate recognizes it with `turn.IsCompositionPass`: a
+turn of a pull request's review session with a head recorded, no review attempt, no recorded trigger
+and no reminder, whose stored prompt names the composition findings tool and not the verdict tool. The
+verdict tool's block follows the text of every review request, and a release's diff is stripped of
+every placeholder, so neither a person's text nor a pull request's content makes one read as the
+other. A follow-up mention on a review session (`turn.IsNarrowedRequest`) stays refused on pi until
+Step 212, which comes before Step 272's flip.
 
 ### 45.4 Phasing
 
