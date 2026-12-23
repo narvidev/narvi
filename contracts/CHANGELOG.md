@@ -10,6 +10,38 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.70.1]
+
+### manifest.json
+
+- Added: `openPatterns`, the patterns a later version may widen, read from
+  the merge-base manifest as `openEnums` is ("Relaxations"): a changed
+  pattern it lists is MINOR when the new pattern accepts every string the
+  old one did, which the checker proves over the two patterns, and MAJOR
+  otherwise (row 22). It lists `AddedModel.modelId`, `ModelsFileEntry.id`
+  and `SessionConfig.agentRuntime.defaultModel`.
+- Changed: `ProviderCredential.provider` and `ModelsFileEntry.provider`
+  join `openEnums`. No value is added and no pattern widened here: opening
+  one and using the opening are two different changes, and no row of the
+  rule table grades an entry, so the bump is a PATCH.
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ProviderCredential.provider`
+  is an open enum and `AddedModel.modelId` an open pattern.
+
+### sandbox-ws/v1/commands.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ModelsFileEntry.provider` is
+  an open enum and `ModelsFileEntry.id` an open pattern; an agent that
+  predates a later value refuses it with the whole command.
+
+### session-config/v1/session-config.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `agentRuntime.defaultModel` is
+  an open pattern; an agent that predates a later value refuses to boot on
+  it.
+
 ## [1.70.0]
 
 ### rest/v1/dtos.schema.json

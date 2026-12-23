@@ -2396,6 +2396,9 @@ type ReviewFinding struct {
 	DefectClassVersion    *int32             `json:"defect_class_version"`
 	RepairScope           *string            `json:"repair_scope"`
 	RepairLocator         *string            `json:"repair_locator"`
+	RethinkAfterIdentity  *string            `json:"rethink_after_identity"`
+	RethinkAfterHeadSha   *string            `json:"rethink_after_head_sha"`
+	FixedAt               pgtype.Timestamptz `json:"fixed_at"`
 }
 
 type ReviewVerdict struct {
@@ -2481,6 +2484,7 @@ type ReviewVerdictFinding struct {
 	DefectClass        *string     `json:"defect_class"`
 	DefectClassVersion *int32      `json:"defect_class_version"`
 	RepairScope        *string     `json:"repair_scope"`
+	RethinkEscalated   *bool       `json:"rethink_escalated"`
 }
 
 type Sandbox struct {

@@ -64,13 +64,21 @@ type VerdictFinding struct {
 	DefectClass        review.DefectClass
 	DefectClassVersion int
 	RepairScope        review.RepairScope
+	// RethinkEscalated is whether the server asked for a rethink of a
+	// reported finding (EscalateRepairScopes), whatever RepairScope says:
+	// true or false on every reported row of a verdict that judges
+	// (RethinkInput.Judges), nil on every other row, which the rule did not
+	// judge.
+	RethinkEscalated *bool
 }
 
 // VerdictFindings builds one verdict's history rows from what the verdict
 // endpoint computed in the verdict's transaction: view (BuildFindingsView,
 // its Reported and CarriedOver), stored (every stored finding of the pull
 // request, read after the verdict's upserts, the rows the tally read),
-// inserted (the identities this verdict's upserts created) and outcomes
+// inserted (the identities this verdict's upserts created), judged (whether
+// each reported finding was judged for a rethink, RethinkInput.Judges, whose
+// answer is its stored row's) and outcomes
 // (the verdict's stated outcomes, matched against the set its turn was
 // given, MatchOutcomes). It returns one row per reported finding, in
 // payload order, then one per carried-over finding, in the store's order,
@@ -83,7 +91,7 @@ type VerdictFinding struct {
 // recorded once, as first reported: the payload's identities are distinct
 // once validated, and a history write must never fail a verdict that
 // posted.
-func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[string]bool, outcomes []MatchedOutcome) []VerdictFinding {
+func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[string]bool, judged bool, outcomes []MatchedOutcome) []VerdictFinding {
 	byHash := make(map[string]StoredFinding, len(stored))
 	for _, s := range stored {
 		byHash[s.IdentityHash] = s
@@ -116,6 +124,10 @@ func VerdictFindings(view FindingsView, stored []StoredFinding, inserted map[str
 		if s, ok := byHash[f.IdentityHash]; ok {
 			status, standing := s.Status, s.Standing()
 			row.Status, row.Standing = &status, &standing
+		}
+		if judged {
+			escalated := byHash[f.IdentityHash].RethinkAfterIdentity != ""
+			row.RethinkEscalated = &escalated
 		}
 		out = append(out, row)
 	}

@@ -112,6 +112,11 @@ func StoredFindingsFromRows(rows []sqlcgen.ReviewFinding) []reviewpost.StoredFin
 			LastSeenHeadSHA: stringOrEmpty(r.LastSeenHeadSha),
 			RebuttedHeadSHA: stringOrEmpty(r.RebuttedHeadSha),
 			FixedHeadSHA:    stringOrEmpty(r.FixedHeadSha),
+			// §26.1: what the rethink rule reads and what it recorded.
+			FixedAt:              r.FixedAt.Time,
+			FirstSeenAt:          r.FirstSeenAt.Time,
+			RethinkAfterIdentity: stringOrEmpty(r.RethinkAfterIdentity),
+			RethinkAfterHeadSHA:  stringOrEmpty(r.RethinkAfterHeadSha),
 		})
 	}
 	return out
