@@ -14,8 +14,7 @@ import (
 // under. That is the pass the host chose when it called, not proof of what
 // its process did with the answer: a pass's reading rests on the relay's
 // count, not on the host's statement alone. Read is false when the ledger
-// could not be read whole; nothing produces a read ledger yet, so no record
-// can be read until the relay keeps one.
+// could not be read whole. internal/app/modelrelay's ReadAttempt gives it.
 type RelayLedger struct {
 	Read bool
 	// Calls counts, for each pass, the calls made under its sub-token that

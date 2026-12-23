@@ -13,6 +13,10 @@
 //   - Model.Cost, the price of that usage, and AnthropicUnbilled, the error
 //     answers that cost nothing.
 //
+// Whatever the provider, it also holds the rules of an attempt's ledger:
+// Ceilings, the most its calls may cost; Attempt.CheckCall, whether one more
+// may be made; and Model.Settle, what a call that ended is charged.
+//
 // The rule every one of them keeps: what is not certain costs the
 // reservation. A call's cost is known from a complete usage this package can
 // price, or from an answer the provider says it does not bill, and from
@@ -22,6 +26,6 @@
 // facts about the provider they rest on are recorded, each with its source,
 // in docs/DECISIONS.md.
 //
-// Nothing calls this package yet: the attempt's ledger and the relay's
-// routes come with the rest of the relay.
+// internal/app/modelrelay keeps the ledger. The relay's routes, which will
+// call both, come with the rest of the relay.
 package modelrelay
