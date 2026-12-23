@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -166,33 +164,23 @@ func TestSpool_ExistsOnlyWhileOpen(t *testing.T) {
 	}
 }
 
-// TestSpool_RemovalIsBounded: a process that keeps writing in a directory of
-// its own under the spool cannot hold its removal: closing gives up at the
-// bound, and so does the next turn's start, which then has no spool; and once
-// that process is gone, as the stopping process's commands are, what is left
-// is removed.
+// TestSpool_RemovalIsBounded: what cannot be removed within the bound does not
+// hold the spool's removal: closing gives up, and so does the next turn's
+// start, which then has no spool; and what is left goes as the process stops.
+// TestTwoUID_ACommandCannotHoldTheSpool has a command write without end.
 func TestSpool_RemovalIsBounded(t *testing.T) {
 	s := newSpool(t)
-	s.removal = 200 * time.Millisecond
 	if err := s.start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	sub := filepath.Join(s.dir, "sub")
-	stop := make(chan struct{})
-	var writers errgroup.Group
-	for w := range 4 {
-		writers.Go(func() error {
-			for i := 0; ; i++ {
-				select {
-				case <-stop:
-					return nil
-				default:
-					_ = os.MkdirAll(sub, 0o700)
-					_ = os.WriteFile(filepath.Join(sub, strconv.Itoa(w)+"-"+strconv.Itoa(i)), nil, 0o600)
-				}
-			}
-		})
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
 	}
+	for i := range 5000 {
+		write(t, filepath.Join(sub, strconv.Itoa(i)), "")
+	}
+	s.removal = time.Millisecond // some hundred files of them
 	for _, call := range []struct {
 		name string
 		do   func() error
@@ -200,7 +188,7 @@ func TestSpool_RemovalIsBounded(t *testing.T) {
 		write(t, filepath.Join(s.dir, "1.json"), "x")
 		at := time.Now()
 		if err := call.do(); err == nil {
-			t.Errorf("%s returned nil while the spool is written in", call.name)
+			t.Errorf("%s returned nil, out of time", call.name)
 		}
 		if took := time.Since(at); took > 5*time.Second {
 			t.Errorf("%s took %s, with a bound of %s", call.name, took, s.removal)
@@ -210,8 +198,6 @@ func TestSpool_RemovalIsBounded(t *testing.T) {
 			t.Errorf("read after %s failed = %v, want it closed", call.name, err)
 		}
 	}
-	close(stop)
-	_ = writers.Wait()
 	s.removal = 10 * time.Second
 	if err := s.close(true); err != nil {
 		t.Fatalf("close as the process stops: %v", err)
