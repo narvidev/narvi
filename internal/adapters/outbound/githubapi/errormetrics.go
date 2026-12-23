@@ -54,8 +54,8 @@ type operation struct {
 }
 
 // operations is every request this adapter, its git push client and the
-// GitHub App client make. TestEveryPathNamesAnOperation reads their sources
-// and fails on a path no entry covers.
+// GitHub App client make. TestEveryRequestNamesItsOperation reads their
+// sources and fails on a request no entry names after its function.
 var operations = []operation{
 	{http.MethodGet, "/repos/*/*", "get_repository"},
 	{http.MethodGet, "/repos/*/*/commits/*", "get_commit"},

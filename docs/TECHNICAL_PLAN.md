@@ -14896,7 +14896,9 @@ transaction commits. **Alerts**, all `warning` with chosen thresholds: `APIServe
 5xx other than 503 above 5% over 10 minutes with at least 20 requests, `/health` left out. A session
 that cannot be read answers 500 for it (`auth.Authenticate`), never the 401 of a signed-out person, so
 a database outage is a share of server errors. The failures answered 503 are left out with the
-refusals: a silent code host has `GitHubAPIErrorsHigh`, a silent single sign-on provider no alert;
+refusals: a silent code host has `GitHubAPIErrorsHigh`, switches that cannot be read
+`PlatformSwitchUnreadableAny`, a replica that cannot take up a sandbox's session `DBPoolSaturated` and
+`ActorLockConnLostAny`, a silent single sign-on provider no alert;
 `WebhookSignatureRejectedHigh`, 10 signature rejections of one provider in an hour;
 `GitHubAPIErrorsHigh`, 20 `rate_limited` or `server_error` in 15 minutes. The other counters are read
 on the `security` and `turns-and-delivery` dashboards.

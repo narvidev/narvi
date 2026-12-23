@@ -327,12 +327,14 @@ func (b *brokenBody) Read(p []byte) (int, error) {
 // TestCountErrors_TheCallersBody: a request whose own body breaks off, or
 // goes over the limit it is read under, while it is sent is no failure of
 // the code host; one the code host cuts short is, though its body is then
-// left unread.
+// left unread, and so is one it got whole and never answered.
 func TestCountErrors_TheCallersBody(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Hang-Up") == "" {
-			_, _ = io.Copy(io.Discard, r.Body)
-			return
+		hangUp := r.Header.Get("X-Hang-Up")
+		if hangUp != "midway" {
+			if _, err := io.Copy(io.Discard, r.Body); err != nil || hangUp == "" {
+				return
+			}
 		}
 		conn, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
@@ -346,13 +348,14 @@ func TestCountErrors_TheCallersBody(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		body   io.Reader
-		hangUp bool
+		hangUp string
 		want   metrictest.Attrs
 	}{
-		{"sent whole", io.MultiReader(strings.NewReader("a pack")), false, nil},
-		{"breaks off", &brokenBody{strings.NewReader("half a pack"), io.ErrUnexpectedEOF}, false, nil},
-		{"goes over its limit", http.MaxBytesReader(nil, io.NopCloser(strings.NewReader("a long pack")), 4), false, nil},
-		{"the code host hangs up", io.LimitReader(zeros{}, 64<<20), true, metrictest.Attrs{"op": "git_push", "class": "server_error"}},
+		{"sent whole", io.MultiReader(strings.NewReader("a pack")), "", nil},
+		{"breaks off", &brokenBody{strings.NewReader("half a pack"), io.ErrUnexpectedEOF}, "", nil},
+		{"goes over its limit", http.MaxBytesReader(nil, io.NopCloser(strings.NewReader("a long pack")), 4), "", nil},
+		{"the code host hangs up midway", io.LimitReader(zeros{}, 64<<20), "midway", metrictest.Attrs{"op": "git_push", "class": "server_error"}},
+		{"sent whole, never answered", io.MultiReader(strings.NewReader("a pack")), "after", metrictest.Attrs{"op": "git_push", "class": "server_error"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.NewRequest(http.MethodPost, srv.URL+"/acme/widgets.git/git-receive-pack", tc.body)
@@ -360,8 +363,8 @@ func TestCountErrors_TheCallersBody(t *testing.T) {
 				t.Fatal(err)
 			}
 			req.ContentLength = -1
-			if tc.hangUp {
-				req.Header.Set("X-Hang-Up", "yes")
+			if tc.hangUp != "" {
+				req.Header.Set("X-Hang-Up", tc.hangUp)
 			}
 			sent := req.Body
 			metrictest.Moved(t, "github_api_errors_total", tc.want, func() {

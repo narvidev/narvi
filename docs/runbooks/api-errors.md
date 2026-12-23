@@ -29,20 +29,28 @@ load its data.
   answer never does.
 
 - With Postgres gone, a request that carries a session cookie is answered 500
-  on every route: the session cannot be read. One without a cookie is still
-  answered 401.
+  on every route behind the sign-in: the session cannot be read. One without a
+  cookie is still answered 401.
+- The routes behind a platform switch do not get that far. Switches that
+  cannot be read count as off, so the GitHub, Slack and Linear webhooks answer
+  404, and `/mcp`, its OAuth routes (`/oauth/consent` among them) and its
+  discovery documents 503. None of these is in this alert:
+  `PlatformSwitchUnreadableAny` fires for them
+  ([platform-switches.md](platform-switches.md)).
 - A request whose client left while it was served is counted with the status
   its handler wrote to nobody, often a 500. A burst of them follows slowness,
   not a defect.
 
 503 is not in the alert, because it is mostly an answer given on purpose: a
 surface that is turned off or was never configured, a session another replica
-holds, a request its client gave up on. Three failures are answered 503 too:
+holds, a request its client gave up on. Five failures are answered 503 too:
 
 | What failed | Where it shows |
 |---|---|
 | The code host did not answer whether a person may read a repository, so a session is not created | `GitHubAPIErrorsHigh` ([github-api-errors.md](github-api-errors.md)) |
 | Postgres did not answer a repository gate | this alert: the same outage answers 500 elsewhere |
+| Postgres did not answer the platform switches, so the MCP surface reads as off | `PlatformSwitchUnreadableAny` ([platform-switches.md](platform-switches.md)) |
+| A replica could not take up the session of a sandbox that connects: its query pool is saturated, or its lock connection is lost | `DBPoolSaturated` or `ActorLockConnLostAny` ([control-plane.md](control-plane.md)), and `sandbox_ws_rejected_total{reason="actor_unavailable"}` on the `security` dashboard. The sandbox tries again by itself |
 | The single sign-on provider did not answer | **no alert**. The `control-plane` dashboard's requests by route, 503 on `/auth/oidc/login` and `/auth/oidc/callback`, and an `ERROR` line that says `oidc` and `discovery failed` |
 
 ## Remediation
@@ -55,8 +63,8 @@ holds, a request its client gave up on. Three failures are answered 503 too:
    [github-api-errors.md](github-api-errors.md),
    [slow-boot-and-spawn.md](slow-boot-and-spawn.md).
 3. **Webhook routes.** A 5xx there loses the delivery on GitHub, which does
-   not send it again by itself: redeliver from the App's settings once the
-   cause is gone.
+   not send it again by itself, and so does the 404 of a switch that could not
+   be read: redeliver from the App's settings once the cause is gone.
 
 ## Resilience scenario
 

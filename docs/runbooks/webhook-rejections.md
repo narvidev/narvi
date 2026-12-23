@@ -28,8 +28,15 @@ refused before anything was made of it.
 | `paused` | the automation the token names is paused |
 
 A delivery that could not be checked, because Postgres did not answer, is no
-rejection: it is answered 500 and read by
-[api-errors.md](api-errors.md).
+rejection, and nothing here moves:
+
+- **GitHub, Slack, Linear.** Their routes read the platform switches before
+  the signature, and switches that cannot be read count as off: the delivery
+  is answered 404, as if the route did not exist. `PlatformSwitchUnreadableAny`
+  fires: [platform-switches.md](platform-switches.md). What GitHub sent
+  meanwhile is lost the same way as a refused delivery (step 5 below).
+- **An automation's own webhook.** It has no switch and is answered 500:
+  [api-errors.md](api-errors.md).
 
 A few `signature` rejections are anyone on the internet trying a public
 endpoint. A changed secret rejects every delivery of its provider: the
