@@ -15453,8 +15453,10 @@ store call between two events, so each is given up after `RequestStoreCallTimeou
 `requestStore`, the sandbox agent makes `spool/` in the slot of the process that runs it, the runtime
 user's and private, before the prompt, and removes it at the turn's end; a sub-agent's process has its
 own, for its life. A command left running can keep writing there: the agent takes the directory from
-that user first (its owner and its modes), then removes it within `PiSpoolRemovalTimeout` (2 s), and what
-is left goes once the process has stopped and its commands are killed. Narvi's extension writes there each request it labels, the bytes its entry's digest
+that user first (its owner and its modes), then removes it within `PiSpoolRemovalTimeout` (2 s), in the
+time of what it holds however deep it is nested. What is left is tried again, within the same bound, once
+the process has stopped and its commands are killed, and goes at the latest with the next launch in the
+slot. Narvi's extension writes there each request it labels, the bytes its entry's digest
 and ranges are of, before it appends the entry. The directory is the only switch: pi serves several turns
 with one process, and without it the write fails and the turn goes on, so a turn that does not store has
 no directory, no file and no segment. The agent reads it as root while the runtime's user, any command
@@ -15471,8 +15473,10 @@ request holds the conversation before it, so what a lost connection, a store tha
 that failed left behind goes again with the next step. A step sends for `RequestSegmentSendBudget` (1 s)
 at most, read between two events, one event at least, and what is left goes with the next: the control
 plane reads a frame once it has stored the one before, so a turn's end and a Stop would otherwise wait for
-a whole request. On a store 1.8 s slower at each write, a 16 MiB request held its step 82 s, and holds it
-1.8 s with the budget. The control plane answers a `request_segment`
+a whole request. On a store 1.8 s slower at each write, a 16 MiB request held its step 82 s. With the
+budget it holds the turn's first step 1.8 s and each later one 1.8 to 4.5 s, until the store holds it whole:
+those find the connection's buffers full, and wait for the event being written when the budget ends. The
+control plane answers a `request_segment`
 after its write to the store, and acks it (`ackId`) once the fate of every chunk in it is settled: held,
 or never to be (a turn that does not store, another prompt's, the turn's bound reached). *The groups.*
 One event carries many chunks (`more`), at most `platform.MaxRequestSegmentChunkBytes` (512 KiB) of data

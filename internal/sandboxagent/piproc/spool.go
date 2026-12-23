@@ -1,6 +1,7 @@
 package piproc
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -45,7 +46,8 @@ func (p *Process) OpenSpool() error { return p.spool.start() }
 // CloseSpool takes the spool directory from the runtime's user, then removes
 // it with everything in it, giving up at the removal's bound: a command left
 // running can keep writing in a directory of its own under it. What is left
-// goes when the process stops.
+// goes when the process stops, within that bound again, and at the latest
+// with the slot, which the next launch in it makes anew.
 func (p *Process) CloseSpool() error { return p.spool.close(false) }
 
 // ReadSpool returns the bytes of the process's n-th traced request, size
@@ -108,7 +110,7 @@ func (s *spool) remove() error {
 		return fmt.Errorf("piproc: remove the spool: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	if err := emptyDir(root, ".", time.Now().Add(s.removal)); err != nil {
+	if err := emptyDir(root, time.Now().Add(s.removal)); err != nil {
 		return fmt.Errorf("piproc: remove the spool: %w", err)
 	}
 	if err := os.Remove(s.dir); err != nil {
@@ -118,41 +120,80 @@ func (s *spool) remove() error {
 	return nil
 }
 
-// emptyDir removes everything in dir, a directory inside root, until it is
-// empty or deadline has passed: os.RemoveAll has no bound, and never ends
-// against a process that keeps writing in a directory it owns. A link is
-// removed, never followed out of root, and no directory stays open while
-// another is emptied.
-func emptyDir(root *os.Root, dir string, deadline time.Time) error {
+// emptyDir removes everything in root until it is empty or deadline has
+// passed: os.RemoveAll has no bound, and never ends against a process that
+// keeps writing in a directory it owns. A link is removed, never followed
+// out of root.
+//
+// What a directory holds is removed from it, or moved up into root when it
+// is a directory that is not empty, and is emptied there in its turn. So no
+// path is longer than two names and no directory stays open while another is
+// emptied: a tree takes the time of what it holds, however deep it is.
+func emptyDir(root *os.Root, deadline time.Time) error {
 	for {
-		d, err := root.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			return err
-		}
-		names, err := d.Readdirnames(256)
-		_ = d.Close()
-		if len(names) == 0 {
-			if errors.Is(err, io.EOF) {
-				err = nil
-			}
+		names, err := someNames(root)
+		if err != nil || len(names) == 0 {
 			return err
 		}
 		for _, name := range names {
 			if !time.Now().Before(deadline) {
-				return errors.New("something still writes in it")
+				return errors.New("out of time: something still writes in it, or it holds too much")
 			}
-			path := filepath.Join(dir, name)
-			err := root.Remove(path)
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				continue
+			if !removed(root, name) {
+				if err := raise(root, name); err != nil {
+					return err
+				}
+				// Not empty yet: the next round finds it.
+				_ = root.Remove(name)
 			}
-			if err := emptyDir(root, path, deadline); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			// Written in again since: the next round finds it.
-			_ = root.Remove(path)
 		}
 	}
+}
+
+// raise removes some of what dir, a directory in root, holds, and moves up
+// into root the directories among it that are not empty.
+func raise(root *os.Root, dir string) error {
+	in, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	names, err := someNames(in)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if removed(in, name) {
+			continue
+		}
+		// Under a name nothing in root can already have.
+		if err := root.Rename(filepath.Join(dir, name), rand.Text()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// removed removes name, a file, a link or an empty directory in dir, and
+// reports whether it is gone.
+func removed(dir *os.Root, name string) bool {
+	err := dir.Remove(name)
+	return err == nil || errors.Is(err, fs.ErrNotExist)
+}
+
+// someNames returns names of what dir holds, a few hundred at most, and none
+// only once it is empty.
+func someNames(dir *os.Root) ([]string, error) {
+	d, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.Close() }()
+	names, err := d.Readdirnames(256)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return names, err
 }
 
 // read reads, as root, a directory the runtime's user writes in, which any

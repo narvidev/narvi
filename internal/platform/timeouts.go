@@ -4857,14 +4857,16 @@ type Timeouts struct {
 	// two events: the control plane reads the next frame once it has
 	// written the last to the store, so on a slow store the step, its
 	// turn's end and a Stop would wait for all of them. Past it the rest
-	// goes with the next step. Not specified in the plan; chosen as 1s: a
+	// goes with the next step. An event being written then is waited for,
+	// so a step holds for a little more on such a store. Not specified in the plan; chosen as 1s: a
 	// request of 16 MiB takes a fifth of it on a healthy store.
 	RequestSegmentSendBudget time.Duration
 	// PiSpoolRemovalTimeout bounds each removal of a turn's spool directory
 	// (internal/sandboxagent/piproc, technical plan §52.4), which a command
 	// left running can keep filling: the next prompt waits for it. What is
-	// left goes when the process stops, its commands killed. Not specified
-	// in the plan; chosen as 2s, far above what a turn leaves there.
+	// left goes when the process stops, its commands killed, within this
+	// bound again, or with the next launch in its slot. Not specified in the
+	// plan; chosen as 2s, far above what a turn leaves there.
 	PiSpoolRemovalTimeout time.Duration
 }
 

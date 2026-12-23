@@ -241,3 +241,33 @@ func TestSpool_RemovalStaysInside(t *testing.T) {
 		t.Fatalf("a file outside the spool went with it: %v", err)
 	}
 }
+
+// TestSpool_RemovesADeepTree: the removal takes the time of what is in the
+// spool, however deep a command nested it: 5,000 directories one in the
+// other, a file at each level, go well within a bound that opening each from
+// the top would pass several times over.
+func TestSpool_RemovesADeepTree(t *testing.T) {
+	s := newSpool(t)
+	if err := s.start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	// From the deepest up: no path is as long as the tree is deep.
+	top := filepath.Join(s.dir, "0")
+	if err := os.Mkdir(top, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5000 {
+		above := filepath.Join(s.dir, strconv.Itoa(i+1))
+		if err := errors.Join(os.Mkdir(above, 0o700), os.Rename(top, filepath.Join(above, "d"))); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(above, "f"), "x")
+		top = above
+	}
+	if err := s.close(false); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Lstat(s.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the spool is still there: %v", err)
+	}
+}
