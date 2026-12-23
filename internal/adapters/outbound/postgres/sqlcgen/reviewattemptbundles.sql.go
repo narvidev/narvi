@@ -47,7 +47,7 @@ type InsertReviewAttemptBundleParams struct {
 	Sha256   *string     `json:"sha256"`
 }
 
-// Technical plan §26.4 (migrations/000228_review_attempt_bundles.up.sql):
+// Technical plan §26.4 (migrations/000229_review_attempt_bundles.up.sql):
 // a review attempt's bundle, or why it has none, in the transaction that
 // creates its turn.
 func (q *Queries) InsertReviewAttemptBundle(ctx context.Context, arg InsertReviewAttemptBundleParams) error {

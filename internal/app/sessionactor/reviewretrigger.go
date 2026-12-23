@@ -584,7 +584,7 @@ func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullNam
 			"repo_full_name", repoFullName, "pr_number", prNumber)
 		return notRead
 	}
-	return reviewattempt.Read(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, repoFullName, prNumber, outbound.BotToken(), nil)
+	return reviewattempt.Read(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, repoFullName, prNumber, outbound.BotToken(), nil, true)
 }
 
 // finishReviewRetrigger is handleReviewRetriggerDebounceTimer's own act

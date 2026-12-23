@@ -1,5 +1,5 @@
 -- name: InsertReviewAttemptBundle :exec
--- Technical plan §26.4 (migrations/000228_review_attempt_bundles.up.sql):
+-- Technical plan §26.4 (migrations/000229_review_attempt_bundles.up.sql):
 -- a review attempt's bundle, or why it has none, in the transaction that
 -- creates its turn.
 INSERT INTO review_attempt_bundles (turn_id, refused, cuts, envelope, bundle, sha256)

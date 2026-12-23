@@ -25,7 +25,8 @@
 -- the diff.
 --
 -- Go writes the values; no CHECK on refused, so a later reason needs no
--- migration.
+-- migration. Nothing purges the table: a row lives as long as its turn
+-- (docs/TECHNICAL_PLAN.md §26.4 has its size).
 --
 -- # Existing rows
 --
@@ -48,7 +49,7 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 228"). With the control plane scaled to zero, either keep the
+-- version 229"). With the control plane scaled to zero, either keep the
 -- table (`migrate force` to the version before this one; this file, run
 -- again, keeps it and its rows) or run the down, which drops it.
 CREATE TABLE IF NOT EXISTS review_attempt_bundles (

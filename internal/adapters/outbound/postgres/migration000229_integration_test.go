@@ -13,7 +13,7 @@ import (
 )
 
 // reviewAttemptBundlesMigration is review_attempt_bundles' version.
-const reviewAttemptBundlesMigration = 228
+const reviewAttemptBundlesMigration = 229
 
 // TestMigrationReviewAttemptBundles_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated to

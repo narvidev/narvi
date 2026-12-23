@@ -9,7 +9,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"go.opentelemetry.io/otel"
@@ -240,6 +243,7 @@ type reader struct {
 	owner, repo string
 	number      int32
 	token       string
+	files       atomic.Int32 // how many were asked for
 }
 
 func (r *reader) GetPullRequest(_ context.Context, owner, repo string, number int32, token string) (githubapi.PullRequest, error) {
@@ -256,6 +260,7 @@ func (*reader) ResolveBranchSHA(context.Context, ports.ResolveBranchSHASpec) (st
 }
 
 func (r *reader) GetTextFile(_ context.Context, _, _, path, ref, token string, _ int) (githubapi.TextFile, bool, error) {
+	r.files.Add(1)
 	if r.filesErr != nil {
 		return githubapi.TextFile{}, false, r.filesErr
 	}
@@ -264,10 +269,10 @@ func (r *reader) GetTextFile(_ context.Context, _, _, path, ref, token string, _
 
 // TestRead_Conventions pins that a pull request read for a review comes with
 // its repository's conventions, or with why they could not be read, and that
-// neither is asked for once its head is unknown.
+// neither is asked for once its head is unknown, or for no review attempt.
 func TestRead_Conventions(t *testing.T) {
 	read := func(host *reader) reviewattempt.PullRequest {
-		return reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), "acme/widgets", 12, "bot-token", nil)
+		return reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), "acme/widgets", 12, "bot-token", nil, true)
 	}
 	if pr := read(&reader{}); pr.ConventionsErr != nil || pr.Conventions.SHA != "base" || len(pr.Conventions.Files) != 1 || pr.Conventions.Files[0].BlobSHA != "base as bot-token" {
 		t.Errorf("read %+v (%v), want AGENTS.md at the default branch, as the bot", pr.Conventions, pr.ConventionsErr)
@@ -278,6 +283,50 @@ func TestRead_Conventions(t *testing.T) {
 	}
 	if pr := read(&reader{err: failed, filesErr: failed}); pr.ConventionsErr != nil || !pr.Read {
 		t.Errorf("with no head, the conventions are read too: %+v", pr)
+	}
+	host := &reader{}
+	pr := reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), "acme/widgets", 12, "bot-token", nil, false)
+	if pr.ConventionsErr == nil || host.files.Load() != 0 || pr.Context.HeadSHA != "head" || !pr.Read {
+		t.Errorf("for no attempt, %d files are read, and the pull request is %+v; want none, and the reason", host.files.Load(), pr)
+	}
+}
+
+// silentFiles is a code host that never answers for a file, and answers for
+// the diff once a file was asked for.
+type silentFiles struct {
+	reader
+	asked chan struct{}
+	once  sync.Once
+}
+
+func (s *silentFiles) GetTextFile(ctx context.Context, _, _, _, _, _ string, _ int) (githubapi.TextFile, bool, error) {
+	s.once.Do(func() { close(s.asked) })
+	<-ctx.Done()
+	return githubapi.TextFile{}, false, ctx.Err()
+}
+
+func (s *silentFiles) GetCompareDiff(ctx context.Context, _, _, _, _, _ string) (string, bool, error) {
+	select {
+	case <-s.asked:
+		return "diff --git a/x.go b/x.go\n", false, nil
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+}
+
+// TestRead_ConventionsThatNeverCome pins that the conventions are read while
+// the diff is, and that a code host that never answers for them costs the
+// review their own bound and nothing else.
+func TestRead_ConventionsThatNeverCome(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	timeouts.GitHubConventionsTimeout, timeouts.GitHubPRDiffTimeout = 50*time.Millisecond, 10*time.Second
+	start := time.Now()
+	pr := reviewattempt.Read(context.Background(), discard, &silentFiles{asked: make(chan struct{})}, timeouts, "acme/widgets", 12, "bot-token", nil, true)
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("the read took %v, so the diff waited for the conventions or they were not bounded", took)
+	}
+	if pr.Context.Diff == "" || pr.Context.HeadSHA != "head" || !errors.Is(pr.ConventionsErr, context.DeadlineExceeded) {
+		t.Errorf("read %+v (%v), want the pull request, and conventions out of time", pr.Context, pr.ConventionsErr)
 	}
 }
 
@@ -311,7 +360,7 @@ func TestRead(t *testing.T) {
 				host = tc.host
 			}
 			stack := &review.StackContext{Position: 1, Size: 2}
-			pr := reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), tc.repo, 12, "bot-token", stack)
+			pr := reviewattempt.Read(context.Background(), discard, host, platform.DefaultTimeouts(), tc.repo, 12, "bot-token", stack, true)
 			got, read := pr.Context, pr.Read
 			if read != tc.wantRead || got.InputRead != tc.wantInput || got.HeadSHA != tc.wantHead {
 				t.Fatalf("read %v, input %s, head %q; want %v, %s, %q", read, got.InputRead, got.HeadSHA, tc.wantRead, tc.wantInput, tc.wantHead)

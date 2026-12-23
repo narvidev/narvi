@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -249,6 +250,27 @@ type SessionCoalescer struct {
 	// re-trigger reuses an ALREADY-tracked PR, which already has its own
 	// check run from whichever WINNER call first claimed it.
 	Outbox *postgres.OutboxStore
+}
+
+// asksForReview is whether m, about to be composed, will create a review
+// attempt, asked for by somebody who may: a label, or the first mention of a
+// pull request no session claims yet. It only spares the reads an attempt
+// alone needs (reviewattempt.Read): CreateOrJoin decides both for good,
+// under the claim's lock.
+func (c *SessionCoalescer) asksForReview(ctx context.Context, logger *slog.Logger, m mention, actor pgtype.UUID) bool {
+	claim, err := c.PRSessions.GetByRepoAndPRNumber(ctx, m.RepoFullName, m.PRNumber)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		logger.Warn("github: read the pull request's claim failed, its review will have no bundle", "error", err, "repo", m.RepoFullName, "pr_number", m.PRNumber)
+		return false
+	}
+	action := authz.ActionCreateSession
+	if claim.SessionID.Valid {
+		if !m.IsLabelRetrigger {
+			return false
+		}
+		action = authz.ActionRetriggerReview
+	}
+	return actorauthz.AuthorizeLinkedActor(ctx, logger, authzSurface, c.Users, actor, action, authz.Resource{})
 }
 
 // CreateOrJoin is §8.2's own per-PR coalescing entry point -- see

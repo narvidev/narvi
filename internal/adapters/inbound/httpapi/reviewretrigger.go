@@ -190,7 +190,7 @@ func RetriggerReview(pool *pgxpool.Pool, sessions *postgres.SessionStore, turns 
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 			pr.Read = true
 		case outboundNow != nil:
-			pr = reviewattempt.Read(ctx, logger, diffFetcher, timeouts, prSession.RepoFullName, prSession.PrNumber, outboundNow.BotToken(), nil)
+			pr = reviewattempt.Read(ctx, logger, diffFetcher, timeouts, prSession.RepoFullName, prSession.PrNumber, outboundNow.BotToken(), nil, true)
 		}
 		attempt := reviewattempt.Composer{
 			Findings: reviewFindings, Patterns: falsePositivePatterns, Decisions: archDecisions, Ranker: knowledgeRanker,

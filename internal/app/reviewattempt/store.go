@@ -77,7 +77,8 @@ const (
 // prompt has around a's.
 //
 // The models are fixed here, the first place the turn's own model is known:
-// a workflow step may name another than the depth's.
+// a workflow step may name another than the depth's. The attempt is counted
+// here, before tx commits: a creation rolled back after it counts too.
 func (a Attempt) Store(ctx context.Context, tx pgx.Tx, offer agentruntime.Offer, session sqlcgen.Session, turn sqlcgen.Turn, envelope Envelope) error {
 	logger := platform.Logger(ctx).With("repo_full_name", a.Request.RepoFullName, "pr_number", a.Request.PRNumber, "turn_id", turn.ID.String())
 	row := sqlcgen.InsertReviewAttemptBundleParams{TurnID: turn.ID}
@@ -86,7 +87,8 @@ func (a Attempt) Store(ctx context.Context, tx pgx.Tx, offer agentruntime.Offer,
 	}
 	bundle, refused, err := a.encoded(ctx, logger, tx, offer, session, turn)
 	if refused != "" {
-		// err names a field and a bound, never a value (ErrBundleInvalid).
+		// err names a field and a bound, never a value (ErrBundleInvalid),
+		// or is what the code host answered for the conventions.
 		logger.Warn("reviewattempt: the review has no bundle, its turn runs on the text it stores", "reason", string(refused), "error", err)
 		row.Refused = (*string)(&refused)
 	} else {
@@ -212,29 +214,29 @@ func StoredText(row sqlcgen.ReviewAttemptBundle) (string, error) {
 	return Envelope(row.Envelope).Around(RenderBundle(b)), nil
 }
 
-// Text is the text turn is sent, read in the transaction that sends it:
-// what its bundle renders to, or what the turn stores when it has none -- it
-// is no review attempt, an earlier binary created it, or its bundle was
-// refused. A stored bundle that cannot be used counts, is logged, and the
-// stored text is sent too.
-func Text(ctx context.Context, tx pgx.Tx, turn sqlcgen.Turn) (*string, error) {
+// Text is the text turn is sent, read in the transaction that sends it, and
+// whether its bundle rendered it: what that bundle renders to, or what the
+// turn stores when it has none -- it is no review attempt, an earlier binary
+// created it, or its bundle was refused. A stored bundle that cannot be used
+// counts, is logged, and the stored text is sent too.
+func Text(ctx context.Context, tx pgx.Tx, turn sqlcgen.Turn) (text *string, rendered bool, err error) {
 	if !turn.IsReviewAttempt {
-		return turn.Prompt, nil
+		return turn.Prompt, false, nil
 	}
 	row, err := postgres.NewReviewAttemptBundleStore(tx).Get(ctx, turn.ID)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.Refused != nil) {
-		return turn.Prompt, nil
+		return turn.Prompt, false, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reviewattempt: read the attempt's bundle: %w", err)
+		return nil, false, fmt.Errorf("reviewattempt: read the attempt's bundle: %w", err)
 	}
-	text, err := StoredText(row)
+	prompt, err := StoredText(row)
 	if err != nil {
 		platform.Logger(ctx).Error("reviewattempt: a review's stored bundle cannot be used, the turn is sent the text it stores", "turn_id", turn.ID.String(), "error", err)
 		count(ctx, "unusable", "none")
-		return turn.Prompt, nil
+		return turn.Prompt, false, nil
 	}
-	return &text, nil
+	return &prompt, true, nil
 }
 
 // digest is raw's sha256, in hexadecimal.

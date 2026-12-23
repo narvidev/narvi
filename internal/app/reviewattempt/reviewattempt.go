@@ -10,6 +10,7 @@ package reviewattempt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 
 	"github.com/narvidev/narvi/internal/app/ports"
@@ -79,8 +80,8 @@ type PullRequest struct {
 	// blocks and the request's text alone, with no context and no verdict
 	// instruction.
 	Read bool
-	// Conventions are the repository's, and ConventionsErr why they could
-	// not be read: no prompt shows them, so the review goes on without its
+	// Conventions are the repository's, and ConventionsErr why they were
+	// not read: no prompt shows them, so the review goes on without its
 	// bundle (RefusedConventions). Neither is read without a head.
 	Conventions    Conventions
 	ConventionsErr error
@@ -130,13 +131,19 @@ type Attempt struct {
 	GivenFindings  []string
 }
 
+// errConventionsNotAsked is why a pull request read for no review attempt
+// has no conventions.
+var errConventionsNotAsked = errors.New("reviewattempt: the conventions were not read: no review attempt was asked for")
+
 // Read reads repoFullName's pull request prNumber for a review
-// (reviewcontext.Fetch), then its repository's conventions. Its Read is
-// false, with the context that says no read was made
+// (reviewcontext.Fetch), and, for a review attempt, its repository's
+// conventions while the diff is fetched: only an attempt has a bundle, which
+// alone carries them. attempt is whether the turn will be one, asked for by
+// somebody who may. Its Read is false, with the context that says no read was made
 // (review.InputReadNotFetched), when there is no host or the repository's
 // name is not owner/name. A read that was made and failed is true, and its
 // context says so.
-func Read(ctx context.Context, logger *slog.Logger, host Host, timeouts platform.Timeouts, repoFullName string, prNumber int32, token string, stack *review.StackContext) PullRequest {
+func Read(ctx context.Context, logger *slog.Logger, host Host, timeouts platform.Timeouts, repoFullName string, prNumber int32, token string, stack *review.StackContext, attempt bool) PullRequest {
 	notRead := PullRequest{Context: review.PreFetchedContext{InputRead: review.InputReadNotFetched}}
 	if host == nil {
 		return notRead
@@ -147,10 +154,15 @@ func Read(ctx context.Context, logger *slog.Logger, host Host, timeouts platform
 			"repo_full_name", repoFullName, "pr_number", prNumber)
 		return notRead
 	}
-	pr := PullRequest{Context: reviewcontext.Fetch(ctx, logger, host, timeouts, owner, repo, prNumber, token, stack), Read: true}
-	if pr.Context.HeadSHA != "" {
-		pr.Conventions, pr.ConventionsErr = ReadConventions(ctx, host, timeouts, repoFullName, token, pr.Context)
+	pr := PullRequest{Read: true}
+	if !attempt {
+		pr.Context = reviewcontext.Fetch(ctx, logger, host, timeouts, owner, repo, prNumber, token, stack)
+		pr.ConventionsErr = errConventionsNotAsked
+		return pr
 	}
+	pr.Context = reviewcontext.Fetch(ctx, logger, host, timeouts, owner, repo, prNumber, token, stack, func(ctx context.Context, known review.PreFetchedContext) {
+		pr.Conventions, pr.ConventionsErr = ReadConventions(ctx, host, timeouts, repoFullName, token, known)
+	})
 	return pr
 }
 

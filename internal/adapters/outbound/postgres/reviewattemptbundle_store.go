@@ -10,7 +10,7 @@ import (
 )
 
 // ReviewAttemptBundleStore holds the review engine's bundle of each review
-// attempt (review_attempt_bundles, migrations/000228, technical plan
+// attempt (review_attempt_bundles, migrations/000229, technical plan
 // §26.4). It is bound to a transaction from the start: a bundle commits
 // with its turn, and is read by the dispatch that sends it.
 type ReviewAttemptBundleStore struct {

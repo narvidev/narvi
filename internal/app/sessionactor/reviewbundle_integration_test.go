@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
@@ -30,6 +33,8 @@ const (
 	bundleHead  = "cafef00dcafef00dcafef00dcafef00dcafef00d"
 	bundleBase  = "beefbeefbeefbeefbeefbeefbeefbeefbeefbeef"
 	bundleModel = "anthropic/claude-opus-4-5"
+	// bundlePiModel is the deployment's default for pi.
+	bundlePiModel = "openai/gpt-5.6"
 )
 
 // offerWithPi is a deployment that offers pi too, on defaultModel.
@@ -88,12 +93,24 @@ func assertStoredBundle(ctx context.Context, t *testing.T, pool *pgxpool.Pool, a
 
 // TestReviewBundle_StoredByTheActorsLanes pins that the automatic re-review
 // and the re-run of a request owed to a person store their attempt's bundle
-// with its turn, each naming what asked for it.
+// with its turn, each naming what asked for it: a deep review on the model
+// its depth names, and a light one, which names none, on the deployment's
+// default for pi.
 func TestReviewBundle_StoredByTheActorsLanes(t *testing.T) {
+	for _, depth := range []string{"deep", "light"} {
+		t.Run(depth, func(t *testing.T) { storedByTheActorsLanes(t, depth) })
+	}
+}
+
+func storedByTheActorsLanes(t *testing.T, depth string) {
+	// Five files changed and one in the diff: an input not read whole, which
+	// routes the review deep.
+	files, wantModel := 5, bundleModel
+	if depth == "light" {
+		files, wantModel = 1, bundlePiModel
+	}
 	host := func(head string) *fakeReviewDiffFetcher {
-		// Five files changed and one in the diff: an input not read whole,
-		// which routes the review deep.
-		return &fakeReviewDiffFetcher{nextHeadSHA: head, nextBaseRef: "main", nextDiff: oneLineReadableDiff, nextChangedFiles: 5, branchSHA: bundleBase}
+		return &fakeReviewDiffFetcher{nextHeadSHA: head, nextBaseRef: "main", nextDiff: oneLineReadableDiff, nextChangedFiles: files, branchSHA: bundleBase}
 	}
 	t.Run("automatic", func(t *testing.T) {
 		ctx := context.Background()
@@ -105,7 +122,7 @@ func TestReviewBundle_StoredByTheActorsLanes(t *testing.T) {
 		f.setPendingHeadSHA(ctx, t, bundleHead)
 		f.armDebounceTimer(ctx, t)
 		r, err := NewRegistry(ctx, pool, platform.DefaultTimeouts(), nil, nil, nil, "", nil, nil, "", nil, false, RegistryOptions{
-			ReviewDiffFetcher: host(bundleHead), GitHubOutbound: platform.MustNewGitHubOutboundConfig("test-token"), ReviewModelDeep: bundleModel,
+			ReviewDiffFetcher: host(bundleHead), GitHubOutbound: platform.MustNewGitHubOutboundConfig("test-token"), ReviewModelDeep: bundleModel, RuntimeOffer: offerWithPi(t, bundlePiModel),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -116,7 +133,7 @@ func TestReviewBundle_StoredByTheActorsLanes(t *testing.T) {
 		if err != nil || len(turns) != 1 {
 			t.Fatalf("%d turns (%v), want the re-review", len(turns), err)
 		}
-		if b := assertStoredBundle(ctx, t, pool, turns[0]); b.Head != bundleHead || string(b.Request.Trigger) != turn.RequestTriggerAuto || b.Models.Primary.Model != bundleModel {
+		if b := assertStoredBundle(ctx, t, pool, turns[0]); b.Head != bundleHead || string(b.Request.Trigger) != turn.RequestTriggerAuto || b.Models.Primary.Model != wantModel {
 			t.Errorf("the bundle is of %s, asked by %s, on %s", b.Head, b.Request.Trigger, b.Models.Primary.Model)
 		}
 	})
@@ -139,7 +156,7 @@ func TestReviewBundle_StoredByTheActorsLanes(t *testing.T) {
 		reader := movedReader(f)
 		reader.pr.HeadSHA = bundleHead // ctxMovedHead is no commit id, which a bundle names
 		rig := newOwedRig(ctx, t, pool, f.sessionID, reader, &fakeReviewRequestAuthorizer{allowed: true}, func(o *RegistryOptions) {
-			o.ReviewDiffFetcher, o.ReviewModelDeep = host(bundleHead), bundleModel
+			o.ReviewDiffFetcher, o.ReviewModelDeep, o.RuntimeOffer = host(bundleHead), bundleModel, offerWithPi(t, bundlePiModel)
 		})
 		endRunningTurn(ctx, t, f, rig)
 		waitForAttempt(ctx, t, f, moved.ID)
@@ -152,8 +169,8 @@ func TestReviewBundle_StoredByTheActorsLanes(t *testing.T) {
 		if len(turns) != 1 {
 			t.Fatalf("%d re-runs, want 1", len(turns))
 		}
-		if b := assertStoredBundle(ctx, t, pool, turns[0]); b.Head != bundleHead || string(b.Request.Trigger) != turn.RequestTriggerLabel {
-			t.Errorf("the bundle is of %s, asked by %s", b.Head, b.Request.Trigger)
+		if b := assertStoredBundle(ctx, t, pool, turns[0]); b.Head != bundleHead || string(b.Request.Trigger) != turn.RequestTriggerLabel || b.Models.Primary.Model != wantModel {
+			t.Errorf("the bundle is of %s, asked by %s, on %s", b.Head, b.Request.Trigger, b.Models.Primary.Model)
 		}
 		if !strings.HasPrefix(*turns[0].Prompt, "First: ") || strings.Count(*turns[0].Prompt, oneLineReadableDiff) != 2 {
 			t.Error("the re-run's text is not its workflow step's")
@@ -175,13 +192,44 @@ func composed(depth, authoring string) reviewattempt.Attempt {
 	return a
 }
 
+// countedBundles is what review_bundle_total has counted so far of outcome,
+// for reason.
+func countedBundles(ctx context.Context, t *testing.T, outcome, reason string) (n int64) {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := otelReader.Collect(ctx, &rm); err != nil {
+		t.Fatal(err)
+	}
+	want := attribute.NewSet(attribute.String("outcome", outcome), attribute.String("reason", reason))
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if !ok || m.Name != "review_bundle_total" {
+				continue
+			}
+			for _, point := range sum.DataPoints {
+				if point.Attributes.Equals(&want) {
+					n += point.Value
+				}
+			}
+		}
+	}
+	return n
+}
+
 // TestReviewBundle_Models pins what the models of a stored bundle are, and
 // why an attempt has none: the primary is the turn's own, or the deployment's
 // default for pi; the counter-reviewer is chosen for this attempt, on the
 // deep path alone, among what the session's credentials run -- never the
 // requester's personal link, though the claim does not name the session yet.
+// The effort is the turn's own, what was cut is kept beside either outcome,
+// and each outcome counts once.
 func TestReviewBundle_Models(t *testing.T) {
 	none := ""
+	cutShort := func(a *reviewattempt.Attempt) {
+		a.Request.Text = strings.Repeat("Review this. ", 30_000)
+		*a, a.Cuts = a.Bound()
+	}
 	for _, tc := range []struct {
 		name            string
 		light, noPi     bool
@@ -202,6 +250,8 @@ func TestReviewBundle_Models(t *testing.T) {
 		{name: "light", light: true, authoring: "openai/gpt-5.6", credentials: "anthropic:global", turnModel: bundleModel, primary: bundleModel},
 		{name: "credentials unreadable", authoring: "openai/gpt-5.6", credentials: "anthropic:global", turnModel: bundleModel, unreadable: true, primary: bundleModel},
 		{name: "the deployment's model", light: true, primary: "openai/gpt-5.6"},
+		{name: "an attempt cut short", light: true, turnModel: bundleModel, change: cutShort, primary: bundleModel},
+		{name: "an attempt cut short, refused", light: true, noPi: true, change: cutShort, refused: "model_unknown"},
 		{name: "no model named", light: true, noPi: true, refused: "model_unknown"},
 		{name: "no head", turnModel: bundleModel, change: func(a *reviewattempt.Attempt) { a.Context.HeadSHA = none }, refused: "no_head"},
 		{name: "conventions unreadable", turnModel: bundleModel, change: func(a *reviewattempt.Attempt) { a.Request.ConventionsErr = errors.New("502") }, refused: "conventions_unreadable"},
@@ -226,7 +276,7 @@ func TestReviewBundle_Models(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			offer := offerWithPi(t, "openai/gpt-5.6")
+			offer := offerWithPi(t, bundlePiModel)
 			if tc.noPi {
 				offer = narvipg.NewSessionStore(pool).RuntimeOffer()
 			}
@@ -242,6 +292,17 @@ func TestReviewBundle_Models(t *testing.T) {
 			if tc.turnModel != "" {
 				params.ModelID = &tc.turnModel
 			}
+			var effort *string
+			if !tc.light {
+				high := "high"
+				effort = &high
+			}
+			params.Effort = effort
+			outcome, reason := "stored", "none"
+			if tc.refused != "" {
+				outcome, reason = "refused", tc.refused
+			}
+			before := countedBundles(ctx, t, outcome, reason)
 			slot := reviewattempt.NewSlot()
 			var created sqlcgen.Turn
 			if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
@@ -267,8 +328,20 @@ func TestReviewBundle_Models(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("store the attempt: %v", err)
 			}
+			if got := countedBundles(ctx, t, outcome, reason) - before; got != 1 {
+				t.Errorf("review_bundle_total{%s, %s} counts %d more, want 1", outcome, reason, got)
+			}
+			row := bundleRow(ctx, t, pool, created.ID)
+			var cuts reviewattempt.Cuts
+			if row != nil && row.Cuts != nil {
+				if err := json.Unmarshal(row.Cuts, &cuts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(cuts, attempt.Cuts) {
+				t.Errorf("the row records %+v as cut, want %+v", cuts, attempt.Cuts)
+			}
 			if tc.refused != "" {
-				row := bundleRow(ctx, t, pool, created.ID)
 				if row == nil || row.Refused == nil || *row.Refused != tc.refused || row.Bundle != nil || row.Envelope != nil || row.Sha256 != nil {
 					t.Fatalf("the attempt's row is %+v, want it refused as %s", row, tc.refused)
 				}
@@ -277,6 +350,9 @@ func TestReviewBundle_Models(t *testing.T) {
 			b := assertStoredBundle(ctx, t, pool, created)
 			if b.Models.Primary.Model != tc.primary {
 				t.Errorf("the primary model is %s, want %s", b.Models.Primary.Model, tc.primary)
+			}
+			if got := b.Models.Primary.Effort; (got == nil) != (effort == nil) || (got != nil && *got != *effort) {
+				t.Errorf("the primary's effort is %v, want the turn's, %v", got, effort)
 			}
 			switch c := b.Models.CounterReviewer; {
 			case tc.counter == "" && c != nil:
@@ -369,9 +445,11 @@ func TestReviewBundle_IsWhatIsSent(t *testing.T) {
 					t.Errorf("prompt %d sends %d bytes starting %.40q, want %d starting %.40q", i, len(p.Text), p.Text, len(want), want)
 				}
 			}
+			asked := review.ReadPromptFacts(want)
+			asked.FromBundle = tc.want == ""
 			var facts review.PromptFacts
-			if err := json.Unmarshal(rig.turn(ctx, t).ReviewPromptFacts, &facts); err != nil || facts != review.ReadPromptFacts(want) {
-				t.Errorf("the turn records %+v (%v), want what the text sent asks, %+v", facts, err, review.ReadPromptFacts(want))
+			if err := json.Unmarshal(rig.turn(ctx, t).ReviewPromptFacts, &facts); err != nil || facts != asked {
+				t.Errorf("the turn records %+v (%v), want what the text sent asks, %+v", facts, err, asked)
 			}
 		})
 	}

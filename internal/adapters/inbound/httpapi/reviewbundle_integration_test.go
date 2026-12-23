@@ -18,7 +18,9 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewattempt"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/turn"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 // TestRetriggerReview_StoresTheAttemptsBundle asks for a re-review on the
@@ -54,6 +56,32 @@ func TestRetriggerReview_StoresTheAttemptsBundle(t *testing.T) {
 	}
 	if !strings.HasPrefix(*created.Prompt, "First: ") || strings.Count(*created.Prompt, "+{{prompt}}") != 2 {
 		t.Error("the turn's text is not its step's, or the diff was read as a template")
+	}
+}
+
+// TestRetriggerReview_ALightReviewsBundle: a light review names no model, so
+// its bundle names the deployment's default for pi, and no effort.
+func TestRetriggerReview_ALightReviewsBundle(t *testing.T) {
+	const repo, pr, piModel = "acme/stored-light", int32(934), "openai/gpt-5.6"
+	rig := newTestRig(t, func(r *testRig) {
+		offer, err := platform.Config{AgentRuntimeDefault: agentruntime.OpenCode, PiDefaultModel: piModel}.RuntimeOffer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.sessions = r.sessions.WithRuntimeOffer(offer)
+		r.diffFetcher = &fakeReviewContextFetcher{diff: "diff --git a/x.go b/x.go\n+hello\n", resolveBranchSHA: strings.Repeat("b", 40),
+			pr: githubapi.PullRequest{HeadSHA: strings.Repeat("a", 40), BaseRef: "main", DefaultBranch: "main", Title: "feat: retry", ChangedFiles: 1}}
+	})
+	ctx := context.Background()
+	owner, _ := rig.createAuthenticatedUser(ctx, t)
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	session := rig.createOwnedGitHubReviewSession(ctx, t, owner.ID, repo, pr)
+	if status := rig.doJSON(t, http.MethodPost, "/api/sessions/"+session.ID.String()+"/review/retrigger", nil, nil, token); status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	created, b := storedBundle(ctx, t, rig.pool, session.ID)
+	if created.ModelID != nil || b.Models.Primary.Model != piModel || b.Models.Primary.Effort != nil {
+		t.Errorf("the turn names the model %v and its bundle %+v, want none and %s", created.ModelID, b.Models.Primary, piModel)
 	}
 }
 
