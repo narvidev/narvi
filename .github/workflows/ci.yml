@@ -778,7 +778,8 @@ jobs:
       # internal/sandboxagent/gitdir/, githarden/ and supervisor/, and the
       # push (cmd/sandbox-agent/push*), are here because they run the
       # image's own git (the check below): a change to any of them is a
-      # change to what it proves.
+      # change to what it proves. cmd/sandbox-agent/piinstall* is what the
+      # builder's check of test variables is about.
       - name: Check for changes to the image, the runtime or sandbox-agent's git bridge
         id: changes
         env:
@@ -786,7 +787,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/ 'cmd/sandbox-agent/push*')
+          paths=(deploy/sandbox-image/ piruntime/ internal/sandboxagent/gitdir/ internal/sandboxagent/githarden/ internal/sandboxagent/supervisor/ 'cmd/sandbox-agent/push*' 'cmd/sandbox-agent/piinstall*')
           if git diff --name-only "$BASE" "$HEAD" -- "${paths[@]}" | grep -q .; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
@@ -940,6 +941,21 @@ jobs:
             exit 1
           fi
           echo "sandbox-agent version: $got"
+          # This binary reads nothing meant for tests: what lets a test tell
+          # the agent where pi is exists in integration builds alone
+          # (cmd/sandbox-agent/piinstall_integration.go). The first count
+          # shows the search reads the binary.
+          names() { docker run --rm --network=none narvi-sandbox-builder:ci sh -c 'grep -a -o "$1" /out/sandbox-agent | wc -l' sh "$1"; }
+          if [ "$(names NARVI_SESSION_CONFIG)" -eq 0 ]; then
+            echo "::error::the search for a name in sandbox-agent finds none it holds"
+            exit 1
+          fi
+          hooks="$(names NARVI_TEST_)"
+          if [ "$hooks" -ne 0 ]; then
+            echo "::error::the image's sandbox-agent names a test variable (NARVI_TEST_...) $hooks times"
+            exit 1
+          fi
+          echo "sandbox-agent names no test variable"
           # refuses VALUE FIRST_LINE: the build fails on VALUE, with the
           # stage's own message naming its first line.
           refuses() {
