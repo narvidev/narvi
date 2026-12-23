@@ -183,6 +183,10 @@ type testRig struct {
 	prSessions *narvipg.GitHubPRSessionStore
 
 	diffFetcher reviewcontext.Fetcher
+	// knowledgeRanker and reviewModelDeep are what the re-review route is
+	// wired with, unset by default, as a deployment that configures neither.
+	knowledgeRanker ports.KnowledgeRanker
+	reviewModelDeep string
 	// outbound is §12.5's GitHub outbound axis, handed to the review
 	// readout, re-review and verdict routes. Defaults to a real config
 	// (GitHub outbound on), so a test that sets diffFetcher gets the live
@@ -702,7 +706,7 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 		// SizeExclusions is the deployment's default size patterns, the
 		// value serve.go wires from platform.Config when
 		// NARVI_REVIEW_SIZE_EXCLUDED_PATHS is unset.
-		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(rig.pool, rig.sessions, rig.turns, rig.plans, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), rig.prSessions, rig.diffFetcher, rig.reviewFindings, rig.falsePositivePatterns, rig.reviewVerdicts, nil, rig.outbound, rig.githubSwitches, platform.DefaultTimeouts(), appreviewtriage.Deps{RepoSettings: rig.repoSettings, ReviewVerdicts: rig.reviewVerdicts, SizeExclusions: domainreviewtriage.DefaultSizeExclusions()}, ""))
+		r.Post("/{sessionID}/review/retrigger", httpapi.RetriggerReview(rig.pool, rig.sessions, rig.turns, rig.plans, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), rig.prSessions, rig.diffFetcher, rig.reviewFindings, rig.falsePositivePatterns, rig.reviewVerdicts, rig.knowledgeRanker, rig.outbound, rig.githubSwitches, platform.DefaultTimeouts(), appreviewtriage.Deps{RepoSettings: rig.repoSettings, ReviewVerdicts: rig.reviewVerdicts, Artifacts: rig.artifacts, Sessions: rig.sessions, SizeExclusions: domainreviewtriage.DefaultSizeExclusions()}, rig.reviewModelDeep))
 		// review readout (§26.1's merge readout, §12.2 item 2) -- see
 		// reviewreadout.go's own doc comment. rig.diffFetcher/rig.
 		// positionResolver default nil, mirroring review/retrigger's own

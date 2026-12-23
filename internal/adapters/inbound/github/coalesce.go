@@ -407,7 +407,7 @@ type SessionCoalescer struct {
 // when headInBase is true (repairHeadBranch).
 //
 // reviewHeadSHA is the commit
-// SHA handler.go's own reviewcontext.Fetch call just anchored req.Prompt's
+// SHA handler.go's own read of the pull request just anchored req.Prompt's
 // own pre-fetched diff to (empty when that fetch failed/never ran) --
 // threaded through to whichever of the two branches below actually
 // creates the new turn (ChildSessionOptions.ReviewHeadSHA on the WINNER
@@ -444,7 +444,7 @@ type SessionCoalescer struct {
 // knowledgeMode/knowledgeDecisionJSON (§31.2/§31.6) mirror
 // reviewDepth/triageRecordJSON's own identical "resolved upstream, just
 // threaded through and persisted here" shape, one pair further --
-// handler.go's own FetchPriorArchDecisions call resolves both BEFORE
+// handler.go's composed attempt (internal/app/reviewattempt) resolves both BEFORE
 // review.RenderTurnPrompt renders req.Prompt, for the identical D2-fix
 // reason reviewDepth/triageRecordJSON already do: the prompt this
 // function's own WINNER/REUSE branches persist is the EXACT text the
