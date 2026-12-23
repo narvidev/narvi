@@ -68,7 +68,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 
 		backoff = b.reconnectMinBackoff
 
-		runErr := b.runConnection(ctx, conn, frameWriteBound(resp))
+		runErr := b.runConnection(ctx, conn, termsOf(resp))
 		if errors.Is(runErr, ErrShutdownRequested) {
 			return ErrShutdownRequested
 		}
@@ -100,6 +100,39 @@ func (b *Bridge) dial(ctx context.Context) (*websocket.Conn, *http.Response, err
 	header.Set("X-Sandbox-Gen", strconv.Itoa(b.sessionGen))
 
 	return websocket.Dial(dialCtx, b.dialURL, &websocket.DialOptions{HTTPClient: b.httpClient, HTTPHeader: header})
+}
+
+// requestSegmentEventType is the event admits holds back (technical plan
+// §52.4).
+const requestSegmentEventType = "request_segment"
+
+// connTerms is what the control plane stated of one connection in the
+// response to its handshake: how this agent may write on it.
+type connTerms struct {
+	// bound is the largest message the control plane reads on it
+	// (frameWriteBound).
+	bound int
+	// requestSegments: the control plane consumes request_segment events
+	// (platform.RequestSegmentsHeader).
+	requestSegments bool
+}
+
+// termsOf reads the terms of the connection whose handshake answered resp.
+// Whatever it does not state reads as an older control plane's: the
+// library's read limit, and no request_segment.
+func termsOf(resp *http.Response) connTerms {
+	return connTerms{
+		bound: frameWriteBound(resp),
+		requestSegments: resp != nil &&
+			strings.TrimSpace(resp.Header.Get(platform.RequestSegmentsHeader)) == platform.RequestSegmentsHeaderValue,
+	}
+}
+
+// admits reports whether entry may be written on a connection of terms t:
+// every entry but a request_segment, which needs a control plane that
+// stated it consumes them.
+func (t connTerms) admits(entry outboundEntry) bool {
+	return t.requestSegments || !entry.requestSegment
 }
 
 // frameWriteBound returns the largest message the control plane reads on
@@ -164,12 +197,12 @@ func nextBackoff(current, maxBackoff time.Duration) time.Duration {
 // are read only after the replay, which the hold in enqueue keeps to one
 // pass over what was buffered plus at most one entry per sender.
 //
-// writeBound is the largest message the control plane reads on conn
-// (frameWriteBound): every buffered entry written on conn, replayed or
-// live, is fitted to it (Fit), and published with conn for live sends.
-// ready and heartbeats are written as they are: each is far below the
-// smallest bound a control plane has ever read at.
-func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, writeBound int) error {
+// terms is what conn's handshake stated (termsOf), published with conn for
+// live sends: every buffered entry written on conn, replayed or live, is
+// fitted to its bound (Fit), and a request_segment is written only when it
+// says so (admits). ready and heartbeats are written as they are: each is
+// far below the smallest bound a control plane has ever read at.
+func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, terms connTerms) error {
 	defer b.setConn(nil)
 	defer func() { _ = conn.CloseNow() }()
 
@@ -187,7 +220,7 @@ func (b *Bridge) runConnection(ctx context.Context, conn *websocket.Conn, writeB
 	if err := b.sendBootStartAfterReady(ctx, conn, &heartbeats); err != nil {
 		return fmt.Errorf("wsbridge: send boot-start heartbeat: %w", err)
 	}
-	if err := b.flushBuffer(ctx, conn, writeBound); err != nil {
+	if err := b.flushBuffer(ctx, conn, terms); err != nil {
 		return fmt.Errorf("wsbridge: flush buffered events: %w", err)
 	}
 
@@ -295,15 +328,17 @@ func (b *Bridge) sendReady(ctx context.Context, conn *websocket.Conn) error {
 // and no more. A failed write ends the replay too, releasing the held
 // sends; their entries stay buffered for the next connection.
 //
-// Every entry is written fitted to bound, the largest message the control
-// plane reads on conn (Fit): cut when it is over, even when an earlier
+// Every entry is written fitted to terms.bound, the largest message the
+// control plane reads on conn (Fit): cut when it is over, even when an earlier
 // connection that read more wrote it whole, since nothing tells this agent
 // that write was stored. An entry that cannot be fitted is skipped -- it
 // stays buffered for a later connection that reads more, and the replay
 // goes on to the next entry, so nothing behind it waits -- and a warning
 // naming it goes out once (warnOnce), which this replay writes itself,
-// after every older entry.
-func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, bound int) (err error) {
+// after every older entry. A request_segment is skipped the same way, with
+// no warning, on a connection whose control plane did not state that it
+// consumes them (terms.admits), whatever an earlier one was written.
+func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, terms connTerms) (err error) {
 	b.connMu.Lock()
 	b.replayDone = make(chan struct{})
 	b.connMu.Unlock()
@@ -330,7 +365,7 @@ func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, bound in
 				b.replayCaughtUpHook()
 			}
 			b.conn = conn
-			b.connBound = bound
+			b.connTerms = terms
 			b.endReplay()
 			b.connMu.Unlock()
 			return nil
@@ -339,9 +374,12 @@ func (b *Bridge) flushBuffer(ctx context.Context, conn *websocket.Conn, bound in
 
 		for _, entry := range pending {
 			nextSeq = entry.seq + 1
-			payload, _, ok := Fit(entry.payload, bound, entry.cutPath)
+			if !terms.admits(entry) {
+				continue
+			}
+			payload, _, ok := Fit(entry.payload, terms.bound, entry.cutPath)
 			if !ok {
-				b.warnOnce(entry, bound)
+				b.warnOnce(entry, terms.bound)
 				continue
 			}
 			if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
