@@ -22,6 +22,12 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `xiaomi` (MINOR, row 11, open enums).
 - Changed: `AddedModel.modelId` accepts slashes and capitals (MINOR, row 22,
   an open pattern).
+- Changed, descriptions only (PATCH, row 35): `CreateAddedModelRequest` says
+  which providers and ids the server takes, and that an id differing from a
+  generated one only in its capitals is refused 409;
+  `CreateProviderCredentialRequest.value` and
+  `UpdateProviderCredentialRequest.value` say that a line break is refused
+  400, as a NUL byte is.
 
 ### sandbox-ws/v1/commands.schema.json
 

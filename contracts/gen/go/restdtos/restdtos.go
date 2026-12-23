@@ -3616,10 +3616,10 @@ func (j *ConfirmUploadResponse) UnmarshalJSON(value []byte) error {
 // POST /api/models/added's request body: adds a model to pi beside its generated
 // catalogue, at revision 1, its prices set by the caller (admin only,
 // authz.ActionManageAddedModels). A field it breaks is refused 422 naming the
-// field ("declaredEfforts: ..."); an id the generated catalogue lists, or one
-// already added under this provider, is refused 409. Answers 201 with the
-// AddedModel, inactive: awaiting_confirmation when a price is outside the band,
-// probe_pending otherwise.
+// field ("declaredEfforts: ..."); an id the generated catalogue lists, whatever
+// the capitals of either, or one already added under this provider, is refused
+// 409. Answers 201 with the AddedModel, inactive: awaiting_confirmation when a
+// price is outside the band, probe_pending otherwise.
 type CreateAddedModelRequest struct {
 	// From 1,024 to 10,000,000 tokens.
 	ContextWindow int `json:"contextWindow" yaml:"contextWindow" mapstructure:"contextWindow"`
@@ -3631,8 +3631,9 @@ type CreateAddedModelRequest struct {
 	// One of declaredEfforts.
 	DefaultEffort string `json:"defaultEffort" yaml:"defaultEffort" mapstructure:"defaultEffort"`
 
-	// The provider's id of the model: 1 to 128 characters of a-z, 0-9, '.', '_', ':'
-	// or '-', starting with a letter or digit; no provider prefix.
+	// The provider's id of the model, with no provider prefix: 1 to 128 characters,
+	// letters, digits, '.', '_', ':' or '-', in segments split by '/', each starting
+	// with a letter or a digit.
 	ModelId string `json:"modelId" yaml:"modelId" mapstructure:"modelId"`
 
 	// An optional display name: at most 200 characters, no leading or trailing space,
@@ -3645,7 +3646,9 @@ type CreateAddedModelRequest struct {
 	// The https clone URL of the repository the probe session runs in.
 	ProbeRepoUrl string `json:"probeRepoUrl" yaml:"probeRepoUrl" mapstructure:"probeRepoUrl"`
 
-	// anthropic, google or openai.
+	// A provider of AddedModel.provider whose models pi serves through one API, so
+	// neither fireworks nor openrouter: refused 422 otherwise, the refusal saying
+	// why.
 	Provider string `json:"provider" yaml:"provider" mapstructure:"provider"`
 }
 
@@ -4070,7 +4073,9 @@ type CreateProviderCredentialRequest struct {
 	// response. Must not contain a NUL byte (U+0000) -- an embedded NUL later breaks
 	// os/exec when the resolved value is written into a spawned sandbox's cmd.Env
 	// (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv); the httpapi
-	// handler enforces this same rule server-side regardless of this pattern.
+	// handler enforces this same rule server-side regardless of this pattern, and
+	// refuses a line break too (400), which no provider's authentication header can
+	// hold.
 	Value string `json:"value" yaml:"value" mapstructure:"value"`
 }
 
@@ -24883,8 +24888,9 @@ func (j *UpdatePreviewConfigRequest) UnmarshalJSON(value []byte) error {
 type UpdateProviderCredentialRequest struct {
 	// The new plaintext credential value, replacing the old one -- same
 	// encrypt-immediately, never-logged, never-echoed handling as
-	// CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) exclusion
-	// -- see CreateProviderCredentialRequest.value's own description for why.
+	// CreateProviderCredentialRequest.value, and the same NUL-byte (U+0000) and
+	// line-break exclusion -- see CreateProviderCredentialRequest.value's own
+	// description for why.
 	Value string `json:"value" yaml:"value" mapstructure:"value"`
 }
 
