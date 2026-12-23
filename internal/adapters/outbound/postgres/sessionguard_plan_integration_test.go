@@ -535,7 +535,7 @@ func TestSessionGuardFacts_ReadsTheSessionsOwnTurns(t *testing.T) {
 				return err
 			},
 			args: func(p guardPlanProbe) string {
-				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
+				return fmt.Sprintf("'%s'::uuid, 'pending', NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, NULL, NULL, NULL, NULL, NULL, NULL", p.sessionID.String())
 			},
 		},
 		{
