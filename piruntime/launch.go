@@ -57,6 +57,8 @@ const (
 //	              or the ChatGPT link's access token (AuthFile)
 //	  home/       root, 0555, empty: pi's own HOME
 //	  tmp/        the runtime's user, 0700: pi's own TMPDIR
+//	  spool/      the runtime's user, 0700: each provider request, on a
+//	              turn that stores them and only for its time (Spool)
 //
 // pi locks auth.json by creating auth.json.lock beside the resolved file,
 // which is why auth/ is the runtime user's. API keys reach pi by
@@ -92,6 +94,12 @@ func (s Slot) Home() string { return filepath.Join(s.Dir, "home") }
 
 // Tmp is pi's own TMPDIR.
 func (s Slot) Tmp() string { return filepath.Join(s.Dir, "tmp") }
+
+// Spool is where Narvi's extension writes each provider request it traces
+// (technical plan §52.4), beside pi's TMPDIR, which is how the extension
+// finds it (extension/trace.ts, spoolDir). It exists only during a turn that
+// stores its requests: the extension writes nothing while it does not.
+func (s Slot) Spool() string { return filepath.Join(s.Dir, "spool") }
 
 // Mode is what one pi process may do, fixed for its lifetime: its tool
 // allowlist (ToolsFor) and Narvi's extension's behaviour, which reads it

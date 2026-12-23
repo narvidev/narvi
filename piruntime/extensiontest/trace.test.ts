@@ -9,6 +9,10 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
 import { describe, test } from "node:test";
 
 import { capture, LABELLED_APIS, MAX_SPANS, registerTrace, sectionsOf, serialise, skillEntriesOf, type Span, tiled, TRACE_ENTRY, type TraceEntry } from "../extension/trace.ts";
@@ -299,7 +303,7 @@ describe("capture", () => {
 });
 
 describe("registerTrace", () => {
-	function install() {
+	function install(dir?: string) {
 		const entries: [string, unknown][] = [];
 		let handler: ((event: { payload: unknown }, ctx: unknown) => unknown) | undefined;
 		registerTrace({
@@ -308,7 +312,7 @@ describe("registerTrace", () => {
 				handler = h;
 			},
 			appendEntry: (customType: string, data?: unknown) => entries.push([customType, data]),
-		} as never);
+		} as never, dir);
 		assert.ok(handler !== undefined);
 		return { entries, handler };
 	}
@@ -322,6 +326,40 @@ describe("registerTrace", () => {
 			[TRACE_ENTRY, 1, true],
 			[TRACE_ENTRY, 2, true],
 		]);
+	});
+
+	test("writes each request's body where the spool is, the bytes its entry describes", () => {
+		const dir = mkdtempSync(join(tmpdir(), "narvi-spool-"));
+		try {
+			const { entries, handler } = install(dir);
+			const p = deepFreeze(payload());
+			writeFileSync(join(dir, "2.json"), "planted");
+			for (const api of ["anthropic-messages", "anthropic-messages", "other-api"]) {
+				assert.equal(handler({ payload: p }, { model: { api } }), undefined);
+			}
+			const [first, second, other] = entries.map(([, d]) => d as TraceEntry);
+			const body = readFileSync(join(dir, "1.json"));
+			assert.equal(sha256(body.toString("utf8")), first.sha256);
+			assert.equal(body.length, first.bytes);
+			assert.equal(statSync(join(dir, "1.json")).mode & 0o777, 0o600);
+			// A file already there is left as it is, and an unlabelled
+			// request, whose bytes are not known, has none.
+			assert.equal(readFileSync(join(dir, "2.json"), "utf8"), "planted");
+			assert.equal(second.segmented, true);
+			assert.equal(other.segmented, false);
+			assert.deepEqual(readdirSync(dir).sort(), ["1.json", "2.json"]);
+		} finally {
+			rmSync(dir, { recursive: true });
+		}
+	});
+
+	test("with no spool the entry is the same, and nothing is written", () => {
+		const dir = join(tmpdir(), `narvi-no-spool-${process.pid}`);
+		const p = deepFreeze(payload());
+		const { entries, handler } = install(dir);
+		assert.equal(handler({ payload: p }, { model: { api: "anthropic-messages" } }), undefined);
+		assert.deepEqual(entries, [[TRACE_ENTRY, capture("anthropic-messages", p, 1)]]);
+		assert.equal(existsSync(dir), false);
 	});
 
 	test("a capture that fails appends nothing and returns nothing", () => {

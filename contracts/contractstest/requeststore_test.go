@@ -69,10 +69,12 @@ func requestSegmentFrame(fields map[string]string) []byte {
 // the data: the compatibility checker grades no maximum.
 func TestRequestSegmentRoundTrip(t *testing.T) {
 	sch := compileSchema(t, "sandbox-ws/v1/events.schema.json", "")
+	ackID := "request_segment:p1:0"
 	roundTrip(t, sch, sandboxws.RequestSegment{
-		Type: "request_segment", MessageId: "request_segment:p1:0", SessionId: testSessionID, Gen: 3,
+		Type: "request_segment", MessageId: "p1:0", AckId: &ackID, SessionId: testSessionID, Gen: 3,
 		PromptMessageId: "4f9a8c1e-0d7b-4b8e-9a51-2c3d4e5f6a7b", Sha256: strings.Repeat("0f", 32),
 		Chunk: 1, Chunks: 2, Data: base64.StdEncoding.EncodeToString([]byte("the second half of a segment")),
+		More: []sandboxws.RequestSegmentChunk{{Sha256: strings.Repeat("1e", 32), Chunk: 0, Chunks: 1, Data: "aGVsbG8="}},
 	})
 	if err := validateJSON(t, sch, requestSegmentFrame(nil)); err != nil {
 		t.Fatalf("the base frame must validate: %v", err)
@@ -89,7 +91,9 @@ func TestRequestSegmentRoundTrip(t *testing.T) {
 		{"data shorter than one base64 quantum", map[string]string{"data": `"aGk"`}},
 		{"no data", map[string]string{"data": ""}},
 		{"a field the event has not", map[string]string{"text": `"the request"`}},
-		{"an ackId, as if critical", map[string]string{"ackId": `"request_segment:x"`}},
+		{"another chunk with no data", map[string]string{"more": `[{"sha256":"` + strings.Repeat("ab", 32) + `","chunk":0,"chunks":1}]`}},
+		{"another chunk whose sha256 is text", map[string]string{"more": `[{"sha256":"the rules","chunk":0,"chunks":1,"data":"aGVsbG8="}]`}},
+		{"another type's ackId", map[string]string{"ackId": `"execution_complete:x"`}},
 	}
 	for _, tt := range refused {
 		t.Run(tt.name, func(t *testing.T) {
@@ -101,22 +105,34 @@ func TestRequestSegmentRoundTrip(t *testing.T) {
 }
 
 // TestRequestSegment_LargestFrameFitsTheEventBound holds technical plan
-// §52.4's "every frame under the event bound": the largest chunk an agent
-// sends (platform.MaxRequestSegmentChunkBytes of data), with the largest
-// identifiers its schema admits and the largest place and count the
-// control plane accepts, encodes to at most platform.MaxEventFrameBytes,
-// the control plane's read limit, and is still a valid event.
+// §52.4's "every frame under the event bound": an event at both its bounds
+// (platform.MaxRequestSegmentChunkBytes of data in platform.
+// MaxRequestSegmentEventChunks chunks, each split where its base64 pads
+// most), with the largest identifiers its schema admits and the largest
+// place and count the control plane accepts, encodes to at most
+// platform.MaxEventFrameBytes, the control plane's read limit, and is still
+// a valid event.
 func TestRequestSegment_LargestFrameFitsTheEventBound(t *testing.T) {
 	sch := compileSchema(t, "sandbox-ws/v1/events.schema.json", "")
 	maxChunks := platform.MaxTurnRequestStoreBytes/platform.MaxRequestSegmentChunkBytes + 1
 	prompt := strings.Repeat("p", 256)
 	sha := strings.Repeat("f", 64)
+	id := prompt + ":" + sha + ":" + "128"
+	ackID := "request_segment:" + id
 	evt := sandboxws.RequestSegment{
 		Type: "request_segment", SessionId: testSessionID, Gen: math.MaxInt32,
-		MessageId:       "request_segment:" + prompt + ":" + sha + ":" + "128",
+		MessageId: id, AckId: &ackID,
 		PromptMessageId: prompt, Sha256: sha, Chunk: maxChunks - 1, Chunks: maxChunks,
-		Data: base64.StdEncoding.EncodeToString(make([]byte, platform.MaxRequestSegmentChunkBytes)),
 	}
+	left := platform.MaxRequestSegmentChunkBytes
+	encoded := func(size int) string {
+		left -= size
+		return base64.StdEncoding.EncodeToString(make([]byte, size))
+	}
+	for range platform.MaxRequestSegmentEventChunks - 1 {
+		evt.More = append(evt.More, sandboxws.RequestSegmentChunk{Sha256: sha, Chunk: maxChunks - 1, Chunks: maxChunks, Data: encoded(1)})
+	}
+	evt.Data = encoded(left)
 	data, err := json.Marshal(evt)
 	if err != nil {
 		t.Fatal(err)

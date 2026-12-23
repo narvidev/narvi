@@ -510,6 +510,13 @@ func (s *TurnStore) SetContinuityRecap(ctx context.Context, id pgtype.UUID, reca
 	return s.q.SetTurnContinuityRecap(ctx, sqlcgen.SetTurnContinuityRecapParams{Recap: recap, Gen: gen, ID: id})
 }
 
+// RecordReviewDispatch records on a review session's turn what the dispatch
+// being planned sends it with (technical plan §26.4), in that dispatch's
+// transaction. See RecordTurnReviewDispatch's own generated doc comment.
+func (s *TurnStore) RecordReviewDispatch(ctx context.Context, arg sqlcgen.RecordTurnReviewDispatchParams) error {
+	return s.q.RecordTurnReviewDispatch(ctx, arg)
+}
+
 // HasTurnDispatchedBeforeGen reports whether any turn of sessionID was
 // dispatched to a sandbox gen below gen (technical plan §35.5). See
 // HasTurnDispatchedBeforeGen's own generated doc comment.

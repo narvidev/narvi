@@ -493,6 +493,10 @@ func (h *commandHandler) HandlePrompt(_ context.Context, cmd sandboxws.Prompt) {
 		defer h.runningTurns.Add(-1)
 
 		sink := func(event ports.AgentEvent) {
+			if request, ok := event.Payload.(ports.RequestSegments); ok {
+				h.bridge.SendRequestSegments(h.runCtx, request.PromptMessageID, request.Segments, h.timeouts.RequestSegmentSendBudget)
+				return
+			}
 			if event.Critical {
 				if err := h.bridge.SendCritical(h.runCtx, event.Payload, event.AckID); err != nil {
 					slog.Warn("sandbox-agent: send critical agent event over WS bridge failed",

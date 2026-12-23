@@ -146,12 +146,9 @@ func (b *Bridge) SendBootProgress(ctx context.Context, event services.BootProgre
 //
 // An entry that cannot be fitted is not written on conn, and stays
 // buffered for a later connection that reads more; a warning naming it
-// goes out once (warnOnce), written here on conn. A request_segment is
-// not written on a connection whose control plane did not state that it
-// consumes them (terms.admits): it stays buffered the same way, with no
-// warning.
+// goes out once (warnOnce), written here on conn.
 func (b *Bridge) bestEffortSend(ctx context.Context, entry outboundEntry, conn *websocket.Conn, terms connTerms) {
-	if conn == nil || !terms.admits(entry) {
+	if conn == nil {
 		return
 	}
 	payload, _, ok := Fit(entry.payload, terms.bound, entry.cutPath)

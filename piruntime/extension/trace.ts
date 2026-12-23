@@ -34,6 +34,9 @@
 
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import process from "node:process";
 
 export const TRACE_ENTRY = "narvi.trace.v1";
 
@@ -421,8 +424,9 @@ function anthropicVisitor(spans: Span[]): Visit {
 // capture labels payload, the request pi built for a provider of API
 // family api. It returns the entry to append: segmented when api is a
 // labelled family, one whose body this file serialises exactly; otherwise
-// unsegmented, with no digest.
-export function capture(api: string | undefined, payload: unknown, n: number): TraceEntry | undefined {
+// unsegmented, with no digest. keep is given the body a segmented entry
+// describes, the bytes its digest and its ranges are of.
+export function capture(api: string | undefined, payload: unknown, n: number, keep?: (body: string) => void): TraceEntry | undefined {
 	if (!isObject(payload)) {
 		return undefined;
 	}
@@ -445,7 +449,31 @@ export function capture(api: string | undefined, payload: unknown, n: number): T
 	if (text !== sent || spans.length > MAX_SPANS || !tiled(spans, bytes)) {
 		return { v: 1, n, api, segmented: false, sha256: digest, bytes, serverTools, spans: [] };
 	}
+	keep?.(sent);
 	return { v: 1, n, api, segmented: true, sha256: digest, bytes, serverTools, spans };
+}
+
+// spoolDir is the slot's spool directory, beside pi's own TMPDIR
+// (piruntime/launch.go, Slot.Spool), which the sandbox agent sets.
+function spoolDir(): string | undefined {
+	const tmp = process.env.TMPDIR;
+	return tmp === undefined || tmp === "" ? undefined : join(dirname(tmp), "spool");
+}
+
+// spool writes the n-th request's body into dir, which exists only while
+// the turn stores its requests (technical plan §52.4): without it, or when
+// the write fails, nothing is stored and the turn goes on. The sandbox
+// agent checks the file against the entry, so one cut short is never read
+// as the request.
+function spool(dir: string | undefined, n: number, body: string): void {
+	if (dir === undefined) {
+		return;
+	}
+	try {
+		writeFileSync(join(dir, `${n}.json`), body, { flag: "wx", mode: 0o600 });
+	} catch {
+		// The turn does not store, or the disk refused the write.
+	}
 }
 
 // sentBody is the body the Anthropic SDK serialises for payload, built as
@@ -503,9 +531,10 @@ interface TraceAPI {
 	appendEntry(customType: string, data?: unknown): void;
 }
 
-// registerTrace installs the capture. The handler returns undefined on
-// every path, so pi keeps the payload it built.
-export function registerTrace(pi: TraceAPI): void {
+// registerTrace installs the capture, each request's body written into dir
+// before its entry is appended. The handler returns undefined on every path,
+// so pi keeps the payload it built.
+export function registerTrace(pi: TraceAPI, dir: string | undefined = spoolDir()): void {
 	let n = 0;
 	pi.on("before_provider_request", (event, ctx) => {
 		try {
@@ -517,7 +546,7 @@ export function registerTrace(pi: TraceAPI): void {
 			} catch {
 				api = undefined;
 			}
-			const entry = capture(api, event.payload, n);
+			const entry = capture(api, event.payload, n, (body) => spool(dir, n, body));
 			if (entry !== undefined) {
 				pi.appendEntry(TRACE_ENTRY, entry);
 			}
