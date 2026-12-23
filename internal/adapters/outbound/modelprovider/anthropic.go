@@ -4,16 +4,19 @@
 package modelprovider
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 const (
@@ -35,12 +38,16 @@ type Anthropic struct {
 var _ ports.ModelProvider = (*Anthropic)(nil)
 
 // NewAnthropic builds an Anthropic on a transport of its own.
-func NewAnthropic() *Anthropic {
-	return newAnthropic(anthropicOrigin)
+func NewAnthropic(timeouts platform.Timeouts) *Anthropic {
+	return newAnthropic(anthropicOrigin, timeouts)
 }
 
-func newAnthropic(origin string) *Anthropic {
+func newAnthropic(origin string, timeouts platform.Timeouts) *Anthropic {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = timeouts.ModelRelayIdleTimeout
+	// Every call shares one HTTP/2 connection. When it dies in silence, the
+	// calls on it are lost; these find it out, so the next one opens another.
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: timeouts.ModelRelayPingInterval, PingTimeout: timeouts.ModelRelayPingTimeout}
 	// Go asks for gzip by itself, and a compressed stream reaches its reader
 	// in blocks, not as each event is written.
 	transport.DisableCompression = true
@@ -53,14 +60,24 @@ func newAnthropic(origin string) *Anthropic {
 
 // Send implements ports.ModelProvider.
 func (a *Anthropic) Send(ctx context.Context, r ports.ModelRequest) (ports.ModelResponse, error) {
+	// A call given up before it began. On a connection already open, the
+	// transport would say it got one all the same.
+	if err := ctx.Err(); err != nil {
+		return ports.ModelResponse{}, fmt.Errorf("modelprovider: %w: %w", ports.ErrModelNotSent, err)
+	}
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.origin+anthropicPath, bytes.NewReader(r.Body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.origin+anthropicPath, nil)
 	if err != nil {
 		return ports.ModelResponse{}, fmt.Errorf("modelprovider: build the call: %w: %w", ports.ErrModelNotSent, err)
 	}
+	payload := &payload{bytes: r.Body}
+	defer payload.drop()
+	req.ContentLength = int64(len(r.Body))
+	req.Body, _ = payload.reader()
+	req.GetBody = payload.reader
 	req.Header.Set("X-Api-Key", r.Key)
 	req.Header.Set("Anthropic-Version", anthropicVersion)
 	if len(r.Features) > 0 {
@@ -84,4 +101,60 @@ func (a *Anthropic) Send(ctx context.Context, r ports.ModelRequest) (ports.Model
 		ShouldRetry: resp.Header.Get("X-Should-Retry"),
 		Body:        resp.Body,
 	}, nil
+}
+
+// payload is a call's body, held no longer than it is needed. net/http keeps
+// a request, and so its body, until the answer has been read to its end:
+// minutes, for a stream. So the bytes are let go apart from it: by each
+// reader once it has read them all, for over HTTP/2 the transport closes it
+// only when the answer ends, or when it is closed before that; and by the
+// payload itself once the provider has begun its answer, when nothing sends
+// them again.
+// Until then the transport may ask for them anew (GetBody), to repeat on
+// another connection a call the provider said it did not take.
+type payload struct {
+	mu    sync.Mutex
+	bytes []byte
+}
+
+func (p *payload) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.bytes = nil
+}
+
+func (p *payload) reader() (io.ReadCloser, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.bytes == nil {
+		return nil, errors.New("modelprovider: the call's body is gone")
+	}
+	return &payloadReader{rest: p.bytes}, nil
+}
+
+// payloadReader reads the bytes once. The transport can close it while
+// another of its goroutines reads.
+type payloadReader struct {
+	mu   sync.Mutex
+	rest []byte
+}
+
+func (r *payloadReader) Read(b []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.rest) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b, r.rest)
+	if r.rest = r.rest[n:]; len(r.rest) == 0 {
+		r.rest = nil // an empty slice would still hold the whole body
+	}
+	return n, nil
+}
+
+func (r *payloadReader) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rest = nil
+	return nil
 }

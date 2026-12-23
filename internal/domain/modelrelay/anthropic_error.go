@@ -3,6 +3,7 @@ package modelrelay
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // The error types of the provider's protocol the relay answers with.
@@ -45,6 +46,29 @@ func AnthropicError(kind, message string) []byte {
 // AnthropicErrorEvent is the same error as the event that ends a stream.
 func AnthropicErrorEvent(kind, message string) []byte {
 	return slices.Concat([]byte("event: error\ndata: "), AnthropicError(kind, message), []byte("\n\n"))
+}
+
+// anthropicReadable are the parts of the provider's refusals that pi acts on:
+// it shortens its context on the first, and stops asking for strict tools on
+// the others (pi-ai's utils/overflow.js and api/strict-tool-limits.js).
+var anthropicReadable = []string{
+	"prompt is too long",
+	"The compiled grammar is too large",
+	"Too many strict tools (",
+	"Schemas contains too many parameters with union types (",
+}
+
+// ReadableRefusal is the part of message, the provider's own on a request it
+// refused, that the engine's client acts on, "" when it holds none. It is
+// one of a closed list, never the provider's text: the rest can quote the
+// request, or speak of the deployment's account.
+func ReadableRefusal(message string) string {
+	for _, part := range anthropicReadable {
+		if strings.Contains(message, part) {
+			return part
+		}
+	}
+	return ""
 }
 
 // ReadAnthropicError reads an error's body: its type, "" for one the

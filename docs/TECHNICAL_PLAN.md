@@ -13262,15 +13262,22 @@ the provider; its events, each given whole as it comes; the record of the cost; 
   gets an error in place of the last event. The record is made even when the host has gone, and when
   the call ends in a panic.
 - **A call is cut** when the host leaves or stops reading, when the provider is silent for
-  `ModelRelayIdleTimeout`, after `ModelRelayCallTimeout`, and `ModelRelayDrainGrace` after this
-  process begins to shut down. The provider's answer is cancelled, the reservation charged, and the
-  host told by an `error` event, which pi may take as a reason to try again. While the provider says
-  nothing, the host is written a comment every `ModelRelayKeepAliveInterval`.
-- **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting from its
-  first byte until the provider has begun its answer. Past either, a call is told to come back.
-- **An error keeps the provider's shape, and says whether trying again can help.** The provider's own
-  words are passed on only for a request it refused for what it holds (400, 413). A failure on its
-  side is a 503: the control plane's alert on server errors counts every other 5xx.
+  `ModelRelayIdleTimeout`, before its answer begins or during it, after `ModelRelayCallTimeout`, and
+  `ModelRelayDrainGrace` after this process begins to shut down. The provider's answer is cancelled,
+  the reservation charged, and the host told by an `error` event, which pi may take as a reason to
+  try again. Once an answer has begun, the host is written a comment every
+  `ModelRelayKeepAliveInterval` while the provider says nothing. No call is reserved once the
+  shutdown has begun.
+- **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting twice
+  while it is admitted and once until the provider has begun its answer. Past either, a call is told
+  to come back.
+- **An error keeps the provider's shape, and says whether trying again can help**, in the relay's own
+  words. The provider's are never passed on: the four that pi acts on are said again from a closed
+  list. An error the provider sends in the middle of an answer is held back like its last event, and
+  told once the call is recorded. A failure on the provider's side is a 503: the control plane's
+  alert on server errors counts every other 5xx.
+- **A dead connection to the provider loses the calls on it, and no other** (HTTP/2 pings,
+  `ModelRelayPingInterval` and `ModelRelayPingTimeout`).
 
 The provider is called at a constant address, the pinned pi's, with no redirect followed and no
 compression asked for.

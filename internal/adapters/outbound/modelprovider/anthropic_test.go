@@ -2,20 +2,29 @@ package modelprovider
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/platform"
 )
 
 const key = "sk-ant-the-deployments-own-key"
@@ -62,7 +71,7 @@ func TestAnthropic_AddressIsThePinnedPis(t *testing.T) {
 	if seen < 2 {
 		t.Errorf("%d recordings read: nothing is compared", seen)
 	}
-	if u, err := url.Parse(NewAnthropic().origin); err != nil || u.Scheme != "https" || u.Host != "api.anthropic.com" {
+	if u, err := url.Parse(NewAnthropic(platform.DefaultTimeouts()).origin); err != nil || u.Scheme != "https" || u.Host != "api.anthropic.com" {
 		t.Errorf("the provider is called at %v (%v)", u, err)
 	}
 }
@@ -83,7 +92,7 @@ func TestAnthropic_Send(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	resp, err := newAnthropic(srv.URL).Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte(`{"a":1}`), Features: []string{"one", "two"}})
+	resp, err := newAnthropic(srv.URL, platform.DefaultTimeouts()).Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte(`{"a":1}`), Features: []string{"one", "two"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +121,7 @@ func TestAnthropic_FollowsNoRedirect(t *testing.T) {
 	defer elsewhere.Close()
 	srv := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusTemporaryRedirect))
 	defer srv.Close()
-	resp, err := newAnthropic(srv.URL).Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte("{}")})
+	resp, err := newAnthropic(srv.URL, platform.DefaultTimeouts()).Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte("{}")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +156,7 @@ func TestAnthropic_Errors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, err := newAnthropic(tc.origin).Send(ctx, ports.ModelRequest{Key: key, Body: []byte("{}")})
+			_, err := newAnthropic(tc.origin, platform.DefaultTimeouts()).Send(ctx, ports.ModelRequest{Key: key, Body: []byte("{}")})
 			if err == nil || errors.Is(err, ports.ErrModelNotSent) != tc.notSent {
 				t.Errorf("Send = %v, want an error, not sent: %v", err, tc.notSent)
 			}
@@ -178,7 +187,7 @@ func TestAnthropic_StreamsAsItComes(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	resp, err := newAnthropic(srv.URL).Send(ctx, ports.ModelRequest{Key: key, Body: []byte("{}")})
+	resp, err := newAnthropic(srv.URL, platform.DefaultTimeouts()).Send(ctx, ports.ModelRequest{Key: key, Body: []byte("{}")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,5 +204,274 @@ func TestAnthropic_StreamsAsItComes(t *testing.T) {
 	case <-gone:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the provider still answers a call that was cancelled")
+	}
+}
+
+// serveTLS serves handler as the provider does, over HTTP/2 when h2 is set,
+// and returns an Anthropic that calls it at address, "" for the server's own.
+func serveTLS(t *testing.T, h2 bool, address string, timeouts platform.Timeouts, handler http.HandlerFunc) (*httptest.Server, *Anthropic) {
+	t.Helper()
+	srv := httptest.NewUnstartedServer(handler)
+	srv.EnableHTTP2 = h2
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	if address == "" {
+		address = srv.URL
+	}
+	a := newAnthropic(address, timeouts)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	transport := a.client.Transport.(*http.Transport)
+	transport.TLSClientConfig = srv.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	transport.TLSClientConfig.RootCAs = roots
+	transport.TLSClientConfig.NextProtos = nil
+	t.Cleanup(transport.CloseIdleConnections)
+	return srv, a
+}
+
+// TestAnthropic_LetsTheBodyGo: once the provider has the request, nothing
+// here holds its body, however long the answer lasts: the relay's bound on
+// the bodies a replica holds rests on it.
+func TestAnthropic_LetsTheBodyGo(t *testing.T) {
+	for name, h2 := range map[string]bool{"HTTP/2": true, "HTTP/1.1": false} {
+		t.Run(name, func(t *testing.T) {
+			finish := make(chan struct{})
+			var got atomic.Int64
+			_, a := serveTLS(t, h2, "", platform.DefaultTimeouts(), func(w http.ResponseWriter, r *http.Request) {
+				if (r.ProtoMajor == 2) != h2 {
+					t.Errorf("called over %s", r.Proto)
+				}
+				n, _ := io.Copy(io.Discard, r.Body)
+				got.Store(n)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: ping\n\n")
+				_ = http.NewResponseController(w).Flush()
+				<-finish
+			})
+			const size = 4 << 20
+			body := make([]byte, size)
+			held := weak.Make(&body[0])
+			resp, err := a.Send(context.Background(), ports.ModelRequest{Key: key, Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = nil
+			defer func() {
+				close(finish)
+				_ = resp.Body.Close()
+			}()
+			for range 20 {
+				runtime.GC()
+				if held.Value() == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if got.Load() != size {
+				t.Fatalf("the provider read %d bytes, want %d", got.Load(), size)
+			}
+			if held.Value() != nil {
+				t.Error("the body is still held while the provider answers")
+			}
+		})
+	}
+}
+
+// TestAnthropic_RepeatsACallNotTaken: a call the provider says it did not
+// process, as it does when it closes a connection, is sent again whole on
+// another one, and is one call.
+func TestAnthropic_RepeatsACallNotTaken(t *testing.T) {
+	p := &payload{bytes: []byte("the call")}
+	first, err := p.reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(first); string(got) != "the call" {
+		t.Fatalf("read %q", got)
+	}
+	_ = first.Close()
+	again, err := p.reader()
+	if err != nil {
+		t.Fatalf("the body is gone before the provider answered: %v", err)
+	}
+	if got, _ := io.ReadAll(again); string(got) != "the call" {
+		t.Errorf("read again as %q", got)
+	}
+	half, err := p.reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = half.Read(make([]byte, 3))
+	_ = half.Close()
+	if n, err := half.Read(make([]byte, 3)); n != 0 || err != io.EOF || half.(*payloadReader).rest != nil {
+		t.Errorf("a reader closed halfway reads %d bytes, %v, and holds %q", n, err, half.(*payloadReader).rest)
+	}
+	p.drop()
+	if _, err := p.reader(); err == nil {
+		t.Error("the body is read again once the provider has answered")
+	}
+}
+
+// mutable is a relay of TCP connections that can stop passing anything on
+// those it has, without closing them: what a dead path looks like from here.
+type mutable struct {
+	ln     net.Listener
+	target atomic.Pointer[string]
+	group  errgroup.Group
+	mu     sync.Mutex
+	muted  chan struct{} // closed: the connections made under it are dead
+	opened int
+}
+
+func newMutable(t *testing.T) *mutable {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &mutable{ln: ln, muted: make(chan struct{})}
+	t.Cleanup(func() {
+		_ = ln.Close()
+		_ = m.group.Wait()
+	})
+	pass := func(dst, src net.Conn, muted <-chan struct{}) error {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			select {
+			case <-muted: // read, acknowledged by the system, and lost
+			default:
+				_, _ = dst.Write(buf[:n])
+			}
+			if err != nil {
+				_ = dst.Close()
+				return nil
+			}
+		}
+	}
+	m.group.Go(func() error {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return nil
+			}
+			server, err := net.Dial("tcp", *m.target.Load())
+			if err != nil {
+				_ = client.Close()
+				continue
+			}
+			m.mu.Lock()
+			m.opened++
+			muted := m.muted
+			m.mu.Unlock()
+			m.group.Go(func() error { return pass(server, client, muted) })
+			m.group.Go(func() error { return pass(client, server, muted) })
+		}
+	})
+	return m
+}
+
+func (m *mutable) connections() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.opened
+}
+
+// mute kills the connections made so far.
+func (m *mutable) mute() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	close(m.muted)
+	m.muted = make(chan struct{})
+}
+
+// TestAnthropic_ADeadConnectionLosesOneCall: calls share a connection. When
+// it dies without a word, the call on it is lost, within the pings' time, and
+// the next one opens another.
+func TestAnthropic_ADeadConnectionLosesOneCall(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	timeouts.ModelRelayPingInterval, timeouts.ModelRelayPingTimeout = 100*time.Millisecond, 100*time.Millisecond
+	path := newMutable(t)
+	var served atomic.Int64
+	srv, a := serveTLS(t, true, "https://"+path.ln.Addr().String(), timeouts, func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Errorf("called over %s, want HTTP/2: nothing is proven", r.Proto)
+		}
+		served.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+	})
+	address := srv.Listener.Addr().String()
+	path.target.Store(&address)
+	call := func() (time.Duration, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		began := time.Now()
+		resp, err := a.Send(ctx, ports.ModelRequest{Key: key, Body: []byte("{}")})
+		if err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		return time.Since(began), err
+	}
+	for range 2 {
+		if _, err := call(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := path.connections(); n != 1 {
+		t.Fatalf("%d connections for two calls, want one shared: nothing is proven", n)
+	}
+	path.mute()
+	if took, err := call(); err == nil || errors.Is(err, ports.ErrModelNotSent) || took > 5*time.Second {
+		t.Errorf("the call on the dead connection = %v after %v, want it lost in the pings' time, and taken for sent", err, took)
+	}
+	for range 2 {
+		if took, err := call(); err != nil || took > 5*time.Second {
+			t.Errorf("the call after it = %v after %v, want an answer on a new connection", err, took)
+		}
+	}
+	if served.Load() != 4 {
+		t.Errorf("the provider served %d calls, want 4 of the 5", served.Load())
+	}
+}
+
+// TestAnthropic_ACallGivenUpIsNotSent: a call whose host has gone before it
+// began is not taken for one the provider may have billed, on a connection
+// already open too.
+func TestAnthropic_ACallGivenUpIsNotSent(t *testing.T) {
+	var served atomic.Int64
+	_, a := serveTLS(t, true, "", platform.DefaultTimeouts(), func(http.ResponseWriter, *http.Request) { served.Add(1) })
+	resp, err := a.Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	if _, err := a.Send(gone, ports.ModelRequest{Key: key, Body: []byte("{}")}); !errors.Is(err, ports.ErrModelNotSent) || !errors.Is(err, context.Canceled) {
+		t.Errorf("Send = %v, want a call not sent", err)
+	}
+	if served.Load() != 1 {
+		t.Errorf("the provider served %d calls, want the first alone", served.Load())
+	}
+}
+
+// TestAnthropic_AnAnswerThatNeverBegins is given up after the time the relay
+// waits for the provider, over HTTP/2 and HTTP/1.1.
+func TestAnthropic_AnAnswerThatNeverBegins(t *testing.T) {
+	timeouts := platform.DefaultTimeouts()
+	timeouts.ModelRelayIdleTimeout = 200 * time.Millisecond
+	for name, h2 := range map[string]bool{"HTTP/2": true, "HTTP/1.1": false} {
+		t.Run(name, func(t *testing.T) {
+			_, a := serveTLS(t, h2, "", timeouts, func(_ http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+			})
+			began := time.Now()
+			_, err := a.Send(context.Background(), ports.ModelRequest{Key: key, Body: []byte("{}")})
+			if took := time.Since(began); err == nil || errors.Is(err, ports.ErrModelNotSent) || took > 5*time.Second {
+				t.Errorf("Send = %v after %v, want it given up, and taken for sent", err, took)
+			}
+		})
 	}
 }

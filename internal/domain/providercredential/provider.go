@@ -1,5 +1,10 @@
 package providercredential
 
+import (
+	"errors"
+	"strings"
+)
+
 // Provider is one of the 3 provider names §25.3 scopes this Step to --
 // matches the Postgres provider_credential_provider ENUM
 // (migrations/000056_provider_credentials.up.sql) verbatim.
@@ -87,4 +92,18 @@ func AllEnvVarNames() []string {
 		out = append(out, EnvVarNames(p)...)
 	}
 	return out
+}
+
+// ErrKeyCharacters is ValidateKey's refusal. It never names the key.
+var ErrKeyCharacters = errors.New("must not contain a NUL byte or a line break")
+
+// ValidateKey refuses an API key no session could use: a NUL cannot be in
+// an environment variable, and a line break, what a key copied with the
+// end of its line holds, cannot be in the header a provider reads the key
+// from. A key stored before this rule is left out where it is delivered.
+func ValidateKey(key string) error {
+	if strings.ContainsAny(key, "\x00\r\n") {
+		return ErrKeyCharacters
+	}
+	return nil
 }

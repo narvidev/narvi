@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -28,8 +29,9 @@ const (
 	// maxCalls is how many calls a replica relays at once.
 	maxCalls = 16
 	// maxHeldBytes bounds the bodies a replica holds at once, from their
-	// first byte until the provider has begun its answer: 16 bodies of the
-	// longest kind would be the whole memory a replica is given.
+	// first byte until the provider has begun its answer. A body is held
+	// twice while it is admitted, as it came and as it leaves, and counts so:
+	// 16 of the longest kind would be the whole memory a replica is given.
 	maxHeldBytes = 64 << 20
 	// maxErrorBytes bounds what is read of a provider's error.
 	maxErrorBytes = 64 << 10
@@ -77,9 +79,11 @@ type Relay struct {
 	timeouts platform.Timeouts
 
 	places, held *semaphore.Weighted
-	// cutting is done once Drain ends the calls in progress.
-	cutting context.Context
-	cut     context.CancelFunc
+	// draining is set once this process shuts down, and cutting done once
+	// Drain ends the calls in progress.
+	draining atomic.Bool
+	cutting  context.Context
+	cut      context.CancelFunc
 }
 
 // NewRelay builds a Relay that calls anthropic.
@@ -92,10 +96,12 @@ func NewRelay(ledger *Service, keys Keys, models modelcatalog.Resolver, added mo
 	return r
 }
 
-// Drain gives the calls in progress ModelRelayDrainGrace to finish, then
-// ends them: each is recorded and its host told, instead of staying open in
-// the ledger. Run it when the process's shutdown begins.
+// Drain has every new call sent back, gives those in progress
+// ModelRelayDrainGrace to finish, then ends them: each is recorded and its
+// host told, instead of staying open in the ledger. Run it when the
+// process's shutdown begins.
 func (r *Relay) Drain() {
+	r.draining.Store(true)
 	time.Sleep(r.timeouts.ModelRelayDrainGrace)
 	r.cut()
 }
@@ -127,23 +133,29 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 		return
 	}
 	defer r.places.Release(1)
-	if !r.held.TryAcquire(size) {
+	counted := 2 * size
+	if !r.held.TryAcquire(counted) {
 		host.Answer(busy)
 		return
 	}
-	release := func() { r.held.Release(size); size = 0 } // once, whoever calls it first
-	defer release()
+	release := func(n int64) { r.held.Release(n); counted -= n }
+	defer func() { release(counted) }()
 
 	admitted, err := r.admit(ctx, in, grant, string(provider))
 	if err != nil {
 		host.Answer(r.refusal(ctx, err))
 		return
 	}
+	release(size) // the body as it came: admit let it go
 	// The key before the reservation: a call that cannot be made for want of
 	// one costs nothing.
 	key, err := r.keys.Key(ctx, grant.SessionID, provider)
 	if err != nil {
 		host.Answer(r.refusal(ctx, err))
+		return
+	}
+	if r.draining.Load() {
+		host.Answer(busy)
 		return
 	}
 	call, err := r.ledger.Reserve(ctx, in.Token, string(provider), admitted)
@@ -152,7 +164,7 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 		return
 	}
 
-	out := r.run(ctx, call, ports.ModelRequest{Key: key, Body: admitted.Body, Features: admitted.Betas}, release, host)
+	out := r.run(ctx, call, ports.ModelRequest{Key: key, Body: admitted.Body, Features: admitted.Betas}, func() { release(counted) }, host)
 	switch {
 	case ctx.Err() != nil:
 		// The host is gone: there is no one to tell.
@@ -230,6 +242,8 @@ func (r *Relay) run(ctx context.Context, call Call, req ports.ModelRequest, sent
 	defer func() { _ = resp.Body.Close() }()
 	end.HTTPStatus = resp.Status
 	if resp.Status != http.StatusOK || !resp.Stream {
+		silent := time.AfterFunc(r.timeouts.ModelRelayIdleTimeout, cancel)
+		defer silent.Stop()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes))
 		end.Unbilled = modelrelay.AnthropicUnbilled(resp.Status, body)
 		answer := r.providerAnswer(ctx, resp, body)
@@ -239,6 +253,10 @@ func (r *Relay) run(ctx context.Context, call Call, req ports.ModelRequest, sent
 	usage, last, err := r.stream(ctx, cancel, resp.Body, host)
 	if err != nil {
 		platform.Logger(ctx).Warn("modelrelay: the call was cut", "error", err)
+		var failed *modelrelay.StreamError
+		if errors.As(err, &failed) && failed.Type != "" {
+			return ended{last: modelrelay.AnthropicErrorEvent(failed.Type, "model relay: the provider failed")}
+		}
 		return ended{last: failedEvent("the answer was cut short")}
 	}
 	end.Usage = usage

@@ -1582,6 +1582,8 @@ func TestModelRelayTimeouts(t *testing.T) {
 		want time.Duration
 	}{
 		{"ModelRelayIdleTimeout", to.ModelRelayIdleTimeout, 5 * time.Minute},
+		{"ModelRelayPingInterval", to.ModelRelayPingInterval, 15 * time.Second},
+		{"ModelRelayPingTimeout", to.ModelRelayPingTimeout, 15 * time.Second},
 		{"ModelRelayKeepAliveInterval", to.ModelRelayKeepAliveInterval, 15 * time.Second},
 		{"ModelRelaySettleTimeout", to.ModelRelaySettleTimeout, 5 * time.Second},
 		{"ModelRelayDrainGrace", to.ModelRelayDrainGrace, 3 * time.Second},
@@ -1597,6 +1599,9 @@ func TestModelRelayTimeouts(t *testing.T) {
 	}{
 		{"an idle wait of none", func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = 0 }, "ModelRelayIdleTimeout"},
 		{"an idle wait as long as the call", func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = to.ModelRelayCallTimeout }, "ModelRelayCallTimeout > ModelRelayIdleTimeout"},
+		{"no ping", func(to *platform.Timeouts) { to.ModelRelayPingInterval = 0 }, "ModelRelayPingInterval"},
+		{"no time to answer a ping", func(to *platform.Timeouts) { to.ModelRelayPingTimeout = 0 }, "ModelRelayPingTimeout"},
+		{"a dead connection found after the idle wait", func(to *platform.Timeouts) { to.ModelRelayPingInterval = to.ModelRelayIdleTimeout }, "ModelRelayIdleTimeout > ModelRelayPingInterval + ModelRelayPingTimeout"},
 		{"no pause between two comments", func(to *platform.Timeouts) { to.ModelRelayKeepAliveInterval = 0 }, "ModelRelayKeepAliveInterval"},
 		{"a comment after the idle wait", func(to *platform.Timeouts) { to.ModelRelayKeepAliveInterval = to.ModelRelayIdleTimeout }, "ModelRelayIdleTimeout > ModelRelayKeepAliveInterval"},
 		{"no time to record", func(to *platform.Timeouts) { to.ModelRelaySettleTimeout = 0 }, "ModelRelaySettleTimeout"},

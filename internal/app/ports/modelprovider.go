@@ -25,7 +25,10 @@ type ModelProvider interface {
 // ModelRequest is a call as it leaves.
 type ModelRequest struct {
 	// Key is the deployment's credential for the provider.
-	Key  string
+	Key string
+	// Body is the request. An implementation keeps no hold of it once Send
+	// has returned and the provider has it: the relay bounds the bodies a
+	// replica holds, and an answer lasts minutes.
 	Body []byte
 	// Features are the provider's optional features to turn on, by name.
 	Features []string

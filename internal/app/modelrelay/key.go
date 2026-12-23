@@ -58,5 +58,8 @@ func (k Keys) Key(ctx context.Context, sessionID pgtype.UUID, provider providerc
 	if err != nil {
 		return "", fmt.Errorf("modelrelay: open the credential: %w", err)
 	}
+	if err := providercredential.ValidateKey(string(key)); err != nil {
+		return "", fmt.Errorf("%w: the one stored %w", ErrNoKey, err)
+	}
 	return string(key), nil
 }

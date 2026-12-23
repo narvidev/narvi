@@ -4863,12 +4863,24 @@ type Timeouts struct {
 	// ever count as in flight, and MinTimeoutMargin below TurnDeadline, how
 	// long an attempt's tokens last.
 	ModelRelayCallTimeout time.Duration
-	// ModelRelayIdleTimeout is how long the relay waits for the provider's
-	// next byte, once its answer has begun, before it ends the call. 5
-	// minutes: a long thinking is told by the provider's own pings, and what
-	// says nothing for that long is not coming back. Validate keeps it
+	// ModelRelayIdleTimeout is how long the relay waits for the provider
+	// before it ends the call: for its answer to begin, once it has the
+	// request, then for each next byte, and for the whole of an error's body.
+	// 5 minutes: a long thinking is told by the provider's own pings, and
+	// what says nothing for that long is not coming back. Validate keeps it
 	// positive and MinTimeoutMargin below ModelRelayCallTimeout.
 	ModelRelayIdleTimeout time.Duration
+	// ModelRelayPingInterval is how long a connection to the provider may be
+	// silent before the relay asks, by an HTTP/2 ping, whether it is still
+	// there, and ModelRelayPingTimeout how long it has to say so before it is
+	// closed. 15 seconds each. Calls share a connection: without them, a
+	// dead one takes every call after it, each charged its reservation, until
+	// the system gives it up. Validate keeps both positive, a zero being no
+	// ping at all, and their sum MinTimeoutMargin below
+	// ModelRelayIdleTimeout, or a call would be given up before its
+	// connection is.
+	ModelRelayPingInterval time.Duration
+	ModelRelayPingTimeout  time.Duration
 	// ModelRelayKeepAliveInterval is how often the relay writes to a host it
 	// has had nothing to send, so no proxy in between takes the call for
 	// dead. 15 seconds, well under the 60 seconds of silence a common proxy
@@ -5479,6 +5491,8 @@ func DefaultTimeouts() Timeouts {
 
 		ModelRelayCallTimeout:       15 * time.Minute, // §45.5; chosen
 		ModelRelayIdleTimeout:       5 * time.Minute,  // §45.5; chosen
+		ModelRelayPingInterval:      15 * time.Second, // §45.5; chosen
+		ModelRelayPingTimeout:       15 * time.Second, // §45.5; chosen
 		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
 		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
 		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
@@ -5771,6 +5785,10 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
 	check("ModelRelayCallTimeout > ModelRelayIdleTimeout",
 		"ModelRelayCallTimeout", t.ModelRelayCallTimeout, "ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	mustBePositive("ModelRelayPingInterval", t.ModelRelayPingInterval)
+	mustBePositive("ModelRelayPingTimeout", t.ModelRelayPingTimeout)
+	check("ModelRelayIdleTimeout > ModelRelayPingInterval + ModelRelayPingTimeout",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayPingInterval + ModelRelayPingTimeout", t.ModelRelayPingInterval+t.ModelRelayPingTimeout)
 	mustBePositive("ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
 	check("ModelRelayIdleTimeout > ModelRelayKeepAliveInterval",
 		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)

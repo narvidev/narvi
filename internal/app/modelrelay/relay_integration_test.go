@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -118,6 +119,13 @@ func (h *host) events() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.got.String()
+}
+
+// began waits until the host was given an event.
+func (h *host) began() {
+	for h.events() == "" {
+		time.Sleep(time.Millisecond)
+	}
 }
 
 type credentials []sqlcgen.ProviderCredential
@@ -312,6 +320,7 @@ func TestDo_ProviderErrors(t *testing.T) {
 		return `{"type":"error","error":{"type":"` + kind + `","message":"` + message + `"}}`
 	}
 	full := reservation(t)
+	logs := captureLogs(t)
 	for _, tc := range []struct {
 		name     string
 		provider *provider
@@ -327,7 +336,9 @@ func TestDo_ProviderErrors(t *testing.T) {
 		{"lost on the way", &provider{send: func(context.Context, ports.ModelRequest) (ports.ModelResponse, error) {
 			return ports.ModelResponse{}, errors.New("connection reset")
 		}}, full, 503, "api_error", "could not be reached", [2]string{"true"}},
-		{"a request it refuses, in its words", answers(400, failure("invalid_request_error", "prompt is too long: 9 tokens"), nil), 0, 400, "invalid_request_error", "prompt is too long: 9 tokens", [2]string{"false"}},
+		{"a request too long, which pi acts on", answers(400, failure("invalid_request_error", "prompt is too long: SECRET tokens"), nil), 0, 400, "invalid_request_error", "refused the request: prompt is too long", [2]string{"false"}},
+		{"a request it refuses, for anything else", answers(400, failure("invalid_request_error", "SECRET toolu_timeout"), nil), 0, 400, "invalid_request_error", "refused the request", [2]string{"false"}},
+		{"a body too long for it", answers(413, failure("request_too_large", "SECRET"), nil), 0, 413, "request_too_large", "refused the request", [2]string{"false"}},
 		{"a refusal in no known shape", answers(400, "SECRET", nil), 0, 400, "invalid_request_error", "refused the request", [2]string{"false"}},
 		{"a key it refuses, and quotes", answers(401, failure("authentication_error", "invalid x-api-key "+providerKey), nil), 0, 403, "permission_error", "refused the deployment's API key", [2]string{"false"}},
 		{"a key with no right", answers(403, failure("permission_error", "SECRET"), nil), 0, 403, "permission_error", "refused the deployment's API key", [2]string{"false"}},
@@ -358,8 +369,38 @@ func TestDo_ProviderErrors(t *testing.T) {
 				t.Errorf("the calls are %v, want one failed", got)
 			}
 			r.wantCharged(tc.charged)
+			if said := logs.take(); said == "" || strings.Contains(said, "SECRET") || strings.Contains(said, providerKey) || strings.Contains(said, r.token) {
+				t.Errorf("the log says %q, want the call's end with nothing the provider said", said)
+			}
 		})
 	}
+}
+
+// logCapture is what the process logs.
+type logCapture struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (c *logCapture) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.b.Write(p)
+}
+
+func (c *logCapture) take() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer c.b.Reset()
+	return c.b.String()
+}
+
+func captureLogs(t *testing.T) *logCapture {
+	t.Helper()
+	c, before := &logCapture{}, slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(c, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	return c
 }
 
 // TestDo_Cuts ends a stream before its message is finished, in each way it
@@ -394,11 +435,9 @@ data: {"type":"error","error":{"type":"api_error","message":"model relay: the an
 		{name: "the provider goes silent", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = 50 * time.Millisecond }), want: start + failed},
 		{name: "the call lasts too long", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayCallTimeout = 200 * time.Millisecond }), want: start + failed},
 		{name: "the process shuts down", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 50 * time.Millisecond }),
-			during: func(r *relayRig, _ *host, _ func()) { r.Drain() }, want: start + failed},
+			during: func(r *relayRig, h *host, _ func()) { h.began(); r.Drain() }, want: start + failed},
 		{name: "the host leaves", write: hold(start), during: func(_ *relayRig, h *host, leave func()) {
-			for h.events() == "" {
-				time.Sleep(time.Millisecond)
-			}
+			h.began()
 			leave()
 		}, want: start},
 	} {
@@ -432,6 +471,177 @@ data: {"type":"error","error":{"type":"api_error","message":"model relay: the an
 			}
 			r.wantCharged(reservation(t))
 		})
+	}
+}
+
+// TestDo_NoCallOnceDraining: a call that comes once this process shuts down
+// is sent back before anything is reserved for it.
+func TestDo_NoCallOnceDraining(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+delta+stop, nil), func(to *platform.Timeouts, _ *modelrelay.Keys) {
+		to.ModelRelayDrainGrace = 300 * time.Millisecond
+	})
+	var draining errgroup.Group
+	draining.Go(func() error {
+		r.Drain()
+		return nil
+	})
+	time.Sleep(100 * time.Millisecond)
+	for _, when := range []string{"while the last calls finish", "once they were ended"} {
+		h := &host{}
+		r.Do(context.Background(), incoming(r.token), h)
+		if h.answer == nil || h.answer.Status != http.StatusServiceUnavailable || h.answer.ShouldRetry != "true" {
+			t.Errorf("%s: answered %+v, want to be told to come back", when, h.answer)
+		}
+		_ = draining.Wait()
+	}
+	if len(r.provider.calls) != 0 || r.callStates() != nil {
+		t.Errorf("%d calls sent, %v recorded; want none", len(r.provider.calls), r.callStates())
+	}
+}
+
+// TestDo_WhatRunningCallsHold: a call the ceiling has room for once another
+// ends is told to come back, not that the budget is gone.
+func TestDo_WhatRunningCallsHold(t *testing.T) {
+	r := newRelayRig(t, 1e6, answers(http.StatusOK, start+delta+stop, nil), nil)
+	running := r.mustReserve(r.token, 900_000)
+	h := &host{}
+	r.Do(context.Background(), incoming(r.token), h)
+	if h.answer == nil || h.answer.Status != http.StatusTooManyRequests || h.answer.ShouldRetry != "true" || h.answer.RetryAfter == "" || strings.Contains(string(h.answer.Body), "budget") {
+		t.Errorf("answered %+v, want to be told to come back", h.answer)
+	}
+	r.settle(running, domain.Ending{Unbilled: true})
+	h = &host{}
+	if r.Do(context.Background(), incoming(r.token), h); h.answer != nil {
+		t.Errorf("once it has ended, answered %+v, want the call made", h.answer)
+	}
+}
+
+// TestDo_AStreamLongerThanTheIdleWait: the wait is for the next byte, not for
+// the answer's end.
+func TestDo_AStreamLongerThanTheIdleWait(t *testing.T) {
+	const idle = 250 * time.Millisecond
+	r := newRelayRig(t, 1e7, streams(func(_ context.Context, w io.Writer) {
+		_, _ = io.WriteString(w, start)
+		for range 6 {
+			time.Sleep(idle / 3)
+			_, _ = io.WriteString(w, text)
+		}
+		_, _ = io.WriteString(w, delta+stop)
+	}), func(to *platform.Timeouts, _ *modelrelay.Keys) { to.ModelRelayIdleTimeout = idle })
+	h := &host{}
+	r.Do(context.Background(), incoming(r.token), h)
+	if got := h.events(); !strings.HasSuffix(got, stop) {
+		t.Errorf("the host got %q, want the whole answer", got)
+	}
+	r.wantCharged(answerCost)
+}
+
+// TestDo_AnErrorThatNeverEnds: the body of a provider's error is read for no
+// longer than the relay waits for the provider, and no further than its
+// bound; it is closed either way.
+func TestDo_AnErrorThatNeverEnds(t *testing.T) {
+	for name, endless := range map[string]bool{"silent": false, "endless": true} {
+		t.Run(name, func(t *testing.T) {
+			body := &errorBody{endless: endless, closed: make(chan struct{})}
+			r := newRelayRig(t, 1e7, &provider{send: func(ctx context.Context, _ ports.ModelRequest) (ports.ModelResponse, error) {
+				body.ctx = ctx
+				return ports.ModelResponse{Status: http.StatusTooManyRequests, Body: body}, nil
+			}}, func(to *platform.Timeouts, _ *modelrelay.Keys) { to.ModelRelayIdleTimeout = 100 * time.Millisecond })
+			h := &host{}
+			began := time.Now()
+			r.Do(context.Background(), incoming(r.token), h)
+			if took := time.Since(began); took > 5*time.Second {
+				t.Errorf("the host waited %v", took)
+			}
+			if h.answer == nil || h.answer.Status != http.StatusTooManyRequests {
+				t.Errorf("answered %+v, want the provider's limit", h.answer)
+			}
+			if body.read > 128<<10 {
+				t.Errorf("%d bytes of the error were read", body.read)
+			}
+			select {
+			case <-body.closed:
+			default:
+				t.Error("the provider's answer was not closed")
+			}
+			r.wantCharged(0)
+		})
+	}
+}
+
+// errorBody is an error's body that never ends: silent until its call does,
+// or endless.
+type errorBody struct {
+	ctx     context.Context
+	endless bool
+	read    int
+	closed  chan struct{}
+}
+
+func (b *errorBody) Read(p []byte) (int, error) {
+	if !b.endless {
+		<-b.ctx.Done()
+		return 0, b.ctx.Err()
+	}
+	b.read += len(p)
+	return len(p), b.ctx.Err()
+}
+
+func (b *errorBody) Close() error {
+	close(b.closed)
+	return nil
+}
+
+// TestDo_TheProvidersOwnError: an error the provider ends its answer with is
+// told once, in the relay's words and under the provider's type, once the
+// call is recorded.
+func TestDo_TheProvidersOwnError(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+text+"event: error\ndata: "+
+		`{"type":"error","error":{"type":"overloaded_error","message":"SECRET organization, key `+providerKey+`"}}`+"\n\n"+delta+stop, nil), nil)
+	h := &host{}
+	h.onWrite = func(events string) error {
+		if strings.Contains(events, "event: error") {
+			if got := r.callStates(); !slices.Equal(got, []string{"failed"}) {
+				t.Errorf("the calls are %v when the host is told, want the failure recorded", got)
+			}
+		}
+		return nil
+	}
+	r.Do(context.Background(), incoming(r.token), h)
+	want := start + text + "event: error\ndata: " + `{"type":"error","error":{"type":"overloaded_error","message":"model relay: the provider failed"}}` + "\n\n"
+	if got := h.events(); got != want {
+		t.Errorf("the host got %q, want %q", got, want)
+	}
+	r.wantCharged(reservation(t))
+}
+
+// TestDo_ARecordThatWaits: a call whose attempt is locked by another does not
+// hold its host, or a replica that shuts down, past the record's own time.
+func TestDo_ARecordThatWaits(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+text+delta+stop, nil), func(to *platform.Timeouts, _ *modelrelay.Keys) {
+		to.ModelRelaySettleTimeout = 200 * time.Millisecond
+	})
+	ctx := context.Background()
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	h := &host{onWrite: func(events string) error {
+		if strings.Contains(events, "message_start") {
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM model_relay_scopes WHERE turn_id = $1 FOR UPDATE`, r.turn); err != nil {
+				t.Errorf("lock the attempt: %v", err)
+			}
+		}
+		return nil
+	}}
+	began := time.Now()
+	r.Do(ctx, incoming(r.token), h)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("the host waited %v for the record", took)
+	}
+	if got := h.events(); strings.Contains(got, "message_stop") || !strings.Contains(got, "could not be recorded") {
+		t.Errorf("the host got %q, want an error in place of the end", got)
 	}
 }
 
@@ -528,30 +738,63 @@ func TestDo_KeepsTheHostAlive(t *testing.T) {
 	r.wantCharged(answerCost)
 }
 
+// TestDo_ARefusedCallGivesItsRoomBack: calls refused once they have room, for
+// their body, their key or their ceiling, leave it to the ones after them.
+func TestDo_ARefusedCallGivesItsRoomBack(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+delta+stop, nil), nil)
+	for range 20 {
+		in := incoming(r.token)
+		in.Length, in.Body = -1, func() ([]byte, error) { return []byte(`{}`), nil }
+		h := &host{}
+		if r.Do(context.Background(), in, h); h.answer == nil || h.answer.Status != http.StatusBadRequest {
+			t.Fatalf("answered %+v, want the body refused", h.answer)
+		}
+	}
+	h := &host{}
+	if r.Do(context.Background(), incoming(r.token), h); h.answer != nil {
+		t.Errorf("a call after them got %+v, want its answer", h.answer)
+	}
+}
+
 // TestDo_BoundsAReplica: past the calls a replica relays at once, or the
 // bytes of the bodies it holds, a call is sent back to try again, at no cost;
 // a body stops counting once the provider has it.
 func TestDo_BoundsAReplica(t *testing.T) {
-	const calls, bodies = 16, 4 // of the longest kind
+	// Bodies of the longest kind, 16 MiB, in the 64 MiB a replica holds: each
+	// twice while it is admitted, and once until the provider has it.
+	const calls, admitting, sending = 16, 2, 3
 	for _, tc := range []struct {
 		name string
 		room int
 		in   func(*modelrelay.Incoming)
-		// held is where each call waits: reading its body, or in its answer.
-		inBody bool
+		// Where each call waits: reading its body, being sent, or in its
+		// answer.
+		inBody, inSend bool
 	}{
 		{name: "calls", room: calls},
-		{name: "bodies being read", room: bodies, inBody: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+		{name: "bodies being read", room: admitting, inBody: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+		// The third is admitted beside two being sent; a fourth has no room
+		// for its two copies.
+		{name: "bodies being sent", room: sending, inSend: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
 		{name: "bodies the provider has", room: calls, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waiting, release := make(chan struct{}, calls+1), make(chan struct{})
-			r := newRelayRig(t, 1e9, streams(func(_ context.Context, w io.Writer) {
+			answer := streams(func(_ context.Context, w io.Writer) {
 				_, _ = io.WriteString(w, start)
-				waiting <- struct{}{}
-				<-release
+				if !tc.inSend {
+					waiting <- struct{}{}
+					<-release
+				}
 				_, _ = io.WriteString(w, delta+stop)
-			}), nil)
+			})
+			r := newRelayRig(t, 1e9, &provider{send: func(ctx context.Context, req ports.ModelRequest) (ports.ModelResponse, error) {
+				if tc.inSend {
+					waiting <- struct{}{}
+					<-release
+				}
+				return answer.send(ctx, req)
+			}}, nil)
 			// An attempt has four calls in flight at most: one each here.
 			tokens := make([]string, calls+1)
 			for i := range tokens {

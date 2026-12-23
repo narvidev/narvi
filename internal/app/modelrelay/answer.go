@@ -53,7 +53,7 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 	case errors.As(err, &denied):
 		log.Warn("modelrelay: call denied", "reason", string(denied.Reason))
 		switch denied.Reason {
-		case modelrelay.ReasonCallsInFlight:
+		case modelrelay.ReasonCallsInFlight, modelrelay.ReasonCeilingHeld:
 			return passing(http.StatusTooManyRequests, "5", modelrelay.AnthropicRateLimit, "too many calls of this review at once")
 		case modelrelay.ReasonCeiling:
 			// "out of budget" is what pi takes for an error no retry lifts.
@@ -72,7 +72,7 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 	case errors.Is(err, ErrBodySlow):
 		return passing(http.StatusRequestTimeout, "", modelrelay.AnthropicTimeout, "the request did not come in time")
 	case errors.Is(err, ErrNoKey):
-		log.Error("modelrelay: no API key of the deployment serves this review's provider")
+		log.Error("modelrelay: no API key of the deployment serves this review's provider", "error", err)
 		return final(http.StatusForbidden, modelrelay.AnthropicPermission, "this deployment has no API key a review can use for this provider")
 	default:
 		if ctx.Err() == nil {
@@ -83,10 +83,10 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 }
 
 // providerAnswer is what the host is told of an answer of the provider's
-// that is no stream. The provider's own message is passed on only for a
-// request it refused for what it holds (400, 413), whose text pi reads to
-// shorten its context or its tools; any other could name the deployment's
-// account, or quote its key. A failure on the provider's side is a 503 here,
+// that is no stream: its status and its type, in the relay's own words. The
+// provider's could quote the request, name the deployment's account or repeat
+// its key. The few that pi acts on, on a request refused for what it holds,
+// are said again from a closed list (modelrelay.ReadableRefusal). A failure on the provider's side is a 503 here,
 // whatever its status: it is not this control plane's, and its alert on
 // server errors counts every other 5xx.
 func (r *Relay) providerAnswer(ctx context.Context, resp ports.ModelResponse, body []byte) Answer {
@@ -95,9 +95,13 @@ func (r *Relay) providerAnswer(ctx context.Context, resp ports.ModelResponse, bo
 	switch s := resp.Status; {
 	case s == http.StatusBadRequest || s == http.StatusRequestEntityTooLarge:
 		if kind == "" {
-			kind, message = modelrelay.AnthropicInvalidRequest, "model relay: the provider refused the request"
+			kind = modelrelay.AnthropicInvalidRequest
 		}
-		return Answer{Status: s, ShouldRetry: "false", Body: modelrelay.AnthropicError(kind, message)}
+		says := "the provider refused the request"
+		if part := modelrelay.ReadableRefusal(message); part != "" {
+			says += ": " + part
+		}
+		return final(s, kind, says)
 	case s == http.StatusUnauthorized || s == http.StatusForbidden:
 		return final(http.StatusForbidden, modelrelay.AnthropicPermission, "the provider refused the deployment's API key")
 	case s == http.StatusPaymentRequired:

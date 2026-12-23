@@ -60,6 +60,7 @@ func TestKeys_Key(t *testing.T) {
 	other := row(sqlcgen.ProviderCredentialScopeGlobal, api, sqlcgen.ProviderCredentialProviderOpenai, "openai")
 	unopened := global
 	unopened.ValueEncrypted = []byte("not sealed under this key at all")
+	newline := row(sqlcgen.ProviderCredentialScopeGlobal, api, anthropic, "global\n")
 	failure := errors.New("no database")
 	for _, tc := range []struct {
 		name    string
@@ -74,6 +75,7 @@ func TestKeys_Key(t *testing.T) {
 		{name: "another provider's alone", rows: rows{rows: []sqlcgen.ProviderCredential{other}}, err: ErrNoKey},
 		{name: "a person's own", rows: rows{rows: []sqlcgen.ProviderCredential{global, row(sqlcgen.ProviderCredentialScopeUser, api, anthropic, "personal")}}, err: ErrNoKey},
 		{name: "no API key", rows: rows{rows: []sqlcgen.ProviderCredential{global, row(sqlcgen.ProviderCredentialScopeRepo, sqlcgen.ProviderCredentialKindOauth, anthropic, "{}")}}, err: ErrNoKey},
+		{name: "one no header can hold", rows: rows{rows: []sqlcgen.ProviderCredential{newline}}, err: ErrNoKey},
 		{name: "the session cannot be read", session: session{err: failure}, err: failure},
 		{name: "the credentials cannot be read", rows: rows{err: failure}, err: failure},
 	} {
