@@ -36,7 +36,7 @@ One row per sandbox gen, oldest first, the live one last:
 
 `lived_seconds` runs to its last sign of life, `waited_seconds` from there to
 its replacement. A long wait is a session nobody used. `missing_before` counts
-gens a release older than migration 000225 replaced without a row.
+gens a release older than migration 000223 replaced without a row.
 
 ## Remediation
 

@@ -11,7 +11,7 @@ import (
 )
 
 // sandboxHistoryMigration is the sandbox history's version.
-const sandboxHistoryMigration = 225
+const sandboxHistoryMigration = 223
 
 // TestMigrationSandboxHistory_UpAndDown runs the migration through
 // golang-migrate against real Postgres, in a database of its own migrated

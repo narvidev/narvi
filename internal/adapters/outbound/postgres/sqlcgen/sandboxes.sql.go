@@ -2725,7 +2725,7 @@ type UpsertSandboxForSpawnParams struct {
 // (the migration's rolling-deploy section). Named arguments only: sqlc
 // does not mix them with $n.
 //
-// superseded (technical plan §3.2, §51.5, migrations/000225): the gen this
+// superseded (technical plan §3.2, §51.5, migrations/000223): the gen this
 // claim replaces, archived in sandbox_history by the same statement, so no
 // claim can replace a gen and leave no row, nor leave a row for a gen a
 // rolled-back claim did not replace. It reads the row as it was before the

@@ -3,7 +3,7 @@
 --
 -- One row per gen: the superseded ones from sandbox_history, which the
 -- claim that replaces a gen writes in its own statement
--- (UpsertSandboxForSpawn, migrations/000225), then the live one from
+-- (UpsertSandboxForSpawn, migrations/000223), then the live one from
 -- sandboxes, whose replaced_at and replaced_by are NULL.
 --
 --   - status: the gen's last status. A gen replaced while spawning,
@@ -18,7 +18,7 @@
 --     spawn, fresh_lineage (a spawn that lost the agent's context),
 --     force_respawn (given up on as stuck), restore, resume or rotation;
 --   - missing_before: how many gens before this one left no row: a release
---     older than 000225 replaced them.
+--     older than 000223 replaced them.
 --
 -- Parameter: $1 the session's id (uuid). docs/runbooks/sandbox-history.md
 -- shows how to run it from psql.

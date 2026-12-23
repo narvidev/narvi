@@ -5,6 +5,7 @@ package sessionactor
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,6 +129,50 @@ func TestSandboxHistory_AClaimRolledBackArchivesNothing(t *testing.T) {
 	}
 }
 
+// TestSandboxHistory_AClaimTouchesItsOwnSessionAndGen: a claim archives its
+// own session's gen, never another's, reads that gen's beginning from its own
+// session's history, though another's has a row of the same gen, and names a
+// fresh lineage on the gen it replaced alone.
+func TestSandboxHistory_AClaimTouchesItsOwnSessionAndGen(t *testing.T) {
+	ctx := context.Background()
+	rig := newLineageRig(ctx, t, lineageRigOptions{})
+	other := *rig
+	other.sessionID = createTestSession(ctx, t, rig.pool)
+	if _, err := rig.sandboxes.Create(ctx, other.sessionID); err != nil {
+		t.Fatal(err)
+	}
+	spawn := string(sandbox.ReplacedBySpawn)
+	claim := func(r *lineageRig) {
+		t.Helper()
+		if _, err := r.sandboxes.UpsertForSpawn(ctx, sqlcgen.UpsertSandboxForSpawnParams{SessionID: r.sessionID, ReplacedBy: &spawn}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claim(rig)
+	if own, others := rig.history(ctx, t), other.history(ctx, t); len(own) != 1 || len(others) != 0 {
+		t.Fatalf("after one session's claim: %d rows of its own and %d of the other's, want 1 and none", len(own), len(others))
+	}
+	claim(&other) // archives the other's gen 1, later than this one's
+	claim(rig)
+	own := rig.history(ctx, t)
+	if len(own) != 2 || !own[1].CreatedAt.Time.Equal(own[0].ArchivedAt.Time) {
+		t.Fatalf("history %+v, want gen 2 begun when this session's own gen 1 was archived", own)
+	}
+
+	claim(&other)
+	if err := rig.sandboxes.MarkReplacedByFreshLineage(ctx, rig.sessionID, 2); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, row := range append(rig.history(ctx, t), other.history(ctx, t)...) {
+		got = append(got, stringOrEmpty(row.ReplacedBy))
+	}
+	if want := []string{spawn, string(sandbox.ReplacedByFreshLineage), spawn, spawn}; !slices.Equal(got, want) {
+		t.Errorf("gens 1 and 2, then the other session's, read %q, want %q: the fresh lineage on this gen 2 alone", got, want)
+	}
+}
+
 // TestSandboxHistoryQuery runs the shipped query over a session whose gen 2
 // was replaced by a release that wrote no row: the gens in order with the
 // live one last, each one's beginning its predecessor's end, the time it
@@ -157,6 +202,13 @@ func TestSandboxHistoryQuery(t *testing.T) {
 	// The previous release replaced gen 3: the gen moves, no row.
 	rig.exec(ctx, t, `UPDATE sandboxes SET gen = 4, status = 'stopped', last_seen_at = now() - interval '1 minute' WHERE session_id = $1`)
 	claim(sandbox.ReplacedByFreshLineage)
+	// Another session with a history of its own is no part of this one's.
+	other := createTestSession(ctx, t, rig.pool)
+	for range 6 {
+		if _, err := rig.sandboxes.UpsertForSpawn(ctx, sqlcgen.UpsertSandboxForSpawnParams{SessionID: other}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	type gen struct {
 		Gen           int32

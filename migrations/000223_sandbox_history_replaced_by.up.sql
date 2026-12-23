@@ -44,8 +44,8 @@
 -- # Rolling back
 --
 -- The previous binary cannot boot on this version ("no migration found for
--- version 225"). With the control plane scaled to zero, either keep the
--- columns and the rows (`migrate force 224`; this file, run again, keeps
+-- version 223"). With the control plane scaled to zero, either keep the
+-- columns and the rows (`migrate force 222`; this file, run again, keeps
 -- them) or run the down.
 ALTER TABLE sandbox_history ADD COLUMN IF NOT EXISTS replaced_by TEXT;
 ALTER TABLE sandbox_history ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;

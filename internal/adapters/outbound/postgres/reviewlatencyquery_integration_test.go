@@ -17,10 +17,10 @@ import (
 )
 
 // TestReviewLatencyQuery runs the shipped query over attempts of each kind:
-// the times are the posted ones' alone, a request whose pull request moved
-// is timed from when it was first made and counted once, and an attempt
-// that ended with no verdict, one still open and one shadow mode kept
-// unposted are each counted as what they are.
+// the times are the posted ones' alone, each from its own ask, and an
+// attempt whose pull request moved, one that ended with no verdict, one
+// still open and one shadow mode kept unposted are each counted as what they
+// are.
 func TestReviewLatencyQuery(t *testing.T) {
 	ctx := context.Background()
 	raw, err := os.ReadFile("../../../../deploy/observability/queries/review-latency.sql")
@@ -78,15 +78,14 @@ func TestReviewLatencyQuery(t *testing.T) {
 	add(attempt{path: "light", status: "failed", asked: 0, dispatched: 1})
 	add(attempt{path: "light", status: "processing", asked: 0, dispatched: 1})
 	add(attempt{path: "light", status: "completed", asked: 0, dispatched: 1, posted: []float64{5}, shadow: true})
-	// Deep: one request, moved twice in the same session, answered 45
-	// minutes after it was first made; the earlier moved requests of the
-	// same session are another's.
-	moved := session()
-	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: -600, dispatched: -599})
-	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: -500, dispatched: -499})
+	// Deep: one request moved twice before it ran, by a person's lane, whose
+	// re-run counts its moves, and one by the automatic lane, whose does not.
+	moved, auto := session(), session()
 	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", asked: 0, dispatched: 1})
 	add(attempt{session: moved, path: "deep", status: "failed", reason: "context_moved", moves: 1, asked: 5, dispatched: 6})
 	add(attempt{session: moved, path: "deep", status: "completed", moves: 2, asked: 10, dispatched: 15, posted: []float64{45}})
+	add(attempt{session: auto, path: "deep", status: "failed", reason: "context_moved", asked: 0, dispatched: 1})
+	add(attempt{session: auto, path: "deep", status: "completed", asked: 40, dispatched: 45, posted: []float64{55}})
 	add(attempt{status: "failed", asked: 1, dispatched: 2})
 	// Out of the population: outside the window, and no review attempt.
 	add(attempt{path: "light", status: "completed", asked: -2000, dispatched: -1999, posted: []float64{-1000}})
@@ -94,9 +93,9 @@ func TestReviewLatencyQuery(t *testing.T) {
 	add(attempt{path: "light", status: "completed", asked: 0, dispatched: 1, notReview: true})
 
 	type row struct {
-		Path                                           string
-		Asked, Posted, Unanswered, Open, Suppressed    int64
-		WaitedP50S, RanP50S, TotalP50S, TotalP90S, Max *int64
+		Path                                               string
+		Asked, Posted, Unanswered, Moved, Open, Suppressed int64
+		WaitedP50S, RanP50S, TotalP50S, TotalP90S, Max     *int64
 	}
 	rows, err := pool.Query(ctx, strings.TrimSuffix(strings.TrimSpace(string(raw)), ";"), at(-1000), at(600))
 	if err != nil {
@@ -108,9 +107,9 @@ func TestReviewLatencyQuery(t *testing.T) {
 	}
 	minutes := func(m float64) *int64 { s := int64(m * 60); return &s }
 	want := []row{
-		{"deep", 1, 1, 0, 0, 0, minutes(15), minutes(30), minutes(45), minutes(45), minutes(45)},
-		{"light", 6, 3, 1, 1, 1, minutes(4), minutes(16), minutes(20), minutes(52), minutes(60)},
-		{"unknown", 1, 0, 1, 0, 0, nil, nil, nil, nil, nil},
+		{"deep", 5, 2, 0, 3, 0, 0, minutes(5), minutes(20), minutes(25), minutes(33), minutes(35)},
+		{"light", 6, 3, 1, 0, 1, 1, minutes(4), minutes(16), minutes(20), minutes(52), minutes(60)},
+		{"unknown", 1, 0, 1, 0, 0, 0, nil, nil, nil, nil, nil},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("%d rows %+v, want %d", len(got), got, len(want))
@@ -123,7 +122,7 @@ func TestReviewLatencyQuery(t *testing.T) {
 	}
 	for i, w := range want {
 		g := got[i]
-		if g.Path != w.Path || g.Asked != w.Asked || g.Posted != w.Posted || g.Unanswered != w.Unanswered || g.Open != w.Open || g.Suppressed != w.Suppressed {
+		if g.Path != w.Path || g.Asked != w.Asked || g.Posted != w.Posted || g.Unanswered != w.Unanswered || g.Moved != w.Moved || g.Open != w.Open || g.Suppressed != w.Suppressed {
 			t.Errorf("counts = %+v, want %+v", g, w)
 		}
 		for name, pair := range map[string][2]*int64{"waited p50": {g.WaitedP50S, w.WaitedP50S}, "ran p50": {g.RanP50S, w.RanP50S},

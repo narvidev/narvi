@@ -23,8 +23,9 @@ From psql, as a role that can read `turns` and `review_verdicts`:
 
 One row per path, `light` or `deep`. Read `unanswered` first: the times are
 those of the attempts that posted a verdict, so a path that fails its slow
-reviews looks fast. A request whose pull request moved is timed from when it
-was first made.
+reviews looks fast. Then `moved`: the pull request moved before the attempt
+ran, and its request was asked again as another turn, timed from that second
+ask. With many of them, people waited longer than these times say.
 
 ## Remediation
 
