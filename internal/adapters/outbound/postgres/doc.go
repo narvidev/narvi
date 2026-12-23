@@ -13,8 +13,10 @@
 // WSTokenStore (§6.2's ws_tokens table), on top of this package's
 // original 12-table scope.
 //
-// Stores for the remaining 3 core tables (sandbox_history, participants,
-// audit_log) are still pending: they get built by the PRs that actually
-// consume them (§8.11 multiplayer for participants, PR-39 for audit_log,
-// sandbox_history whenever its own consumer lands).
+// Stores for the remaining 2 core tables (participants, audit_log) are
+// still pending: they get built by the PRs that actually consume them (§8.11
+// multiplayer for participants, PR-39 for audit_log). sandbox_history has no
+// store: SandboxStore.UpsertForSpawn writes it, in the statement that
+// supersedes a gen, and deploy/observability/queries/sandbox-history.sql
+// reads it (§51.5).
 package postgres

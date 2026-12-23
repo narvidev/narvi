@@ -77,7 +77,7 @@ export class SecretsState {
     this.openCodeConfigs.set('global', { scope: 'global', scopeTarget: null, document: { $schema: 'https://opencode.ai/config.json', permission: { edit: 'allow', bash: 'allow' }, autoupdate: false }, createdAt: iso(70 * DAY), updatedAt: iso(9 * DAY) })
     this.openCodeConfigs.set(ENVIRONMENT_IDS.storefront, { scope: 'environment', scopeTarget: ENVIRONMENT_IDS.storefront, document: { instructions: ['apps/storefront/AGENTS.md'] }, createdAt: iso(40 * DAY), updatedAt: iso(40 * DAY) })
     this.agentConfigs.set('global', { scope: 'global', scopeTarget: null, document: { mcpServers: { 'docs-search': { command: '/usr/local/bin/docs-mcp', args: ['--stdio'] } }, instructions: ['Run the package tests before every commit.'] }, createdAt: iso(20 * DAY), updatedAt: iso(6 * DAY) })
-    this.agentConfigs.set(ENVIRONMENT_IDS.payments, { scope: 'environment', scopeTarget: ENVIRONMENT_IDS.payments, document: { mcpServers: { 'payments-ledger': { url: 'https://mcp.payments.example/v1' } } }, createdAt: iso(9 * DAY), updatedAt: iso(9 * DAY) })
+    this.agentConfigs.set(ENVIRONMENT_IDS.payments, { scope: 'environment', scopeTarget: ENVIRONMENT_IDS.payments, document: { mcpServers: { 'payments-ledger': { url: 'https://mcp.payments.example/v1', secretHeaders: { Authorization: { secret: 'PAYMENTS_SANDBOX_KEY', prefix: 'Bearer ' } } } } }, createdAt: iso(9 * DAY), updatedAt: iso(9 * DAY) })
     this.signingKey = { activeKid: 'narvi-2026-11-a', activeCreatedAt: iso(34 * DAY), retiredKid: null, retiredAt: null, publishableUntil: null }
   }
 }

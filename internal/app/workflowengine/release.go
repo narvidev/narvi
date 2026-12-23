@@ -225,11 +225,14 @@ func NewHeldAdvanceReleaser(pool *pgxpool.Pool, guard *turnguard.Guard, timeouts
 func (r *HeldAdvanceReleaser) Run(ctx context.Context) error {
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerWorkflowRelease)
 
 	tick := func() {
-		if _, err := r.ReleaseOnce(ctx); err != nil && ctx.Err() == nil {
+		_, err := r.ReleaseOnce(ctx)
+		if err != nil && ctx.Err() == nil {
 			platform.Logger(ctx).Error("workflowengine: held-advance release tick failed", "error", err)
 		}
+		ticks.Count(ctx, err)
 	}
 	tick()
 	for {

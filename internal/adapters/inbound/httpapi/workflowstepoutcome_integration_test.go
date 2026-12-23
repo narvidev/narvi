@@ -184,6 +184,31 @@ func TestPostWorkflowStepOutcome_Success_RecordsOnLiveStepRun(t *testing.T) {
 	}
 }
 
+// TestPostWorkflowStepOutcome_WithANUL proves an outcome holding escaped
+// NULs, which Postgres refuses in the summary's text column and in the
+// payload's jsonb one, is recorded with them marked.
+func TestPostWorkflowStepOutcome_WithANUL(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	session := bareSessionWithSandbox(ctx, t, rig, "step-outcome-nul")
+	if _, _, cerr := httpapi.CreateTurnCore(ctx, rig.pool, rig.sessions, rig.turns, rig.plans, nil, rig.auditLog, rig.registry, turnguard.New(rig.pool, nil, false), session.ID, "do the thing", nil, false, false, pgtype.UUID{}, httpapi.RejectIfOpen); cerr != nil {
+		t.Fatalf("CreateTurnCore: status=%d message=%q", cerr.Status, cerr.Message)
+	}
+
+	status, resp := postWorkflowStepOutcome(t, rig, session.ID.String(), "step-outcome-nul", "1",
+		`{"status":"ok","summary":"a \u0000 in the summary","structuredPayload":{"foo":"a \u0000 in the payload"}}`)
+	if status != http.StatusCreated {
+		t.Fatalf("status = %d, want %d", status, http.StatusCreated)
+	}
+	var summary, foo string
+	if err := rig.pool.QueryRow(ctx, `SELECT outcome_summary, outcome_payload->>'foo' FROM workflow_step_runs WHERE id = $1`, resp.StepRunId).Scan(&summary, &foo); err != nil {
+		t.Fatalf("query step-run: %v", err)
+	}
+	if summary != "a \uFFFD in the summary" || foo != "a \uFFFD in the payload" {
+		t.Errorf("summary = %q, payload's foo = %q, want each NUL marked", summary, foo)
+	}
+}
+
 // TestPostWorkflowStepOutcome_SecondCallAfterStepFinished_BadRequest
 // proves the guarded read-then-write's OWN outcome for the common
 // "already finished by the time this call started" case: GetLiveStepRunForRun

@@ -13,7 +13,7 @@ import (
 )
 
 // reviewDispatchRecordMigration is turns_review_dispatch_record's version.
-const reviewDispatchRecordMigration = 222
+const reviewDispatchRecordMigration = 227
 
 // TestMigrationTurnsReviewDispatchRecord_UpAndDown runs the migration
 // through golang-migrate against real Postgres, in a database of its own

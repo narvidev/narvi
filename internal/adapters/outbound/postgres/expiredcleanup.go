@@ -49,15 +49,18 @@ import (
 func RunExpiredTokenCleanup(ctx context.Context, pool *pgxpool.Pool, interval, mcpUnusedClientTTL time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerExpiredCredentials)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := cleanupExpiredCredentialsOnce(ctx, pool, mcpUnusedClientTTL); err != nil {
+			err := cleanupExpiredCredentialsOnce(ctx, pool, mcpUnusedClientTTL)
+			if err != nil {
 				platform.Logger(ctx).Error("postgres: expired credential cleanup tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

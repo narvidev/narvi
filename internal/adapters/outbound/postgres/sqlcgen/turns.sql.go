@@ -1850,7 +1850,7 @@ type RecordTurnReviewDispatchParams struct {
 	ID                   pgtype.UUID `json:"id"`
 }
 
-// Technical plan §26.4 (migrations/000222_turns_review_dispatch_record.up.sql):
+// Technical plan §26.4 (migrations/000227_turns_review_dispatch_record.up.sql):
 // records on a review session's turn what the dispatch being planned sends
 // it with, in that dispatch's own transaction (tryPlanDispatch,
 // tryPlanReenqueue): what the gen it goes to was told of its

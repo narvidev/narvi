@@ -106,15 +106,18 @@ func NewWorker(store PendingLister, deps Deps, outbound *platform.GitHubOutbound
 func (w *Worker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.timeouts.ReleaseManifestCheckPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerReleaseReview)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := w.PumpOnce(ctx); err != nil {
+			err := w.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("releasereview: worker tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

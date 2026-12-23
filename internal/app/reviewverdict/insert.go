@@ -365,7 +365,7 @@ func CounterReviewRecordForGen(sandbox sqlcgen.Sandbox, gen int32) reviewverdict
 // CounterReviewRecordForVerdict is the counter-reviewer a verdict names: the
 // one the gen that ran the review was told of. attributed is the turn the
 // verdict is attributed to, the reminded review's for a follow-up, and its
-// own record (turns.counter_review_pin, migrations/000222) is that gen's
+// own record (turns.counter_review_pin, migrations/000227) is that gen's
 // while it names the gen the turn was sent to; a follow-up may run on a
 // later gen, told of another. A turn with no such record, one sent before
 // turns kept any or by a previous binary, leaves the posting gen's

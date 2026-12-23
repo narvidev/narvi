@@ -2147,6 +2147,14 @@ func (a *Actor) endTurnsOnSpawnRefusal(ctx context.Context, tx pgx.Tx, sessionRo
 	return nil
 }
 
+// replacedBy is what a claim that applies trigger records for the gen it
+// supersedes (sandbox_history.replaced_by, technical plan §51.5),
+// wasRotating being whether that gen was rotating.
+func replacedBy(trigger sandbox.Trigger, wasRotating bool) *string {
+	replacement := string(sandbox.ReplacementFor(trigger.Kind, wasRotating))
+	return &replacement
+}
+
 // planFreshSpawn implements design decision 3a's own write (token mint,
 // upsert, arm connecting_deadline, assemble a Fresh-boot-mode
 // SessionConfig) for the plain SpawnActionSpawn case -- pulled out of
@@ -2239,6 +2247,7 @@ func (a *Actor) planFreshSpawn(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: lifetimeSeconds,
+		ReplacedBy:      replacedBy(chosenTrigger, hasSandbox && rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for spawn: %w", err)
@@ -2311,7 +2320,8 @@ func (a *Actor) planRestore(
 	// have changed sandboxRow.Gen between planDispatch's own read and this
 	// call.
 	newGen := int(sandboxRow.Gen) + 1
-	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), sandbox.RestoreTrigger(newGen)); err != nil {
+	trigger := sandbox.RestoreTrigger(newGen)
+	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), trigger); err != nil {
 		return nil, fmt.Errorf("sessionactor: sandbox transition restore (stopped/failed/stale->spawning): %w", err)
 	}
 
@@ -2332,6 +2342,7 @@ func (a *Actor) planRestore(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: lifetimeSeconds,
+		ReplacedBy:      replacedBy(trigger, rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for restore: %w", err)
@@ -2443,7 +2454,8 @@ func (a *Actor) planResume(
 	// concurrent write can have changed sandboxRow.Gen between
 	// planDispatch's own read and this call.
 	newGen := int(sandboxRow.Gen) + 1
-	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), sandbox.ResumeTrigger(newGen)); err != nil {
+	trigger := sandbox.ResumeTrigger(newGen)
+	if _, err := sandbox.Transition(sandbox.State(sandboxRow.Status), int(sandboxRow.Gen), trigger); err != nil {
 		return nil, fmt.Errorf("sessionactor: sandbox transition resume (stopped/stale->spawning): %w", err)
 	}
 
@@ -2462,6 +2474,7 @@ func (a *Actor) planResume(
 		SessionID:       a.sessionID,
 		TokenHash:       &tokenHash,
 		LifetimeSeconds: nil,
+		ReplacedBy:      replacedBy(trigger, rotating(sandboxRow)),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sessionactor: upsert sandbox for resume: %w", err)
@@ -3089,6 +3102,13 @@ func (a *Actor) executeDispatch(ctx context.Context, plan *dispatchPlan, chainSt
 			undelivered: true,
 		})
 	}
+
+	// Technical plan §52.4 (requeststore.go): whether the turn stores its
+	// steps' requests, decided now, outside the plan's transaction, and
+	// asked of the agent on the prompt, unless that would pass the bound
+	// checked next. A turn that does not store is sent exactly as it was
+	// built.
+	a.askForRequests(ctx, plan)
 
 	// Technical plan §3.3, §6.1: no prompt frame longer than the gen's agent
 	// reads is ever written -- its connection would close on it

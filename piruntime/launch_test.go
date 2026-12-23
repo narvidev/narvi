@@ -41,6 +41,14 @@ func TestArgs_Golden(t *testing.T) {
 		h[slices.Index(h, "--narvi-mode")+1] = string(m)
 		return h
 	}
+	// withMCP is h with Narvi's MCP loader, mcp.ts beside Narvi's
+	// extension, loaded after it; --no-mcp stays, keeping pi's built-in
+	// MCP extension and its /mcp command off.
+	withMCP := func(h []string) []string {
+		i := slices.Index(h, "--no-mcp")
+		loader := strings.TrimSuffix(ExtensionPath, "index.ts") + "mcp.ts"
+		return slices.Concat(h[:i+1], []string{"--extension", loader}, h[i+1:])
+	}
 	tail := []string{
 		"--no-prompt-templates",
 		"--no-themes",
@@ -79,6 +87,15 @@ func TestArgs_Golden(t *testing.T) {
 		{"a general sub-agent's list in build mode", func(p *Profile) {
 			p.Tools, _ = SubAgentTools(SubAgentGeneral, ModeBuild)
 		}, join(head, tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,mcp__"})},
+		{"MCP servers: pi's MCP loaded by name, an entry per server", func(p *Profile) {
+			p.Tools, _ = ToolsFor(ModeBuild)
+			p.MCPServers = []string{"docs", "my-tools"}
+		}, join(withMCP(head), tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,narvi_task,mcp__docs__*,mcp__my_tools__*"})},
+		{"MCP servers in a sentinel fix", func(p *Profile) {
+			p.Mode = ModeSentinelFix
+			p.Tools, _ = ToolsFor(ModeSentinelFix)
+			p.MCPServers = []string{"docs"}
+		}, join(withMCP(withMode(ModeSentinelFix)), tail, []string{"--tools", "read,bash,edit,write,grep,find,ls,narvi_task,mcp__docs__*"})},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -109,6 +126,7 @@ func TestArgs_NeverAForbiddenFlag(t *testing.T) {
 		"tools":    func(*Profile) {},
 		"no tools": func(p *Profile) { p.Tools, p.NoTools = nil, true },
 		"skills":   func(p *Profile) { p.Skills = []string{"/run/narvi/pi/skills/a/SKILL.md"} },
+		"mcp":      func(p *Profile) { p.MCPServers = []string{"docs"} },
 	}
 	for name, edit := range profiles {
 		t.Run(name, func(t *testing.T) {
@@ -163,6 +181,15 @@ func TestArgs_Refuses(t *testing.T) {
 		{"a skill given twice", func(p *Profile) {
 			p.Skills = []string{"/run/narvi/pi/skills/a/SKILL.md", "/run/narvi/pi/skills/a/SKILL.md"}
 		}, "given twice"},
+		{"MCP servers in plan mode", func(p *Profile) {
+			p.Mode = ModePlan
+			p.Tools, _ = ToolsFor(ModePlan)
+			p.MCPServers = []string{"docs"}
+		}, "plan-mode process"},
+		{"MCP servers with no tools", func(p *Profile) { p.Tools, p.NoTools, p.MCPServers = nil, true, []string{"docs"} }, "process with no tools"},
+		{"an MCP server name no document holds", func(p *Profile) { p.MCPServers = []string{"Docs"} }, "not one a document may hold"},
+		{"an MCP server name that is a pattern", func(p *Profile) { p.MCPServers = []string{"*"} }, "not one a document may hold"},
+		{"an MCP server given twice as - and _", func(p *Profile) { p.MCPServers = []string{"a-b", "a_b"} }, "pi reads - and _ alike"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

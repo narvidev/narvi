@@ -73,7 +73,10 @@ import (
 //     reads, platform.MaxEventFrameBytes, which the agent holds what it
 //     writes to (technical plan §6.1). An agent that finds no header -- a
 //     proxy dropped it -- holds its writes to the library's 32 KiB
-//     default, as it does for a control plane built before the header.
+//     default, as it does for a control plane built before the header. It
+//     also carries platform.RequestSegmentsHeader: the session actors
+//     consume request_segment (technical plan §52.4), so the agent may
+//     write one here.
 //  12. conn.SetReadLimit(platform.MaxEventFrameBytes), the limit the header
 //     states, then the read/dispatch loop (dispatch.go) runs until
 //     conn.Read errors or ctx is done. A frame over the limit fails the
@@ -203,9 +206,10 @@ func NewSandboxHandler(registry *sessionactor.Registry, sandboxes *postgres.Sand
 		// exists to protect browser-facing endpoints from malicious pages,
 		// which does not apply here.
 		//
-		// The header is set before Accept, which keeps every header already
-		// on w and adds its own to the 101 response.
+		// The headers are set before Accept, which keeps every header
+		// already on w and adds its own to the 101 response.
 		w.Header().Set(platform.MaxFrameBytesHeader, strconv.Itoa(platform.MaxEventFrameBytes))
+		w.Header().Set(platform.RequestSegmentsHeader, platform.RequestSegmentsHeaderValue)
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			logger.Error("wshub: websocket accept failed", "error", err)

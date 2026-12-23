@@ -58,6 +58,13 @@ describe('AgentConfigEditor', () => {
     expect(html).toContain('<code>mcpServers</code>')
     expect(html).toContain('<code>instructions</code>')
   })
+
+  it('says where a credential goes, and shows a secret reference by its name alone', () => {
+    const html = render(saved({ mcpServers: { tracker: { url: 'https://mcp.example.test/v1', secretHeaders: { Authorization: { secret: 'TRACKER_TOKEN', prefix: 'Bearer ' } } } } }), true)
+    expect(html).toContain('<code>secretEnv</code>')
+    expect(html).toContain('<code>secretHeaders</code>')
+    expect(html).toContain('TRACKER_TOKEN')
+  })
 })
 
 describe('the agent config draft', () => {
