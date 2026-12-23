@@ -4863,6 +4863,28 @@ type Timeouts struct {
 	// ever count as in flight, and MinTimeoutMargin below TurnDeadline, how
 	// long an attempt's tokens last.
 	ModelRelayCallTimeout time.Duration
+	// ModelRelayIdleTimeout is how long the relay waits for the provider's
+	// next byte, once its answer has begun, before it ends the call. 5
+	// minutes: a long thinking is told by the provider's own pings, and what
+	// says nothing for that long is not coming back. Validate keeps it
+	// positive and MinTimeoutMargin below ModelRelayCallTimeout.
+	ModelRelayIdleTimeout time.Duration
+	// ModelRelayKeepAliveInterval is how often the relay writes to a host it
+	// has had nothing to send, so no proxy in between takes the call for
+	// dead. 15 seconds, well under the 60 seconds of silence a common proxy
+	// allows. Validate keeps it positive, a ticker's need, and
+	// MinTimeoutMargin below ModelRelayIdleTimeout.
+	ModelRelayKeepAliveInterval time.Duration
+	// ModelRelaySettleTimeout bounds the write of a call's cost, made even
+	// when the host has gone. 5 seconds, for a write of milliseconds that can
+	// wait for its attempt's lock. Validate keeps it positive.
+	ModelRelaySettleTimeout time.Duration
+	// ModelRelayDrainGrace is how long the calls in progress have to finish
+	// once this process shuts down, before the relay ends them itself and
+	// records them. 3 seconds. Validate keeps it positive, and its sum with
+	// ModelRelaySettleTimeout below ShutdownGracePeriod: a call cut later
+	// would stay open in the ledger and hold its attempt's place.
+	ModelRelayDrainGrace time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5455,7 +5477,11 @@ func DefaultTimeouts() Timeouts {
 		RequestStoreSweepInterval: time.Hour,           // §52.4; chosen
 		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
 
-		ModelRelayCallTimeout: 15 * time.Minute, // §45.5; chosen
+		ModelRelayCallTimeout:       15 * time.Minute, // §45.5; chosen
+		ModelRelayIdleTimeout:       5 * time.Minute,  // §45.5; chosen
+		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
+		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
+		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
 	}
 }
 
@@ -5742,6 +5768,23 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ModelRelayCallTimeout", t.ModelRelayCallTimeout)
 	check("TurnDeadline > ModelRelayCallTimeout",
 		"TurnDeadline", t.TurnDeadline, "ModelRelayCallTimeout", t.ModelRelayCallTimeout)
+	mustBePositive("ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	check("ModelRelayCallTimeout > ModelRelayIdleTimeout",
+		"ModelRelayCallTimeout", t.ModelRelayCallTimeout, "ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	mustBePositive("ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	check("ModelRelayIdleTimeout > ModelRelayKeepAliveInterval",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	mustBePositive("ModelRelaySettleTimeout", t.ModelRelaySettleTimeout)
+	mustBePositive("ModelRelayDrainGrace", t.ModelRelayDrainGrace)
+	if t.ModelRelayDrainGrace+t.ModelRelaySettleTimeout >= t.ShutdownGracePeriod {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserField:  "ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserValue:  t.ModelRelayDrainGrace + t.ModelRelaySettleTimeout,
+			GreaterField: "ShutdownGracePeriod",
+			GreaterValue: t.ShutdownGracePeriod,
+		})
+	}
 
 	// §3.3's prompt receipts: a zero window re-sends nothing, ever; one at or
 	// past TurnDeadline would re-send a prompt with no budget left before its

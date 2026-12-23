@@ -1,0 +1,598 @@
+//go:build integration
+
+package modelrelay_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
+	"github.com/narvidev/narvi/internal/app/modelrelay"
+	"github.com/narvidev/narvi/internal/app/ports"
+	domain "github.com/narvidev/narvi/internal/domain/modelrelay"
+	"github.com/narvidev/narvi/internal/domain/reviewengine"
+	"github.com/narvidev/narvi/internal/platform"
+)
+
+const (
+	providerKey = "sk-ant-the-deployments-own-key"
+	request     = `{"model":"claude-sonnet-5","messages":[{"role":"user","content":"Review this."}],"max_tokens":128000,"stream":true}`
+
+	start = "event: message_start\ndata: " + `{"type":"message_start","message":{"model":"claude-sonnet-5","usage":{"input_tokens":1000,"output_tokens":1,"inference_geo":"global"}}}` + "\n\n"
+	text  = "event: content_block_delta\ndata: " + `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Fine."}}` + "\n\n"
+	delta = "event: message_delta\ndata: " + `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":100}}` + "\n\n"
+	stop  = "event: message_stop\ndata: " + `{"type":"message_stop"}` + "\n\n"
+
+	// answerCost is that answer's: 1,000 tokens in at 2 USD a million, 100
+	// out at 10.
+	answerCost = domain.MicroUSD(3_000)
+)
+
+// provider is a fake one: send answers each call.
+type provider struct {
+	send  func(ctx context.Context, r ports.ModelRequest) (ports.ModelResponse, error)
+	mu    sync.Mutex
+	calls []ports.ModelRequest
+}
+
+func (p *provider) Send(ctx context.Context, r ports.ModelRequest) (ports.ModelResponse, error) {
+	p.mu.Lock()
+	p.calls = append(p.calls, r)
+	p.mu.Unlock()
+	return p.send(ctx, r)
+}
+
+// answers is a provider that answers status with body.
+func answers(status int, body string, edit func(*ports.ModelResponse)) *provider {
+	return &provider{send: func(context.Context, ports.ModelRequest) (ports.ModelResponse, error) {
+		resp := ports.ModelResponse{Status: status, Stream: status == http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+		if edit != nil {
+			edit(&resp)
+		}
+		return resp, nil
+	}}
+}
+
+// streams is a provider whose answer write feeds; it stays open until write
+// returns, or the call is cancelled.
+func streams(write func(ctx context.Context, w io.Writer)) *provider {
+	return &provider{send: func(ctx context.Context, _ ports.ModelRequest) (ports.ModelResponse, error) {
+		r, w := io.Pipe()
+		context.AfterFunc(ctx, func() { _ = w.CloseWithError(ctx.Err()) })
+		go func() {
+			write(ctx, w)
+			_ = w.Close()
+		}()
+		return ports.ModelResponse{Status: http.StatusOK, Stream: true, Body: r}, nil
+	}}
+}
+
+// host records what it is given.
+type host struct {
+	mu       sync.Mutex
+	answer   *modelrelay.Answer
+	streamed bool
+	got      strings.Builder
+	// onWrite, when set, sees each write before it is recorded, and can fail
+	// it.
+	onWrite func(events string) error
+}
+
+func (h *host) Answer(a modelrelay.Answer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.answer = &a
+}
+
+func (h *host) Stream() error {
+	h.streamed = true
+	return nil
+}
+
+func (h *host) Write(events []byte) error {
+	if h.onWrite != nil {
+		if err := h.onWrite(string(events)); err != nil {
+			return err
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.got.Write(events)
+	return nil
+}
+
+func (h *host) events() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.got.String()
+}
+
+type credentials []sqlcgen.ProviderCredential
+
+func (c credentials) ListForResolution(context.Context, []string, *string, *string) ([]sqlcgen.ProviderCredential, error) {
+	return c, nil
+}
+
+var encryptionKey = []byte(strings.Repeat("k", 32))
+
+func credential(t *testing.T, scope sqlcgen.ProviderCredentialScope, kind sqlcgen.ProviderCredentialKind, value string) sqlcgen.ProviderCredential {
+	t.Helper()
+	sealed, err := platform.EncryptToken(encryptionKey, []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sqlcgen.ProviderCredential{Scope: scope, Provider: sqlcgen.ProviderCredentialProviderAnthropic, Kind: kind, ValueEncrypted: sealed}
+}
+
+// relayRig is a relay over the rig's ledger.
+type relayRig struct {
+	*rig
+	*modelrelay.Relay
+	provider *provider
+	token    string
+}
+
+func newRelayRig(t *testing.T, ceiling domain.MicroUSD, p *provider, edit func(*platform.Timeouts, *modelrelay.Keys)) *relayRig {
+	t.Helper()
+	r := &relayRig{rig: newRig(t), provider: p}
+	timeouts := platform.DefaultTimeouts()
+	keys := modelrelay.Keys{
+		Sessions: narvipg.NewSessionStore(pool), PRSessions: narvipg.NewGitHubPRSessionStore(pool), EncryptionKey: encryptionKey,
+		Credentials: credentials{credential(t, sqlcgen.ProviderCredentialScopeGlobal, sqlcgen.ProviderCredentialKindApiKey, providerKey)},
+	}
+	if edit != nil {
+		edit(&timeouts, &keys)
+	}
+	r.Relay = modelrelay.NewRelay(r.Service, keys, modelcatalog.NewResolver("", 1), narvipg.NewAddedModelStore(pool), p, timeouts)
+	r.token = r.issue(ceiling)[reviewengine.PassPrimary]
+	return r
+}
+
+func incoming(token string) modelrelay.Incoming {
+	return modelrelay.Incoming{Token: token, Length: int64(len(request)), Body: func() ([]byte, error) { return []byte(request), nil }}
+}
+
+// reservation is what the ledger holds back for request.
+func reservation(t *testing.T) domain.MicroUSD {
+	t.Helper()
+	m, err := modelcatalog.NewResolver("", 1).RelayModel(context.Background(), nil, sonnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := domain.AdmitAnthropic([]byte(request), nil, []domain.Model{m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.Reservation
+}
+
+// callStates are the states of the attempt's calls, oldest first.
+func (r *relayRig) callStates() []string {
+	r.t.Helper()
+	rows, err := pool.Query(context.Background(), `
+		SELECT c.state FROM model_relay_calls c JOIN model_relay_scopes s ON s.id = c.scope_id WHERE s.turn_id = $1 ORDER BY c.started_at`, r.turn)
+	if err != nil {
+		r.t.Fatalf("read the calls: %v", err)
+	}
+	defer rows.Close()
+	var states []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			r.t.Errorf("scan a call: %v", err)
+		}
+		states = append(states, s)
+	}
+	return states
+}
+
+func errorOf(t *testing.T, body []byte) (kind, message string) {
+	t.Helper()
+	var b struct {
+		Type  string
+		Error struct{ Type, Message string }
+	}
+	if err := json.Unmarshal(body, &b); err != nil || b.Type != "error" {
+		t.Fatalf("%s is no error of the provider's protocol (%v)", body, err)
+	}
+	return b.Error.Type, b.Error.Message
+}
+
+// TestDo_AWholeCall: the provider gets the request as admitted, under the
+// deployment's key; the host gets every event as the provider wrote it, and
+// the last one only once the call is in the ledger at its cost.
+func TestDo_AWholeCall(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+text+delta+stop, nil), nil)
+	h := &host{}
+	h.onWrite = func(events string) error {
+		rec := r.read()
+		if strings.Contains(events, "message_stop") {
+			if rec.Charged != answerCost || rec.Ledger.Calls[reviewengine.PassPrimary] != 1 {
+				t.Errorf("at the last event the ledger reads %+v, want the call answered at %d", rec, answerCost)
+			}
+		} else if rec.Charged != reservation(t) {
+			t.Errorf("during the call %d is charged, want its reservation, %d", rec.Charged, reservation(t))
+		}
+		return nil
+	}
+	in := incoming(r.token)
+	in.Features = []string{"interleaved-thinking-2025-05-14"}
+	r.Do(context.Background(), in, h)
+
+	if h.answer != nil || !h.streamed || h.events() != start+text+delta+stop {
+		t.Errorf("the host got %+v and %q, want the provider's events", h.answer, h.events())
+	}
+	if len(r.provider.calls) != 1 {
+		t.Fatalf("%d calls, want 1", len(r.provider.calls))
+	}
+	sent := r.provider.calls[0]
+	if want := strings.Replace(request, "128000", "64000", 1); sent.Key != providerKey || string(sent.Body) != want || !slices.Equal(sent.Features, in.Features) {
+		t.Errorf("sent %+v, want the admitted body under the deployment's key", sent)
+	}
+	r.wantCharged(answerCost)
+}
+
+// TestDo_NotSent is every call refused before the provider is asked: nothing
+// is charged, and the host is told why in the provider's shape, and whether
+// trying again can help.
+func TestDo_NotSent(t *testing.T) {
+	noKey := func(rows credentials) func(*platform.Timeouts, *modelrelay.Keys) {
+		return func(_ *platform.Timeouts, k *modelrelay.Keys) { k.Credentials = rows }
+	}
+	body := func(b string, err error) func(*modelrelay.Incoming) {
+		return func(in *modelrelay.Incoming) {
+			in.Length, in.Body = -1, func() ([]byte, error) { return []byte(b), err }
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		ceiling domain.MicroUSD
+		edit    func(*platform.Timeouts, *modelrelay.Keys)
+		in      func(*modelrelay.Incoming)
+		status  int
+		kind    string
+		says    string
+		retry   string
+	}{
+		{name: "an unknown token", in: func(in *modelrelay.Incoming) { in.Token = "x" }, status: 401, kind: "authentication_error", says: "the token is refused", retry: "false"},
+		{name: "a body announced too long", in: func(in *modelrelay.Incoming) { in.Length = modelrelay.MaxBodyBytes + 1 }, status: 413, kind: "request_too_large", says: "too large", retry: "false"},
+		{name: "a body too long", in: body("", modelrelay.ErrBodyTooLarge), status: 413, kind: "request_too_large", says: "too large", retry: "false"},
+		{name: "a body too slow", in: body("", modelrelay.ErrBodySlow), status: 408, kind: "timeout_error", says: "in time", retry: "true"},
+		{name: "a field the relay does not know", in: body(strings.Replace(request, `"stream"`, `"container":"SECRET","stream"`, 1), nil), status: 400, kind: "invalid_request_error", says: "unknown_field: container", retry: "false"},
+		{name: "another model", in: body(strings.Replace(request, "sonnet-5", "opus-5", 1), nil), status: 400, kind: "invalid_request_error", says: "model_not_allowed: model", retry: "false"},
+		{name: "no key", edit: noKey(nil), status: 403, kind: "permission_error", says: "no API key", retry: "false"},
+		{name: "past the ceiling", ceiling: 10_000, status: 402, kind: "billing_error", says: "out of budget: this review is charged $0.00 of its $0.01, and this call could cost $0.71", retry: "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.ceiling == 0 {
+				tc.ceiling = 1e7
+			}
+			r := newRelayRig(t, tc.ceiling, answers(http.StatusOK, start+delta+stop, nil), tc.edit)
+			in, h := incoming(r.token), &host{}
+			if tc.in != nil {
+				tc.in(&in)
+			}
+			r.Do(context.Background(), in, h)
+			if h.answer == nil || h.streamed {
+				t.Fatalf("the host got no answer, or a stream: %q", h.events())
+			}
+			kind, message := errorOf(t, h.answer.Body)
+			if h.answer.Status != tc.status || kind != tc.kind || !strings.Contains(message, tc.says) || h.answer.ShouldRetry != tc.retry {
+				t.Errorf("answered %d %s %q, retry %q; want %d %s saying %q, retry %q", h.answer.Status, kind, message, h.answer.ShouldRetry, tc.status, tc.kind, tc.says, tc.retry)
+			}
+			if strings.Contains(message, "SECRET") {
+				t.Errorf("%q repeats the request", message)
+			}
+			if len(r.provider.calls) != 0 || r.callStates() != nil {
+				t.Errorf("%d calls sent, %v recorded; want none", len(r.provider.calls), r.callStates())
+			}
+			r.wantCharged(0)
+		})
+	}
+}
+
+// TestDo_ProviderErrors: what the provider answers in place of a stream, what
+// it costs and what the host is told: never the deployment's account or key,
+// and never a server error of this control plane's own.
+func TestDo_ProviderErrors(t *testing.T) {
+	failure := func(kind, message string) string {
+		return `{"type":"error","error":{"type":"` + kind + `","message":"` + message + `"}}`
+	}
+	full := reservation(t)
+	for _, tc := range []struct {
+		name     string
+		provider *provider
+		charged  domain.MicroUSD
+		status   int
+		kind     string
+		says     string
+		retry    [2]string
+	}{
+		{"never reached", &provider{send: func(context.Context, ports.ModelRequest) (ports.ModelResponse, error) {
+			return ports.ModelResponse{}, errors.Join(ports.ErrModelNotSent, errors.New("no such host"))
+		}}, 0, 503, "api_error", "could not be reached", [2]string{"true"}},
+		{"lost on the way", &provider{send: func(context.Context, ports.ModelRequest) (ports.ModelResponse, error) {
+			return ports.ModelResponse{}, errors.New("connection reset")
+		}}, full, 503, "api_error", "could not be reached", [2]string{"true"}},
+		{"a request it refuses, in its words", answers(400, failure("invalid_request_error", "prompt is too long: 9 tokens"), nil), 0, 400, "invalid_request_error", "prompt is too long: 9 tokens", [2]string{"false"}},
+		{"a refusal in no known shape", answers(400, "SECRET", nil), 0, 400, "invalid_request_error", "refused the request", [2]string{"false"}},
+		{"a key it refuses, and quotes", answers(401, failure("authentication_error", "invalid x-api-key "+providerKey), nil), 0, 403, "permission_error", "refused the deployment's API key", [2]string{"false"}},
+		{"a key with no right", answers(403, failure("permission_error", "SECRET"), nil), 0, 403, "permission_error", "refused the deployment's API key", [2]string{"false"}},
+		{"an account with no credit", answers(402, failure("billing_error", "SECRET"), nil), 0, 402, "billing_error", "account", [2]string{"false"}},
+		{"a model it does not know", answers(404, failure("not_found_error", "SECRET"), nil), 0, 404, "not_found_error", "model", [2]string{"false"}},
+		{"its rate limit", answers(429, failure("rate_limit_error", "SECRET"), func(r *ports.ModelResponse) { r.RetryAfter, r.ShouldRetry = "7", "true" }), 0, 429, "rate_limit_error", "limits", [2]string{"true", "7"}},
+		{"an overload", answers(529, failure("overloaded_error", "SECRET"), nil), 0, 503, "overloaded_error", "the provider failed", [2]string{}},
+		{"an overload told by something else", answers(529, "<html>SECRET", nil), full, 503, "api_error", "the provider failed", [2]string{}},
+		{"a time-out on its side", answers(504, failure("timeout_error", "SECRET"), nil), full, 503, "timeout_error", "the provider failed", [2]string{}},
+		{"a redirect", answers(302, "SECRET", nil), full, 400, "invalid_request_error", "status 302", [2]string{"false"}},
+		{"a 200 that is no stream", answers(200, "SECRET", func(r *ports.ModelResponse) { r.Stream = false }), full, 503, "api_error", "the provider failed", [2]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRelayRig(t, 1e7, tc.provider, nil)
+			h := &host{}
+			r.Do(context.Background(), incoming(r.token), h)
+			if h.answer == nil || h.streamed {
+				t.Fatalf("the host got no answer, or a stream: %q", h.events())
+			}
+			kind, message := errorOf(t, h.answer.Body)
+			if h.answer.Status != tc.status || kind != tc.kind || !strings.Contains(message, tc.says) || [2]string{h.answer.ShouldRetry, h.answer.RetryAfter} != tc.retry {
+				t.Errorf("answered %+v, %s %q; want %d %s saying %q, retry %q", *h.answer, kind, message, tc.status, tc.kind, tc.says, tc.retry)
+			}
+			if strings.Contains(message, "SECRET") || strings.Contains(message, providerKey) {
+				t.Errorf("%q passes on what the provider said of the account", message)
+			}
+			if got := r.callStates(); !slices.Equal(got, []string{"failed"}) {
+				t.Errorf("the calls are %v, want one failed", got)
+			}
+			r.wantCharged(tc.charged)
+		})
+	}
+}
+
+// TestDo_Cuts ends a stream before its message is finished, in each way it
+// can: the host gets the whole events before the cut, then an error in place
+// of the end, unless it is the one that left; the reservation is charged,
+// once; and the provider's answer is cancelled.
+func TestDo_Cuts(t *testing.T) {
+	short := func(edit func(*platform.Timeouts)) func(*platform.Timeouts, *modelrelay.Keys) {
+		return func(to *platform.Timeouts, _ *modelrelay.Keys) { edit(to) }
+	}
+	hold := func(events string) func(context.Context, io.Writer) {
+		return func(ctx context.Context, w io.Writer) {
+			_, _ = io.WriteString(w, events)
+			<-ctx.Done()
+		}
+	}
+	const failed = `event: error
+data: {"type":"error","error":{"type":"api_error","message":"model relay: the answer was cut short"}}
+
+`
+	for _, tc := range []struct {
+		name  string
+		write func(context.Context, io.Writer)
+		edit  func(*platform.Timeouts, *modelrelay.Keys)
+		// during runs beside the call, given what ends the host's request.
+		during func(r *relayRig, h *host, leave func())
+		want   string
+	}{
+		{name: "the provider stops after a delta", write: func(_ context.Context, w io.Writer) { _, _ = io.WriteString(w, start+text+delta) }, want: start + text + delta + failed},
+		{name: "the provider stops within an event", write: func(_ context.Context, w io.Writer) { _, _ = io.WriteString(w, start+text[:20]) }, want: start + failed},
+		{name: "the provider's answer is out of order", write: hold(text + stop), want: text + failed},
+		{name: "the provider goes silent", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = 50 * time.Millisecond }), want: start + failed},
+		{name: "the call lasts too long", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayCallTimeout = 200 * time.Millisecond }), want: start + failed},
+		{name: "the process shuts down", write: hold(start), edit: short(func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 50 * time.Millisecond }),
+			during: func(r *relayRig, _ *host, _ func()) { r.Drain() }, want: start + failed},
+		{name: "the host leaves", write: hold(start), during: func(_ *relayRig, h *host, leave func()) {
+			for h.events() == "" {
+				time.Sleep(time.Millisecond)
+			}
+			leave()
+		}, want: start},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cancelled atomic.Bool
+			p := streams(func(ctx context.Context, w io.Writer) {
+				context.AfterFunc(ctx, func() { cancelled.Store(true) })
+				tc.write(ctx, w)
+			})
+			r := newRelayRig(t, 1e7, p, tc.edit)
+			ctx, leave := context.WithCancel(context.Background())
+			defer leave()
+			h := &host{}
+			var beside errgroup.Group
+			if tc.during != nil {
+				beside.Go(func() error {
+					tc.during(r, h, leave)
+					return nil
+				})
+			}
+			r.Do(ctx, incoming(r.token), h)
+			_ = beside.Wait()
+			if h.answer != nil || h.events() != tc.want {
+				t.Errorf("the host got %+v and\n%q, want\n%q", h.answer, h.events(), tc.want)
+			}
+			if !cancelled.Load() {
+				t.Error("the provider's answer was not cancelled")
+			}
+			if got := r.callStates(); !slices.Equal(got, []string{"failed"}) {
+				t.Errorf("the calls are %v, want one failed", got)
+			}
+			r.wantCharged(reservation(t))
+		})
+	}
+}
+
+// TestDo_AHostThatStopsReading: a write the host does not take ends the call
+// as its leaving does; when the message was finished in that very piece, its
+// cost is known and is the one charged.
+func TestDo_AHostThatStopsReading(t *testing.T) {
+	for name, tc := range map[string]struct {
+		events  string
+		charged domain.MicroUSD
+	}{
+		"midway":     {start + text, reservation(t)},
+		"at the end": {start + text + delta + stop, answerCost},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRelayRig(t, 1e7, streams(func(ctx context.Context, w io.Writer) {
+				_, _ = io.WriteString(w, tc.events)
+				<-ctx.Done()
+			}), nil)
+			h := &host{onWrite: func(string) error { return errors.New("i/o timeout") }}
+			r.Do(context.Background(), incoming(r.token), h)
+			if h.events() != "" {
+				t.Errorf("the host took %q", h.events())
+			}
+			r.wantCharged(tc.charged)
+		})
+	}
+}
+
+// TestDo_ACallThatCannotBeRecorded: the host is not told that a call finished
+// when the ledger does not hold it.
+func TestDo_ACallThatCannotBeRecorded(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+text+delta+stop, nil), nil)
+	h := &host{onWrite: func(events string) error {
+		if strings.Contains(events, "message_start") {
+			if _, err := pool.Exec(context.Background(), `DELETE FROM sessions WHERE id = $1`, r.session); err != nil {
+				t.Errorf("delete the session: %v", err)
+			}
+		}
+		return nil
+	}}
+	r.Do(context.Background(), incoming(r.token), h)
+	if got := h.events(); strings.Contains(got, "message_stop") || !strings.HasSuffix(got, `"message":"model relay: the call could not be recorded"}}`+"\n\n") {
+		t.Errorf("the host got %q, want an error in place of the end", got)
+	}
+}
+
+// TestDo_APanicIsRecorded: a call that ends in a panic is not left open.
+func TestDo_APanicIsRecorded(t *testing.T) {
+	r := newRelayRig(t, 1e7, answers(http.StatusOK, start+text+delta+stop, nil), nil)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was swallowed")
+			}
+		}()
+		r.Do(context.Background(), incoming(r.token), &host{onWrite: func(string) error { panic("a fault") }})
+	}()
+	if got := r.callStates(); !slices.Equal(got, []string{"failed"}) {
+		t.Errorf("the calls are %v, want one failed", got)
+	}
+	r.wantCharged(reservation(t))
+}
+
+// TestDo_KeepsTheHostAlive: while the provider says nothing, the host is
+// written a comment, never within an event.
+func TestDo_KeepsTheHostAlive(t *testing.T) {
+	alive := make(chan struct{})
+	r := newRelayRig(t, 1e7, streams(func(ctx context.Context, w io.Writer) {
+		_, _ = io.WriteString(w, start+text[:20])
+		select {
+		case <-alive:
+		case <-ctx.Done():
+		}
+		_, _ = io.WriteString(w, text[20:]+delta+stop)
+	}), func(to *platform.Timeouts, _ *modelrelay.Keys) {
+		to.ModelRelayKeepAliveInterval = 20 * time.Millisecond
+	})
+	var once sync.Once
+	h := &host{onWrite: func(events string) error {
+		if strings.HasPrefix(events, ":") {
+			once.Do(func() { close(alive) })
+		}
+		return nil
+	}}
+	r.Do(context.Background(), incoming(r.token), h)
+	got := h.events()
+	if !strings.Contains(got, start+": keep-alive\n\n") || strings.ReplaceAll(got, ": keep-alive\n\n", "") != start+text+delta+stop {
+		t.Errorf("the host got %q, want the events whole and comments between them", got)
+	}
+	r.wantCharged(answerCost)
+}
+
+// TestDo_BoundsAReplica: past the calls a replica relays at once, or the
+// bytes of the bodies it holds, a call is sent back to try again, at no cost;
+// a body stops counting once the provider has it.
+func TestDo_BoundsAReplica(t *testing.T) {
+	const calls, bodies = 16, 4 // of the longest kind
+	for _, tc := range []struct {
+		name string
+		room int
+		in   func(*modelrelay.Incoming)
+		// held is where each call waits: reading its body, or in its answer.
+		inBody bool
+	}{
+		{name: "calls", room: calls},
+		{name: "bodies being read", room: bodies, inBody: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+		{name: "bodies the provider has", room: calls, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			waiting, release := make(chan struct{}, calls+1), make(chan struct{})
+			r := newRelayRig(t, 1e9, streams(func(_ context.Context, w io.Writer) {
+				_, _ = io.WriteString(w, start)
+				waiting <- struct{}{}
+				<-release
+				_, _ = io.WriteString(w, delta+stop)
+			}), nil)
+			// An attempt has four calls in flight at most: one each here.
+			tokens := make([]string, calls+1)
+			for i := range tokens {
+				tokens[i] = newRig(t).issue(1e9)[reviewengine.PassPrimary]
+			}
+			hosts := make([]*host, calls+1)
+			var group errgroup.Group
+			do := func(i int) {
+				in := incoming(tokens[i])
+				if tc.in != nil {
+					tc.in(&in)
+				}
+				if tc.inBody {
+					in.Body = func() ([]byte, error) {
+						waiting <- struct{}{}
+						<-release
+						return []byte(request), nil
+					}
+				}
+				hosts[i] = &host{}
+				r.Do(context.Background(), in, hosts[i])
+			}
+			for i := range tc.room {
+				group.Go(func() error {
+					do(i)
+					return nil
+				})
+				<-waiting
+			}
+			do(tc.room)
+			refused := hosts[tc.room].answer
+			if refused == nil || refused.Status != http.StatusServiceUnavailable || refused.ShouldRetry != "true" || refused.RetryAfter == "" {
+				t.Errorf("one call too many got %+v, want to be told to come back", refused)
+			}
+			close(release)
+			_ = group.Wait()
+			for i := range tc.room {
+				if hosts[i].answer != nil || !strings.HasSuffix(hosts[i].events(), stop) {
+					t.Errorf("call %d got %+v and %q, want its whole answer", i, hosts[i].answer, hosts[i].events())
+				}
+			}
+			if do(tc.room); hosts[tc.room].answer != nil {
+				t.Errorf("once there is room, the call got %+v", hosts[tc.room].answer)
+			}
+		})
+	}
+}

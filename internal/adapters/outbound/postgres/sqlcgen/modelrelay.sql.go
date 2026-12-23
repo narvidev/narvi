@@ -118,9 +118,10 @@ func (q *Queries) GetModelRelayCall(ctx context.Context, arg GetModelRelayCallPa
 }
 
 const getModelRelayToken = `-- name: GetModelRelayToken :one
-SELECT t.issuance AS token_issuance, t.pass, s.issuance, s.models, s.expires_at, s.revoked_at
+SELECT t.issuance AS token_issuance, t.pass, s.issuance, s.models, s.expires_at, s.revoked_at, u.session_id
 FROM model_relay_tokens AS t
 JOIN model_relay_scopes AS s ON s.id = t.scope_id
+JOIN turns AS u ON u.id = s.turn_id
 WHERE t.token_hash = $1
 `
 
@@ -131,9 +132,10 @@ type GetModelRelayTokenRow struct {
 	Models        []string           `json:"models"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
 	RevokedAt     pgtype.Timestamptz `json:"revoked_at"`
+	SessionID     pgtype.UUID        `json:"session_id"`
 }
 
-// A token's pass and its attempt, without a lock.
+// A token's pass, its attempt and the attempt's session, without a lock.
 func (q *Queries) GetModelRelayToken(ctx context.Context, tokenHash string) (GetModelRelayTokenRow, error) {
 	row := q.db.QueryRow(ctx, getModelRelayToken, tokenHash)
 	var i GetModelRelayTokenRow
@@ -144,6 +146,7 @@ func (q *Queries) GetModelRelayToken(ctx context.Context, tokenHash string) (Get
 		&i.Models,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+		&i.SessionID,
 	)
 	return i, err
 }

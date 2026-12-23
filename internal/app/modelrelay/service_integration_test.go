@@ -109,9 +109,9 @@ var model = domain.Model{ID: "claude-sonnet-5", Prices: addedmodel.Prices{Input:
 // rig is a ledger on a clock the test moves, and one turn.
 type rig struct {
 	*modelrelay.Service
-	t    *testing.T
-	now  time.Time
-	turn pgtype.UUID
+	t             *testing.T
+	now           time.Time
+	session, turn pgtype.UUID
 }
 
 func newRig(t *testing.T) *rig {
@@ -120,7 +120,7 @@ func newRig(t *testing.T) *rig {
 	r.Service = modelrelay.New(pool, narvipg.NewModelRelayStore(pool), platform.DefaultTimeouts(), func() time.Time { return r.now })
 	if err := pool.QueryRow(context.Background(), `
 		WITH s AS (INSERT INTO sessions (spawn_source) VALUES ('github') RETURNING id)
-		INSERT INTO turns (session_id, status, prompt) SELECT id, 'processing', 'review' FROM s RETURNING id`).Scan(&r.turn); err != nil {
+		INSERT INTO turns (session_id, status, prompt) SELECT id, 'processing', 'review' FROM s RETURNING session_id, id`).Scan(&r.session, &r.turn); err != nil {
 		t.Fatalf("insert a turn: %v", err)
 	}
 	return r
@@ -240,7 +240,7 @@ func TestIssueAttempt_OneTokenPerPassKeptAsAHash(t *testing.T) {
 		}
 		seen[token] = true
 		grant, err := r.Authenticate(ctx, token)
-		if want := (modelrelay.Grant{Pass: pass, Models: []string{sonnet}}); err != nil || !reflect.DeepEqual(grant, want) {
+		if want := (modelrelay.Grant{SessionID: r.session, Pass: pass, Models: []string{sonnet}}); err != nil || !reflect.DeepEqual(grant, want) {
 			t.Errorf("Authenticate(%s's token) = %+v, %v; want %+v", pass, grant, err, want)
 		}
 		for _, table := range []string{"model_relay_scopes", "model_relay_tokens", "model_relay_calls"} {

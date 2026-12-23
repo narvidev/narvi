@@ -13202,7 +13202,7 @@ Steps 209-211, Phase 21: accounts and the adapter in either order, then the choi
 
 The model relay is the control plane's route between an engine run and a model's provider: the run
 holds a token, never the provider's key. This section is what a relayed call may ask and what it
-costs, `internal/domain/modelrelay`, pure, and the ledger that holds an attempt to it,
+costs, `internal/domain/modelrelay`, pure, the ledger that holds an attempt to it and the call itself,
 `internal/app/modelrelay`; the routes are Step 283's later pull requests. The defaults, and the page
 each fact about a provider comes from, are in docs/DECISIONS.md.
 
@@ -13249,6 +13249,30 @@ The ingest of a run record reads `reviewengine.RelayLedger` from it: for each pa
 current issuance that the provider answered. A read that fails gives an unread ledger, never an empty
 one. An attempt stopped by its ceiling, or by the number of calls it may make, keeps that reason, and
 its review check then says so (`relay_ceiling`).
+
+**The call** (`modelrelay.Relay.Do`) knows no HTTP: a request comes in, its answer goes to a host. In
+order: the token; room on the replica; the body; admission; the deployment's key; the reservation;
+the provider; its events, each given whole as it comes; the record of the cost; the last event.
+
+- **Nothing is charged before the reservation**, a missing key included. The key is the one the
+  session's sandbox would be given, when it is an API key and not a person's own, read again for each
+  call. It is in the provider's request alone: never in an answer, a log or a table.
+- **The host learns that a call finished only once its cost is recorded.** When the record fails, it
+  gets an error in place of the last event. The record is made even when the host has gone, and when
+  the call ends in a panic.
+- **A call is cut** when the host leaves or stops reading, when the provider is silent for
+  `ModelRelayIdleTimeout`, after `ModelRelayCallTimeout`, and `ModelRelayDrainGrace` after this
+  process begins to shut down. The provider's answer is cancelled, the reservation charged, and the
+  host told by an `error` event, which pi may take as a reason to try again. While the provider says
+  nothing, the host is written a comment every `ModelRelayKeepAliveInterval`.
+- **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting from its
+  first byte until the provider has begun its answer. Past either, a call is told to come back.
+- **An error keeps the provider's shape, and says whether trying again can help.** The provider's own
+  words are passed on only for a request it refused for what it holds (400, 413). A failure on its
+  side is a 503: the control plane's alert on server errors counts every other 5xx.
+
+The provider is called at a constant address, the pinned pi's, with no redirect followed and no
+compression asked for.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
