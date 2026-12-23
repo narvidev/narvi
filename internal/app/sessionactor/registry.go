@@ -1069,6 +1069,7 @@ func (r *Registry) RunLockProbe(ctx context.Context) error {
 
 	ticker := time.NewTicker(r.timeouts.ActorLockProbeInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerActorLockProbe)
 
 	for {
 		select {
@@ -1076,8 +1077,8 @@ func (r *Registry) RunLockProbe(ctx context.Context) error {
 			return ctx.Err()
 		case <-ticker.C:
 			// A failed probe has already been reported, with the actors it
-			// stopped (onLockLost); there is nothing to add here.
-			_ = r.ProbeLockOnce(ctx)
+			// stopped (onLockLost); there is nothing to log here.
+			ticks.Count(ctx, r.ProbeLockOnce(ctx))
 		}
 	}
 }

@@ -1777,6 +1777,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			wantField: "GitHubAppIDCacheTTL",
 		},
 		{
+			name:      "StallReadTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.StallReadTimeout = 0 },
+			wantField: "StallReadTimeout",
+		},
+		{
 			name:      "ClientWSAccessRecheckInterval == 0",
 			mutate:    func(to *platform.Timeouts) { to.ClientWSAccessRecheckInterval = 0 },
 			wantField: "ClientWSAccessRecheckInterval",

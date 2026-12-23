@@ -98,6 +98,22 @@
       "metrics": ["http.server.request.duration"],
       "quantile": 0.95,
       "unit": "s"
+    },
+    {
+      "id": "session-timer-due-oldest",
+      "title": "Oldest due timer",
+      "description": "session_timer_due_oldest_seconds (technical plan §51.5): how long the oldest due session timer has waited for a pump to claim it; 0 when none is due. A few seconds is ordinary, and TimerPumpBehind fires past 60. Every replica reports the same age: show the maximum. No point means the read failed, not that nothing waits.",
+      "type": "gauge",
+      "metrics": ["session_timer_due_oldest_seconds"],
+      "unit": "s"
+    },
+    {
+      "id": "worker-ticks-rate",
+      "title": "Loop ticks by worker and outcome (rate)",
+      "description": "Rate of worker_ticks_total by worker and outcome (technical plan §51.5): the loops each replica runs on an interval. Every worker has a line, at zero from its start. ok falling to zero is a loop that stopped or hangs, with error rising in its place one that fails each time; WorkerStalled reads the first over a window of each worker's own.",
+      "type": "counter_rate",
+      "metrics": ["worker_ticks_total"],
+      "unit": "{tick}/min"
     }
   ]
 }

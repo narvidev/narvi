@@ -408,6 +408,13 @@ func serve(modules ...extension.Module) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 
+	// §51.5: after the migrations, since each collection reads two tables.
+	unregisterStallMetrics, err := registerStallMetrics(otel.Meter(meterName), postgres.NewStallStore(pool), cfg.Timeouts.StallReadTimeout, slog.Default())
+	if err != nil {
+		return fmt.Errorf("register the stall metrics: %w", err)
+	}
+	defer unregisterStallMetrics()
+
 	// §30.4(4)'s own boot-time half of "scope introspection, fail-closed,
 	// at boot and at mint": before this process ever starts serving
 	// traffic -- before ANY wiring, not merely before the listener --

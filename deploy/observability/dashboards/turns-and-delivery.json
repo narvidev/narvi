@@ -130,6 +130,14 @@
       "type": "counter_rate",
       "metrics": ["workflow_breaker_escalations_total"],
       "unit": "{run}/day"
+    },
+    {
+      "id": "turn-processing-oldest",
+      "title": "Oldest turn processing",
+      "description": "turn_processing_oldest_seconds (technical plan §51.5): the age of the oldest processing turn, since its first dispatch; 0 when none is. turn_deadline ends a turn at 3600, and TurnProcessingStuck fires past 3900. Every replica reports the same age: show the maximum. No point means the read failed, not that nothing is stuck.",
+      "type": "gauge",
+      "metrics": ["turn_processing_oldest_seconds"],
+      "unit": "s"
     }
   ]
 }

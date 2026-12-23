@@ -147,15 +147,18 @@ func New(deps Deps) (*Worker, error) {
 func (w *Worker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.deps.Timeouts.AutoMergePumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerAutoMerge)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := w.PumpOnce(ctx, time.Now()); err != nil {
+			err := w.PumpOnce(ctx, time.Now())
+			if err != nil {
 				platform.Logger(ctx).Error("automerge: pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

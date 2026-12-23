@@ -161,6 +161,33 @@
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. Every caller retries or degrades on one failed request, so a handful in 15 minutes heals unseen; 20 means retries are failing too. Only the two classes that are the code host's own state: authentication is one credential's, and one person whose access was withdrawn moves it on every read made for them, while the bot's own credential failing already dead-letters (OutboxDeadLetterAny on channel github, AutoMergeAuthDeadLetterAny); other holds ordinary answers, a file that does not exist among them.",
       "runbook": "docs/runbooks/github-api-errors.md"
+    },
+    {
+      "name": "TurnProcessingStuck",
+      "description": "A turn has been processing for longer than any turn may: its turn_deadline timer should have ended it. Its session is blocked, since a session runs one turn at a time, and the person waiting is told nothing.",
+      "metrics": ["turn_processing_oldest_seconds"],
+      "condition": "max(turn_processing_oldest_seconds) > 3900 for 5m",
+      "severity": "warning",
+      "thresholdDerivation": "platform.Timeouts.TurnProcessingStuckAfter: TurnDeadline (60m), at which the session's turn_deadline timer ends a processing turn whatever its sandbox does, plus ten times TimerClaimDuration (30s), after which the timer pump delivers again a timer whose delivery failed. The gauge counts from the instant the deadline counts from, which a turn sent again keeps, so ordinary work never passes 3600. Ten deliveries cover a restart, a session's move to another replica (ActorLockServerReapTime, 25s) and a lock connection lost; a turn older than that is one nothing is ending. Every replica reads the same rows, so the maximum over them is the age, and a replica whose read fails reports nothing. The 5m hold is chosen: it spans several collections.",
+      "runbook": "docs/runbooks/stuck-turns-and-timers.md"
+    },
+    {
+      "name": "TimerPumpBehind",
+      "description": "A session timer has been due for a minute and no replica's timer pump has claimed it. Deadlines, idle stops, snapshots, dispatches and stops all wait on these timers.",
+      "metrics": ["session_timer_due_oldest_seconds"],
+      "condition": "max(session_timer_due_oldest_seconds) > 60 for 5m",
+      "severity": "warning",
+      "thresholdDerivation": "platform.Timeouts.TimerPumpBehindAfter: twelve times TimerPumpInterval (5s), within one of which any replica's pump claims a due timer. A claim pushes the timer ahead, so the gauge ages only a timer nobody claimed: every pump stopped or failing, or more timers coming due than the pumps claim (50 a tick each). A tick can take longer than its interval while it hands out a full batch, so the age must hold above twelve intervals for 5m, chosen to span several collections. Every replica reads the same rows, so the maximum over them is the age, and a replica whose read fails reports nothing.",
+      "runbook": "docs/runbooks/stuck-turns-and-timers.md"
+    },
+    {
+      "name": "WorkerStalled",
+      "description": "One of the control plane's loops has finished no successful tick on a replica for several of its own intervals: it stopped, it hangs inside a tick, or every tick fails. What it does is then not done there: deliveries, timers, builds, merges, sweeps.",
+      "metrics": ["worker_ticks_total"],
+      "condition": "for each worker on each replica: increase(worker_ticks_total{outcome=\"ok\"}[W]) == 0 and worker_ticks_total{outcome=\"ok\"} offset W >= 0, W by worker: actor_lock_probe 10m, auto_merge 30m, automation_fan_out 10m, automation_reconcile 10m, automation_sweep 10m, automation_triggers 10m, chatgpt_refresh 18h, digest 30m, expired_credentials 3h, image_build 2h, image_refresh 30m, model_probe 10m, outbox 10m, reconciler 10m, release_review 20m, request_store_sweep 3h, timer_pump 10m, upload_sweep 45m, workflow_release 10m",
+      "severity": "warning",
+      "thresholdDerivation": "W is platform.Timeouts.WorkerStallAfter: a multiple of the worker's own interval, chosen per worker to be at least three intervals and at least 10m, so several collections fall in it, and longer than the longest tick the worker can legitimately take (a tick counts when it ends): 20 deliveries of OutboxDeliveryTimeout for outbox, 5 checks of ReleaseManifestCheckTimeout for release_review, 20 builds of ProviderHTTPClientTimeout for image_build, 50 hydrations of ActorHydrateTimeout for timer_pump. The second half keeps a replica younger than W from firing before its loop had the time to tick: each loop records a zero as it starts, so the series exists from then on. Per replica: another replica's ticks would hide the one that stopped.",
+      "runbook": "docs/runbooks/worker-stalled.md"
     }
   ]
 }
