@@ -779,6 +779,40 @@ func TestWriteChunks_EachItsOwnOutcome(t *testing.T) {
 	}
 }
 
+// TestWriteStep_CountsOnlyWhatIsMissing proves that a segment the turn holds
+// in part is not counted whole against its bound again: turn_budget is
+// final, and the step reads stored once the one chunk missing has come.
+func TestWriteStep_CountsOnlyWhatIsMissing(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	session, turn := r.storingTurn(t, time.Time{}, "acme/app")
+	const chunks = 4
+	body := bytes.Repeat([]byte("0123456789abcdef"), chunks*platform.MaxRequestSegmentChunkBytes/16)
+	layout, segments, err := decisiontrace.Cut(body, []decisiontrace.RequestSpan{{Kind: "turn_prompt", Start: 0, End: int64(len(body))}})
+	if err != nil || len(segments) != 1 {
+		t.Fatalf("Cut = %d segments, %v; want 1", len(segments), err)
+	}
+	chunk := func(i int) []byte {
+		return body[i*platform.MaxRequestSegmentChunkBytes : (i+1)*platform.MaxRequestSegmentChunkBytes]
+	}
+	for i := range chunks - 1 {
+		if got, err := writeChunk(ctx, r.svc, turn, segments[0].SHA256, int32(i), chunks, chunk(i)); err != nil || got != requeststore.ChunkStored {
+			t.Fatalf("WriteChunks = %s, %v", got, err)
+		}
+	}
+	// Room for the last chunk and the layout, not for the segment again.
+	r.exec(t, `UPDATE turns SET request_store_bytes = $2 WHERE id = $1`, turn, platform.MaxTurnRequestStoreBytes-2*platform.MaxRequestSegmentChunkBytes)
+	if got, err := r.svc.WriteStep(ctx, session, turn, "s1", layout); err != nil || got != requeststore.StepIncomplete {
+		t.Fatalf("WriteStep with one chunk missing = %s, %v; want incomplete", got, err)
+	}
+	if got, err := writeChunk(ctx, r.svc, turn, segments[0].SHA256, chunks-1, chunks, chunk(chunks-1)); err != nil || got != requeststore.ChunkStored {
+		t.Fatalf("WriteChunks of the last = %s, %v", got, err)
+	}
+	if read := r.read(t, r.svc, session, "s1"); read.State != requeststore.ReadStored || !bytes.Equal(read.Body, body) {
+		t.Fatalf("the step reads %s (%s), want stored", read.State, read.Reason)
+	}
+}
+
 // TestWriteStep_ChecksTheHeldLengths holds a segment with more bytes than
 // the layout announces for it: the segment is not whole, so the step is
 // incomplete, never stored.

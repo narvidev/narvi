@@ -2192,13 +2192,16 @@ func (j *RequestPart) UnmarshalJSON(value []byte) error {
 // segment. A segment is the bytes of one part of the request (step_manifest's
 // requestParts), as the agent cut them at the spans' byte ranges; the turn sends
 // each segment until it is acked, before each step_manifest that cites it, in
-// chunks of at most 524288 bytes of data (fewer when the connection states a
-// smaller read limit), so every frame stays under the event bound. A request is
-// hundreds of short segments, so one event carries as many as fit: the first in
-// the event's own fields, the others in more. The control plane consumes it into
-// the turn's stored segments, encrypted, each (segment, chunk) held once per turn,
-// a replay stored once; it never stores it in the session's events nor relays it
-// to a page. Nothing is stored for a stale gen, for a prompt that is not the turn
+// chunks. A request is hundreds of short segments, so one event carries as many
+// chunks as fit: the first in the event's own fields, the others in more. An event
+// carries at most 1024 chunks, its own included, and at most 524288 bytes of data,
+// all of them together, so every frame stays under the event bound; the agent
+// writes none on a connection that reads less. The control plane checks both
+// bounds before it decodes anything, drops an event past either one whole, and
+// acks it, since it would never be stored. The control plane consumes it into the
+// turn's stored segments, encrypted, each (segment, chunk) held once per turn, a
+// replay stored once; it never stores it in the session's events nor relays it to
+// a page. Nothing is stored for a stale gen, for a prompt that is not the turn
 // processing, for a turn that does not store, once one of the turn's repositories
 // turned the store off, or past the turn's 64 MiB bound. Not one of the critical
 // types: it is acked by its ackId once the fate of every chunk it carries is
@@ -2218,8 +2221,8 @@ type RequestSegment struct {
 	// checks.
 	Chunks int `json:"chunks" yaml:"chunks" mapstructure:"chunks"`
 
-	// The chunk's bytes, in standard base64 with padding: at most 524288 bytes,
-	// 699052 characters, which the control plane checks before it decodes them.
+	// The chunk's bytes, in standard base64 with padding: with every chunk of more,
+	// at most 524288 bytes, which the control plane checks before it decodes them.
 	Data string `json:"data" yaml:"data" mapstructure:"data"`
 
 	// Gen corresponds to the JSON schema field "gen".
@@ -2228,8 +2231,8 @@ type RequestSegment struct {
 	// MessageId corresponds to the JSON schema field "messageId".
 	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
 
-	// Other chunks the event carries, each of any segment of the same turn's requests
-	// (contracts 1.75.0).
+	// Other chunks the event carries, each of any segment of the same turn's
+	// requests: at most 1023 (contracts 1.75.0).
 	More []RequestSegmentChunk `json:"more,omitempty,omitzero" yaml:"more,omitempty" mapstructure:"more,omitempty"`
 
 	// The messageId of the prompt command whose turn this segment belongs to, the key
@@ -2257,8 +2260,8 @@ type RequestSegmentChunk struct {
 	// How many chunks the segment is sent in.
 	Chunks int `json:"chunks" yaml:"chunks" mapstructure:"chunks"`
 
-	// The chunk's bytes, in standard base64 with padding, bounded as the event's own
-	// data is.
+	// The chunk's bytes, in standard base64 with padding: they count in the event's
+	// 524288 bytes.
 	Data string `json:"data" yaml:"data" mapstructure:"data"`
 
 	// The hex sha256 of the whole segment.

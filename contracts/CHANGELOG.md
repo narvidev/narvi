@@ -18,8 +18,10 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   item `RequestSegmentChunk` (`sha256`, `chunk`, `chunks`, `data`): the
   other chunks an event carries. A request is cut into hundreds of short
   segments, each costing the session actor two transactions when it
-  travels alone. A property added, not required, and a new `$defs` entry:
-  MINOR (rows 2 and 32).
+  travels alone. An event carries at most 1,024 chunks, its own included,
+  and 524,288 bytes of data, all of them together; one past either bound is
+  dropped whole, and acked. A property added, not required, and a new
+  `$defs` entry: MINOR (rows 2 and 32).
 - Added: `RequestSegment.ackId`, optional, the id the control plane acks
   the event by once the fate of every chunk it carries is settled: held,
   or never to be (the turn does not store, its bound is reached, the

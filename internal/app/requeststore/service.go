@@ -482,7 +482,12 @@ func (s *Service) checkHeld(ctx context.Context, store *postgres.RequestStore, t
 	var missing int64
 	for d, size := range sizes {
 		if cs := held[d]; !cs.whole(size) {
-			missing += size + platform.RequestStoreChunkChargeBytes
+			// Only what is not held, which was charged as it came, in as
+			// few chunks as carry it: turn_budget is final, so it is said
+			// only of a request that cannot fit.
+			left := max(size-cs.totalBytes, 0)
+			chunks := max((left+platform.MaxRequestSegmentChunkBytes-1)/platform.MaxRequestSegmentChunkBytes, 1)
+			missing += left + chunks*platform.RequestStoreChunkChargeBytes
 		}
 	}
 	if missing > 0 {
