@@ -24,15 +24,18 @@ const timerPumpBatchSize = 50
 func (r *Registry) RunTimerPump(ctx context.Context) error {
 	ticker := time.NewTicker(r.timeouts.TimerPumpInterval)
 	defer ticker.Stop()
+	ticks := platform.StartWorkerTicks(ctx, platform.WorkerTimerPump)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := r.PumpOnce(ctx); err != nil {
+			err := r.PumpOnce(ctx)
+			if err != nil {
 				platform.Logger(ctx).Error("sessionactor: timer pump tick failed", "error", err)
 			}
+			ticks.Count(ctx, err)
 		}
 	}
 }

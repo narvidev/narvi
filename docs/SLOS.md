@@ -101,8 +101,9 @@ because it is the only concrete figure this codebase has ever assigned to
 not because `EvaluateConnectingTimeout` enforces it as this metric's own
 ceiling.
 
-**Alert.** `BootDurationP95High` — `p95(sandbox_agent_boot_duration_seconds)
-> 240s for 15m`, severity warning, runbook
+**Alert.** `BootDurationP95High`:
+`p95(sum(sandbox_agent_boot_duration_seconds)) > 240s for 15m`, severity
+warning, runbook
 [slow-boot-and-spawn.md](runbooks/slow-boot-and-spawn.md). Firing means
 p95 boot time has reached this system's own chosen "should comfortably
 finish well inside this" anchor — worth investigating as ordinary
@@ -139,7 +140,7 @@ the hierarchy assumes — not yet timing out (the HTTP client timeout still
 has margin), but eating into that margin.
 
 **Alert.** `SpawnLatencyP95High` —
-`p95(sandbox_spawn_duration_seconds) > 220s for 15m`, severity warning,
+`p95(sum(sandbox_spawn_duration_seconds)) > 220s for 15m`, severity warning,
 runbook [slow-boot-and-spawn.md](runbooks/slow-boot-and-spawn.md).
 
 ## SLO 3 — A turn we tell the user failed genuinely failed
@@ -171,7 +172,7 @@ about": the objective is "TurnDeadline is never wrong", and this counter
 increments *exactly* when it was wrong, nothing else.
 
 **Alert.** `TurnFalseFailureAny` —
-`increase(turn_false_failure_total[30m]) > 0`, severity warning, runbook
+`sum(increase(turn_false_failure_total[30m])) > 0`, severity warning, runbook
 [turn-false-failures.md](runbooks/turn-false-failures.md).
 
 ## SLO 4 — A user-visible notification is delivered within its retry budget
@@ -220,11 +221,11 @@ Worst-case legitimate age: 1950s + 180s = **2130s** (35.5 min). **2400s**
 (40 min) sits comfortably above that with headroom.
 
 **Alert.** `OutboxLagHigh`: for each channel,
-`p95(outbox_lag_seconds{channel}) > 2400s for 10m`,
+`p95(max(outbox_lag_seconds{channel})) > 2400s for 10m`,
 severity warning, runbook
 [outbox-delivery.md](runbooks/outbox-delivery.md). Its sibling
 `OutboxDeadLetterAny` (for each channel,
-`increase(outbox_dead_letter_total{channel}[5m]) > 0`) backs
+`sum(increase(outbox_dead_letter_total{channel}[5m])) > 0`) backs
 the same objective's own hard failure mode — a notification that
 exhausted its entire retry budget and will never be delivered
 automatically — see the same runbook.
@@ -263,8 +264,8 @@ minimum-activation floor (5, in the same 30-minute window) avoids a
 misleading ratio from a tiny sample.
 
 **Alert.** `WatchdogFalseAlarmRateHigh` —
-`ratio(watchdog_false_alarm_total, watchdog_activation_total) > 0.10 over
-30m, minimum 5 activations in the window`, severity warning, runbook
+`ratio(sum(watchdog_false_alarm_total), sum(watchdog_activation_total)) >
+0.10 over 30m, minimum 5 activations in the window`, severity warning, runbook
 [watchdog-false-alarms.md](runbooks/watchdog-false-alarms.md).
 
 ## Why no new alert
