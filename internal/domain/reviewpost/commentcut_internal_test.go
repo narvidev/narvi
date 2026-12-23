@@ -93,6 +93,9 @@ func TestOpenCodeFence(t *testing.T) {
 		{"a line far to the right goes on with the paragraph", "- - a\n     ```\n  ```\n  x", ""},
 		{"an empty item holds what is indented below it", "-\n  ```\n  x", ""},
 		{"unless a blank line follows it", "-\n\n  ```\n  x", "```"},
+		{"but not one indented as its content", "-\n  \n  ```\n  x", ""},
+		{"nor one in an item of an item", "- -\n    \n    ```\n    x", ""},
+		{"until one is not", "-\n  \n\n  ```\n  x", "```"},
 		{"no empty item right after a paragraph", "a\n*\n  ```\n  x", "```"},
 		{"nor one numbered from 2", "a\n2. b\n   ```\n   x", "```"},
 		{"but one numbered from 1", "a\n1. b\n   ```\n   x", ""},
@@ -109,18 +112,69 @@ func TestOpenCodeFence(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := openCodeFence(tt.in); got != tt.want {
+			if got := openCodeFence(tt.in, 0); got != tt.want {
 				t.Errorf("openCodeFence(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}
 }
 
+// TestCloseCodeBlock covers what the next line's indentation changes: a
+// block open in a list item is closed, at the item's own indentation, when
+// that line goes on with the item.
+func TestCloseCodeBlock(t *testing.T) {
+	tests := []struct {
+		name     string
+		in       string
+		rendered func(string) string
+		indent   int
+		want     string // what is added
+	}{
+		{"nothing open", "a\n```\nx\n```", nil, 2, ""},
+		{"outside any item", "a\n```\nx", nil, 2, "\n```"},
+		{"in an item the next line ends", "- a\n  ```\n  x", nil, 1, ""},
+		{"in an item it goes on with", "- a\n  ```\n  x", nil, 2, "\n  ```"},
+		{"in an item of that item, which it ends", "- a\n  - ```\n    x", nil, 2, ""},
+		{"in an item of that item, with more indentation", "- a\n  - ```\n    x", nil, 4, "\n    ```"},
+		{"in an item of that item, empty but for a line of spaces", "- -\n    \n    ```\n    x", nil, 2, ""},
+		{"in an item indented further", "1. a\n   ```\n   x", nil, 2, ""},
+		{"in an item the text opens after a label's", "a\n\n- b\n  ~~~~\n  x", after("- **Decision**: "), 2, "\n  ~~~~"},
+		{"closed in the item", "- a\n  ```\n  x\n  ```", nil, 2, ""},
+		{"closed on its own, open after a label", "```go\nx\n```", after("- **Decision**: "), 2, "\n```"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := closeCodeBlock(tt.in, tt.rendered, tt.indent); got != tt.in+tt.want {
+				t.Errorf("closeCodeBlock(%q, %d) = %q, want %q added", tt.in, tt.indent, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestMarkdownBlock_ItemDepth proves a line of list markers alone opens a
+// bounded number of items, and that a code block after them is still seen.
+func TestMarkdownBlock_ItemDepth(t *testing.T) {
+	line := strings.Repeat("+ * ", maxItemDepth) + "a"
+	var top markdownBlock
+	top.next(line)
+	depth := 0
+	for b := top.item; b != nil; b = b.item {
+		depth++
+	}
+	if depth != maxItemDepth {
+		t.Errorf("%d items open, want %d", depth, maxItemDepth)
+	}
+	if got := openCodeFence(line+"\n```\nx", 0); got != "```" {
+		t.Errorf("openCodeFence() = %q after the items, want the block's fence", got)
+	}
+}
+
 // TestCutText_AnywhereInCodeBlocks cuts texts made of paragraphs, code
 // blocks and lists holding code blocks, at every length, and proves the
 // block is closed exactly when the cut falls inside one that is not a
-// list's, and that the mark always has a paragraph of its own. Where a cut
-// falls is known from how the text was built, never read back from it.
+// list's, and that the mark always has a paragraph of its own. Whole, such a
+// text leaves no block open, and nothing is added to it. Where a cut falls
+// is known from how the text was built, never read back from it.
 func TestCutText_AnywhereInCodeBlocks(t *testing.T) {
 	r := rand.New(rand.NewPCG(595, 1))
 	codeLines := []string{"x := 1", "- item", "`", "", "# note", "1. ~ `q`"}
@@ -158,6 +212,11 @@ func TestCutText_AnywhereInCodeBlocks(t *testing.T) {
 				s += "- " + fence + "go\n" + code("  ") + "  " + fence
 			default:
 				s += "1. item\nlazy words\n   " + fence + "\n" + code("   ") + "   " + fence + "\n2. next"
+			}
+		}
+		for _, indent := range []int{0, 2} {
+			if got := closeCodeBlock(s, nil, indent); got != s {
+				t.Fatalf("closeCodeBlock(%q, %d) = %q, want it unchanged", s, indent, got)
 			}
 		}
 		for limit := 1; limit < len(s); limit++ {
