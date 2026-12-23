@@ -3154,8 +3154,18 @@ live delivery when no live verdict reported it, §30.8), the head, how many more
 the class there were, and the scope the review had said. It is left out once a verdict that judges
 would end it: the finding dismissed, low, or no longer one the rule judges, or the earlier one open
 again, fixed again at another head, or of another class. Like the class and the scope, it changes
-nothing that decides. A last part of the Step shows the class, the scope and the escalation in the
-Code review view. The decisions are recorded in `docs/DECISIONS.md`.
+nothing that decides.
+
+The Code review view shows the class, the scope and the escalation (mockups decision 83, contracts
+1.73.0). The review readout serves each finding's `defectClass`, its `repairScope` as the server
+answers it (`rethink` when it asks for one, the reviewer's own, also served as
+`reportedRepairScope`, otherwise), a pattern's `repairLocator` as the reviewer wrote it, and
+`rethinkAfter`, the earlier finding and the head its fix reached, under the same condition the
+comment's note is shown (`reviewpost.RethinkCauses`). The card names the class beside the location;
+a `pattern` adds the search that finds every place, and a `rethink` a chip and the comment's
+sentence, the earlier finding's file read from the same readout. A `local` scope adds nothing, and a
+finding resolved or dismissed keeps its class alone. The decisions are recorded in
+`docs/DECISIONS.md`.
 
 **Amendment (Phase 26, Step 297): the Code review view's header carries the why-line and the
 blockers.** Item 1's header is complete only on the posted comment. The why-line
