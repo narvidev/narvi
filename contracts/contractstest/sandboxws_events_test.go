@@ -124,8 +124,9 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 
 	t.Run("Ready_Capabilities_ModelsFile", func(t *testing.T) {
 		// Technical plan §45.3: an agent whose runtime is pi says
-		// on every ready that it declares a prompt's models to pi.
-		modelsFile := true
+		// on every ready that it declares a prompt's models to pi, and
+		// that it reads an opened provider's.
+		modelsFile, opened := true, true
 		maxFrameBytes := 32 << 20
 		roundTrip(t, sch, sandboxws.Ready{
 			Type:         "ready",
@@ -135,7 +136,7 @@ func TestSandboxEventsRoundTrip(t *testing.T) {
 			Timestamp:    testTimestamp,
 			AgentVersion: "v1.4.2",
 			ImageDigest:  "sha256:9f31c00abcdef",
-			Capabilities: &sandboxws.ReadyCapabilities{MaxFrameBytes: &maxFrameBytes, ModelsFile: &modelsFile},
+			Capabilities: &sandboxws.ReadyCapabilities{MaxFrameBytes: &maxFrameBytes, ModelsFile: &modelsFile, ModelsFileOpened: &opened},
 		})
 	})
 

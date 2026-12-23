@@ -481,8 +481,8 @@ var admittedProviders = map[string]string{
 }
 
 // TestPiCatalogue_AdmittedProviders: the generated catalogue holds exactly
-// the three Narvi delivers an API key for, openai-codex (a linked ChatGPT
-// account's models) and the admitted providers, never one the decision
+// anthropic, google and openai, openai-codex (a linked ChatGPT account's
+// models) and the providers opened since, never one the decision
 // leaves out (amazon-bedrock, moonshotai-cn beside moonshotai, the
 // subscription plans, zai among them, ant-ling and meta). Each records
 // pi-ai's key variables, but openai-codex, whose credential is the ChatGPT

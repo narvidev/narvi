@@ -665,8 +665,9 @@ resurrect an abandoned upload, only to mint a new one.
 ```
 
 **Models added in Settings.** An administrator adds a pi model beside the
-generated catalogue, never inside it: the provider (anthropic, google or
-openai), the provider's model id, an optional name, the thinking levels it
+generated catalogue, never inside it: the provider (one a deployment stores
+a key for, but fireworks and openrouter, whose models pi serves through two
+APIs), the provider's model id, an optional name, the thinking levels it
 declares (pi's, in pi's order) and its default, its context window, its four
 base prices in USD per million tokens, and the repository its probe will run
 in. Every edit, default change and restore is a new revision, and a write
@@ -728,8 +729,8 @@ to every signed-in role. A field the draft breaks answers `422` naming it (a
 missing or non-positive input or output price, a negative cache price, an
 effort outside pi's levels or out of order, a default not declared, a
 context window outside 1,024 to 10,000,000, a price with more than six
-decimals). An id the generated catalogue lists, or one already added under
-that provider, answers `409`. The administrator who set the prices cannot
+decimals). An id the generated catalogue lists, whatever its capitals, or
+one already added under that provider, answers `409`. The administrator who set the prices cannot
 confirm them (`403`), and confirming prices that are all in band answers
 `422`. A retired model refuses every write but restore (`409`). Each write
 is audited (`added_model.create`, `.update`, `.confirm_prices`,
@@ -1448,7 +1449,12 @@ one at resolution time, never the other way around.
 {"name": "Delete a global sandbox secret", "route": "DELETE /api/sandbox-secrets/{secretID}"}
 ```
 
-**Negative.** A provider credential's or a sandbox secret's own value is
+**Negative.** A provider credential holding a line break or a NUL byte is
+refused (`400`): a key copied with the end of its line authenticates
+nothing. A sandbox secret cannot take the name of a provider's key variable
+(`HF_TOKEN`, `GROQ_API_KEY`); one stored under it before stays listed, but no
+session is given it, and the session's `AGENTS.md` says so.
+A provider credential's or a sandbox secret's own value is
 **write-only** once saved — every GET above returns a masked placeholder
 proving a value is configured, never a partial or full reveal of the
 real secret. There is no "show value" endpoint anywhere in this surface;
@@ -1552,7 +1558,7 @@ request's review: the environment's server replaces the global one of the
 same name, and the instructions follow the agent's own, global ones first.
 A server whose secret the session does not have is left out of that
 sandbox, and the session's first turn says so, naming the server and the
-secret. A server that fails to start is named in a warning too, with its
+secret, and the provider when its name is now that provider's key variable. A server that fails to start is named in a warning too, with its
 state and a cause Narvi knows (its command was not found, it answered HTTP
 403, it asks for a sign-in), never the text of its error, which may quote
 what the server wrote. A turn's text starting with `/mcp` reaches the

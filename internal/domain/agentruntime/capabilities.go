@@ -108,22 +108,22 @@ func (c Capabilities) Accepts(provider providercredential.Provider, kind provide
 // apiKeyOnly is every provider of Narvi's credential table, run with an
 // API key alone.
 func apiKeyOnly() map[providercredential.Provider][]providercredential.Kind {
-	return map[providercredential.Provider][]providercredential.Kind{
-		providercredential.ProviderAnthropic: {providercredential.KindAPIKey},
-		providercredential.ProviderGoogle:    {providercredential.KindAPIKey},
-		providercredential.ProviderOpenAI:    {providercredential.KindAPIKey},
+	out := make(map[providercredential.Provider][]providercredential.Kind, len(providercredential.AllProviders))
+	for _, p := range providercredential.AllProviders {
+		out[p] = []providercredential.Kind{providercredential.KindAPIKey}
 	}
+	return out
 }
 
 // declared is the table. OpenCode declares everything but skills, accepts
 // the ChatGPT link (§29) for openai, and runs providers outside the table
 // on keys from sandbox secrets. pi declares what its adapter
-// implements so far, accepts API keys for the three providers, and the
-// ChatGPT link for openai-codex alone, the models pi-ai serves a linked
-// ChatGPT account, read from the session's openai credential
-// (docs/DECISIONS.md): a model id is never rewritten from one to the
-// other; the sandbox agent writes the link's access token into pi's auth
-// file. sub_tasks is narvi_task's sub-agents, each within its turn's
+// implements so far, accepts an API key for every provider of the table,
+// each in its generated catalogue, and the ChatGPT link for openai-codex
+// alone, the models pi-ai serves a linked ChatGPT account, read from the
+// session's openai credential (docs/DECISIONS.md): a model id is never
+// rewritten from one to the other; the sandbox agent writes the link's
+// access token into pi's auth file. sub_tasks is narvi_task's sub-agents, each within its turn's
 // mode; sentinel_fix_restriction is Narvi's extension's path check on a
 // sentinel fix's edit and write, its sub-agents' included; skills joins
 // once a session loads skills (§46.2), and the review capabilities come
