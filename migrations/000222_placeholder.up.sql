@@ -1,0 +1,16 @@
+-- Changes nothing, on purpose. The number 000222 was reserved by a pull
+-- request that took a later one instead, after 000223 had merged. Nothing
+-- was left to fill the gap, and main refuses one (TestNoMigrationGaps,
+-- internal/ops).
+--
+-- A database already at 000223 never runs this file: golang-migrate records
+-- one version and applies only what comes after it. Skipping it there
+-- changes nothing, because there is nothing in it. For the same reason, add
+-- nothing to it: such a database would never get it.
+--
+-- # Rolling back
+--
+-- One step down from 000223 now stops here, and a binary built before this
+-- file cannot boot on version 222 ("no migration found for version 222").
+-- To deploy one, go down to 221.
+SELECT 1;

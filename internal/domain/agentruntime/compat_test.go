@@ -58,12 +58,17 @@ func TestCheckModel(t *testing.T) {
 		{name: "no provider on an open runtime", have: openCode, facts: ModelFacts{Model: "big-pickle", Listed: true}},
 		{name: "no provider on a closed catalogue", have: pi, facts: ModelFacts{Model: "big-pickle"}, want: RefusalNotInCatalogue},
 		{name: "no provider on closed providers", have: closed, facts: ModelFacts{Model: "big-pickle", Listed: true}, want: RefusalProviderNotRun},
-		// A provider opened on 2026-12-18 is in pi's generated catalogue
-		// before pi declares it (docs/DECISIONS.md): listed, refused all
-		// the same, on a key or none. The id is made up.
-		{name: "an opened provider pi's catalogue lists, on a key", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: apiKey}, want: RefusalProviderNotRun, wantPr: "groq"},
-		{name: "an opened provider pi's catalogue lists, no credential", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true}, want: RefusalProviderNotRun, wantPr: "groq"},
+		// A provider opened on 2026-12-18 (docs/DECISIONS.md) runs as the
+		// three do: on an API key alone, its catalogue closed on pi. The
+		// ids are made up; one names a maker, and only what precedes the
+		// first "/" is the provider.
+		{name: "an opened provider on a key", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: apiKey}},
+		{name: "an opened provider, no credential", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true}},
+		{name: "an opened provider on oauth", have: pi, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: oauth}, want: RefusalCredentialKind, wantPr: providercredential.ProviderGroq},
+		{name: "an opened provider unlisted on pi", have: pi, facts: ModelFacts{Model: "groq/large-1", ResolvedKind: apiKey}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderGroq},
+		{name: "an opened provider's model of another maker", have: pi, facts: ModelFacts{Model: "openrouter/openai/large-1", Listed: true, ResolvedKind: oauth}, want: RefusalCredentialKind, wantPr: providercredential.ProviderOpenRouter},
 		{name: "an opened provider on opencode", have: openCode, facts: ModelFacts{Model: "groq/large-1", Listed: true, ResolvedKind: apiKey}},
+		{name: "a provider left out, on pi", have: pi, facts: ModelFacts{Model: "zai/large-1", Listed: true, ResolvedKind: apiKey}, want: RefusalProviderNotRun, wantPr: "zai"},
 		{name: "unlisted on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-nonexistent-9", ResolvedKind: apiKey}, want: RefusalNotInCatalogue, wantPr: providercredential.ProviderAnthropic},
 		{name: "listed on pi", have: pi, facts: ModelFacts{Model: "anthropic/claude-haiku-4-5", Listed: true, ResolvedKind: apiKey}},
 		{name: "outside provider open", have: openCode, facts: ModelFacts{Model: "OtherLab/large-1", Listed: true}},
@@ -288,7 +293,7 @@ func TestRuntimeModelMessage(t *testing.T) {
 			name: "added, its sandbox predates them", runtime: Pi, have: pi,
 			refusal: ModelRefusal{Reason: RefusalModelInactive, Model: "anthropic/claude-next-1", Provider: providercredential.ProviderAnthropic, Inactive: SandboxPredatesAddedModels},
 			want: "this session's runtime `pi` cannot run the model `anthropic/claude-next-1`: it was added in Settings, " +
-				"and this session's sandbox predates models added in Settings: the session's next sandbox can run it",
+				"and this session's sandbox runs an agent that cannot declare it: the session's next sandbox can run it",
 		},
 		{
 			name: "provider not run", runtime: Pi, have: anthropicOnly(),

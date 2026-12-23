@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.72.1]
+## [1.75.1]
 
 ### rest/v1/dtos.schema.json
 
@@ -18,6 +18,96 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `ReviewEngineModels.counterReviewer` is also null on the deep path when no
   known model wrote the pull request, or when the session's credentials could
   not be read: the counter-review then runs on the primary model.
+
+## [1.75.0]
+
+### sandbox-ws/v1/events.schema.json
+
+- Added (technical plan §52.4): `RequestSegment.more`, optional, with its
+  item `RequestSegmentChunk` (`sha256`, `chunk`, `chunks`, `data`): the
+  other chunks an event carries. A request is cut into hundreds of short
+  segments, each costing the session actor two transactions when it
+  travels alone. An event carries at most 1,024 chunks, its own included,
+  and 524,288 bytes of data, all of them together; one past either bound is
+  dropped whole, and acked. A property added, not required, and a new
+  `$defs` entry: MINOR (rows 2 and 32).
+- Added: `RequestSegment.ackId`, optional, the id the control plane acks
+  the event by once the fate of every chunk it carries is settled: held,
+  or never to be (the turn does not store, its bound is reached, the
+  prompt is another turn's). An event whose write failed or was given up
+  is not acked. The agent keeps no segment to replay on a reconnect: it
+  sends again, with the turn's next step, the segments that step's request
+  holds and no ack answered. A property added, not required: MINOR (row 2).
+- A control plane that reads both states `X-Request-Segments: 2` in the
+  sandbox handshake's response, and an agent sends the event to no other.
+- Described: `RequestSegment` says so. A description changed: PATCH
+  (row 35).
+
+### sandbox-ws/v1/commands.schema.json
+
+- Described: `Ack` also answers a `request_segment`. A description
+  changed: PATCH (row 35).
+
+## [1.74.0]
+
+### rest/v1/dtos.schema.json
+
+- Changed: `ProviderCredential.provider`,
+  `CreateProviderCredentialRequest.provider` and `AddedModel.provider` gain
+  the fifteen providers opened to pi: `baseten`, `cerebras`, `deepseek`,
+  `fireworks`, `groq`, `huggingface`, `minimax`, `minimax-cn`, `mistral`,
+  `moonshotai`, `openrouter`, `together`, `vercel-ai-gateway`, `xai` and
+  `xiaomi` (MINOR, row 11, open enums).
+- Changed: `AddedModel.modelId` accepts slashes and capitals (MINOR, row 22,
+  an open pattern).
+- Changed, descriptions only (PATCH, row 35): `CreateAddedModelRequest` says
+  which providers and ids the server takes, and that an id differing from a
+  generated one only in its capitals is refused 409;
+  `CreateProviderCredentialRequest.value` and
+  `UpdateProviderCredentialRequest.value` say that a line break is refused
+  400, as a NUL byte is.
+
+### sandbox-ws/v1/commands.schema.json
+
+- Changed: `ModelsFileEntry.provider` gains the same fifteen providers
+  (MINOR, row 11, an open enum) and `ModelsFileEntry.id` accepts slashes and
+  capitals (MINOR, row 22, an open pattern). An agent that predates them
+  drops the whole prompt that carries such an entry, so the control plane
+  sends one only to a gen whose `ready` advertised
+  `capabilities.modelsFileOpened`.
+
+### sandbox-ws/v1/events.schema.json
+
+- Added: optional `Ready.capabilities.modelsFileOpened` (MINOR, row 2).
+
+### session-config/v1/session-config.schema.json
+
+- Changed: `agentRuntime.defaultModel` accepts a slash in the model's id, and
+  an id starting with `~` (MINOR, row 22, an open pattern). An agent that
+  predates it refuses to boot on such a default, as it does on any its own
+  generated catalogue does not list: update the sandbox image before setting
+  one.
+
+## [1.73.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §26.1): five optional properties of
+  `ReviewReadoutFinding`. `defectClass` is what fails, as the finding's
+  latest publication named it. `repairScope` is how wide its fix must be, as
+  the server answers it: `rethink` when the server asks for one,
+  `reportedRepairScope`, the reviewer's own, otherwise. `repairLocator` is a
+  `pattern`'s search. `rethinkAfter` (`FindingRethinkAfter`) is the earlier
+  finding whose class came back after its fix, and the head that fix
+  reached. Each is absent when there is nothing to say.
+- Changed: `ReviewReadoutFinding.couldNotRead`'s `reference` is served as
+  the reviewer wrote it, `<` and `>` no longer entity-escaped, as
+  `repairLocator` is. A consumer renders both as text.
+
+### manifest.json
+
+- Added: `ReviewReadoutFinding`'s `defectClass`, `repairScope` and
+  `reportedRepairScope` join `openEnums`.
 
 ## [1.72.0]
 

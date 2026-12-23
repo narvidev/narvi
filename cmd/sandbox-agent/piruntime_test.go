@@ -94,7 +94,8 @@ func TestPiDefaultModel(t *testing.T) {
 // for (piruntime's one key table, an opened provider's among them),
 // sorted, and the ChatGPT link, openai's OAuth credential, as its access
 // token and expiry; a provider pi takes no key for (one the decision of
-// 2026-12-18 leaves out), another provider's OAuth credential, or a link
+// 2026-12-18 leaves out), a key holding a NUL or a line break (pi's whole
+// environment would be refused), another provider's OAuth credential, or a link
 // without its token or a positive expiry (which would fail every pi turn
 // of the sandbox), never.
 func TestPiCredentials(t *testing.T) {
@@ -108,6 +109,11 @@ func TestPiCredentials(t *testing.T) {
 		"moonshotai-cn":  {Type: "api", Key: str("mc-key")},
 		"empty":          {Type: "api", Key: str("")},
 		"groq":           {Type: "api", Key: str("")},
+		// Stored before the control plane refused them: each leaves its
+		// own provider out, never the others.
+		"huggingface": {Type: "api", Key: str("hf_x\n")},
+		"xai":         {Type: "api", Key: str("x\ry")},
+		"together":    {Type: "api", Key: str("t\x00")},
 	}
 	wantKeys := []piruntime.APIKey{{Provider: "anthropic", Key: "sk-ant"}, {Provider: "google", Key: "g-key"}, {Provider: "mistral", Key: "m-key"}}
 	tests := []struct {
@@ -132,6 +138,9 @@ func TestPiCredentials(t *testing.T) {
 			got := piCredentials(resolved)
 			if !slices.Equal(got.APIKeys, wantKeys) {
 				t.Errorf("APIKeys = %+v, want %+v", got.APIKeys, wantKeys)
+			}
+			if _, err := piruntime.Env(piruntime.Environment{Home: "/h", TmpDir: "/t", CommandEnvPath: "/e", APIKeys: got.APIKeys}); err != nil {
+				t.Errorf("pi cannot start on these keys: %v", err)
 			}
 			switch {
 			case tc.want == nil && got.ChatGPT != nil:
@@ -191,7 +200,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{CapabilityRestricted: tc.restricted}}
-			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5")
+			got := piRuntimeConfig(supervisor.New(), cfg, platform.DefaultTimeouts(), nil, piInstall{}, "anthropic/claude-haiku-4-5")
 			if got.CapabilityRestricted != tc.restricted {
 				t.Errorf("pi.Config.CapabilityRestricted = %v, want %v", got.CapabilityRestricted, tc.restricted)
 			}
@@ -206,7 +215,7 @@ func TestPiRuntimeConfig_CapabilityRestricted(t *testing.T) {
 func TestDeclaresModelsFile(t *testing.T) {
 	timeouts := platform.DefaultTimeouts()
 	piAdapter := pi.New(piRuntimeConfig(supervisor.New(), boot.Config{WorkspaceDir: "/workspace", SessionConfig: &sessionconfig.SessionConfig{}},
-		timeouts, nil, piruntime.Pinned{}, "anthropic/claude-haiku-4-5"))
+		timeouts, nil, piInstall{}, "anthropic/claude-haiku-4-5"))
 	t.Cleanup(piAdapter.Close)
 	ocAdapter := opencode.New("http://127.0.0.1:1", timeouts.SSEInactivityTimeout, timeouts.OpenCodeSSEReconnectInterval,
 		timeouts.OpenCodeRequestTimeout, timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff, "1.0.0", "sbx", false)

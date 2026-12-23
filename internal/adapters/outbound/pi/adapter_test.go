@@ -72,6 +72,10 @@ type fakeProc struct {
 	killed    bool
 	killCh    chan struct{}
 	killOnce  sync.Once
+	// spool holds what ReadSpool answers, spoolErr OpenSpool's error; both
+	// calls are recorded in calls, as "open" and "close".
+	spool    fakeSpool
+	spoolErr error
 }
 
 // dialogAnswer is one extension_ui_response sent.
@@ -260,6 +264,22 @@ func (f *fakeProc) Kill() error {
 	f.die()
 	return nil
 }
+
+func (f *fakeProc) OpenSpool() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "open")
+	return f.spoolErr
+}
+
+func (f *fakeProc) CloseSpool() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "close")
+	return nil
+}
+
+func (f *fakeProc) ReadSpool(n, size int64) ([]byte, error) { return f.spool.ReadSpool(n, size) }
 
 func (f *fakeProc) Reaper() piproc.ReaperReport {
 	return piproc.ReaperReport{Started: true, Subreaper: true}

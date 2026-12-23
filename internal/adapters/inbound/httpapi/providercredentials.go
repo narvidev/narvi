@@ -71,6 +71,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/authz"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -99,18 +100,12 @@ func providerCredentialAuditDetail(row sqlcgen.ProviderCredential) map[string]an
 }
 
 // containsNULByte reports whether value contains an embedded NUL byte
-// (U+0000). Both create and update write sites reject a NUL-bearing value
-// BEFORE it ever reaches platform.EncryptToken: a value that makes it to
-// encryption/storage would, once resolved, eventually reach
-// cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv, which
-// builds cmd.Env entries as name+"="+value -- os/exec rejects ANY env
-// entry containing a NUL byte ("exec: environment variable contains NUL")
-// before fork, so a NUL-bearing credential would fail sandbox boot on
-// every spawn/respawn until the row is rotated with a clean value. This
-// deliberately checks ONLY for NUL, not the full range of control
-// characters -- NUL is the one byte that actually breaks os/exec; a
-// broader rejection risks false positives on legitimate API keys that
-// might legitimately contain other, harmless bytes.
+// (U+0000), which a Postgres TEXT column refuses outright and os/exec
+// refuses in an environment variable ("exec: environment variable contains
+// NUL"), failing every spawn that carries it. It checks ONLY for NUL: other
+// control characters are legitimate in a sandbox secret's value. A provider
+// credential's own rule is providercredential.ValidateKey, which refuses a
+// line break too.
 func containsNULByte(value string) bool {
 	return strings.ContainsRune(value, 0)
 }
@@ -279,18 +274,16 @@ func createProviderCredential(
 		// Covers a malformed body, an unrecognized provider (restdtos'
 		// own generated CreateProviderCredentialRequestProvider.
 		// UnmarshalJSON already rejects anything outside
-		// google/anthropic/openai), and an empty value (its own generated
+		// providercredential.AllProviders), and an empty value (its own generated
 		// UnmarshalJSON already enforces minLength 1) -- all one 400, no
 		// need for a second, redundant check here.
 		writeError(w, http.StatusBadRequest, "malformed request body")
 		return
 	}
 
-	if containsNULByte(req.Value) {
-		// Never echoes req.Value -- see this file's own top doc comment
-		// and containsNULByte's own doc comment for why this check exists
-		// at all.
-		writeError(w, http.StatusBadRequest, "credential value must not contain a NUL byte")
+	if err := providercredential.ValidateKey(req.Value); err != nil {
+		// Never echoes req.Value -- see this file's own top doc comment.
+		writeError(w, http.StatusBadRequest, "credential value "+err.Error())
 		return
 	}
 
@@ -399,11 +392,9 @@ func updateProviderCredentialValue(
 		return
 	}
 
-	if containsNULByte(req.Value) {
-		// Never echoes req.Value -- see this file's own top doc comment
-		// and containsNULByte's own doc comment for why this check exists
-		// at all.
-		writeError(w, http.StatusBadRequest, "credential value must not contain a NUL byte")
+	if err := providercredential.ValidateKey(req.Value); err != nil {
+		// Never echoes req.Value -- see this file's own top doc comment.
+		writeError(w, http.StatusBadRequest, "credential value "+err.Error())
 		return
 	}
 

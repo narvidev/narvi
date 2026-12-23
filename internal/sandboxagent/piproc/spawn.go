@@ -48,6 +48,8 @@ type Timeouts struct {
 	// SubAgentDrain bounds how long a turn's end waits for its sub-agent
 	// processes to exit before it kills their reapers (Kill).
 	SubAgentDrain time.Duration
+	// SpoolRemoval bounds each removal of the spool directory.
+	SpoolRemoval time.Duration
 }
 
 // TimeoutsFrom reads pi's bounds from t.
@@ -62,6 +64,7 @@ func TimeoutsFrom(t platform.Timeouts) Timeouts {
 		ZombieReap:    t.PiZombieReapInterval,
 		SweepPause:    t.PiSweepPause,
 		SubAgentDrain: t.PiSubAgentDrainTimeout,
+		SpoolRemoval:  t.PiSpoolRemovalTimeout,
 	}
 }
 
@@ -152,6 +155,7 @@ type Process struct {
 	timeouts Timeouts
 	mode     piruntime.Mode
 	slot     piruntime.Slot
+	spool    spool
 	// models are the models its models file declares.
 	models []piruntime.ModelEntry
 
@@ -230,6 +234,7 @@ func spawnIn(ctx context.Context, sup *supervisor.Supervisor, cfg Config, slot p
 		return nil, err
 	}
 	p.slot = slot
+	p.spool.dir, p.spool.own, p.spool.removal = slot.Spool(), own, cfg.Timeouts.SpoolRemoval
 	p.models = slices.Clone(cfg.Models)
 	readyCtx, cancel := context.WithTimeout(ctx, cfg.Timeouts.Readiness)
 	defer cancel()
@@ -568,6 +573,10 @@ func (p *Process) Stop(ctx context.Context) error {
 		_ = p.status.Close()
 		p.stopErr = errors.Join(err, wait.Wait())
 		if p.release != nil {
+			// Before the slot is another process's, and now that the
+			// commands that could still write in it are killed. One that
+			// cannot be removed is, with the whole slot, at its next spawn.
+			_ = p.spool.close(true)
 			p.release()
 		}
 	})

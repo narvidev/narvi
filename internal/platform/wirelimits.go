@@ -190,26 +190,34 @@ const MaxFrameBytesHeader = "X-Max-Frame-Bytes"
 
 // RequestSegmentsHeader is the response header of the sandbox WebSocket
 // handshake in which the control plane states that it consumes
-// request_segment events into the request store (technical plan §52.4):
-// RequestSegmentsHeaderValue, on every connection it accepts. An agent
-// writes a request_segment, live or replayed from its buffer, only on a
+// request_segment events into the request store (technical plan §52.4), a
+// group of chunks each, and acks them: RequestSegmentsHeaderValue, on every
+// connection it accepts. An agent writes a request_segment only on a
 // connection whose handshake stated it: its absence, or any other value,
-// is a control plane that does not know the event -- one built before it,
-// met during a rolling deploy or after a rollback -- or a proxy that
+// is a control plane that does not know the event, or reads one chunk of
+// it and acks before storing it ("1", which no agent ever sent segments
+// to) -- met during a rolling deploy or after a rollback -- or a proxy that
 // dropped the header.
 const RequestSegmentsHeader = "X-Request-Segments"
 
 // RequestSegmentsHeaderValue is RequestSegmentsHeader's one value.
-const RequestSegmentsHeaderValue = "1"
+const RequestSegmentsHeaderValue = "2"
 
 // MaxRequestSegmentChunkBytes bounds the data one request_segment event
-// carries (technical plan §52.4): a segment of a step's stored request
-// larger than this is sent in chunks of at most this many bytes. Base64
-// makes 512 KiB about 683 KiB, which leaves the event's envelope well under
-// MaxEventFrameBytes. An agent whose control plane states a smaller read
-// limit (MaxFrameBytesHeader absent: DefaultFrameReadLimitBytes) cuts its
-// chunks to fit that limit instead.
+// carries (technical plan §52.4), all its chunks together: a segment of a
+// step's stored request larger than this is sent in chunks of at most this
+// many bytes. Base64 makes 512 KiB about 683 KiB, which leaves room for
+// MaxRequestSegmentEventChunks chunks and the envelope under
+// MaxEventFrameBytes, which every control plane that consumes the event
+// reads; an agent writes none on a connection that reads less.
 const MaxRequestSegmentChunkBytes = 512 << 10
+
+// MaxRequestSegmentEventChunks bounds the chunks one request_segment event
+// carries, its own and those in more: past it, their names and places,
+// some 120 bytes each, would no longer be sure to fit the frame beside
+// MaxRequestSegmentChunkBytes of data (the contract tests hold the three
+// together). A request of 300 messages is some 470 segments.
+const MaxRequestSegmentEventChunks = 1024
 
 // MaxTurnRequestStoreBytes bounds what one turn stores of its steps'
 // requests (technical plan §52.4): the plaintext of its chunks and its

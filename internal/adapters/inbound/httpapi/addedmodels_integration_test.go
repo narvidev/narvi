@@ -233,7 +233,8 @@ func TestCreateAddedModel_RefusesMissingZeroOrNegativePrices(t *testing.T) {
 }
 
 // TestCreateAddedModel_GeneratedIdConflicts: the generated catalogue is
-// the floor. An id it lists is refused 409 under its provider, and a
+// the floor. An id it lists is refused 409 under its provider, whatever its
+// capitals, naming the id it lists, and a
 // second add of one provider's id is refused 409; nothing is written for
 // either.
 func TestCreateAddedModel_GeneratedIdConflicts(t *testing.T) {
@@ -250,16 +251,18 @@ func TestCreateAddedModel_GeneratedIdConflicts(t *testing.T) {
 	if listed == "" {
 		t.Fatal("the generated catalogue lists no anthropic model")
 	}
-	status, _, msg := doAddedModel(t, rig, http.MethodPost, "/api/models/added", string(createBody(listed, inBandPrices)), token)
-	if status != http.StatusConflict || !strings.Contains(msg, "generated catalogue") {
-		t.Fatalf("adding the generated %s: status %d, error %q; want 409 naming the generated catalogue", listed, status, msg)
+	for id, names := range map[string]string{listed: "generated catalogue", strings.ToUpper(listed): "generated catalogue already lists this model: it serves as generated, and is never added (as " + listed + ":"} {
+		status, _, msg := doAddedModel(t, rig, http.MethodPost, "/api/models/added", string(createBody(id, inBandPrices)), token)
+		if status != http.StatusConflict || !strings.Contains(msg, names) {
+			t.Fatalf("adding %s, the generated %s: status %d, error %q; want 409 holding %q", id, listed, status, msg, names)
+		}
 	}
 	if models, audits := addedModelCount(ctx, t, rig); models != 0 || audits != 0 {
 		t.Fatalf("after the refusal: %d models, %d audit rows; want none", models, audits)
 	}
 
 	addModel(t, rig, token, "claude-next-1", inBandPrices)
-	status, _, msg = doAddedModel(t, rig, http.MethodPost, "/api/models/added", string(createBody("claude-next-1", outOfBandPrices)), token)
+	status, _, msg := doAddedModel(t, rig, http.MethodPost, "/api/models/added", string(createBody("claude-next-1", outOfBandPrices)), token)
 	if status != http.StatusConflict || !strings.Contains(msg, "already added") {
 		t.Fatalf("adding it twice: status %d, error %q; want 409 already added", status, msg)
 	}
@@ -596,7 +599,8 @@ func TestAddedModels_Lifecycle(t *testing.T) {
 		{"a malformed body", http.MethodPost, "/api/models/added", `{"provider":`, http.StatusBadRequest, "malformed"},
 		{"a malformed id", http.MethodPost, "/api/models/added/not-a-uuid/retire", "", http.StatusBadRequest, "malformed"},
 		{"an unknown id", http.MethodPost, "/api/models/added/00000000-0000-0000-0000-000000000001/retire", "", http.StatusNotFound, "no such"},
-		{"an unknown provider", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"mistral"`, 1), http.StatusUnprocessableEntity, "provider: "},
+		{"an unknown provider", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"nvidia"`, 1), http.StatusUnprocessableEntity, "provider: must be one of "},
+		{"a provider served through two APIs", http.MethodPost, "/api/models/added", strings.Replace(string(createBody("x", inBandPrices)), `"anthropic"`, `"openrouter"`, 1), http.StatusUnprocessableEntity, "provider: no model can be added to openrouter"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if status, _, msg := doAddedModel(t, rig, tc.method, tc.path, tc.body, token); status != tc.status || !strings.Contains(msg, tc.contains) {

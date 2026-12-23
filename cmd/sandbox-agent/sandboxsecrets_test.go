@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +89,7 @@ func TestFetchSandboxSecrets_RealRoundTrip(t *testing.T) {
 		},
 	}
 
-	got, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchSandboxSecrets() ok = false, want true")
 	}
@@ -118,7 +119,7 @@ func TestFetchSandboxSecrets_DegradesToNilOnFailure(t *testing.T) {
 		},
 	}
 
-	got, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
+	got, _, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
 	if ok {
 		t.Error("fetchSandboxSecrets() ok = true, want false on a persistent 500 response")
 	}
@@ -160,7 +161,7 @@ func TestFetchSandboxSecrets_RetriesTransientFailureThenSucceeds(t *testing.T) {
 	timeouts.SandboxSecretFetchRetryBaseDelay = 1
 	timeouts.SandboxSecretFetchRetryMaxDelay = 1
 
-	got, ok := fetchSandboxSecrets(context.Background(), cfg, timeouts)
+	got, _, ok := fetchSandboxSecrets(context.Background(), cfg, timeouts)
 	if !ok {
 		t.Fatal("fetchSandboxSecrets() ok = false, want true (the second attempt succeeds)")
 	}
@@ -201,7 +202,7 @@ func TestFetchSandboxSecrets_TerminalStatusNeverRetries(t *testing.T) {
 	timeouts.SandboxSecretFetchRetryBaseDelay = 1
 	timeouts.SandboxSecretFetchRetryMaxDelay = 1
 
-	_, ok := fetchSandboxSecrets(context.Background(), cfg, timeouts)
+	_, _, ok := fetchSandboxSecrets(context.Background(), cfg, timeouts)
 	if ok {
 		t.Error("fetchSandboxSecrets() ok = true, want false for a 403 response")
 	}
@@ -275,7 +276,7 @@ func TestFetchSandboxSecrets_DropsReservedNamesDeliveredByControlPlane(t *testin
 		},
 	}
 
-	got, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
+	got, dropped, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
 	if !ok {
 		t.Fatal("fetchSandboxSecrets() ok = false, want true -- a reserved name is dropped, never a whole-payload failure")
 	}
@@ -283,6 +284,12 @@ func TestFetchSandboxSecrets_DropsReservedNamesDeliveredByControlPlane(t *testin
 		if _, present := got[reserved]; present {
 			t.Errorf("fetchSandboxSecrets() kept reserved name %q, want it dropped before injection", reserved)
 		}
+		if !slices.ContainsFunc(dropped, func(note string) bool { return strings.Contains(note, `"`+reserved+`"`) }) {
+			t.Errorf("fetchSandboxSecrets() notes = %q, want one naming %q", dropped, reserved)
+		}
+	}
+	if len(dropped) != 4 {
+		t.Errorf("fetchSandboxSecrets() notes = %q, want one per dropped name", dropped)
 	}
 	if got["MY_SECRET"] != "legitimate" {
 		t.Errorf("fetchSandboxSecrets()[MY_SECRET] = %q, want %q -- the legitimate sibling must survive the drop", got["MY_SECRET"], "legitimate")

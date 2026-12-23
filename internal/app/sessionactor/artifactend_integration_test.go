@@ -554,7 +554,7 @@ func TestArtifactEnd_UnreadableEvidence_KeepsTheAgentsEnd(t *testing.T) {
 // tells its requester on the pull request, with no risk level and the
 // re-run guidance; one that answered records nothing. The release
 // composition pass, which also records a head on a review session, is
-// never narrowed.
+// never narrowed; a mention whose text copies the pass's prompt is.
 func TestArtifactEnd_NarrowedRequest(t *testing.T) {
 	composition := review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{Diff: "diff --git a/x b/x"})
 	for _, tc := range []struct {
@@ -567,6 +567,7 @@ func TestArtifactEnd_NarrowedRequest(t *testing.T) {
 		{"a mention with no answer", artifactRigOptions{notAttempt: true, prompt: "what does finding 2 mean?"}, false, "answer", true},
 		{"a mention that answered", artifactRigOptions{notAttempt: true, prompt: "what does finding 2 mean?"}, true, "", false},
 		{"the composition pass", artifactRigOptions{notAttempt: true, prompt: composition}, false, "", false},
+		{"a mention that copies the composition prompt", artifactRigOptions{notAttempt: true, prompt: review.RenderTurnPrompt(composition, review.PreFetchedContext{})}, false, "answer", true},
 		{"a mention with no head", artifactRigOptions{notAttempt: true, noHead: true}, false, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

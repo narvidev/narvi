@@ -8,7 +8,7 @@
 // screen (./review.ts, ./plans.ts, ./workflows.ts, ./platform.ts,
 // ./access.ts, ./secrets.ts, ./repos.ts), which this one holds and their
 // routes read. Nothing persists: a reload starts over.
-import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, Session, SessionActivity, SessionListActivity, SessionOutcome, SessionOutcomeReview, SessionTurn, StopSessionResponse } from '@narvi/contracts/rest-dtos'
+import type { AddedModel, AddedModelList, AddedModelProbe, Automation, AutomationInvocation, CreateSessionRequest, DecisionInboxItem, ListDecisionInboxResponse, ListSessionTurnsResponse, Member, ModelCatalogSettingsModel, ModelRouter, Session, SessionActivity, SessionListActivity, SessionOutcome, SessionOutcomeReview, SessionTurn, StopSessionResponse } from '@narvi/contracts/rest-dtos'
 import type { FetchHistoryResponse, SubscribedPayload } from '@narvi/contracts/client-ws'
 
 import type { ParsedArtifact } from '../session/artifactPayloads'
@@ -28,6 +28,7 @@ import { RepoState } from './repos'
 import { ReviewState } from './review'
 import type { DemoScheduler } from './scheduler'
 import { ScriptBuilder, type DemoAppend, type DemoTurn, type ScriptedEmission } from './script'
+import { demoDecisions, demoRouter, turnRecord } from './router'
 import { SecretsState } from './secrets'
 import { LIVE_TURN, SESSION_IDS, SESSION_SEEDS, approvedPlanBuildScript, followUpScript, liveSessionScript, planSteps, resumeFailedScript, reviewRerunScript, type SandboxState } from './sessions'
 import { WorkflowState } from './workflows'
@@ -109,6 +110,9 @@ export class DemoBackend {
   /** The models added in Settings, by id (./models.ts). */
   readonly addedModels = new Map<string, StoredModel>()
   readonly uploads = new Map<string, UploadRecord>()
+  /** The model router's trigger and versions, and what it decided for the sessions it considered, by id (./router.ts). */
+  readonly router: ModelRouter
+  readonly routing = demoDecisions()
   private readonly records = new Map<string, SessionRecord>()
   private readonly listeners = new Map<string, Set<BroadcastListener>>()
   private readonly wsTokens = new Map<string, { sessionId: string; expiresAtMs: number }>()
@@ -139,6 +143,7 @@ export class DemoBackend {
     this.access = new AccessState(this.startedAtMs)
     this.secrets = new SecretsState(this.startedAtMs)
     this.repos = new RepoState(this.startedAtMs)
+    this.router = demoRouter(this.startedAtMs)
     this.inbox = seedInbox()
     for (const automation of seedAutomations(this.startedAtMs)) this.automations.set(automation.id, automation)
     for (const model of seedAddedModels(this.startedAtMs)) this.addedModels.set(model.id, model)
@@ -453,17 +458,21 @@ export class DemoBackend {
   /** dispatchTurn records a turn's dispatch as the control plane writes it: the prompt's messageId, the session's runtime and its pinned version; a turn the composer created keeps its row and creation time. */
   private dispatchTurn(rec: SessionRecord, turn: DemoTurn, promptMessageId: string, iso: string): void {
     const created = rec.turns.find((t) => t.id === turn.turnId)
+    const decision = this.routing.get(rec.session.id)
+    const router = decision === undefined ? null : turnRecord(this.router, decision, turn, iso)
     const row: SessionTurn = {
       id: created?.id ?? turn.turnId ?? this.nextId(),
       status: 'processing',
       createdAt: created?.createdAt ?? iso,
       dispatchedAt: iso,
       dispatchedMessageId: promptMessageId,
-      modelId: turn.modelId,
-      effort: turn.effort,
+      // The router's pick is written on the turn it applies to.
+      modelId: router?.applied ? router.pickModel : turn.modelId,
+      effort: router?.applied ? router.pickEffort : turn.effort,
       planMode: turn.planMode,
       runtimeName: rec.session.runtime,
       runtimeVersion: RUNTIME_VERSIONS[rec.session.runtime] ?? null,
+      ...(router === null ? {} : { router }),
     }
     rec.turns = created ? rec.turns.map((t) => (t === created ? row : t)) : [...rec.turns, row]
   }

@@ -3,7 +3,7 @@
 // codebase's own established split (automationFormat.ts, planFormat.ts,
 // reviewFormat.ts): render logic that does not need React lives here, so
 // it can be unit-tested without rendering anything.
-import type { ChatGPTLinkStatus, CloudIdentityBinding, Environment, Integration, Member, ProviderCredential, SandboxSecret } from '@narvi/contracts/rest-dtos'
+import type { ChatGPTLinkStatus, CloudIdentityBinding, CreateProviderCredentialRequest, Environment, Integration, Member, ProviderCredential, SandboxSecret } from '@narvi/contracts/rest-dtos'
 
 /** roleTone gives a §13.3 role its chip tone: neutral, for every role. A role is not a state, so it takes no state color, and `run` means a turn running now (mockups decision 65); the role's own words tell the roles apart. */
 export function roleTone(_role: Member['role']): string {
@@ -25,6 +25,29 @@ export function identityProviderLabel(provider: string): string {
       return provider
   }
 }
+
+/** The providers a deployment stores an API key for, the three first and the rest by name: CreateProviderCredentialRequest.provider's values, the record's type refusing one missing or unknown. */
+const CREDENTIAL_PROVIDER_SET: Record<CreateProviderCredentialRequest['provider'], true> = {
+  anthropic: true,
+  openai: true,
+  google: true,
+  baseten: true,
+  cerebras: true,
+  deepseek: true,
+  fireworks: true,
+  groq: true,
+  huggingface: true,
+  minimax: true,
+  'minimax-cn': true,
+  mistral: true,
+  moonshotai: true,
+  openrouter: true,
+  together: true,
+  'vercel-ai-gateway': true,
+  xai: true,
+  xiaomi: true,
+}
+export const CREDENTIAL_PROVIDERS = Object.keys(CREDENTIAL_PROVIDER_SET) as CreateProviderCredentialRequest['provider'][]
 
 /** secretScopeLabel renders SandboxSecret/ProviderCredential.scope + scopeTarget as the mockup's own "environment" / "repo · payroll-api" / "global" chip text -- scopeTarget is either a repo_full_name (human-authored, but a STRUCTURED identifier the caller already typed to reach this scope, not free text pulled from elsewhere) or an environments.id (opaque UUID, truncated for readability). */
 export function secretScopeLabel(scope: SandboxSecret['scope'] | ProviderCredential['scope'], scopeTarget: string | null): string {

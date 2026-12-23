@@ -1249,6 +1249,13 @@
 .finding.high {
   border-left-color: var(--crit);
 }
+/* a finding carries up to five chips: its header line wraps from 1200px down,
+   where the other cards' wraps from 980px */
+@media (max-width: 1200px) {
+  .finding .who {
+    flex-wrap: wrap;
+  }
+}
 .finding .loc {
   font-family: var(--mono);
   font-size: var(--text-label);
@@ -2960,6 +2967,160 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+/* the model router's decision (decision 87): a chip that closes the header's
+   line, a control, so its edge is --line-strong; its detail floats at the
+   raised level under the header, over the state panel */
+.chip.ink {
+  color: var(--ink);
+}
+.rchip {
+  border-color: var(--line-strong);
+  cursor: pointer;
+  line-height: inherit;
+  max-width: 100%;
+}
+.rchip::after {
+  content: '▾';
+  margin-left: 2px;
+}
+.rchip[aria-expanded='true']::after {
+  content: '▴';
+}
+.rchip:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--hover-ring);
+}
+.rchip:focus-visible,
+.rpop:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rchip > span:last-child {
+  margin-left: 2px;
+}
+.rchip .rm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sess-head {
+  position: relative;
+}
+.rpop {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 18px;
+  z-index: 7;
+  width: min(460px, calc(100% - 36px));
+  gap: 12px;
+}
+.rpop .dlg-head .spacer {
+  flex: 1;
+}
+.rpop .btn.sm {
+  padding: 2px 9px;
+  font-size: var(--text-label);
+}
+.rpop .lbl {
+  margin: 0;
+}
+.rpop .lbl .raw {
+  letter-spacing: 0;
+  font-weight: 400;
+  text-transform: none;
+}
+.rwhy {
+  margin: 0;
+  font-size: var(--text-body);
+}
+.rpop .rn {
+  margin: 0;
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+.rerr {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--crit);
+  overflow-wrap: anywhere;
+}
+.rsec {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.rdist {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.rd5 {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) 38px;
+  gap: 8px;
+  align-items: center;
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.rd5 > span:last-child {
+  text-align: right;
+}
+.rd5 .track {
+  height: 10px;
+  display: flex;
+}
+.rd5 .track i {
+  background: var(--line-strong);
+  border-radius: 0 3px 3px 0;
+}
+.rd5.on {
+  color: var(--ink);
+  font-weight: 700;
+}
+.rd5.on .track i {
+  background: var(--ink);
+}
+.ikv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  margin: 0;
+  font-size: var(--text-body);
+}
+.ikv > div {
+  display: contents;
+}
+.ikv dt {
+  font-family: var(--mono);
+  font-size: var(--text-label);
+  color: var(--muted);
+  padding-top: 2px;
+}
+.ikv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ikv dd > span {
+  display: block;
+}
+.ikv dd .num {
+  font-family: var(--mono);
+  font-weight: 600;
+}
+/* on a phone the chip drops the model alone, never the level nor a turn off
+   the pick, and the detail spans the screen */
+@media (max-width: 520px) {
+  .rchip .rm {
+    display: none;
+  }
 }
 
 /* the state panel (decision 67): the raised level, a line on top and the
