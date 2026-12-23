@@ -222,6 +222,20 @@ func TestRenderVerdictComment_CutCoversEveryUnboundedPart(t *testing.T) {
 				cutFinding(1, review.RiskLevelLow, "```"+strings.Repeat("e", 9000)),
 			}
 		}, nil, []string{"**Stack risks**: ```" + strings.Repeat("r", 2997) + "\n\n_(cut", "**Not verified**: ```" + strings.Repeat("l", 2997) + "\n\n_(cut", "`: ```a ```b " + strings.Repeat("d", 3990) + " _(cut", "`: ```" + strings.Repeat("e", 3997) + " _(cut"}},
+		{"texts that are one long code fence", func(in *reviewpost.VerdictInput) {
+			fence := func(n int) string { return "a\n" + strings.Repeat("`", n-2) }
+			in.Summary = fence(mib)
+			in.Digest.Summary = fence(2000)
+			in.Digest.StackRisks = fence(4000)
+			in.Digest.UnverifiedLimits = fence(4000)
+			in.Digest.ContestedPoints = fence(4000)
+			for range 30 {
+				in.Digest.ArchDecisions = append(in.Digest.ArchDecisions, reviewpost.ArchDecision{Decision: fence(900), RejectedAlternative: fence(900), ConventionConformance: fence(900)})
+			}
+			for i := range 100 {
+				in.Findings = append(in.Findings, cutFinding(i, review.RiskLevelLow, "short"))
+			}
+		}, nil, []string{"29 architecture decisions; the end of 4 texts,", strings.Repeat("`", 1998) + "\n" + strings.Repeat("`", 1998) + "\n\n### Architecture choices", "`pkg/f00099.go`: short\n"}},
 		{"digest texts that escaping lengthens", func(in *reviewpost.VerdictInput) {
 			in.Digest.AdequacyExplanation = strings.Repeat("<", 1000)
 			in.Digest.Summary = strings.Repeat("<", 2000)

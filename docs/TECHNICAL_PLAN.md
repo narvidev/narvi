@@ -353,7 +353,9 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 
 **Amendment (§19.4, warm-boot shared images, Step 42):** under `repo_image`, `setup.sh`'s `ShouldRun` is no longer a flat "never" — it reruns, non-fatally, whenever the boot-time workspace has moved from the image's own built SHA. This is a breaking change to the contract as stated above (Conventional-Commits `!` marker required on the landing PR) — see §19.4 for the full redefinition and rationale.
 
-**Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
+**Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** **(Which sessions: superseded by the Step 257 amendment below, every review session. How a gen is told, gated and restored stands.)** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
+
+**Amendment (Step 257, the owner's decision of 2026-12-23): no pull request's review session runs the repository's hooks, wherever the pull request's head is.** SESSION_CONFIG's `skipRepoHooks` is true for every session with a pull request claim (`github_pr_sessions`), a same-repository pull request's included, and for one whose claim cannot be read. A review reads the tree under review and runs none of it (D-15); running its hooks installed dependencies and started services no review uses, and `start.sh`, fatal to the primary repository's boot, made a pull request that breaks its own `start.sh` impossible to review. The price: a review has no development stack, and its dependencies are the sandbox image's, which may not match the pull request; the pull request's tests run in its CI. `AGENTS.md` says so to the agent. The claim names the session in the transaction that creates it and never another, so a session's answer no longer changes over its life: `head_in_base` no longer decides its hooks, and what else it decides is unchanged (§27.1, §30.4). A session with no claim runs the hooks; it can still hold a snapshot minted without them, by a gen spawned while its claim could not be read, which is what refusing such a snapshot is still for. A same-repository review session whose sandbox a previous release booted with the hooks loses that sandbox and its snapshot at its next turn or restore, once, with the warning above.
 
 **Amendment (Step 333): a repository's hooks run as the agent runtime, in every boot mode.** `setup.sh`, `sync.sh` and `start.sh` run with the runtime's credential (`runtimeCredentialFor`, §30.5), as the commands `.narvi/services.yml` declares already did: at a fresh boot, a repo image's boot, a snapshot's restore, and an image build alike, an image build's `setup.sh` included, and so does every process a hook leaves running. Both get one environment (`boot.RepoCodeEnv`): sandbox-agent's own without the session configuration, then the sandbox secrets (§27.1), then the runtime's home as `HOME`, last, so no secret can move it. `RunBoot` takes that identity as one value (`boot.RepoCodeIdentity`) and refuses to run any repository's code without a credential and a home (`boot.ErrNoRepoCodeIdentity`); it re-owns a repository to the runtime before its hooks, as before its services (§30.5). What a hook may do is what the runtime may: write its repository and the runtime's home; not install system packages, write outside the workspace and that home, bind a port below 1024, or reach Docker's socket, which is sandbox-agent's (§27.5). System packages come with the sandbox's base image; `docs/environments.md` says so to repository authors. An image build gives the runtime, before its `setup.sh`, the package-manager cache directories it mounts under that home (§19.1). `skipRepoHooks` (the amendment above) keeps its meaning: whether a repository's hooks run at all, with the session's secrets. sandbox-agent's own files in the workspace and the runtime's home -- the generated `AGENTS.md`, the workspace's `opencode.json`, OpenCode's global configuration, a repository's `.narvi/services.yml` -- are read and written following no link below the directory they are under (`internal/sandboxagent/nofollow`): a read refuses a link or anything but a regular file, and a write puts a new file in place, replacing whatever entry had the name.
 
@@ -4177,19 +4179,10 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   the base. The cost of failing closed: a same-repository pull request's review session opened
   before the record existed gets no secret, no repository-scoped provider credential, no
   apply-suggestion and no sentinel auto-fix until someone mentions the bot on the pull request again,
-  and so does one opened while its head could not be read; it also boots without the repository's
-  hooks (§6.4's Step 204 amendment), so code the pull request brings never runs at boot. Its
-  sandbox goes too: at its first turn that no such mention precedes, a live gen the previous release
-  spawned, which was told nothing of the hooks, is retired and its snapshot cleared, and a stopped
-  sandbox's snapshot, which no gen told to skip the hooks minted, is not restored -- the agent's
-  conversation and any work not pushed are lost, and a session warning says so. An operator who
-  wants to keep a same-repository session's sandbox mentions the bot on the pull request before its
-  next turn. The hooks
-  are decided at each spawn and restore from the claim as it is then, so a mention that records the
-  head in the base takes effect at the session's next boot -- a fresh one: a snapshot taken while the
-  session skipped the hooks is not restored into a boot that runs them, since its lineage never ran
-  `setup.sh`. That mention updates the record, and the
-  spec when it has no branch; it pushes nothing into a sandbox already running. The sandbox agent
+  and so does one opened while its head could not be read. Its sandbox does not depend on the record:
+  no review session runs the repository's hooks (§6.4's Step 257 amendment). That mention updates the
+  record, and the spec when it has no branch; it pushes nothing into a sandbox already running. The
+  sandbox agent
   fetches the secrets and the provider credentials once, at boot (Injection, below), so both reach
   the session's sandbox at its next boot: one already running keeps what it booted with, for this
   turn too, until it stops and boots again. Apply-suggestion and the sentinel auto-fix read the
@@ -4197,8 +4190,9 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   needs them mentions the bot.
   Such a session's spec names the base repository for a pull request from a fork too (§30.4), and
   its sandbox boots on the pull request's head -- code a person outside the base repository may have
-  written -- without the repository's hooks (§6.4's Step 204 amendment). So a fork's pull request, a deleted fork's, one opened while its head could not be read
-  and not yet given its branch, a legacy session still naming the fork, and a claim not yet recorded
+  written -- without the repository's hooks, as every review session's does (§6.4). So a fork's pull
+  request, a deleted fork's, one opened while its head could not be read and not yet given its branch,
+  a legacy session still naming the fork, and a claim not yet recorded
   are answered as a session with no secrets is: an empty map, global, environment and repository scopes alike, the table never read,
   logged at Info. This is the rule a CI system applies to a pull request from a fork: its code runs,
   the repository's secrets do not reach it. A session with no claim, and a review session of a pull
@@ -5667,18 +5661,17 @@ recommendation:**
    apply-suggestion — which commits to the claim's repository at the spec's branch, a fork's branch
    name often being the base's own `main` — answers 409 naming the fork, and saying that a mention
    records a same-repository head, after which a retry applies the suggestion, instead of committing
-   to the base. And such a session's sandbox boots without the repository's hooks (§6.4's Step 204
-   amendment), so code the pull request brings never runs at boot. A review session opened before the spec named the base names
-   the fork, and its gens cloned the fork, whose origin holds no pull ref; it moves onto the base
-   only when no gen holds its old spec — migration `000172` moved every such session with no live gen,
-   and the actor moves the rest in the transaction that spawns or restores the next gen, before that
-   gen's SESSION_CONFIG is assembled, never on a resume, which delivers none (§3.3); a session a previous
-   replica opens while the migration runs is left to the actor too, since the migration moves only
-   the sessions it locked. Until it moves, its head is not known to be a branch of the base, so it
-   gets no secret and apply-suggestion and the sentinel auto-fix refuse it as they refuse a fork's;
-   and the gen that cloned the fork was told nothing of the repository's hooks, so it is sent no turn
-   of the session: it is retired, and the next gen spawns fresh on the base, without the hooks
-   (§6.4's Step 204 amendment).
+   to the base. Its sandbox boots without the repository's hooks, as every review session's does
+   (§6.4). A review session opened before the spec named the base names the fork, and its gens cloned
+   the fork, whose origin holds no pull ref; it moves onto the base only when no gen holds its old
+   spec — migration `000172` moved every such session with no live gen, and the actor moves the rest
+   in the transaction that spawns or restores the next gen, before that gen's SESSION_CONFIG is
+   assembled, never on a resume, which delivers none (§3.3); a session a previous replica opens while
+   the migration runs is left to the actor too, since the migration moves only the sessions it locked.
+   Until it moves, its head is not known to be a branch of the base, so it gets no secret and
+   apply-suggestion and the sentinel auto-fix refuse it as they refuse a fork's; and the gen that
+   cloned the fork was told nothing of the repository's hooks, so it is sent no turn of the session:
+   it is retired, and the next gen spawns fresh on the base, without the hooks (§6.4).
 2. **The image-build path must never hold a write token — this is an in-repo bug, not an
    external-service caveat.** `gitclone.CleanForImageBuild`
    (`internal/sandboxagent/gitclone/sync.go:941`), the pre-snapshot cleanup for `BootModeBuild`,
@@ -13314,13 +13307,13 @@ Steps 209-211, Phase 21: accounts and the adapter in either order, then the choi
 
 The model relay is the control plane's route between an engine run and a model's provider: the run
 holds a token, never the provider's key. This section is what a relayed call may ask and what it
-costs, `internal/domain/modelrelay`, pure; the attempt's ledger and the routes are Step 283's later
-pull requests. The defaults, and the page each fact about a provider comes from, are in
-docs/DECISIONS.md.
+costs, `internal/domain/modelrelay`, pure, and the ledger that holds an attempt to it,
+`internal/app/modelrelay`; the routes are Step 283's later pull requests. The defaults, and the page
+each fact about a provider comes from, are in docs/DECISIONS.md.
 
 The relay speaks the provider's own protocol, so pi keeps its own client and only the address
 changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
-first.
+first, OpenAI's comes next, and Google's before reviews move to the engine by default (Step 281).
 
 - **Admission.** A request is read against closed lists of fields, blocks, tools and beta features:
   those the pinned pi sends. Anything else is refused, by its path and never its value, before
@@ -13344,6 +13337,24 @@ first.
 
 A cost is never held to its reservation: a call that passed its bound is recorded at what it cost,
 and the attempt's next call is the one refused.
+
+**The ledger** (migration `000228`) holds, for one attempt, keyed by its turn:
+
+- **Its scope** (`model_relay_scopes`): the models it may call, its ceiling, what its calls are
+  charged, and the turn's deadline. Every reservation and every settlement takes this row's lock and holds it for
+  a few statements, never during a call.
+- **Its tokens** (`model_relay_tokens`): one per engine pass, kept as a sha256 alone. A call counts
+  for the pass whose token it was made under. Issued again, for another run of the same attempt, the
+  earlier tokens stop; what was spent stays charged. Revoked, the attempt has no token again.
+- **Its calls** (`model_relay_calls`): each written with its reservation before the provider is
+  called, then ended once, `answered` or `failed`, at what it cost. A call cut off by a crash stays
+  `open` and charged its reservation. No request and no answer is stored.
+
+The ingest of a run record reads `reviewengine.RelayLedger` from it: for each pass, the calls of the
+current issuance that the provider answered. A read that fails gives an unread ledger, never an empty
+one. An attempt whose ceiling, or whose number of calls, refused a call for good keeps that reason, and
+its review check says so when it ends with no verdict (`relay_ceiling`). A call the ceiling refuses
+only for what the running calls hold is told to wait, and nothing is kept.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -15437,9 +15448,10 @@ and calls it again on the strict-tools fallback). `piruntime/extension/trace.ts`
 API family, `anthropic-messages`: its body is what the Anthropic SDK sends, the payload with `stream`
 set as pi-ai sets it, a deprecated `output_format` moved and `betas`, `user_profile_id` and
 `workspace_id` taken out (`@anthropic-ai/sdk` `resources/beta/messages/messages.js`, `create`), then
-`JSON.stringify` (`internal/request-options.js`). Step 283 has not named its first providers; this is
-the family pi runs Anthropic's models through and the one the rig's loopback fake serves, and any
-other family is recorded as one unsegmented unit with no digest, its bytes not this file's to know.
+`JSON.stringify` (`internal/request-options.js`). Of Step 283's first providers, Anthropic and
+OpenAI, this is the family pi runs Anthropic's models through, and the one the rig's loopback fake
+serves; any other family is recorded as one unsegmented unit with no digest, its bytes not this
+file's to know.
 The serialiser writes what `JSON.stringify` writes, and the result is compared with
 `JSON.stringify` itself, a difference recording the request unsegmented: "exactly" holds by check,
 not by care. A span is a section of pi's system text (each tagged `<name>` section, Narvi's
