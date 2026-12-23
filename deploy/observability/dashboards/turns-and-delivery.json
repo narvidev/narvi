@@ -130,6 +130,22 @@
       "type": "counter_rate",
       "metrics": ["workflow_breaker_escalations_total"],
       "unit": "{run}/day"
+    },
+    {
+      "id": "model-relay-calls-rate",
+      "title": "Relayed model calls (rate)",
+      "description": "Rate of model_relay_calls_total by model and outcome (technical plan §45.5): answered (charged at its usage), unbilled (refused by the provider or never sent, charged nothing), reserved (cut, or failed in a way that may have been billed: charged its whole reservation) and unrecorded (its end could not be written). ModelRelayCallsCutHigh reads the reserved share.",
+      "type": "counter_rate",
+      "metrics": ["model_relay_calls_total"],
+      "unit": "{call}/hour"
+    },
+    {
+      "id": "model-relay-refused-rate",
+      "title": "Relayed requests refused (rate)",
+      "description": "Rate of model_relay_refused_total by reason (technical plan §45.5), each at no cost. unknown_field or not_allowed on every review: the engine's client sends something the relay has no rule for. ceiling or call_limit: reviews stop before their verdict. token_replaced or token_expired: a host still calling for an attempt that moved on.",
+      "type": "counter_rate",
+      "metrics": ["model_relay_refused_total"],
+      "unit": "{request}/hour"
     }
   ]
 }

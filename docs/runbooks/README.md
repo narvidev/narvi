@@ -37,6 +37,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [api-errors.md](api-errors.md) | `APIServerErrorShareHigh` | none (see entry) |
 | [webhook-rejections.md](webhook-rejections.md) | `WebhookSignatureRejectedHigh` | none (see entry) |
 | [github-api-errors.md](github-api-errors.md) | `GitHubAPIErrorsHigh` | none (see entry) |
+| [model-relay.md](model-relay.md) | `ModelRelayCallsCutHigh` | none (see entry) |
 
 ## Cross-references, not duplicated here
 

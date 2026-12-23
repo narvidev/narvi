@@ -1587,6 +1587,8 @@ func TestModelRelayTimeouts(t *testing.T) {
 		{"ModelRelayKeepAliveInterval", to.ModelRelayKeepAliveInterval, 15 * time.Second},
 		{"ModelRelaySettleTimeout", to.ModelRelaySettleTimeout, 5 * time.Second},
 		{"ModelRelayDrainGrace", to.ModelRelayDrainGrace, 3 * time.Second},
+		{"ModelRelayBodyTimeout", to.ModelRelayBodyTimeout, time.Minute},
+		{"ModelRelayWriteTimeout", to.ModelRelayWriteTimeout, 30 * time.Second},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %v, want %v", tc.name, tc.got, tc.want)
@@ -1606,6 +1608,8 @@ func TestModelRelayTimeouts(t *testing.T) {
 		{"a comment after the idle wait", func(to *platform.Timeouts) { to.ModelRelayKeepAliveInterval = to.ModelRelayIdleTimeout }, "ModelRelayIdleTimeout > ModelRelayKeepAliveInterval"},
 		{"no time to record", func(to *platform.Timeouts) { to.ModelRelaySettleTimeout = 0 }, "ModelRelaySettleTimeout"},
 		{"no time to finish", func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 0 }, "ModelRelayDrainGrace"},
+		{"no time for a body", func(to *platform.Timeouts) { to.ModelRelayBodyTimeout = 0 }, "ModelRelayBodyTimeout"},
+		{"no time for a write", func(to *platform.Timeouts) { to.ModelRelayWriteTimeout = 0 }, "ModelRelayWriteTimeout"},
 		{"both as long as the shutdown", func(to *platform.Timeouts) {
 			to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout
 		}, "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout"},

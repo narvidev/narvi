@@ -7078,3 +7078,84 @@ export interface StepRequestSpan {
   start: number;
   end: number;
 }
+/**
+ * GET /model-relay/usage (technical plan §45.5): what the review attempt of the presented relay token has spent on model calls, and every call it made. Read by the engine's host under any of the attempt's tokens while they are valid; 401 otherwise.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRelayUsage".
+ */
+export interface ModelRelayUsage {
+  /**
+   * The most the attempt's calls may cost. A call whose reservation would pass it is refused.
+   */
+  ceilingUsd: number;
+  /**
+   * What the attempt is charged: the sum of its calls' costUsd.
+   */
+  chargedUsd: number;
+  /**
+   * The first bound that refused a call of the current tokens for good: ceiling (what the calls may cost) or call_limit (how many there may be); null when none did. A pattern, not an enum: a later value is read, never refused.
+   */
+  refusal: string | null;
+  /**
+   * Every call of the attempt, oldest first, those made under earlier tokens included.
+   */
+  calls: ModelRelayCall[];
+}
+/**
+ * One call the relay let through (technical plan §45.5). Neither its request nor its answer is kept.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRelayCall".
+ */
+export interface ModelRelayCall {
+  /**
+   * The call's id, which never changes: the key a host may report its cost under once.
+   */
+  id: string;
+  /**
+   * The engine pass whose token the call was made under (ReviewRunPass's names).
+   */
+  pass: string;
+  /**
+   * Whether the call was made under the attempt's current tokens, the only ones a pass is read from. False for one made before the tokens were issued again, whose cost still counts.
+   */
+  current: boolean;
+  /**
+   * The model asked for, provider/model.
+   */
+  model: string;
+  /**
+   * The model that answered, as the provider names it; null when it finished no message.
+   */
+  answeredModel: string | null;
+  /**
+   * open: reserved, and not ended. answered: the provider finished its message. failed: it ended any other way. A pattern, not an enum.
+   */
+  state: string;
+  /**
+   * What the call is charged: its reservation while it is open, then what it cost, which is that same reservation when the cost could not be known.
+   */
+  costUsd: number;
+  /**
+   * Input tokens read from no cache and written to none, as the provider counted them; null when it gave no count.
+   */
+  inputTokens: number | null;
+  /**
+   * Input tokens read from the provider's cache; null as inputTokens.
+   */
+  cacheReadTokens: number | null;
+  /**
+   * Input tokens written to the provider's cache; null as inputTokens.
+   */
+  cacheWriteTokens: number | null;
+  /**
+   * Output tokens, thinking included; null as inputTokens.
+   */
+  outputTokens: number | null;
+  startedAt: string;
+  /**
+   * Null while the call is open.
+   */
+  endedAt: string | null;
+}

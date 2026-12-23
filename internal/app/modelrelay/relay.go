@@ -217,6 +217,7 @@ func (r *Relay) run(ctx context.Context, call Call, req ports.ModelRequest, sent
 		log := platform.Logger(ctx).With("model", call.model.ID, "http_status", end.HTTPStatus,
 			"answered", end.Usage != nil, "duration", time.Since(started).String())
 		if err != nil {
+			countCall(ctx, call.name, "unrecorded")
 			log.Error("modelrelay: the call's end could not be recorded: its reservation stays charged", "error", err)
 			if end.Usage != nil {
 				// The answer was whole, and is not in the ledger: the host
@@ -225,6 +226,7 @@ func (r *Relay) run(ctx context.Context, call Call, req ports.ModelRequest, sent
 			}
 			return
 		}
+		countCall(ctx, call.name, outcomeOf(end))
 		log.Info("modelrelay: call ended", "cost_micros", int64(cost))
 	}()
 

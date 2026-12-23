@@ -9254,6 +9254,187 @@ func (j *ModelCatalog) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One call the relay let through (technical plan §45.5). Neither its request nor
+// its answer is kept.
+type ModelRelayCall struct {
+	// The model that answered, as the provider names it; null when it finished no
+	// message.
+	AnsweredModel ModelRelayCallAnsweredModel `json:"answeredModel" yaml:"answeredModel" mapstructure:"answeredModel"`
+
+	// Input tokens read from the provider's cache; null as inputTokens.
+	CacheReadTokens ModelRelayCallCacheReadTokens `json:"cacheReadTokens" yaml:"cacheReadTokens" mapstructure:"cacheReadTokens"`
+
+	// Input tokens written to the provider's cache; null as inputTokens.
+	CacheWriteTokens ModelRelayCallCacheWriteTokens `json:"cacheWriteTokens" yaml:"cacheWriteTokens" mapstructure:"cacheWriteTokens"`
+
+	// What the call is charged: its reservation while it is open, then what it cost,
+	// which is that same reservation when the cost could not be known.
+	CostUsd float64 `json:"costUsd" yaml:"costUsd" mapstructure:"costUsd"`
+
+	// Whether the call was made under the attempt's current tokens, the only ones a
+	// pass is read from. False for one made before the tokens were issued again,
+	// whose cost still counts.
+	Current bool `json:"current" yaml:"current" mapstructure:"current"`
+
+	// Null while the call is open.
+	EndedAt *time.Time `json:"endedAt" yaml:"endedAt" mapstructure:"endedAt"`
+
+	// The call's id, which never changes: the key a host may report its cost under
+	// once.
+	Id string `json:"id" yaml:"id" mapstructure:"id"`
+
+	// Input tokens read from no cache and written to none, as the provider counted
+	// them; null when it gave no count.
+	InputTokens ModelRelayCallInputTokens `json:"inputTokens" yaml:"inputTokens" mapstructure:"inputTokens"`
+
+	// The model asked for, provider/model.
+	Model string `json:"model" yaml:"model" mapstructure:"model"`
+
+	// Output tokens, thinking included; null as inputTokens.
+	OutputTokens ModelRelayCallOutputTokens `json:"outputTokens" yaml:"outputTokens" mapstructure:"outputTokens"`
+
+	// The engine pass whose token the call was made under (ReviewRunPass's names).
+	Pass string `json:"pass" yaml:"pass" mapstructure:"pass"`
+
+	// StartedAt corresponds to the JSON schema field "startedAt".
+	StartedAt time.Time `json:"startedAt" yaml:"startedAt" mapstructure:"startedAt"`
+
+	// open: reserved, and not ended. answered: the provider finished its message.
+	// failed: it ended any other way. A pattern, not an enum.
+	State string `json:"state" yaml:"state" mapstructure:"state"`
+}
+
+// The model that answered, as the provider names it; null when it finished no
+// message.
+type ModelRelayCallAnsweredModel *string
+
+// Input tokens read from the provider's cache; null as inputTokens.
+type ModelRelayCallCacheReadTokens *int
+
+// Input tokens written to the provider's cache; null as inputTokens.
+type ModelRelayCallCacheWriteTokens *int
+
+// Input tokens read from no cache and written to none, as the provider counted
+// them; null when it gave no count.
+type ModelRelayCallInputTokens *int
+
+// Output tokens, thinking included; null as inputTokens.
+type ModelRelayCallOutputTokens *int
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelRelayCall) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["answeredModel"]; raw != nil && !ok {
+		return fmt.Errorf("field answeredModel in ModelRelayCall: required")
+	}
+	if _, ok := raw["cacheReadTokens"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheReadTokens in ModelRelayCall: required")
+	}
+	if _, ok := raw["cacheWriteTokens"]; raw != nil && !ok {
+		return fmt.Errorf("field cacheWriteTokens in ModelRelayCall: required")
+	}
+	if _, ok := raw["costUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field costUsd in ModelRelayCall: required")
+	}
+	if _, ok := raw["current"]; raw != nil && !ok {
+		return fmt.Errorf("field current in ModelRelayCall: required")
+	}
+	if _, ok := raw["endedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field endedAt in ModelRelayCall: required")
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in ModelRelayCall: required")
+	}
+	if _, ok := raw["inputTokens"]; raw != nil && !ok {
+		return fmt.Errorf("field inputTokens in ModelRelayCall: required")
+	}
+	if _, ok := raw["model"]; raw != nil && !ok {
+		return fmt.Errorf("field model in ModelRelayCall: required")
+	}
+	if _, ok := raw["outputTokens"]; raw != nil && !ok {
+		return fmt.Errorf("field outputTokens in ModelRelayCall: required")
+	}
+	if _, ok := raw["pass"]; raw != nil && !ok {
+		return fmt.Errorf("field pass in ModelRelayCall: required")
+	}
+	if _, ok := raw["startedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field startedAt in ModelRelayCall: required")
+	}
+	if _, ok := raw["state"]; raw != nil && !ok {
+		return fmt.Errorf("field state in ModelRelayCall: required")
+	}
+	type Plain ModelRelayCall
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.Pass)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Pass", `^[a-z_]{1,32}$`)
+	}
+	if matched, _ := regexp.MatchString(`^[a-z_]{1,32}$`, string(plain.State)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "State", `^[a-z_]{1,32}$`)
+	}
+	*j = ModelRelayCall(plain)
+	return nil
+}
+
+// GET /model-relay/usage (technical plan §45.5): what the review attempt of the
+// presented relay token has spent on model calls, and every call it made. Read by
+// the engine's host under any of the attempt's tokens while they are valid; 401
+// otherwise.
+type ModelRelayUsage struct {
+	// Every call of the attempt, oldest first, those made under earlier tokens
+	// included.
+	Calls []ModelRelayCall `json:"calls" yaml:"calls" mapstructure:"calls"`
+
+	// The most the attempt's calls may cost. A call whose reservation would pass it
+	// is refused.
+	CeilingUsd float64 `json:"ceilingUsd" yaml:"ceilingUsd" mapstructure:"ceilingUsd"`
+
+	// What the attempt is charged: the sum of its calls' costUsd.
+	ChargedUsd float64 `json:"chargedUsd" yaml:"chargedUsd" mapstructure:"chargedUsd"`
+
+	// The first bound that refused a call of the current tokens for good: ceiling
+	// (what the calls may cost) or call_limit (how many there may be); null when none
+	// did. A pattern, not an enum: a later value is read, never refused.
+	Refusal ModelRelayUsageRefusal `json:"refusal" yaml:"refusal" mapstructure:"refusal"`
+}
+
+// The first bound that refused a call of the current tokens for good: ceiling
+// (what the calls may cost) or call_limit (how many there may be); null when none
+// did. A pattern, not an enum: a later value is read, never refused.
+type ModelRelayUsageRefusal *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelRelayUsage) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["calls"]; raw != nil && !ok {
+		return fmt.Errorf("field calls in ModelRelayUsage: required")
+	}
+	if _, ok := raw["ceilingUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field ceilingUsd in ModelRelayUsage: required")
+	}
+	if _, ok := raw["chargedUsd"]; raw != nil && !ok {
+		return fmt.Errorf("field chargedUsd in ModelRelayUsage: required")
+	}
+	if _, ok := raw["refusal"]; raw != nil && !ok {
+		return fmt.Errorf("field refusal in ModelRelayUsage: required")
+	}
+	type Plain ModelRelayUsage
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ModelRelayUsage(plain)
+	return nil
+}
+
 // GET /api/model-router's response body, and the body PUT /api/model-router/mode
 // and POST /api/model-router/parameters/{versionID}/activate return on success
 // (technical plan §50.1, §50.2): the model router's trigger and every version of
@@ -26352,17 +26533,140 @@ type WorkflowStepRunCostUsd *float64
 // decision attributed to no direct human user -- mirrors Plan.decidedBy.
 type WorkflowStepRunDecidedBy *string
 
-type ReviewEngineModelsCounterReviewer_0 = ReviewEngineCounterReviewer
+type WorkflowStepRunDecision struct {
+	Value interface{}
+}
 
-const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
-const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunDecision = []interface{}{
+	"approve",
+	"reject",
+	"revise",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunDecision {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
+	}
+	*j = WorkflowStepRunDecision(v)
+	return nil
+}
+
+// §25.15: this attempt's own dispatched model, joined from turns.model_id through
+// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
+// turns.model_id has persisted the dispatched model since migration 000018. Null
+// means 'inherited whatever the session would use today' (the step definition's
+// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
+// still null -- never a placeholder for 'not loaded yet'.
+type WorkflowStepRunModelId *string
+
+type WorkflowStepRunOutcomeStatus struct {
+	Value interface{}
+}
+
+// MarshalJSON implements json.Marshaler.
+func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
+	return json.Marshal(j.Value)
+}
+
+var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
+	"ok",
+	"needs_fix",
+	"blocked",
+	nil,
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
+	var v struct {
+		Value interface{}
+	}
+	if err := json.Unmarshal(value, &v.Value); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
+		if reflect.DeepEqual(v.Value, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
+	}
+	*j = WorkflowStepRunOutcomeStatus(v)
+	return nil
+}
+
+// The posted outcome's advisory free-text summary -- never re-parsed as structured
+// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
+type WorkflowStepRunOutcomeSummary *string
+
+type WorkflowStepRunStatus string
+
+const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
+
+type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+
+const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
 
 // The ordinary turn this attempt dispatched as (§25.6: 'every step is an ordinary
 // sequential turn'). Null while an awaiting_decision (hitlBefore-gated) attempt
 // exists before any turn does.
 type WorkflowStepRunTurnId *string
 
+const WorkflowStepRunStatusCancelled WorkflowStepRunStatus = "cancelled"
 const WorkflowStepRunStatusRunning WorkflowStepRunStatus = "running"
+const WorkflowStepRunStatusFailed WorkflowStepRunStatus = "failed"
+
+type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
+
+type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
+
+type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
+
+type ModelRouterModeChange_0 = ModelRouterLastChange
+
+type ReviewEngineModelsCounterReviewer_0 = ReviewEngineCounterReviewer
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_WorkflowStepRunStatus {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
+	}
+	*j = WorkflowStepRunStatus(v)
+	return nil
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
@@ -26421,65 +26725,6 @@ func (j *WorkflowStepRun) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
-
-type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
-
-type WorkflowStepRunDecision struct {
-	Value interface{}
-}
-
-var enumValues_WorkflowStepRunDecision = []interface{}{
-	"approve",
-	"reject",
-	"revise",
-	nil,
-}
-
-const WorkflowStepRunStatusAwaitingDecision WorkflowStepRunStatus = "awaiting_decision"
-
-type SessionRouting_0 = SessionRoutingDecision
-
-type SessionRoutingCalibrated_0 = ModelRouterCalibration
-
-type ReviewEngineBundleDiff_0 = ReviewEngineDiff
-
-type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
-
-type ModelRouterParametersCalibration_0 = ModelRouterCalibration
-
-type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
-
-type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
-
-const WorkflowStepRunStatusCompleted WorkflowStepRunStatus = "completed"
-
-type ReviewEngineBundleStack_0 = ReviewEngineStack
-
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
-
-type SessionTurnRouter_0 = TurnRouterRecord
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunStatus) UnmarshalJSON(value []byte) error {
-	var v string
-	if err := json.Unmarshal(value, &v); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunStatus {
-		if reflect.DeepEqual(v, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunStatus, v)
-	}
-	*j = WorkflowStepRunStatus(v)
-	return nil
-}
-
 var enumValues_WorkflowStepRunStatus = []interface{}{
 	"awaiting_decision",
 	"running",
@@ -26488,87 +26733,22 @@ var enumValues_WorkflowStepRunStatus = []interface{}{
 	"cancelled",
 }
 
-type WorkflowStepRunStatus string
+type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
-// The posted outcome's advisory free-text summary -- never re-parsed as structured
-// data once posted (§25.6), same discipline as PostReviewVerdictRequest.summary.
-type WorkflowStepRunOutcomeSummary *string
+type SessionRoutingCalibrated_0 = ModelRouterCalibration
 
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunOutcomeStatus) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunOutcomeStatus {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunOutcomeStatus, v.Value)
-	}
-	*j = WorkflowStepRunOutcomeStatus(v)
-	return nil
-}
+type SessionRouting_0 = SessionRoutingDecision
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunOutcomeStatus) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
+type SessionRoutingDecisionCalibrated_0 = ModelRouterCalibration
 
-var enumValues_WorkflowStepRunOutcomeStatus = []interface{}{
-	"ok",
-	"needs_fix",
-	"blocked",
-	nil,
-}
+type ModelRouterReadoutSuggestionFactors_0 = ModelRouterCalibration
 
-type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
+type SessionTurnRouter_0 = TurnRouterRecord
 
-type WorkflowStepRunOutcomeStatus struct {
-	Value interface{}
-}
+type ReviewEngineBundleDiff_0 = ReviewEngineDiff
 
-// §25.15: this attempt's own dispatched model, joined from turns.model_id through
-// turnId -- not a new fact, since §25.6 makes a workflow step an ordinary turn and
-// turns.model_id has persisted the dispatched model since migration 000018. Null
-// means 'inherited whatever the session would use today' (the step definition's
-// own model_id was NULL, §25.8's zero-config default), or that turnId itself is
-// still null -- never a placeholder for 'not loaded yet'.
-type WorkflowStepRunModelId *string
+type ReviewReadoutLatestVerdict_0 = ReviewReadoutVerdict
 
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkflowStepRunDecision) UnmarshalJSON(value []byte) error {
-	var v struct {
-		Value interface{}
-	}
-	if err := json.Unmarshal(value, &v.Value); err != nil {
-		return err
-	}
-	var ok bool
-	for _, expected := range enumValues_WorkflowStepRunDecision {
-		if reflect.DeepEqual(v.Value, expected) {
-			ok = true
-			break
-		}
-	}
-	if !ok {
-		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_WorkflowStepRunDecision, v.Value)
-	}
-	*j = WorkflowStepRunDecision(v)
-	return nil
-}
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
-// MarshalJSON implements json.Marshaler.
-func (j *WorkflowStepRunDecision) MarshalJSON() ([]byte, error) {
-	return json.Marshal(j.Value)
-}
-
-type ModelRouterModeChange_0 = ModelRouterLastChange
-
-type PostedFindingCouldNotRead_0 = FindingCouldNotRead
+type ReviewEngineBundleStack_0 = ReviewEngineStack

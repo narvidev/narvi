@@ -73,6 +73,14 @@ type RouteGuideExemption struct {
 //     own client library, representing no session-spawning actor at all.
 var RouteGuideExemptions = []RouteGuideExemption{
 	{
+		Route:  "POST /model-relay/anthropic/v1/messages",
+		Reason: "The model relay (technical plan §45.5): a review engine's own client calls it with its attempt's token, never a person. What an operator needs of it is docs/runbooks/model-relay.md.",
+	},
+	{
+		Route:  "GET /model-relay/usage",
+		Reason: "The model relay's read of an attempt's spending (technical plan §45.5): a review engine's host reads it with its attempt's token, never a person.",
+	},
+	{
 		Route:  "POST /webhooks/automations/{automationID}",
 		Reason: "Per-automation inbound webhook receiver (internal/adapters/inbound/automationwebhook): the admin-configured URL an EXTERNAL system (GitHub/Linear/CI, whichever the automation's own trigger names) POSTs to. A human never opens this URL from the app; the automation's own Settings screen (POST/GET /api/automations...) is what web.md documents instead.",
 	},

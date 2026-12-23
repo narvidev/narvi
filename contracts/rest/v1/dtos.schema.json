@@ -10749,6 +10749,138 @@
           "minimum": 1
         }
       }
+    },
+    "ModelRelayUsage": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /model-relay/usage (technical plan §45.5): what the review attempt of the presented relay token has spent on model calls, and every call it made. Read by the engine's host under any of the attempt's tokens while they are valid; 401 otherwise.",
+      "required": [
+        "ceilingUsd",
+        "chargedUsd",
+        "refusal",
+        "calls"
+      ],
+      "properties": {
+        "ceilingUsd": {
+          "type": "number",
+          "description": "The most the attempt's calls may cost. A call whose reservation would pass it is refused."
+        },
+        "chargedUsd": {
+          "type": "number",
+          "description": "What the attempt is charged: the sum of its calls' costUsd."
+        },
+        "refusal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-z_]{1,32}$",
+          "description": "The first bound that refused a call of the current tokens for good: ceiling (what the calls may cost) or call_limit (how many there may be); null when none did. A pattern, not an enum: a later value is read, never refused."
+        },
+        "calls": {
+          "type": "array",
+          "description": "Every call of the attempt, oldest first, those made under earlier tokens included.",
+          "items": {
+            "$ref": "#/$defs/ModelRelayCall"
+          }
+        }
+      }
+    },
+    "ModelRelayCall": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One call the relay let through (technical plan §45.5). Neither its request nor its answer is kept.",
+      "required": [
+        "id",
+        "pass",
+        "current",
+        "model",
+        "answeredModel",
+        "state",
+        "costUsd",
+        "inputTokens",
+        "cacheReadTokens",
+        "cacheWriteTokens",
+        "outputTokens",
+        "startedAt",
+        "endedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "The call's id, which never changes: the key a host may report its cost under once."
+        },
+        "pass": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$",
+          "description": "The engine pass whose token the call was made under (ReviewRunPass's names)."
+        },
+        "current": {
+          "type": "boolean",
+          "description": "Whether the call was made under the attempt's current tokens, the only ones a pass is read from. False for one made before the tokens were issued again, whose cost still counts."
+        },
+        "model": {
+          "type": "string",
+          "description": "The model asked for, provider/model."
+        },
+        "answeredModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The model that answered, as the provider names it; null when it finished no message."
+        },
+        "state": {
+          "type": "string",
+          "pattern": "^[a-z_]{1,32}$",
+          "description": "open: reserved, and not ended. answered: the provider finished its message. failed: it ended any other way. A pattern, not an enum."
+        },
+        "costUsd": {
+          "type": "number",
+          "description": "What the call is charged: its reservation while it is open, then what it cost, which is that same reservation when the cost could not be known."
+        },
+        "inputTokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Input tokens read from no cache and written to none, as the provider counted them; null when it gave no count."
+        },
+        "cacheReadTokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Input tokens read from the provider's cache; null as inputTokens."
+        },
+        "cacheWriteTokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Input tokens written to the provider's cache; null as inputTokens."
+        },
+        "outputTokens": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Output tokens, thinking included; null as inputTokens."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "endedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "Null while the call is open."
+        }
+      }
     }
   }
 }

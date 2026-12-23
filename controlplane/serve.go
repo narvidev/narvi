@@ -65,6 +65,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/linearapi"
 	"github.com/narvidev/narvi/internal/adapters/outbound/llm"
 	"github.com/narvidev/narvi/internal/adapters/outbound/modal"
+	"github.com/narvidev/narvi/internal/adapters/outbound/modelprovider"
 	"github.com/narvidev/narvi/internal/adapters/outbound/objstore"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/rwx"
@@ -86,6 +87,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/modelprobe"
+	"github.com/narvidev/narvi/internal/app/modelrelay"
 	"github.com/narvidev/narvi/internal/app/outboxworker"
 	apppa "github.com/narvidev/narvi/internal/app/platformanalytics"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
@@ -209,6 +211,11 @@ type App struct {
 	// its MCP twin; Run hands it to newHTTPServer, which interrupts it
 	// when the server's shutdown begins.
 	sessionWaiter *sessionactivity.Waiter
+
+	// modelRelay makes the model calls of review attempts (technical plan
+	// §45.5); Run hands it to newHTTPServer, which has it end the calls in
+	// progress when the server's shutdown begins.
+	modelRelay *modelrelay.Relay
 
 	// shutdown is this process's own shutdown state (§5.1), the one
 	// outboxBuilder reads. Run sets it as its drain begins, through the
@@ -1614,6 +1621,19 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	// browser-facing one.
 	router.Post("/sessions/{sessionID}/provider-credentials",
 		httpapi.ProviderCredentialsDelivery(sessionStore, sandboxStore, githubPRSessionStore, providerCredentialStore, cfg.TokenEncryptionKey, requestStoreRows))
+
+	// The model relay (technical plan §45.5, httpapi/modelrelay.go): a review
+	// engine's model calls, made with the deployment's key, which stays on
+	// this side. Mounted outside /api and auth.Middleware as the delivery
+	// routes above are, but its bearer is a review attempt's own token, not a
+	// sandbox's: a CI run calls it too. No token is issued yet, so it refuses
+	// every call.
+	modelRelayLedger := modelrelay.New(pool, postgres.NewModelRelayStore(pool), cfg.Timeouts, time.Now)
+	modelRelay := modelrelay.NewRelay(modelRelayLedger, modelrelay.Keys{
+		Sessions: sessionStore, PRSessions: githubPRSessionStore, Credentials: providerCredentialStore, EncryptionKey: cfg.TokenEncryptionKey,
+	}, modelCatalogDeps.Resolver, modelCatalogDeps.Added, modelprovider.NewAnthropic(), cfg.Timeouts)
+	router.Post("/model-relay/anthropic/v1/messages", httpapi.ModelRelayMessages(modelRelay, cfg.Timeouts))
+	router.Get("/model-relay/usage", httpapi.ModelRelayUsage(modelRelayLedger))
 
 	// sandbox-secrets / opencode-config ("sandbox secrets &
 	// opencode config", §27.1/§27.2): deliberately mounted OUTSIDE
@@ -3794,6 +3814,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		providerCredentialStore: providerCredentialStore,
 		chatGPTDeviceFlow:       chatGPTDeviceFlow,
 		sessionWaiter:           sessionWaiter,
+		modelRelay:              modelRelay,
 		shutdown:                shutdown,
 		slackClient:             slackClientToWarm,
 
@@ -3827,7 +3848,7 @@ func (a *App) Run(ctx context.Context, addr string) error {
 	chatGPTDeviceFlow := a.chatGPTDeviceFlow
 	moduleWorkers := a.moduleWorkers
 
-	srv := newHTTPServer(addr, router, a.sessionWaiter)
+	srv := newHTTPServer(addr, router, a.sessionWaiter, a.modelRelay)
 
 	group, groupCtx := errgroup.WithContext(ctx)
 
@@ -4133,12 +4154,17 @@ func routePattern(r *http.Request) string {
 // registered in mcp_oauth_integration_test.go, its body
 // waitShutdownInterruptsPromptly in mcp_sessionwait_integration_test.go --
 // pins both.
-func newHTTPServer(addr string, handler http.Handler, waiter *sessionactivity.Waiter) *http.Server {
+//
+// The model relay's calls (technical plan §45.5), minutes long, are ended the
+// same way, a few seconds later (modelrelay.Relay.Drain): cut by the process
+// exiting instead, each would stay open in its ledger.
+func newHTTPServer(addr string, handler http.Handler, waiter *sessionactivity.Waiter, relay *modelrelay.Relay) *http.Server {
 	srv := &http.Server{
 		Addr:    addr,
 		Handler: handler,
 	}
 	srv.RegisterOnShutdown(waiter.Interrupt)
+	srv.RegisterOnShutdown(relay.Drain)
 	return srv
 }
 

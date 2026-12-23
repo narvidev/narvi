@@ -812,7 +812,7 @@ func waitShutdownInterruptsPromptly(t *testing.T, rig *oauthRouterRig) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := newHTTPServer(ln.Addr().String(), rig.app.Router, rig.app.sessionWaiter)
+	srv := newHTTPServer(ln.Addr().String(), rig.app.Router, rig.app.sessionWaiter, rig.app.modelRelay)
 	if srv.WriteTimeout != 0 && srv.WriteTimeout <= cfg.MCPWaitMaxDuration {
 		t.Fatalf("WriteTimeout %v would cut a %v wait", srv.WriteTimeout, cfg.MCPWaitMaxDuration)
 	}

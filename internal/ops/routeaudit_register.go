@@ -28,6 +28,7 @@ var RouteAudits = []RouteAudit{
 	// The sandbox's own callbacks (controlplane/serve.go, /sessions/...).
 	{Route: "POST /sessions/{sessionID}/scm-credentials", Exempt: ExemptSandbox, Reason: "the session's sandbox asks for a short-lived code-host credential with its own session token, never a person; the one thing it stores is a warning event on the session when the code-host app is not installed"},
 	{Route: "POST /sessions/{sessionID}/git/{repoName}/git-receive-pack", Exempt: ExemptSandbox, Reason: "the session's sandbox pushes its own branch with its own session token, never a person; the code host records the push"},
+	{Route: "POST /model-relay/anthropic/v1/messages", Exempt: ExemptSandbox, Reason: "a review engine's host, the session's sandbox or its CI run, makes a model call with its attempt's own token, never a person; the relay's ledger records the call and its cost"},
 	{Route: "POST /sessions/{sessionID}/provider-credentials", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/sandbox-secrets", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},
 	{Route: "POST /sessions/{sessionID}/opencode-config", Exempt: ExemptSandbox, Reason: reasonSandboxDelivery},

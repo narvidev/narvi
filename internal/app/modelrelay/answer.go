@@ -48,9 +48,11 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 	)
 	switch {
 	case errors.As(err, &refused):
+		countRefusal(ctx, refused.Reason)
 		log.Warn("modelrelay: request refused", "reason", string(refused.Reason), "field", refused.Field)
 		return final(http.StatusBadRequest, modelrelay.AnthropicInvalidRequest, string(refused.Reason)+": "+refused.Field)
 	case errors.As(err, &denied):
+		countRefusal(ctx, denied.Reason)
 		log.Warn("modelrelay: call denied", "reason", string(denied.Reason))
 		switch denied.Reason {
 		case modelrelay.ReasonCallsInFlight, modelrelay.ReasonCeilingHeld:

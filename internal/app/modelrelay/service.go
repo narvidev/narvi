@@ -198,6 +198,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Grant, error)
 // Call is a call the ledger let through, to settle once.
 type Call struct {
 	id, scopeID pgtype.UUID
+	name        string // provider/model
 	model       modelrelay.Model
 }
 
@@ -253,7 +254,7 @@ func (s *Service) Reserve(ctx context.Context, token, provider string, admitted 
 		if err != nil {
 			return fmt.Errorf("modelrelay: record the call: %w", err)
 		}
-		call = Call{id: id, scopeID: row.ScopeID, model: admitted.Model}
+		call = Call{id: id, scopeID: row.ScopeID, name: name, model: admitted.Model}
 		return nil
 	})
 	if err != nil {
@@ -347,6 +348,69 @@ func (s *Service) ReadAttempt(ctx context.Context, turnID pgtype.UUID) (AttemptR
 		}
 	}
 	return rec, nil
+}
+
+// Usage is what an attempt has spent, as its host reads it.
+type Usage struct {
+	// Charged is the sum of the calls' own.
+	Charged, Ceiling modelrelay.MicroUSD
+	Refusal          modelrelay.Reason
+	Calls            []CallRecord
+}
+
+// CallRecord is one call of the ledger.
+type CallRecord struct {
+	ID   pgtype.UUID
+	Pass reviewengine.Pass
+	// Current is set for a call made under the attempt's current tokens.
+	Current bool
+	Model   string
+	// AnsweredModel and the counts are the provider's, nil when it finished
+	// no message.
+	AnsweredModel                        *string
+	Input, CacheRead, CacheWrite, Output *int64
+	State                                modelrelay.CallState
+	// Charged is the call's reservation while it is open, then its cost.
+	Charged modelrelay.MicroUSD
+	Started time.Time
+	Ended   *time.Time
+}
+
+// Usage reads the attempt token belongs to, in one snapshot; a *Denial when
+// the token is refused. An attempt past its ceiling can still read it.
+func (s *Service) Usage(ctx context.Context, token string) (Usage, error) {
+	rows, err := s.store.ListUsage(ctx, platform.HashToken(token))
+	if err != nil {
+		return Usage{}, fmt.Errorf("modelrelay: read the usage: %w", err)
+	}
+	if len(rows) == 0 {
+		return Usage{}, &Denial{Reason: modelrelay.ReasonTokenUnknown}
+	}
+	first := rows[0]
+	at := modelrelay.Attempt{Issuance: first.Issuance, TokenIssuance: first.TokenIssuance, ExpiresAt: first.ExpiresAt.Time, Revoked: first.RevokedAt.Valid}
+	if r := at.CheckToken(s.now()); r != "" {
+		return Usage{}, &Denial{Reason: r}
+	}
+	out := Usage{Ceiling: modelrelay.MicroUSD(first.CeilingMicros)}
+	if first.Refusal != nil {
+		out.Refusal = modelrelay.Reason(*first.Refusal)
+	}
+	for _, r := range rows {
+		if !r.CallID.Valid {
+			break // the one row of an attempt with no call
+		}
+		c := CallRecord{
+			ID: r.CallID, Pass: reviewengine.Pass(*r.Pass), Current: *r.CallIssuance == r.Issuance, Model: *r.Model,
+			AnsweredModel: r.AnsweredModel, Input: r.InputTokens, CacheRead: r.CacheReadTokens, CacheWrite: r.CacheWriteTokens, Output: r.OutputTokens,
+			State: modelrelay.CallState(*r.State), Charged: modelrelay.MicroUSD(r.ChargedMicros), Started: r.StartedAt.Time,
+		}
+		if r.EndedAt.Valid {
+			c.Ended = &r.EndedAt.Time
+		}
+		out.Charged += c.Charged
+		out.Calls = append(out.Calls, c)
+	}
+	return out, nil
 }
 
 // inTx runs fn on the ledger in one transaction.

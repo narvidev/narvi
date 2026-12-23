@@ -10,6 +10,21 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.73.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §45.5): `ModelRelayUsage` and `ModelRelayCall`,
+  what a review attempt has spent on model calls through the model relay
+  and every call it made. New `$defs` entries: MINOR (row 32).
+
+### Routes
+
+- Added: `POST /model-relay/anthropic/v1/messages`, a model call through
+  the relay. Its request, its answer and its errors are Anthropic's
+  Messages API's own, not a schema of this bundle.
+- Added: `GET /model-relay/usage`, answering `ModelRelayUsage`.
+
 ## [1.72.0]
 
 ### sandbox-ws/v1/commands.schema.json

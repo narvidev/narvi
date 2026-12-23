@@ -102,3 +102,17 @@ LEFT JOIN model_relay_calls AS c ON c.scope_id = s.id AND c.issuance = s.issuanc
 WHERE s.turn_id = sqlc.arg('turn_id')
 GROUP BY s.id, c.pass
 ORDER BY c.pass;
+
+-- name: ListModelRelayUsage :many
+-- A token's attempt and every call it made, oldest first, in one statement
+-- and so one snapshot: one row with no call when it made none, and none at
+-- all for a token never issued. Without a lock.
+SELECT t.issuance AS token_issuance, s.issuance, s.expires_at, s.revoked_at, s.ceiling_micros, s.refusal,
+       c.id AS call_id, c.issuance AS call_issuance, c.pass, c.model, c.answered_model, c.state,
+       COALESCE(c.cost_micros, c.reserved_micros, 0)::bigint AS charged_micros,
+       c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.output_tokens, c.started_at, c.ended_at
+FROM model_relay_tokens AS t
+JOIN model_relay_scopes AS s ON s.id = t.scope_id
+LEFT JOIN model_relay_calls AS c ON c.scope_id = s.id
+WHERE t.token_hash = sqlc.arg('token_hash')
+ORDER BY c.started_at, c.id;

@@ -4897,6 +4897,15 @@ type Timeouts struct {
 	// ModelRelaySettleTimeout below ShutdownGracePeriod: a call cut later
 	// would stay open in the ledger and hold its attempt's place.
 	ModelRelayDrainGrace time.Duration
+	// ModelRelayBodyTimeout is how long a request to the relay has to send
+	// its body, once the relay has room for it. 60 seconds: 16 MiB, the
+	// longest, on a link of some 2 Mbit/s. Validate keeps it positive.
+	ModelRelayBodyTimeout time.Duration
+	// ModelRelayWriteTimeout is how long one write to the host may take. The
+	// server sets no write timeout of its own, so without it a host that
+	// stops reading would hold its call past every other bound. 30 seconds.
+	// Validate keeps it positive.
+	ModelRelayWriteTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5496,6 +5505,8 @@ func DefaultTimeouts() Timeouts {
 		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
 		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
 		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
+		ModelRelayBodyTimeout:       60 * time.Second, // §45.5; chosen
+		ModelRelayWriteTimeout:      30 * time.Second, // §45.5; chosen
 	}
 }
 
@@ -5794,6 +5805,8 @@ func (t Timeouts) Validate() error {
 		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
 	mustBePositive("ModelRelaySettleTimeout", t.ModelRelaySettleTimeout)
 	mustBePositive("ModelRelayDrainGrace", t.ModelRelayDrainGrace)
+	mustBePositive("ModelRelayBodyTimeout", t.ModelRelayBodyTimeout)
+	mustBePositive("ModelRelayWriteTimeout", t.ModelRelayWriteTimeout)
 	if t.ModelRelayDrainGrace+t.ModelRelaySettleTimeout >= t.ShutdownGracePeriod {
 		errs = append(errs, &TimeoutInvariantError{
 			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout",
