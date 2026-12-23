@@ -43,7 +43,8 @@ test:
 # and the agent runtime (another uid) to be two users (technical plan
 # §30.5): only then can a test tell a write sandbox-agent's git made from
 # one the runtime's made, or a hook that ran as root from one that ran as
-# the runtime. Each package's test binary is built, with the integration
+# the runtime. The tests that fill a disk run here too: root can mount a
+# small one of their own. Each package's test binary is built, with the integration
 # build tag, as the invoking user and run under sudo with
 # NARVI_TEST_REQUIRE_TWO_UIDS=1, so a test that cannot get two uids fails
 # instead of skipping. The binary
@@ -52,7 +53,7 @@ test:
 # included. CI's checks job runs it on Linux; under a plain `go test`
 # those tests skip.
 TWO_UID_PACKAGES := ./internal/sandboxagent/gitdir ./internal/sandboxagent/gitclone ./internal/sandboxagent/boot ./internal/sandboxagent/piproc ./cmd/sandbox-agent
-TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_)
+TWO_UID_TESTS := ^(TestPlantedSymlink_|TestTwoUID_|TestFullDisk_)
 
 test-two-uids:
 	@set -eu; dir="$$(mktemp -d)"; trap 'sudo rm -rf "$$dir"' EXIT; \

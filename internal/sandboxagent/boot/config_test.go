@@ -510,9 +510,9 @@ func TestLoad_GitDirRootRejectsRelativePath(t *testing.T) {
 }
 
 // TestLoad_GitDirRootRejectsNestedUnderWorkspace proves the load-bearing
-// guard: an agent-owned git-dir root that is WorkspaceDir itself, or
-// nested under it, would put it inside the runtime-owned tree the whole
-// split-git-dir design exists to keep it out of.
+// guard: a git-dir root that is WorkspaceDir itself, or nested under it,
+// would put sandbox-agent's private repositories inside the runtime-owned
+// tree they exist to stay out of.
 func TestLoad_GitDirRootRejectsNestedUnderWorkspace(t *testing.T) {
 	t.Setenv("NARVI_BOOT_MODE", "fresh")
 	t.Setenv("NARVI_WORKSPACE_DIR", "/workspace")
@@ -551,13 +551,13 @@ func TestLoad_GitDirRootRejectsEqualToWorkspace(t *testing.T) {
 // (Correction, review): the original guard only ever rejected GitDirRoot
 // nested under (or equal to) WorkspaceDir. It never checked the REVERSE
 // -- WorkspaceDir nested under (or equal to) GitDirRoot -- which is just
-// as dangerous: gitdir.Layout.Repo builds GitDir as
-// filepath.Join(Root, name), and gitdir.Seed's own first destructive step
-// is os.RemoveAll(repo.GitDir). An operator setting GitDirRoot to
+// as dangerous: gitdir.Layout.Store names a repo's private repository
+// filepath.Join(Root, name), and gitdir.EnsureStore removes whatever is not
+// one at that path (os.RemoveAll). An operator setting GitDirRoot to
 // WorkspaceDir's own parent lets an ordinary session repo NAME (accepted
-// by reposource.ValidateRepoName as a plain identifier) resolve GitDir to
-// WorkspaceDir itself, so Seed's own RemoveAll deletes the entire
-// workspace, not just the repo being seeded.
+// by reposource.ValidateRepoName as a plain identifier) resolve it to
+// WorkspaceDir itself, so EnsureStore deletes the entire workspace, not
+// just that repo.
 func TestLoad_GitDirRootValidation_TableCases(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -580,7 +580,7 @@ func TestLoad_GitDirRootValidation_TableCases(t *testing.T) {
 		{
 			// The finding's own exact reproduction: GitDirRoot is
 			// WorkspaceDir's parent, so a session repo named "workspace"
-			// would resolve GitDir to WorkspaceDir itself.
+			// would resolve its private repository to WorkspaceDir itself.
 			name:         "workspace nested under root",
 			workspaceDir: "/srv/narvi/workspace",
 			gitDirRoot:   "/srv/narvi",

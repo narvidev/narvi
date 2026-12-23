@@ -118,9 +118,8 @@ func runBootSequenceForModeWithCredentialCacheDir(t *testing.T, mode sandboxboot
 		BootMode:           mode,
 		WorkspaceDir:       workspaceDir,
 		CredentialCacheDir: credentialCacheDir,
-		// §30.5: CloneAll now re-owns each repo's own worktree
-		// for the runtime (boot.ChownWorkspaceForRuntime) immediately after
-		// seeding its agent git-dir, a real lchown that requires
+		// §30.5: the boot re-owns the workspace for the runtime
+		// (boot.ChownWorkspaceForRuntime), a real lchown that requires
 		// CAP_CHOWN/root unless the target uid/gid is THIS test process's
 		// own -- exactly the same "self" escape hatch push_integration_test.
 		// go's own runSandboxAgent already documents for the identical
