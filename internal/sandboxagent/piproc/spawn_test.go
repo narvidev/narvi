@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/narvidev/narvi/internal/domain/providercredential"
+	"github.com/narvidev/narvi/internal/domain/sandboxsecret"
 	"github.com/narvidev/narvi/internal/sandboxagent/supervisor"
 	"github.com/narvidev/narvi/piruntime"
 )
@@ -525,16 +526,27 @@ func TestCall_RefusedAndAfterStop(t *testing.T) {
 	}
 }
 
-// TestKeyProvidersHoldTheCredentialProviders: piruntime gives a key
-// variable to every provider a provider credential can name. Its table
-// also holds the providers opened on 2026-12-18 (docs/DECISIONS.md), which
-// Narvi's credential table holds only from the change that adds them, so
-// no credential names one before then, and pi's declaration refuses their
-// models until it does.
-func TestKeyProvidersHoldTheCredentialProviders(t *testing.T) {
+// TestKeyProvidersAreTheCredentialProviders: piruntime's key table and
+// Narvi's credential table hold one set of providers. Each one's key
+// variable is among those the credential table owns for it, so it is
+// reserved (sandboxsecret.ValidateNotReserved): no sandbox secret or
+// automation env var can take a name pi's environment holds a key under,
+// which the commands pi runs have unset.
+func TestKeyProvidersAreTheCredentialProviders(t *testing.T) {
+	if keys, providers := len(piruntime.KeyEnvNames()), len(providercredential.AllProviders); keys != providers {
+		t.Errorf("piruntime holds %d key variables, one per provider, and the credential table %d providers", keys, providers)
+	}
 	for _, p := range providercredential.AllProviders {
-		if _, ok := piruntime.KeyEnvName(string(p)); !ok {
+		name, ok := piruntime.KeyEnvName(string(p))
+		if !ok {
 			t.Errorf("provider %s has no key variable", p)
+			continue
+		}
+		if !slices.Contains(providercredential.EnvVarNames(p), name) {
+			t.Errorf("pi reads %s's key from %s, which the credential table does not own for it: %v", p, name, providercredential.EnvVarNames(p))
+		}
+		if err := sandboxsecret.ValidateNotReserved(name); !errors.Is(err, sandboxsecret.ErrNameReservedProviderCredential) {
+			t.Errorf("%s, %s's key variable, is not reserved for the credential: %v", name, p, err)
 		}
 		if _, err := piruntime.Env(piruntime.Environment{Home: "/h", TmpDir: "/t", CommandEnvPath: "/c", APIKeys: []piruntime.APIKey{{Provider: string(p), Key: "k"}}}); err != nil {
 			t.Errorf("provider %s: %v", p, err)

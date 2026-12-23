@@ -42,7 +42,7 @@ import { createProviderCredential, createSandboxSecret, deleteProviderCredential
 import { ApiError } from '../api/http'
 import { environmentQueryKeys, providerCredentialQueryKeys, sandboxSecretQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
-import { environmentSummaryLine, secretScopeLabel, secretScopeTone } from './settingsFormat'
+import { CREDENTIAL_PROVIDERS, environmentSummaryLine, secretScopeLabel, secretScopeTone } from './settingsFormat'
 import { truncateForDisplay } from './textSafety'
 
 const MAX_FIELD_CHARS = 500
@@ -286,7 +286,7 @@ function SandboxSecretsTable({ scope, canManage }: { scope: SecretScope; canMana
   )
 }
 
-/** ProviderCredentialRow renders one provider credential's own table row -- exported for direct render-safety testing, mirroring SandboxSecretRow above. provider is a closed 3-value Postgres enum ('google'|'anthropic'|'openai'), never free text, so it renders unescaped as a literal; maskedValue is the ONLY value-shaped field, always the fixed non-secret placeholder -- this component receives no `value` prop (ProviderCredential's own generated type has none). */
+/** ProviderCredentialRow renders one provider credential's own table row -- exported for direct render-safety testing, mirroring SandboxSecretRow above. provider is a Postgres enum's value, never free text, so it renders unescaped as a literal; maskedValue is the ONLY value-shaped field, always the fixed non-secret placeholder -- this component receives no `value` prop (ProviderCredential's own generated type has none). */
 export function ProviderCredentialRow({ credential, canManage, deleting, onDelete }: { credential: ProviderCredential; canManage: boolean; deleting: boolean; onDelete: () => void }) {
   return (
     <tr>
@@ -311,7 +311,7 @@ export function ProviderCredentialRow({ credential, canManage, deleting, onDelet
 
 function ProviderCredentialsTable({ scope, canManage }: { scope: SecretScope; canManage: boolean }) {
   const queryClient = useQueryClient()
-  const [provider, setProvider] = useState<'anthropic' | 'openai' | 'google'>('anthropic')
+  const [provider, setProvider] = useState<(typeof CREDENTIAL_PROVIDERS)[number]>('anthropic')
   const [value, setValue] = useState('')
   const ready = scopeReady(scope)
 
@@ -341,9 +341,11 @@ function ProviderCredentialsTable({ scope, canManage }: { scope: SecretScope; ca
       {canManage && (
         <div className="formrow">
           <select className="sel-select" value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)}>
-            <option value="anthropic">anthropic</option>
-            <option value="openai">openai</option>
-            <option value="google">google</option>
+            {CREDENTIAL_PROVIDERS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
           </select>
           <input placeholder="value" type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />
           <button type="button" className="btn primary" disabled={value.length === 0 || createMutation.isPending} onClick={() => createMutation.mutate()}>

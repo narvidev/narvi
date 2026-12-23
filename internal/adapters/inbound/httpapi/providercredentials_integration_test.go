@@ -10,12 +10,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -370,7 +372,7 @@ func TestCreateProviderCredential_MalformedEnvironmentID_BadRequest(t *testing.T
 }
 
 // TestCreateProviderCredential_InvalidProvider_BadRequest proves a
-// provider outside the closed 3-value enum is rejected 400.
+// provider outside the closed enum is rejected 400.
 func TestCreateProviderCredential_InvalidProvider_BadRequest(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
@@ -378,19 +380,38 @@ func TestCreateProviderCredential_InvalidProvider_BadRequest(t *testing.T) {
 	rig.markRepoKnown(ctx, t, "acme/invalid-provider")
 
 	status := rig.doJSON(t, http.MethodPost, "/api/repos/acme/invalid-provider/provider-credentials",
-		[]byte(`{"provider":"mistral","value":"sk-x"}`), nil, token)
+		[]byte(`{"provider":"nvidia","value":"sk-x"}`), nil, token)
 	if status != http.StatusBadRequest {
 		t.Errorf("status = %d, want %d", status, http.StatusBadRequest)
 	}
 }
 
-// --- NUL-byte credential value rejection ---
+// TestCreateProviderCredential_EveryProvider: a key is stored for every
+// provider of Narvi's credential table, and listed under its name.
+func TestCreateProviderCredential_EveryProvider(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	rig.markRepoKnown(ctx, t, "acme/every-provider")
+
+	for _, provider := range providercredential.AllProviders {
+		var got restdtos.ProviderCredential
+		status := rig.doJSON(t, http.MethodPost, "/api/repos/acme/every-provider/provider-credentials",
+			[]byte(`{"provider":"`+string(provider)+`","value":"sk-x"}`), &got, token)
+		if status != http.StatusCreated || string(got.Provider) != string(provider) {
+			t.Errorf("create a %s key: %d %+v, want it created", provider, status, got)
+		}
+	}
+}
+
+// --- NUL-byte and line-break credential value rejection ---
 //
 // A value containing an embedded NUL byte (\u0000 -- a plausible
 // accident: binary-ish copy-paste artifact, UTF-16 residue, a key read
-// from a file with a stray byte) must be rejected 400 at BOTH write
-// sites, before platform.EncryptToken ever runs -- see containsNULByte's
-// own doc comment (providercredentials.go) for why: an accepted
+// from a file with a stray byte) or a line break (a key copied with the end
+// of its line) must be rejected 400 at BOTH write sites, before
+// platform.EncryptToken ever runs, for every provider -- see
+// providercredential.ValidateKey's own doc comment for why: an accepted
 // NUL-bearing value would later break os/exec at spawn time
 // (cmd/sandbox-agent/main.go's own fetchProviderCredentialSpawnEnv builds
 // cmd.Env entries as name+"="+value, and os/exec rejects any env entry
@@ -400,37 +421,44 @@ func TestCreateProviderCredential_InvalidProvider_BadRequest(t *testing.T) {
 // emits a \x00 escape -- not valid JSON) so the decoded req.Value
 // genuinely contains a NUL byte, the same way a real client's request
 // would.
-func TestCreateProviderCredential_NULByteValue_BadRequest(t *testing.T) {
-	tests := []struct {
-		name      string
-		jsonValue string // a valid JSON string literal that decodes to a Go string containing an embedded NUL byte
-	}{
-		{"NUL in the middle", `"sk-abc\u0000def"`},
-		{"NUL at the start", `"\u0000sk-leading-nul"`},
-		{"NUL at the end", `"sk-trailing-nul\u0000"`},
+func TestCreateProviderCredential_UnusableValue_BadRequest(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	rig.markRepoKnown(ctx, t, "acme/unusable-create")
+	const path = "/api/repos/acme/unusable-create/provider-credentials"
+
+	// A valid JSON string literal per case. A NUL is refused by the
+	// contract's own pattern when the body is decoded, a line break by the
+	// server alone, which says so.
+	for name, jsonValue := range map[string]string{
+		"NUL in the middle": `"sk-abc\u0000def"`, "NUL at the start": `"\u0000sk-abcdef"`, "NUL at the end": `"sk-abcdef\u0000"`,
+		"a line break at the end": `"sk-abcdef\n"`, "a carriage return and a line break": `"sk-abcdef\r\n"`, "a line break in the middle": `"sk-abc\ndef"`,
+	} {
+		for _, provider := range providercredential.AllProviders {
+			t.Run(name+" for "+string(provider), func(t *testing.T) {
+				var refused struct {
+					Error string `json:"error"`
+				}
+				status := rig.doJSON(t, http.MethodPost, path, []byte(fmt.Sprintf(`{"provider":%q,"value":%s}`, provider, jsonValue)), &refused, token)
+				says := strings.Contains(refused.Error, "must not contain a NUL byte or a line break") || strings.HasPrefix(name, "NUL")
+				if status != http.StatusBadRequest || !says || strings.Contains(refused.Error, "sk-") {
+					t.Errorf("POST = %d %q, want 400 saying what the key may not hold, never the key", status, refused.Error)
+				}
+			})
+		}
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			rig := newTestRig(t)
-			ctx := context.Background()
-			_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
-			rig.markRepoKnown(ctx, t, "acme/nul-byte-create")
-
-			body := []byte(fmt.Sprintf(`{"provider":"anthropic","value":%s}`, tc.jsonValue))
-			status := rig.doJSON(t, http.MethodPost, "/api/repos/acme/nul-byte-create/provider-credentials", body, nil, token)
-			if status != http.StatusBadRequest {
-				t.Errorf("status = %d, want %d", status, http.StatusBadRequest)
-			}
-		})
+	var stored int
+	if err := rig.pool.QueryRow(ctx, `SELECT count(*) FROM provider_credentials`).Scan(&stored); err != nil || stored != 0 {
+		t.Errorf("%d credentials stored (err %v), want none", stored, err)
 	}
 }
 
-// TestUpdateProviderCredentialValue_NULByteValue_BadRequest is
-// TestCreateProviderCredential_NULByteValue_BadRequest's PUT (rotate)
+// TestUpdateProviderCredentialValue_UnusableValue_BadRequest is
+// TestCreateProviderCredential_UnusableValue_BadRequest's PUT (rotate)
 // counterpart -- also proves the credential's stored value is left
 // genuinely untouched by a rejected rotation attempt.
-func TestUpdateProviderCredentialValue_NULByteValue_BadRequest(t *testing.T) {
+func TestUpdateProviderCredentialValue_UnusableValue_BadRequest(t *testing.T) {
 	rig := newTestRig(t)
 	ctx := context.Background()
 	_, token := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
@@ -443,10 +471,11 @@ func TestUpdateProviderCredentialValue_NULByteValue_BadRequest(t *testing.T) {
 		t.Fatalf("create status = %d, want %d", status, http.StatusCreated)
 	}
 
-	status = rig.doJSON(t, http.MethodPut, "/api/repos/acme/nul-byte-update/provider-credentials/"+created.Id,
-		[]byte(`{"value":"sk-tainted\u0000value"}`), nil, token)
-	if status != http.StatusBadRequest {
-		t.Errorf("status = %d, want %d", status, http.StatusBadRequest)
+	for _, body := range []string{`{"value":"sk-tainted\u0000value"}`, `{"value":"sk-tainted\n"}`, `{"value":"sk-tainted\r"}`} {
+		status = rig.doJSON(t, http.MethodPut, "/api/repos/acme/nul-byte-update/provider-credentials/"+created.Id, []byte(body), nil, token)
+		if status != http.StatusBadRequest {
+			t.Errorf("PUT %s = %d, want %d", body, status, http.StatusBadRequest)
+		}
 	}
 
 	stored, err := rig.providerCredentials.Get(ctx, mustParseUUID(t, created.Id))
@@ -458,6 +487,6 @@ func TestUpdateProviderCredentialValue_NULByteValue_BadRequest(t *testing.T) {
 		t.Fatalf("DecryptToken: %v", err)
 	}
 	if string(decrypted) != "sk-clean-initial" {
-		t.Errorf("decrypted = %q, want %q (rejected NUL-byte update must not change the stored value)", decrypted, "sk-clean-initial")
+		t.Errorf("decrypted = %q, want %q (a rejected update must not change the stored value)", decrypted, "sk-clean-initial")
 	}
 }

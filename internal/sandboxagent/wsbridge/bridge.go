@@ -76,8 +76,8 @@ type Bridge struct {
 	// controlPlanePush: every ready advertises
 	// capabilities.controlPlanePush (AdvertiseControlPlanePush).
 	controlPlanePush bool
-	// modelsFile: every ready advertises capabilities.modelsFile
-	// (AdvertiseModelsFile).
+	// modelsFile: every ready advertises capabilities.modelsFile and
+	// modelsFileOpened (AdvertiseModelsFile).
 	modelsFile bool
 	// runtimeName: every ready states it as runtimeName when set
 	// (AdvertiseRuntimeName).
@@ -228,10 +228,11 @@ func (b *Bridge) AdvertiseControlPlanePush() {
 }
 
 // AdvertiseModelsFile makes every ready this Bridge sends advertise
-// capabilities.modelsFile: the runtime adapter of the agent it serves
-// declares a prompt's models to pi through its models file, prices their
-// steps from it and sets execution_complete's refusal (technical plan
-// §45.3). The control plane sends a prompt's models only to a gen
+// capabilities.modelsFile, and modelsFileOpened, since this build reads an
+// entry of every provider the contract names: the runtime adapter of the
+// agent it serves declares a prompt's models to pi through its models file,
+// prices their steps from it and sets execution_complete's refusal
+// (technical plan §45.3). The control plane sends a prompt's models only to a gen
 // whose ready does. Call it once, before Run.
 func (b *Bridge) AdvertiseModelsFile() {
 	b.modelsFile = true
