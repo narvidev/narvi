@@ -398,10 +398,9 @@ type commandHandler struct {
 	// layout/cred (§30.5) are run()'s own already-built
 	// gitdir.Layout/*syscall.Credential: a push and a checkout's fetch run
 	// on the repo's private repository (layout), and every git command that
-	// opens the runtime's tree -- the head sha a push reports, a non-origin
-	// remote's url, the checkout command's local steps, the runtime's end
-	// of each transfer -- runs as the runtime (cred, through
-	// gitRuntimeFor).
+	// opens the runtime's tree -- a non-origin remote's url, the checkout
+	// command's local steps, the runtime's end of each transfer -- runs as
+	// the runtime (cred, through gitRuntimeFor).
 	layout gitdir.Layout
 	cred   *syscall.Credential
 

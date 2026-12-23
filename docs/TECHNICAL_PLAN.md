@@ -11477,7 +11477,8 @@ repository's whole chain at its own limits, with `MinTimeoutMargin`: `SnapshotMi
 snapshot command is sent just before the push, and the sandbox agent handles commands one at a time,
 so the push waits behind the mint — which, even when it times out, does not stop the push), then in the
 sandbox `RepoSHADiscoveryTimeout` (the runtime's own remote URL, for a remote other than `origin`),
-`RepoCloneTimeout` (the push: its read, `git push` and its publish) and `RepoSHADiscoveryTimeout` again (the pushed head), then
+`RepoCloneTimeout` (the push: its read, `git push` and its publish) and `RepoSHADiscoveryTimeout` again (an
+agent an earlier image carries reads the pushed head's sha; today's reports the commit it pushed), then
 `RepoSHAResolutionTimeout` and `PRCreateTimeout` (`createPRBestEffort`) — 410 s against 600 s as
 shipped. So a slow one-repository delivery still within its timeouts never reads `finished` early (a
 session's repositories are pushed one after another, so several slow ones can outlast it). A

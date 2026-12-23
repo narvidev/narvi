@@ -116,7 +116,10 @@ func (in incoming) env(base []string) []string {
 
 // admitMu makes the store take one receive at a time: two of them can have
 // brought the same pack, and the one whose refs then fail must not remove
-// it from under the other's.
+// it from under the other's. It holds receives alone: a fetch that runs in
+// the store itself, as the checkout command's does, could take an object
+// moved there just before it is removed again. No session does both: only
+// a review session is sent a checkout, and it is never sent a push.
 var admitMu sync.Mutex
 
 // admit moves what the receive brought into the store: its objects, then,

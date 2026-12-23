@@ -104,8 +104,9 @@ func (r readRig) lock(t *testing.T, ref string) {
 }
 
 // TestReceive_TheStoreTakesObjectsThenRefs: the store has a receive's
-// objects, one pack, and none of its refs, when it is about to write them;
-// it then has both, and nothing else is left.
+// objects, one pack, and none of its refs, when it is about to write them,
+// and no other receive can move or remove one meanwhile; it then has both,
+// and nothing else is left.
 func TestReceive_TheStoreTakesObjectsThenRefs(t *testing.T) {
 	r := newReadRig(t)
 	sup := supervisor.New()
@@ -119,6 +120,10 @@ func TestReceive_TheStoreTakesObjectsThenRefs(t *testing.T) {
 		update := gitCommandName(spec.Args) == "update-ref"
 		if update {
 			updates++
+			if admitMu.TryLock() {
+				admitMu.Unlock()
+				t.Errorf("another receive could enter the store while this one's refs are written")
+			}
 		}
 		if object != update || ref {
 			t.Errorf("before git %s: the store has the commit %t, its ref %t, want the commit just before the ref is written, and no ref", gitCommandName(spec.Args), object, ref)
@@ -139,6 +144,35 @@ func TestReceive_TheStoreTakesObjectsThenRefs(t *testing.T) {
 		t.Errorf("the store has packs %v, want one", packs)
 	}
 	r.assertWhole(t)
+}
+
+// TestReceive_APacksIndexMovesLast: git reads a pack once its index is in
+// the store, so every index is moved after every pack.
+func TestReceive_APacksIndexMovesLast(t *testing.T) {
+	r := newReadRig(t)
+	in, err := openIncoming(r.store)
+	if err != nil {
+		t.Fatalf("openIncoming: %v", err)
+	}
+	defer in.discard()
+	for _, name := range []string{"pack-a.idx", "pack-a.pack", "pack-a.rev", "pack-b.idx", "pack-b.pack", "tmp_pack_c"} {
+		if err := os.WriteFile(filepath.Join(in.dir, "objects", "pack", name), nil, 0o400); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	moved, err := in.moveObjects()
+	if err != nil {
+		t.Fatalf("moveObjects: %v", err)
+	}
+
+	var names []string
+	for _, path := range moved {
+		names = append(names, filepath.Base(path))
+	}
+	if want := []string{"pack-a.pack", "pack-a.rev", "pack-b.pack", "pack-a.idx", "pack-b.idx"}; !slices.Equal(names, want) {
+		t.Errorf("moved %v, want %v", names, want)
+	}
 }
 
 // TestReceive_AFailureLeavesTheStoreAsItWas: a receive that fails at any

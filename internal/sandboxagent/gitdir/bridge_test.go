@@ -197,11 +197,10 @@ func TestTransfer_TheStoreTakesLegacyObjectsAndNoOther(t *testing.T) {
 			build: func(t *testing.T, r bridgeRig) string {
 				return r.literalCommit(t, r.literalTree(t, "120000 .gitmodules\x00"+r.rawName(t, r.blob(t))), "a linked .gitmodules\n")
 			}},
-		{name: "a .gitmodules naming a path outside", refusal: "gitmodulesName",
-			build: func(t *testing.T, r bridgeRig) string {
-				modules := r.l.Git(t, r.workTree, "hash-object", "-w", writeTemp(t, r.l, "[submodule \"../../x\"]\n\tpath = x\n\turl = https://example.invalid/x.git\n"))
-				return r.literalCommit(t, r.literalTree(t, "100644 .gitmodules\x00"+r.rawName(t, modules)), "a submodule named ../../x\n")
-			}},
+		{name: "a submodule whose name leaves its directory", refusal: "gitmodulesName", build: submodule("../../x", "path = x", "url = https://example.invalid/x.git")},
+		{name: "a submodule whose url is an option", refusal: "gitmodulesUrl", build: submodule("x", "path = x", "url = --upload-pack=x")},
+		{name: "a submodule whose path is an option", refusal: "gitmodulesPath", build: submodule("x", "path = -x", "url = https://example.invalid/x.git")},
+		{name: "a submodule whose update is a command", refusal: "gitmodulesUpdate", build: submodule("x", "path = x", "url = https://example.invalid/x.git", "update = !x")},
 		{name: "an author with no email", refusal: "missingEmail", build: datedCommit("0 +0000")},
 		{name: "a commit with no author", refusal: "missingAuthor",
 			build: func(t *testing.T, r bridgeRig) string {
@@ -234,6 +233,17 @@ func datedCommit(tail string) func(t *testing.T, r bridgeRig) string {
 		t.Helper()
 		commit := "tree " + r.emptyTree(t) + "\nauthor A U Thor " + tail + "\ncommitter A U Thor " + tail + "\n\nan old commit\n"
 		return r.l.Git(t, r.workTree, "hash-object", "-t", "commit", "--literally", "-w", writeTemp(t, r.l, commit))
+	}
+}
+
+// submodule builds a commit whose .gitmodules configures one submodule,
+// name, with lines.
+func submodule(name string, lines ...string) func(t *testing.T, r bridgeRig) string {
+	return func(t *testing.T, r bridgeRig) string {
+		t.Helper()
+		config := "[submodule \"" + name + "\"]\n\t" + strings.Join(lines, "\n\t") + "\n"
+		modules := r.l.Git(t, r.workTree, "hash-object", "-w", writeTemp(t, r.l, config))
+		return r.literalCommit(t, r.literalTree(t, "100644 .gitmodules\x00"+r.rawName(t, modules)), "a submodule\n")
 	}
 }
 

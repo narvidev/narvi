@@ -4620,8 +4620,10 @@ type Timeouts struct {
 	// the push waits behind the mint -- which, even when it times out, does
 	// not stop the push), then in the sandbox RepoSHADiscoveryTimeout (the
 	// runtime's own remote URL, for a remote other than origin),
-	// RepoCloneTimeout (git push) and RepoSHADiscoveryTimeout again (the
-	// pushed head's sha), then on the control plane RepoSHAResolutionTimeout
+	// RepoCloneTimeout (the push: its read, git push and its publish) and
+	// RepoSHADiscoveryTimeout again (an agent an earlier image carries reads
+	// the pushed head's sha; today's reports the commit it pushed, and takes
+	// none of it), then on the control plane RepoSHAResolutionTimeout
 	// and PRCreateTimeout (createPRBestEffort). A session's repositories
 	// are pushed one after another, so several slow ones can outlast it.
 	// 10 minutes.
@@ -4635,8 +4637,8 @@ type Timeouts struct {
 	// No sandbox holds a write-capable credential to push with otherwise.
 	// What a slow delivery can still lose to it: the agent pushes its
 	// session's repositories one after another (each push bounded by
-	// RepoSHADiscoveryTimeout, RepoCloneTimeout and RepoSHADiscoveryTimeout
-	// again, 5m10s), and the endpoint checks the window when each push
+	// RepoSHADiscoveryTimeout, RepoCloneTimeout and, for the agent of an
+	// earlier image, RepoSHADiscoveryTimeout again, 5m10s), and the endpoint checks the window when each push
 	// starts. Two repositories pushing at their slowest both start inside
 	// the window (the snapshot mint, one push chain and the next
 	// repository's remote lookup, 6m15s; Validate holds that below the
