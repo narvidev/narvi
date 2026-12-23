@@ -4879,6 +4879,17 @@ type Timeouts struct {
 	// bound again, or with the next launch in its slot. Not specified in the
 	// plan; chosen as 2s, far above what a turn leaves there.
 	PiSpoolRemovalTimeout time.Duration
+
+	// ModelRelayCallTimeout is the most one call through the model relay
+	// (technical plan §45.5) may run, from its reservation to its end. The
+	// relay ends a longer one, and the ledger counts a call still open past
+	// it as cut off by a crash: it no longer holds one of its attempt's
+	// places for calls in flight, and stays charged its reservation. 15
+	// minutes: a model's longest answer, 64,000 tokens of thinking and text,
+	// with room. Validate keeps it positive, since at zero no call would
+	// ever count as in flight, and MinTimeoutMargin below TurnDeadline, how
+	// long an attempt's tokens last.
+	ModelRelayCallTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5497,6 +5508,8 @@ func DefaultTimeouts() Timeouts {
 		RequestStoreCallTimeout:   2 * time.Second,     // §52.4; chosen, under half SandboxEventAckTimeout
 		RequestSegmentSendBudget:  time.Second,         // §52.4; chosen
 		PiSpoolRemovalTimeout:     2 * time.Second,     // §52.4; chosen
+
+		ModelRelayCallTimeout: 15 * time.Minute, // §45.5; chosen
 	}
 }
 
@@ -5781,6 +5794,12 @@ func (t Timeouts) Validate() error {
 	mustBePositive("StopGrace", t.StopGrace)
 	check("TurnDeadline > StopGrace",
 		"TurnDeadline", t.TurnDeadline, "StopGrace", t.StopGrace)
+
+	// §45.5: a relayed call ends within its attempt's turn. See
+	// ModelRelayCallTimeout's own doc comment.
+	mustBePositive("ModelRelayCallTimeout", t.ModelRelayCallTimeout)
+	check("TurnDeadline > ModelRelayCallTimeout",
+		"TurnDeadline", t.TurnDeadline, "ModelRelayCallTimeout", t.ModelRelayCallTimeout)
 
 	// §3.3's prompt receipts: a zero window re-sends nothing, ever; one at or
 	// past TurnDeadline would re-send a prompt with no budget left before its

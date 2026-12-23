@@ -60,9 +60,8 @@ const (
 
 	// NotAssessedRepoHooksUnsupported means the review was not run because
 	// its sandbox's agent cannot boot without the repository's hooks, which
-	// a review of a pull request whose head is not in its base repository
-	// requires (technical plan §6.4, §27.1): the agent predates that, so the
-	// sandbox image needs rebuilding with a current one.
+	// a review never runs (technical plan §6.4): the agent predates that, so
+	// the sandbox image needs rebuilding with a current one.
 	NotAssessedRepoHooksUnsupported NotAssessedReason = "repo_hooks_unsupported"
 
 	// NotAssessedRuntimeCapability means the review was not run because
@@ -103,6 +102,13 @@ const (
 	// same name as the session guard's refusal reason,
 	// sessionguard.ReasonNoProgress.
 	NotAssessedNoProgress = NotAssessedReason(sessionguard.ReasonNoProgress)
+
+	// NotAssessedRelayCeiling means the review ended without a verdict
+	// because its model calls reached a bound of the model relay on one
+	// attempt (technical plan §45.5): what they may cost, or how many there
+	// may be. Nothing ends an attempt for it until a review's calls go
+	// through the relay.
+	NotAssessedRelayCeiling NotAssessedReason = "relay_ceiling"
 )
 
 // notAssessedExplanations is the sentence each named reason adds to a
@@ -128,7 +134,7 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"so the review was not run on another tree. The session names what the sandbox reported; requesting the " +
 		"review again checks the commit out anew.",
 	NotAssessedRepoHooksUnsupported: "The review's sandbox runs an agent too old to boot without the repository's hooks, " +
-		"which a review of a pull request whose head is not in its base repository requires, so the review was not run. " +
+		"which a review never runs, so the review was not run. " +
 		"Rebuild the sandbox image so it carries a current agent, then request the review again.",
 	NotAssessedRuntimeCapability: "The review's session runs on an agent runtime that does not declare a capability a review needs, " +
 		"so the review was not run with fewer guarantees. The session names the capability; an administrator can set the " +
@@ -142,6 +148,9 @@ var notAssessedExplanations = map[NotAssessedReason]string{
 		"so the verdict was not asked for again. An administrator can raise the cap, then request the review again.",
 	NotAssessedNoProgress: "The review ran but ended without posting its verdict, and this session has run its budget of work " +
 		"with no observable progress, so the verdict was not asked for again. Requesting the review again resumes it.",
+	NotAssessedRelayCeiling: "The review stopped before its verdict because its model calls reached the most one review attempt " +
+		"may make or spend. Requesting the review again starts a new attempt, with its own limit; a smaller pull request, " +
+		"or a cheaper model, leaves more room.",
 }
 
 // ComputeOutputWithReason is ComputeOutput, with a not-assessed check's
