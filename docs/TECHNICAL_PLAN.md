@@ -3023,10 +3023,11 @@ no longer raises the class, while a value nobody assessed still forces `needs_hu
 coverage floor take effect. PR 2 puts the severity rubric and the reviewing rules into the review
 instruction (`review.severityRubric`, at the head of the verdict-posting block, so the turn prompt
 and the verdict reminder carry it) and records, on every publication, the rubric version the
-publishing turn's stored prompt carried (`review.PromptSeverityRubricVersion`, which counts the
+publishing turn's prompt carried (`review.PromptSeverityRubricVersion`, which counts the
 rubric only as the block opening the prompt's last verdict-posting block, which nothing untrusted
 follows, so no base text, prepended block, title, body or diff quoting it can fake it; for a
-follow-up, the lower of its prompt's and the reminded review's, 0 when either is not stored) in
+follow-up, the lower of its prompt's and the reminded review's; read off the stored prompt, or for a
+turn that stores none off what its dispatch recorded, `turns.review_prompt_facts`, 0 with neither) in
 `review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
 whether that publication rated the finding above low under the rubric (migration `000204`). From
 then on a low finding published under the rubric and never rated higher under it is optional,
@@ -3108,9 +3109,9 @@ search or a symbol, that finds them) or `rethink` (the approach itself). A `cove
 `test_only` and a `docs_drift` finding `contract_compatibility`. They are three typed fields of the
 verdict payload (`PostedFinding.defectClass`, `repairScope`, `repairLocator`, contracts 1.69.0),
 unconstrained strings on the wire, so a later list may drop or split a class, checked by
-`ValidateVerdictInput` against the list of the version the posting turn's stored prompt carried
-(`review.PromptDefectClassListVersion`, read only after that prompt's last verdict-posting block,
-which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
+`ValidateVerdictInput` against the list of the version the posting turn's prompt carried
+(`review.PromptDefectClassListVersion`, read as the rubric's version is, only after that prompt's
+last verdict-posting block, which nothing untrusted follows): a medium or high finding naming no class or no scope is refused
 when that prompt carried the list, a value outside either list on any finding, a sentinel finding
 classed otherwise than its kind implies, and a pattern without a locator; a turn rendered before
 the list still posts without them. `ValidateFindingInput` never asks for either, since it also
@@ -3415,11 +3416,16 @@ N× boot cost with no real independence gain — each sub-agent already has a cl
   configures a gen records with that gen the outcome, `opposed` or `same_family` (the authoring
   model is known, but no model of another family is runnable there, so nothing is pinned), and the
   model pinned (`sandboxes.counter_review_pin`, migration `000195`); a resume carries the record of
-  the gen it resumes. The verdict a gen posts copies the record when it is that gen's own
-  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted;
-  another gen's record, or none, is "not recorded". A deep review whose reviewer reported the
-  counter-review done on a `same_family` gen says so in its posted comment, between "Risks to the
-  stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
+  the gen it resumes. The verdict copies the record of the gen that ran the review
+  (`review_verdicts.counter_review_pin`, `000196`), never recomputed when the verdict is posted: the
+  one on the turn it is attributed to, the reminded review's for a follow-up, which may post from a
+  later gen; and, for a turn that carries none, the posting gen's own, another gen's being "not
+  recorded". The dispatch that sends a review session's turn
+  to a gen copies that gen's record onto the turn too (`turns.counter_review_pin`,
+  `counter_reviewer_model`, `counter_review_gen`, `000227`): what its gen was told, whether or not it posts a verdict,
+  which names the counter-reviewer that ran for a deep review alone (§26.9). A deep review whose
+  reviewer reported the counter-review done on a `same_family` gen says so in its posted comment,
+  between "Risks to the stack" and "Contested points": "_The counter-review was not cross-family: this session's runtime
   `R` runs no model of another family with the credentials it resolves._" Nothing is said when the
   counter-review was skipped, on the light path, when it was opposed, or when nothing was recorded.
 - **Synthesis**: only findings surviving counter-review are published. Inter-agent disagreements
@@ -3790,7 +3796,8 @@ As shipped:
   (`turns.prompt`): both paths' source lines open with one exported marker,
   `review.FindingSourceFieldMarker`, which the renderer builds them from and
   `review.PromptInstructsFindingSource` looks for, so a later prompt edit cannot desynchronise
-  the two; and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
+  the two (each dispatch also records this fact and the two versions §26.1 reads off the prompt,
+  `turns.review_prompt_facts`, read for a turn that stores no prompt); and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
   payload on its own. From any other turn an absent source is refused with `400`, like a garbled
   one: an addition its reviewer forgot to label is never published as an ordinary finding. A
   `counter_review` source, or a

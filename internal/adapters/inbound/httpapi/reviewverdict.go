@@ -601,22 +601,26 @@ func PostReviewVerdict(
 			}
 		}
 
-		// §26.6's amendment: whether this turn's own stored prompt asked
-		// every finding for a source. A turn rendered before sources
-		// existed did not, and only its findings may arrive without one
-		// (reviewpost.ErrInvalidFindingSource) -- read from the turn the
-		// request was attributed to, never from the payload, like
-		// reviewDepth. The severity-rubric version (§26.1) is read off both
-		// the dispatched turn's prompt and the attributed one's
-		// (turnSeverityRubric): a follow-up posts the severities a reminded
-		// review already fixed. The class-list version (§26.1) is read off
-		// the dispatched turn's prompt alone (turnDefectClassList): the
-		// payload follows the verdict block that prompt rendered.
+		// What the turn's prompt asked (turnPromptFacts), never the payload's
+		// word. §26.6's amendment: a turn rendered before sources existed did
+		// not ask for one, and only its findings may arrive without one
+		// (reviewpost.ErrInvalidFindingSource). §26.1: a medium or high
+		// finding must name its class only when the prompt listed the
+		// classes. Both are the dispatched turn's, since the payload follows
+		// the verdict block it rendered, a reminder's included.
+		//
+		// The severity rubric is the lower of the dispatched turn's and the
+		// attributed one's: a follow-up's severities (§36.2) were fixed by
+		// the reminded review, which it is told not to make again, so a
+		// review rendered before the rubric publishes at 0, whose low
+		// severities keep blocking, whatever the follow-up's prompt carries.
+		// For an ordinary verdict the two turns are one.
+		asked := turnPromptFacts(logger, dispatchedTurn)
 		input := verdictwire.ToVerdictInput(req, verdictwire.ServerFacts{
 			ReviewDepth:      reviewDepth,
-			SourceInstructed: dispatchedTurn.Prompt != nil && review.PromptInstructsFindingSource(*dispatchedTurn.Prompt),
-			SeverityRubric:   turnSeverityRubric(dispatchedTurn, attributed),
-			DefectClassList:  turnDefectClassList(dispatchedTurn),
+			SourceInstructed: asked.SourceInstructed,
+			SeverityRubric:   min(asked.SeverityRubric, turnPromptFacts(logger, attributed).SeverityRubric),
+			DefectClassList:  asked.DefectClassList,
 		})
 
 		// (§26.4/§7.1, extended by §26.6's amendment): post-hoc sub-task
@@ -689,16 +693,15 @@ func PostReviewVerdict(
 				"repo_full_name", prSession.RepoFullName, "pr_number", prSession.PrNumber)
 		}
 
-		// Technical plan §45.2, §26.4: what the posting gen was told of its
-		// counter-reviewer, recorded with that gen when it was configured
-		// (sessionactor's spawn, migrations/000195), read from the sandbox
-		// row the bearer token was checked against above: sandboxRow.Gen is
-		// the gen this request presented. A record of another gen is "not
-		// recorded" (CounterReviewRecordForGen), and nothing is recomputed
+		// Technical plan §45.2, §26.4: what the gen that ran the review was
+		// told of its counter-reviewer (CounterReviewRecordForVerdict): the
+		// attributed turn's own record, the reminded review's for a
+		// follow-up, else the posting gen's, read from the sandbox row the
+		// bearer token was checked against above. Nothing is recomputed
 		// here. The verdict stores it, and a deep review whose
 		// counter-review ran same_family says so in its comment, naming the
 		// session's runtime -- read only then.
-		counterReviewRecord := appreviewverdict.CounterReviewRecordForGen(sandboxRow, sandboxRow.Gen)
+		counterReviewRecord := appreviewverdict.CounterReviewRecordForVerdict(attributed, sandboxRow, sandboxRow.Gen)
 		counterReviewFamily := reviewpost.CounterReviewFamily{Path: reviewDepth, Reported: input.CounterReview, Pin: counterReviewRecord.Pin}
 		if counterReviewFamily.NotCrossFamily() {
 			if sessionRow, sessErr := sessions.Get(ctx, sessionID); sessErr != nil {
@@ -1424,32 +1427,27 @@ func defectClassVersionColumn(v int) *int32 {
 	return &n
 }
 
-// turnDefectClassList is the class-list version the dispatched turn's
-// stored prompt carried (§26.1), 0 when it has none: the payload follows
-// the verdict block the dispatched turn rendered, a reminder's included
-// (it re-renders that block), so its classes are read under that list,
-// and a medium or high finding must name one only when that prompt asked.
-func turnDefectClassList(dispatched sqlcgen.Turn) int {
-	if dispatched.Prompt == nil {
-		return 0
+// turnPromptFacts is what t's prompt asked of the findings a verdict posts
+// (§26.1, §26.6): read off its stored prompt, or, when the turn stores none,
+// the facts the dispatch that sent it recorded (turns.review_prompt_facts).
+// The text comes first because it is the source: during a rollout, a binary
+// that does not know the version a newer one rendered records 0 for it. A
+// turn with neither asked for nothing: no source, no class, and severities
+// under no rubric.
+func turnPromptFacts(logger *slog.Logger, t sqlcgen.Turn) review.PromptFacts {
+	if t.Prompt != nil {
+		return review.ReadPromptFacts(*t.Prompt)
 	}
-	return review.PromptDefectClassListVersion(*dispatched.Prompt)
-}
-
-// turnSeverityRubric is the severity-rubric version a verdict's findings
-// are published at (§26.1): the lower of the versions the dispatched turn's
-// stored prompt and the attributed turn's carried
-// (review.PromptSeverityRubricVersion), and 0 when either prompt is not
-// stored. For an ordinary verdict the two turns are one. For a follow-up's
-// (§36.2), the severities were fixed by the reminded review, which the
-// follow-up tells not to review again: a review rendered before the rubric
-// publishes at 0, whose low severities keep blocking, even though the
-// follow-up's own prompt carries the rubric.
-func turnSeverityRubric(dispatched, attributed sqlcgen.Turn) int {
-	if dispatched.Prompt == nil || attributed.Prompt == nil {
-		return 0
+	var facts review.PromptFacts
+	if t.ReviewPromptFacts == nil {
+		return facts
 	}
-	return min(review.PromptSeverityRubricVersion(*dispatched.Prompt), review.PromptSeverityRubricVersion(*attributed.Prompt))
+	if err := json.Unmarshal(t.ReviewPromptFacts, &facts); err != nil {
+		logger.Error("httpapi: review-verdict: the turn's recorded prompt facts do not decode, reading the verdict as one whose prompt asked for nothing",
+			"error", err, "turn_id", t.ID.String())
+		return review.PromptFacts{}
+	}
+	return facts
 }
 
 type subTaskStartPayload struct {

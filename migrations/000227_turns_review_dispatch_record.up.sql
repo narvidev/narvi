@@ -1,0 +1,58 @@
+-- Technical plan §26.4: what a review session's turn was sent with,
+-- recorded on the turn by the dispatch that sends it (the session actor's
+-- first dispatch, and a re-send to another gen, each in its own
+-- transaction).
+--
+--   - counter_review_pin, counter_reviewer_model, counter_review_gen: what
+--     the gen the turn was sent to was told of its counter-reviewer, copied
+--     from the sandbox's own record (migrations/000195): the outcome
+--     ('opposed', 'same_family'), the model pinned, and that gen. A pin of
+--     NULL with a gen is a gen told of none: no known model wrote the pull
+--     request, or the session's credentials could not be read. A gen of
+--     NULL is nothing recorded for it. The record counts only while
+--     counter_review_gen is the turn's dispatched_sandbox_gen: a previous
+--     binary that re-sends the turn during a rollout moves the latter
+--     alone. It is written for every turn, and says which counter-reviewer
+--     ran for a deep review alone, the only one that runs any.
+--   - review_prompt_facts: what the prompt sent asked of a verdict's
+--     findings, a JSON object: whether each finding must name its source,
+--     and the versions of the severity rubric and of the defect-class list
+--     it rendered (review.PromptFacts). The verdict endpoint reads them off
+--     turns.prompt while the turn stores one, as before, and here when it
+--     stores none.
+--
+-- Go writes the values; no CHECK, so a later outcome needs no migration.
+--
+-- # Existing rows
+--
+-- Every turn that exists when this runs reads NULL in all four, and nothing
+-- is backfilled: an earlier turn's gen may have been replaced since, and
+-- its facts are read off its stored prompt as before.
+--
+-- # Locks
+--
+-- Four ADD COLUMNs with no default in one statement, a catalog change that
+-- rewrites and reads no row: ACCESS EXCLUSIVE on turns for the file's one
+-- implicit transaction. It waits behind any open transaction that has read
+-- or written turns, and every new read and write of the table queues behind
+-- it, an instant once granted.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes these:
+-- a turn it dispatches records nothing, and every turn still stores its
+-- prompt, which the verdict endpoint reads.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 222"). With the control plane scaled to zero, either keep the
+-- columns (`migrate force` to the version before this one; this file, run
+-- again, keeps them and their values) or run the down, which drops them
+-- with what they recorded.
+ALTER TABLE turns
+    ADD COLUMN IF NOT EXISTS counter_review_pin TEXT,
+    ADD COLUMN IF NOT EXISTS counter_reviewer_model TEXT,
+    ADD COLUMN IF NOT EXISTS counter_review_gen INTEGER,
+    ADD COLUMN IF NOT EXISTS review_prompt_facts JSONB;
