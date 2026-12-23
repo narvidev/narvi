@@ -14,7 +14,6 @@ import (
 	"context"
 	"log/slog"
 	"slices"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -117,28 +116,26 @@ const (
 	workerTickError = "error"
 )
 
-// workerTicksTotal is resolved on first use, against the meter provider
-// registered by then.
-var workerTicksTotal = sync.OnceValue(func() metric.Int64Counter {
-	c, err := otel.Meter(workerMeterName).Int64Counter(
+// WorkerTicks counts one loop's ticks.
+type WorkerTicks struct {
+	worker Worker
+	total  metric.Int64Counter
+}
+
+// StartWorkerTicks returns the counter of w's loop, called once as the loop
+// starts, against the meter provider registered by then. It records zero
+// ticks of either outcome, so a loop that never finishes one has a series
+// that says so, rather than none.
+func StartWorkerTicks(ctx context.Context, w Worker) WorkerTicks {
+	total, err := otel.Meter(workerMeterName).Int64Counter(
 		"worker_ticks_total",
 		metric.WithDescription("Ticks finished by the loops the control plane runs on an interval (technical plan §51.5), by worker (one closed list, internal/platform.Workers) and outcome: ok, or error when the tick as a whole failed. One item's failure inside a tick is that item's, and leaves the tick ok. A tick counts when it ends, so a loop that hangs inside one counts nothing. Each replica runs and counts its own loops, from zero at its start."),
 		metric.WithUnit("{tick}"),
 	)
 	if err != nil {
-		slog.Error("platform: construct worker_ticks_total counter failed", "error", err)
+		slog.Error("platform: construct worker_ticks_total counter failed", "worker", string(w), "error", err)
 	}
-	return c
-})
-
-// WorkerTicks counts one loop's ticks.
-type WorkerTicks struct{ worker Worker }
-
-// StartWorkerTicks returns the counter of w's loop, called once as the loop
-// starts. It records zero ticks of either outcome, so a loop that never
-// finishes one has a series that says so, rather than none.
-func StartWorkerTicks(ctx context.Context, w Worker) WorkerTicks {
-	t := WorkerTicks{worker: w}
+	t := WorkerTicks{worker: w, total: total}
 	t.add(ctx, workerTickOK, 0)
 	t.add(ctx, workerTickError, 0)
 	return t
@@ -156,7 +153,7 @@ func (t WorkerTicks) Count(ctx context.Context, err error) {
 }
 
 func (t WorkerTicks) add(ctx context.Context, outcome string, n int64) {
-	workerTicksTotal().Add(ctx, n, metric.WithAttributes(
+	t.total.Add(ctx, n, metric.WithAttributes(
 		attribute.String("worker", string(t.worker)),
 		attribute.String("outcome", outcome),
 	))
