@@ -3,6 +3,7 @@
 // readout and calibration labels (§50.6) are modelrouterreadout.go's:
 //
 //   - GET  /api/model-router                                  (every role that reads the analytics)
+//   - GET  /api/model-router/choices                          (what a version may name; every role that reads the analytics)
 //   - PUT  /api/model-router/mode                             (set the trigger, with a reason; admin)
 //   - POST /api/model-router/parameters                       (save a version; admin)
 //   - POST /api/model-router/parameters/{versionID}/activate  (make a version the active one; admin)
@@ -97,8 +98,8 @@ type ModelRouterDeps struct {
 	// considered further back.
 	ReadoutWindow time.Duration
 	// Added is the models added in Settings, read to judge a version's
-	// models (modelcatalog.AddedReader).
-	Added modelcatalog.AddedReader
+	// models, one by its name, and to offer the ones it may name.
+	Added appmodelrouter.AddedLister
 	// Resolver judges a model at this binary's pin (the session store's,
 	// postgres.SessionStore.ModelResolver).
 	Resolver modelcatalog.Resolver
@@ -120,6 +121,42 @@ func GetModelRouter(deps ModelRouterDeps) http.HandlerFunc {
 			platform.Logger(ctx).Error("httpapi: get the model router failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// GetModelRouterChoices backs GET /api/model-router/choices: 403 unless the
+// caller passes authz.ActionViewAnalytics, as the router itself is read;
+// 200 with restdtos.ModelRouterChoices otherwise: the models a version of
+// the parameters may name now, by the judgement saving one makes
+// (appmodelrouter.Choices), the providers its rater may run on, and the
+// default instruction. It reads no credential and writes nothing.
+func GetModelRouterChoices(deps ModelRouterDeps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if !authorize(w, r, authz.ActionViewAnalytics, authz.Resource{}) {
+			return
+		}
+		choices, err := appmodelrouter.Choices(ctx, deps.Resolver, deps.Added)
+		if err != nil {
+			platform.Logger(ctx).Error("httpapi: list the models a model router version may name failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		out := restdtos.ModelRouterChoices{
+			Models:             make([]restdtos.ModelRouterChoice, 0, len(choices)),
+			RaterProviders:     nonNilStrings(deps.RaterProviders),
+			DefaultInstruction: modelrouter.DefaultInstruction,
+		}
+		for _, c := range choices {
+			out.Models = append(out.Models, restdtos.ModelRouterChoice{
+				Model:           c.Model,
+				Name:            c.Name,
+				AddedInSettings: c.Added,
+				Efforts:         nonNilStrings(c.Efforts),
+				DefaultEffort:   nonEmpty(c.DefaultEffort),
+			})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
