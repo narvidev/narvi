@@ -28,9 +28,6 @@ const (
 
 // RepoHooksGateFacts are what DecideRepoHooksGate reads.
 type RepoHooksGateFacts struct {
-	// SkipRepoHooks is true when the session boots without its
-	// repository's hooks (reposource.ReviewSessionSkipsRepoHooks).
-	SkipRepoHooks bool
 	// Told is true when the live gen's SESSION_CONFIG told it to skip the
 	// repository's hooks (sandboxes.skip_repo_hooks_told_gen = gen).
 	Told bool
@@ -43,15 +40,13 @@ type RepoHooksGateFacts struct {
 	HasSnapshot bool
 }
 
-// DecideRepoHooksGate decides whether a turn of a session may be sent to
-// its sandbox's live gen, as far as the repository's hooks go (technical
-// plan §6.4, §27.1, §30.4). A session that boots with them is never held.
-// One that boots without them -- a pull request's review session whose
-// head is not in its base repository, so code the pull request brings
-// never runs at boot -- is sent only to a gen that booted without them: it
-// was told to, and its agent honours SESSION_CONFIG's skipRepoHooks. The
-// capability alone proves nothing of the boot: a current agent advertises
-// it whatever it was told.
+// DecideRepoHooksGate decides whether a turn of a pull request's review
+// session may be sent to its sandbox's live gen, as far as the repository's
+// hooks go (technical plan §6.4). A review never runs them, so its turn is
+// sent only to a gen that booted without them: it was told to, and its
+// agent honours SESSION_CONFIG's skipRepoHooks. The capability alone proves
+// nothing of the boot: a current agent advertises it whatever it was told.
+// Any other session is never asked.
 //
 // A gen that was not told -- one the previous binary spawned -- ran the
 // hooks, so it is retired and the sandbox's snapshot cleared, at once,
@@ -63,8 +58,6 @@ type RepoHooksGateFacts struct {
 // read as lacking the capability.
 func DecideRepoHooksGate(f RepoHooksGateFacts) RepoHooksGateAction {
 	switch {
-	case !f.SkipRepoHooks:
-		return RepoHooksProceed
 	case !f.Told:
 		return RepoHooksRetireNotTold
 	case f.AwaitingReady:

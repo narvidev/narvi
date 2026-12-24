@@ -780,6 +780,9 @@ func TestDefaultTimeouts_Step31StandaloneField(t *testing.T) {
 	if to.WebhookTimestampFreshnessWindow != 5*time.Minute {
 		t.Errorf("WebhookTimestampFreshnessWindow = %v, want %v", to.WebhookTimestampFreshnessWindow, 5*time.Minute)
 	}
+	if to.WebhookClaimReleaseTimeout != 5*time.Second {
+		t.Errorf("WebhookClaimReleaseTimeout = %v, want %v", to.WebhookClaimReleaseTimeout, 5*time.Second)
+	}
 
 	if err := to.Validate(); err != nil {
 		t.Fatalf("Validate() = %v, want nil (this field must not disturb either invariant chain)", err)
@@ -1739,6 +1742,11 @@ func TestDefaultTimeouts_Step173StandaloneField(t *testing.T) {
 		t.Errorf("GitHubResolveBaseBranchSHATimeout = %v, want %v", to.GitHubResolveBaseBranchSHATimeout, 10*time.Second)
 	}
 
+	// The conventions files a review's bundle carries (§26.4), standalone too.
+	if to.GitHubConventionsTimeout != 10*time.Second {
+		t.Errorf("GitHubConventionsTimeout = %v, want %v", to.GitHubConventionsTimeout, 10*time.Second)
+	}
+
 	if to.DecisionInboxResolveBranchSHATimeout <= 0 {
 		t.Errorf("DecisionInboxResolveBranchSHATimeout = %v, want > 0", to.DecisionInboxResolveBranchSHATimeout)
 	}
@@ -1894,6 +1902,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			name:      "StallReadTimeout == 0",
 			mutate:    func(to *platform.Timeouts) { to.StallReadTimeout = 0 },
 			wantField: "StallReadTimeout",
+		},
+		{
+			name:      "WebhookClaimReleaseTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.WebhookClaimReleaseTimeout = 0 },
+			wantField: "WebhookClaimReleaseTimeout",
 		},
 		{
 			name:      "ClientWSAccessRecheckInterval == 0",
@@ -5016,6 +5029,28 @@ func TestValidate_ProcessOutputWaitDelay(t *testing.T) {
 				t.Fatalf("Validate() = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// TestValidate_ProcessGroupPollInterval: a stop looks at the members a
+// leader left behind every 10ms by default, always, and within its grace.
+func TestValidate_ProcessGroupPollInterval(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ProcessGroupPollInterval; got != 10*time.Millisecond {
+		t.Errorf("ProcessGroupPollInterval = %v, want 10ms", got)
+	}
+	never := platform.DefaultTimeouts()
+	never.ProcessGroupPollInterval = 0
+	var pos *platform.TimeoutMustBePositiveError
+	if err := never.Validate(); !errors.As(err, &pos) || pos.Field != "ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want a zero ProcessGroupPollInterval refused", err)
+	}
+	once := platform.DefaultTimeouts()
+	once.ProcessGroupPollInterval = once.ProcessStopGracePeriod
+	var inv *platform.TimeoutInvariantError
+	if err := once.Validate(); !errors.As(err, &inv) || inv.Chain != "ProcessStopGracePeriod > ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want an interval as long as the grace refused", err)
 	}
 }
 

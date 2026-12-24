@@ -409,12 +409,26 @@ func isRateLimitedResponse(resp *http.Response, message string) bool {
 // need to distinguish a 404 from every other failure (ResolveContractsFingerprint
 // below) do so via errors.As against this one shared type.
 func (a *Adapter) doGet(ctx context.Context, path, token string) ([]byte, error) {
+	body, err := a.doGetAs(ctx, path, token, "application/vnd.github+json", maxResponseBodySize)
+	if err != nil {
+		return nil, err
+	}
+	// What this adapter reads of a repository comes through here (titles,
+	// bodies, paths, branch names, labels), and reaches turns and comments,
+	// where Postgres refuses a NUL. The responses to its writes do not:
+	// only numbers, URLs and commits are read from them.
+	return platform.StorableJSON(body), nil
+}
+
+// doGetAs is doGet's request for the media type accept, reading at most limit
+// bytes of the body and returning them as sent.
+func (a *Adapter) doGetAs(ctx context.Context, path, token, accept string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, fmt.Errorf("githubapi: build get request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Accept", accept)
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
@@ -422,7 +436,7 @@ func (a *Adapter) doGet(ctx context.Context, path, token string) ([]byte, error)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodySize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return nil, fmt.Errorf("githubapi: read get response: %w", err)
 	}
@@ -462,11 +476,7 @@ func (a *Adapter) doGet(ctx context.Context, path, token string) ([]byte, error)
 		return nil, apiErr
 	}
 
-	// What this adapter reads of a repository comes through here (titles,
-	// bodies, paths, branch names, labels), and reaches turns and comments,
-	// where Postgres refuses a NUL. The responses to its writes do not:
-	// only numbers, URLs and commits are read from them.
-	return platform.StorableJSON(body), nil
+	return body, nil
 }
 
 // ResolveBranchSHA implements ports.SourceControl (§8.5, "image
@@ -795,8 +805,15 @@ type pullRequestResponse struct {
 	// it feeds the freshness gate, when nothing here ever has. Removed
 	// rather than merely documented: there is no other legitimate
 	// consumer to preserve it for.
+	//
+	// base.repo.default_branch is the repository's default branch, on the
+	// same response: the branch a review reads the repository's conventions
+	// files from (PullRequest.DefaultBranch).
 	Base struct {
-		Ref string `json:"ref"`
+		Ref  string `json:"ref"`
+		Repo struct {
+			DefaultBranch string `json:"default_branch"`
+		} `json:"repo"`
 	} `json:"base"`
 
 	// Labels (§15.1) is this PR's own CURRENT label set --
@@ -909,6 +926,9 @@ type PullRequest struct {
 	// comment, above GetPullRequest, for the parallel removal at the wire-
 	// decode layer.
 	BaseRef string
+	// DefaultBranch is the default branch of the repository the pull request
+	// targets, "" when the response names none.
+	DefaultBranch string
 	// Labels (§15.1) is this PR's own current label names.
 	Labels []string
 	// Stack is non-nil exactly when this PR belongs to a GitHub-native
@@ -971,13 +991,14 @@ func (a *Adapter) GetPullRequest(ctx context.Context, owner, repo string, number
 	}
 
 	pr := PullRequest{
-		Title:        parsed.Title,
-		HeadRef:      parsed.Head.Ref,
-		HeadSHA:      parsed.Head.SHA,
-		BaseRef:      parsed.Base.Ref,
-		Additions:    parsed.Additions,
-		Deletions:    parsed.Deletions,
-		ChangedFiles: parsed.ChangedFiles,
+		Title:         parsed.Title,
+		HeadRef:       parsed.Head.Ref,
+		HeadSHA:       parsed.Head.SHA,
+		BaseRef:       parsed.Base.Ref,
+		DefaultBranch: parsed.Base.Repo.DefaultBranch,
+		Additions:     parsed.Additions,
+		Deletions:     parsed.Deletions,
+		ChangedFiles:  parsed.ChangedFiles,
 	}
 	if parsed.Body != nil {
 		pr.Body = *parsed.Body

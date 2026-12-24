@@ -86,7 +86,9 @@ func (s *LinearAgentSessionStore) GetBySessionID(ctx context.Context, sessionID 
 // regardless of how far handleCreated (webhook.go) got before failing.
 // Mirrors WebhookDeliveryStore's own identical Release, for a DIFFERENT
 // claim identity (this table's own agent_session_id, not a webhook
-// delivery id).
+// delivery id), and runs like it even when ctx is already cancelled.
 func (s *LinearAgentSessionStore) Release(ctx context.Context, agentSessionID string) error {
+	ctx, cancel := claimReleaseContext(ctx)
+	defer cancel()
 	return s.q.ReleaseLinearAgentSessionClaim(ctx, agentSessionID)
 }

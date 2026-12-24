@@ -498,12 +498,10 @@ the gate order and set `Degradation`; `OrderByScores`; `TakeTop(MaxInjected)`;
 `RenderPriorDecisionsBlock`; fill `rec`. A fetch failure logs and returns
 `"", rec{Degradation: "fetch-error"}` — no block, the fail-safe.
 
-**The three seams** gain one call each, placed as the *first* prepend:
-`internal/adapters/inbound/github/handler.go`,
-`internal/adapters/inbound/httpapi/reviewretrigger.go`,
-`internal/app/sessionactor/reviewretrigger.go` (`composeAutoRetriggerPrompt`). Each
-takes the ranker from its existing `Config`/`Deps`/`RegistryOptions`, wired once in
-the composition root.
+**The review lanes** share one call, in the composer they all use
+(`internal/app/reviewattempt`, since Step 277; one call in each of the three before).
+Each lane hands it the ranker from its existing `Config`/`Deps`/`RegistryOptions`, wired
+once in the composition root.
 
 **`extension`** re-exports: `type KnowledgeRanker = ports.KnowledgeRanker`,
 `type KnowledgeQuery = knowledge.Query`,

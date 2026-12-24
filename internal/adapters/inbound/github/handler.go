@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -16,16 +15,10 @@ import (
 	"github.com/narvidev/narvi/internal/app/autonomy"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/releasereview"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
-	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/turnguard"
-	"github.com/narvidev/narvi/internal/domain/autoapproval"
-	"github.com/narvidev/narvi/internal/domain/knowledge"
-	"github.com/narvidev/narvi/internal/domain/reposource"
-	"github.com/narvidev/narvi/internal/domain/review"
-	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
-	domainreviewverdict "github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -385,10 +378,9 @@ type Config struct {
 // session no secret, the provider-credential scope resolves none of the
 // base repository's repository-scoped credentials -- the head and the
 // tools the agent runs over it are code a person outside the base
-// repository may have written -- its sandbox boots without the
-// repository's hooks (SESSION_CONFIG's skipRepoHooks), and apply-suggestion
-// and the sentinel auto-fix, which act on the base repository at the
-// spec's branch, refuse it. A same-repository pull request's session opened while
+// repository may have written -- and apply-suggestion and the sentinel
+// auto-fix, which act on the base repository at the spec's branch, refuse
+// it. A same-repository pull request's session opened while
 // its head could not be read gets its branch from the next mention that
 // reads the head in the base (SessionCoalescer.repairHeadBranch).
 func reviewSessionRepo(m mention) restdtos.CreateSessionRequestReposElem {
@@ -783,254 +775,19 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// classifyText parameter for the full "why".
 		mentionText := m.CommentBody
 
-		// §8.2 ("review sessions", §8.2): fold this PR's own inline
-		// pre-fetched diff (and, when present, its GitHub-native stack
-		// context, §17.6) into the turn's own prompt text -- BEFORE
-		// coalescer.CreateOrJoin, so this happens identically for BOTH the
-		// WINNER (brand-new session) and REUSE (existing session) branches
-		// without either of coalesce.go's own two code paths needing to
-		// know about it (see this file's own doc comment on why the fetch
-		// itself must never run with a Postgres transaction open -- it
-		// doesn't: CreateOrJoin has not been called yet at this point).
-		// Nil-safe: cfg.DiffFetcher == nil (this package's own handler_test.go,
-		// or any other minimal wiring that doesn't care about this Step)
-		// simply skips the fetch entirely, leaving m.CommentBody as the
-		// turn's own prompt verbatim -- today's pre-existing behavior.
-		// (§22.1)/(§22.1.2 retirement): this PR's already-answered facts
-		// are fetched AFTER prCtx is resolved below, so FetchAlreadyAnswered
-		// gets prCtx.ChangedPaths for its out-of-diff retirement check.
-		// Fetch order does not decide text order: every block lands in
-		// blocks, and reviewcontext's composition puts them in its one
-		// order before the mention's own text.
-		// (§22.3): prepend this repo's own currently-active
-		// learned false-positive patterns FIRST (broadest, repo-wide
-		// context), before the PR-specific already-answered facts below --
-		// "injected into every review pass, first pass and re-review
-		// alike" applies to every mention this handler ever processes,
-		// coalesced or not, since both CreateOrJoin branches share this
-		// SAME prompt-building code, upstream of the branch itself.
-		// advisory is hoisted to this outer scope (unlike its own prior,
-		// block-local declaration) so the §31.2 token-gauge call below --
-		// alongside the arch-decisions fetch, once prCtx resolves -- can
-		// see both this block and archBlock together, per that metric's
-		// own "split into three numbers" requirement.
-		// blocks collects the context blocks prepended to the comment,
-		// composed once, below, by reviewcontext.ComposeReviewTurnPrompt
-		// (or PrependReviewBlocks when no review context was fetched).
-		var blocks reviewcontext.ReviewPromptBlocks
-		var advisory string
-		if cfg.FalsePositivePatterns != nil {
-			advisory = reviewcontext.FetchFalsePositivePatterns(ctx, logger, cfg.FalsePositivePatterns, m.RepoFullName)
-			blocks.Advisory = advisory
-		}
-		// fetchedHeadSHA is
-		// captured OUTSIDE the block below so it survives to the
-		// CreateOrJoin call further down, which threads it onto the
-		// turn this mention actually creates/joins (turns.
-		// review_head_sha) -- see CreateOrJoin's own doc comment
-		// (coalesce.go) for the full "why" this is no longer a
-		// post-CreateOrJoin best-effort write to a shared
-		// github_pr_sessions column the way it was before this fix.
-		//
-		// m.HeadSHA (this mention's own webhook-payload-sourced head SHA,
-		// when the triggering event carries one -- payload.go/
-		// headresolve.go) is deliberately NOT consulted here anymore:
-		// reviewcontext.Fetch now unconditionally resolves its own
-		// HeadSHA fresh, immediately before pinning the diff fetch to it
-		// (that function's own doc comment explains why a webhook-sourced
-		// value is no longer trustworthy for that purpose) -- m.HeadSHA
-		// itself is left fully populated by its own existing parsing
-		// logic regardless, simply unread on this one path now.
-		// prCtx (§26.3) is hoisted to this outer scope -- unlike
-		// fetchedHeadSHA (its own pre-existing identical hoist, one line
-		// below), the WHOLE struct is needed further down, to compute this
-		// mention's own light/deep triage decision BEFORE rendering the
-		// prompt (see this block's own doc comment immediately below).
-		// A nil cfg.DiffFetcher, or a repo_full_name that fails to split,
-		// leaves prCtx empty but for InputRead, which says no read was
-		// made (review.InputReadNotFetched): the depth decision routes that
-		// as an unreadable input, never as a small change (§26.3).
-		var fetchedHeadSHA string
-		prCtx := review.PreFetchedContext{InputRead: review.InputReadNotFetched}
-		havePrCtx := false
-		if cfg.DiffFetcher != nil {
-			if owner, repo, ok := reposource.SplitFullName(m.RepoFullName); ok {
-				prCtx = reviewcontext.Fetch(ctx, logger, cfg.DiffFetcher, cfg.Timeouts, owner, repo, m.PRNumber, botToken, m.Stack)
-				havePrCtx = true
-				fetchedHeadSHA = prCtx.HeadSHA
-			} else {
-				logger.Warn("github: could not split repo_full_name into owner/repo, skipping pre-fetched review context",
-					"repo_full_name", m.RepoFullName, "pr_number", m.PRNumber)
-			}
-		}
-
-		// (§31.6): this turn's own server-derived knowledge-gate
-		// key, computed ONCE here (immediately after prCtx resolves,
-		// never from anything a reviewing model posts) and reused both
-		// for the prior-decisions fetch immediately below AND for the
-		// write-time stamp further down (archDecisionTags/
-		// archDecisionRoots on triageRecordJSON) -- a single computation
-		// keeps the gate query's own key and the write-time stamp always
-		// in agreement, never two independently-derived values that
-		// could disagree.
-		archTags := autoapproval.ClassifyChangedPaths(prCtx.ChangedPaths)
-		archTagStrings := autoapproval.TagStrings(archTags)
-		archRoots := autoapproval.ClassifyChangedRoots(prCtx.ChangedPaths)
-
-		// (§31.6 item 1, "the flagship"): prepend this repo's own
-		// gated (or, on empty overlap, recent) prior architecture
-		// decisions -- placed as the FIRST prepend among this handler's
-		// own prCtx-dependent blocks (it runs before the already-answered
-		// block immediately below, mirroring that block's own "moved
-		// here so prCtx.ChangedPaths is available" precedent), so it
-		// still lands entirely BEFORE review.RenderTurnPrompt renders
-		// m.CommentBody a few lines down. cfg.ArchDecisions == nil (this
-		// package's own handler_test.go, or any minimal wiring that
-		// doesn't care about this Step) simply skips this fetch --
-		// FetchPriorArchDecisions' own nil-fetcher fail-safe handles it,
-		// but the block is only ever called at all when a fetcher is
-		// configured, mirroring FalsePositivePatterns/ReviewFindings' own
-		// identical `if cfg.X != nil` guard one field over.
-		knowledgeMode := knowledge.ModeA
-		var knowledgeDecisionJSON []byte
-		var archBlock string
-		if cfg.ArchDecisions != nil {
-			var injected knowledge.InjectedRecord
-			archBlock, injected = reviewcontext.FetchPriorArchDecisions(ctx, logger, cfg.ArchDecisions, cfg.KnowledgeRanker, cfg.Timeouts, knowledge.Query{
-				RepoFullName: m.RepoFullName,
-				Tags:         archTagStrings,
-				Roots:        archRoots,
-				ChangedPaths: prCtx.ChangedPaths,
-				Title:        prCtx.Title,
-				PRNumber:     m.PRNumber,
-			})
-			blocks.PriorDecisions = archBlock
-			if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
-				logger.Warn("github: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo", m.RepoFullName, "pr_number", m.PRNumber)
-			} else {
-				knowledgeDecisionJSON = recJSON
-			}
-		}
-		// (§31.2's own "instrumented trigger"): the token gauge, split
-		// into false-positive/arch-decisions/total -- emitted here,
-		// regardless of which (or neither) block above actually fired,
-		// so an empty turn still contributes a real zero data point
-		// rather than silently skewing the distribution toward turns
-		// that HAD something to inject.
-		reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-
-		// (§26.3): the depth decision, computed from prCtx above.
-		// Adversarial-review fix D2 ("deep-path digest requirement
-		// contradicts the prompt the agent actually receives"): this MUST
-		// run, and be floored (D1, immediately below), BEFORE
-		// review.RenderTurnPrompt renders m.CommentBody -- prCtx.DeepPath
-		// (set right below) is the ONE fact that makes RenderTurnPrompt's
-		// own verdictToolInstructions tell the agent the truth about
-		// whether digest.archDecisions/stackRisks/unverifiedLimits are
-		// REQUIRED for THIS turn. This used to run INSIDE coalescer.
-		// CreateOrJoin, called by this handler AFTER the prompt was
-		// already rendered -- moved here, into this handler, so the
-		// SAME depth value both informs the prompt text and gets
-		// persisted onto the resulting turn, never two independently-
-		// computed values that could disagree. ComputeDecision never
-		// errors (its own doc comment) -- there is no failure path here
-		// to propagate.
-		//
-		// D1 (adversarial-review fix, "re-review depth floor applied at
-		// only 1 of 3 lanes"): this handler's own REUSE-branch turns
-		// (coalescer.CreateOrJoin's own second-mention/label-retrigger
-		// path) used to feed the FRESH, unfloored decision straight
-		// through, never applying §24's re-review floor at all --
-		// applied here, uniformly, for BOTH the WINNER and REUSE branches
-		// CreateOrJoin may end up taking (which one is only decided
-		// further inside CreateOrJoin's own claim-row transaction, not
-		// knowable yet at this point in the handler) -- this is safe
-		// because a WINNER (brand-new github_pr_sessions claim row) can
-		// never have a real prior review_verdicts row to floor against in
-		// practice (posting a verdict always requires a turn created via
-		// an EXISTING claim row first), so priorReviewDepth is always ""
-		// on that branch and Floor(fresh, "") is a no-op by construction
-		// -- see CreateOrJoin's own doc comment (coalesce.go) for the
-		// full "why" this uniform application is equivalent to a
-		// REUSE-only floor in every reachable state.
-		//
-		// D9 (adversarial-review fix): skip the floor entirely when the
-		// fresh decision's own Reason is ReasonAlwaysLightConfig -- an
-		// explicit admin reviewDepth.mode=always_light override outranks
-		// this history-based floor, mirroring internal/app/sessionactor/
-		// reviewretrigger.go's own identical guard (see
-		// domainreviewtriage.Floor's own doc comment, depth.go, for the
-		// full "why").
-		triageDecision, triageConfig, priorReviewDepth := appreviewtriage.ComputeDecision(ctx, coalescer.ReviewTriage, m.RepoFullName, m.PRNumber, prCtx)
-		triageProvenance := appreviewtriage.ResolveProvenance(ctx, coalescer.ReviewTriage, m.RepoFullName, m.PRNumber)
-		flooredDepth := triageDecision.Depth
-		if triageDecision.Reason != domainreviewtriage.ReasonAlwaysLightConfig {
-			flooredDepth = domainreviewtriage.Floor(triageDecision.Depth, priorReviewDepth)
-		}
-		// DeepPath, the cost budget (§26.7, from the SAME triageConfig
-		// ComputeDecision already resolved, above) and the safety margin,
-		// set by the one helper every lane shares.
-		prCtx = reviewcontext.ApplyReviewDepth(prCtx, triageConfig, flooredDepth)
-		// (§22.1)/(§22.1.2 retirement): see this block's
-		// own earlier comment (where it used to sit, right after the
-		// false-positive-patterns block) for why it moved here --
-		// prCtx.ChangedPaths is only known now, after the diff fetch
-		// above, and §22.1.2's retirement check needs it. Its place in the
-		// text is the composition's, not this fetch's.
-		// givenFindings (§22.1.2's amendment): the identities the block
-		// lists, recorded on the turn CreateOrJoin inserts, so a verdict of
-		// that turn is matched against what it was given; empty when no
-		// block is fetched.
-		givenFindings := []string{}
-		if cfg.ReviewFindings != nil {
-			blocks.AlreadyAnswered, givenFindings = reviewcontext.FetchAlreadyAnswered(ctx, logger, cfg.ReviewFindings, m.RepoFullName, m.PRNumber, prCtx.ChangedPaths, prCtx.DiffTruncated)
-		}
-		if havePrCtx {
-			m.CommentBody = reviewcontext.ComposeReviewTurnPrompt(blocks, m.CommentBody, prCtx)
-		} else {
-			m.CommentBody = reviewcontext.PrependReviewBlocks(blocks, m.CommentBody)
-		}
-		reviewDepthStr := string(flooredDepth)
-		triageModelID, triageEffort := domainreviewtriage.ModelAndEffort(flooredDepth, coalescer.ReviewModelDeep)
-		// D4 (nice-to-have adversarial-review fix): see internal/adapters/
-		// inbound/httpapi/reviewretrigger.go's own identical log line for
-		// the full "why" -- an operator otherwise has no signal that a
-		// deep-routed turn's model-tier override is silently inert.
-		if flooredDepth == domainreviewtriage.DepthDeep && coalescer.ReviewModelDeep == "" {
-			logger.Info("github: review routed deep but no deep-tier model configured (NARVI_REVIEW_MODEL_DEEP unset), dispatching with the default model at forced high effort", "repo", m.RepoFullName, "pr_number", m.PRNumber)
-		}
-		// (§31.6): this turn's own server-derived knowledge-gate
-		// key -- archTagStrings/archRoots, computed once above (never
-		// from anything a reviewing model posts) and carried onto
-		// triageRecordJSON below so it survives to verdict-post time --
-		// see reviewtriage.DecisionRecord.ArchDecisionTags/ArchDecisionRoots'
-		// own doc comment for the full "why this carrier, not a new
-		// column" reasoning.
-		triageRecordJSON, triageRecordErr := json.Marshal(domainreviewtriage.NewDecisionRecord(triageDecision, triageConfig, flooredDepth, triageProvenance, triageModelID, triageEffort, prCtx.ChangedFilesCount, prCtx.Diff == "", prCtx.DiffTruncated, archTagStrings, archRoots))
-		if triageRecordErr != nil {
-			logger.Warn("github: marshal review-depth decision record failed, turn will carry review_depth but no review_depth_decision", "error", triageRecordErr, "repo", m.RepoFullName, "pr_number", m.PRNumber)
-			triageRecordJSON = nil
-		}
-
-		// reviewVerdictContextJSON (§21.1's amendment) is this turn's own
-		// review-context snapshot beyond fetchedHeadSHA above -- prCtx.
-		// BaseRef/BaseSHA/AncestorChain/PolicyVersion, resolved by the
-		// SAME reviewcontext.Fetch call fetchedHeadSHA itself came from,
-		// mirrors triageRecordJSON's own identical "marshal once here,
-		// forward verbatim" shape immediately above. Marshal failure
-		// degrades exactly like triageRecordJSON's own: the turn simply
-		// carries no recorded context, which internal/domain/autoapproval.
-		// ComputeEligible reads as unknown, never as a match.
-		reviewVerdictContextJSON, verdictContextErr := json.Marshal(domainreviewverdict.Context{
-			BaseRef:       prCtx.BaseRef,
-			BaseSHA:       prCtx.BaseSHA,
-			AncestorChain: prCtx.AncestorChain,
-			PolicyVersion: prCtx.PolicyVersion,
-		})
-		if verdictContextErr != nil {
-			logger.Warn("github: marshal review verdict context failed, turn will carry review_head_sha but no review_verdict_context", "error", verdictContextErr, "repo", m.RepoFullName, "pr_number", m.PRNumber)
-			reviewVerdictContextJSON = nil
-		}
+		// §8.2: the pull request is read and the attempt composed here, before
+		// coalescer.CreateOrJoin, so a new session and an existing one get the
+		// same turn, and no transaction is open during the reads. The head is
+		// the one read now, never the webhook's (m.HeadSHA): the diff is
+		// pinned to it (reviewcontext.Fetch). The depth is floored for a new
+		// session too, which changes nothing there: a pull request no session
+		// ever claimed has no earlier verdict to floor at.
+		prCtx, read := reviewattempt.Read(ctx, logger, cfg.DiffFetcher, cfg.Timeouts, m.RepoFullName, m.PRNumber, botToken, m.Stack)
+		attempt := reviewattempt.Composer{
+			Findings: cfg.ReviewFindings, Patterns: cfg.FalsePositivePatterns, Decisions: cfg.ArchDecisions, Ranker: cfg.KnowledgeRanker,
+			Triage: coalescer.ReviewTriage, DeepModel: coalescer.ReviewModelDeep, Timeouts: cfg.Timeouts,
+		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: m.RepoFullName, PRNumber: m.PRNumber, Text: m.CommentBody, Context: prCtx, Read: read})
+		m.CommentBody = attempt.Prompt
 
 		req := restdtos.CreateSessionRequest{
 			SpawnSource: restdtos.CreateSessionRequestSpawnSourceGithub,
@@ -1079,7 +836,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// crossing's notice, held meanwhile, is withdrawn once that reply
 		// lands -- delivered instead if it does not.
 		answerCtx := turnguard.AnsweredOnChannel(ctx, sqlcgen.SessionSpawnSourceGithub)
-		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, mentionText, fetchedHeadSHA, &reviewDepthStr, triageModelID, triageEffort, triageRecordJSON, &knowledgeMode, knowledgeDecisionJSON, reviewVerdictContextJSON, givenFindings)
+		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, mentionText, attempt.Context.HeadSHA, &attempt.Depth, attempt.ModelID, attempt.Effort, attempt.DepthDecision, &attempt.KnowledgeMode, attempt.KnowledgeDecision, attempt.VerdictContext, attempt.GivenFindings)
 		if err != nil {
 			if errors.Is(err, ErrActorNotAuthorized) {
 				// ErrActorNotAuthorized fires for TWO distinct reasons

@@ -125,7 +125,7 @@ func TestOwedReviewRequest_ARestartBetweenTheMoveAndTheReRunLosesNothing(t *test
 		t.Fatal(err)
 	}
 	// A gen this release spawned, booted by a current agent: told to skip
-	// the repository's hooks, as the session's unrecorded claim does, and
+	// the repository's hooks, as the session's claim does, and
 	// its ready advertised it honours that (technical plan §6.4).
 	if _, err := h.Pool.Exec(ctx, `UPDATE sandboxes SET status = 'ready', gen = 1, skip_repo_hooks_gen = 1, skip_repo_hooks_told_gen = 1 WHERE session_id = $1`, session.ID); err != nil {
 		t.Fatal(err)

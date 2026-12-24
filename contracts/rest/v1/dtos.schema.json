@@ -2368,7 +2368,7 @@
               "type": "null"
             }
           ],
-          "description": "The counter-review's model on the deep path; null on the light path, which runs no counter-review."
+          "description": "The counter-review's model on the deep path. Null on the light path, which runs no counter-review, and on the deep path when no known model wrote the pull request, or when the session's credentials could not be read: the counter-review then runs on the primary model, and nothing is said of its family."
         }
       }
     },
