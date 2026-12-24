@@ -3,12 +3,14 @@ package reviewcontext_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
 // fakeFindingsFetcher is a test-only reviewcontext.FindingsFetcher -- no
@@ -24,6 +26,17 @@ func (f *fakeFindingsFetcher) ListOpenAndRebutted(_ context.Context, _ string, _
 		return nil, f.listErr
 	}
 	return f.rows, nil
+}
+
+// answeredBlock is the block the findings fetched render to against a diff,
+// and their identities.
+func answeredBlock(ctx context.Context, logger *slog.Logger, fetcher reviewcontext.FindingsFetcher, repo string, pr int32, changedPaths []string, truncated bool) (string, []string) {
+	findings := reviewcontext.FetchAlreadyAnswered(ctx, logger, fetcher, repo, pr)
+	given := make([]string, len(findings))
+	for i, f := range findings {
+		given[i] = f.IdentityHash
+	}
+	return reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, changedPaths, truncated)), given
 }
 
 // TestFetchAlreadyAnswered_DegradesToEmpty: with no fetcher, or a read
@@ -42,7 +55,7 @@ func TestFetchAlreadyAnswered_DegradesToEmpty(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, given := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), tc.fetcher, "acme/widgets", 7, []string{"a.go"}, false)
+			got, given := answeredBlock(context.Background(), discardLogger(), tc.fetcher, "acme/widgets", 7, []string{"a.go"}, false)
 			if got != "" {
 				t.Errorf("FetchAlreadyAnswered() block = %q, want empty", got)
 			}
@@ -70,7 +83,7 @@ func TestFetchAlreadyAnswered_ReturnsTheListedIdentities(t *testing.T) {
 			{IdentityHash: first, FilePath: "internal/live.go", Description: "A rebutted finding.", Status: "rebutted", RebuttalText: &rebuttal},
 		},
 	}
-	got, given := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
+	got, given := answeredBlock(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
 	if want := []string{second, first}; !slices.Equal(given, want) {
 		t.Errorf("given = %v, want %v", given, want)
 	}
@@ -98,7 +111,7 @@ func TestFetchAlreadyAnswered_ThreadsChangedPathsIntoRetirement(t *testing.T) {
 		},
 	}
 
-	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
+	got, _ := answeredBlock(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"internal/live.go"}, false)
 
 	if !strings.Contains(got, "internal/stale.go") || !strings.Contains(got, "internal/live.go") {
 		t.Fatalf("FetchAlreadyAnswered() dropped a finding instead of noting retirement; got:\n%s", got)
@@ -138,7 +151,7 @@ func TestFetchAlreadyAnswered_NilChangedPathsNeverRetires(t *testing.T) {
 		},
 	}
 
-	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
+	got, _ := answeredBlock(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, nil, false)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when changedPaths is nil (no reliable diff data)", got)
 	}
@@ -163,7 +176,7 @@ func TestFetchAlreadyAnswered_DiffTruncatedNeverRetires(t *testing.T) {
 	// changedPaths reflects only the truncated diff's own captured
 	// prefix -- internal/auth/token.go is genuinely still changed, it
 	// simply never made it into this partial list.
-	got, _ := reviewcontext.FetchAlreadyAnswered(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
+	got, _ := answeredBlock(context.Background(), discardLogger(), fetcher, "acme/widgets", 7, []string{"vendor/aaa_padding_asset.bin"}, true)
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("FetchAlreadyAnswered() = %q, want no RETIRED marker when diffTruncated is true", got)
 	}

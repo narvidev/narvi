@@ -611,6 +611,7 @@ func TestGetPullRequest_StackPresent(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"number": 42,
 			"head":   map[string]any{"ref": "feature-x", "repo": nil},
+			"base":   map[string]any{"ref": "layer-1", "repo": map[string]any{"default_branch": "trunk"}},
 			// Position/Size deliberately distinguishable (2 vs 3, not an
 			// equal-valued pair) -- a confirmed audit finding noted that a
 			// Position/Size field swap in GetPullRequest's own mapping would
@@ -635,6 +636,9 @@ func TestGetPullRequest_StackPresent(t *testing.T) {
 		t.Fatalf("GetPullRequest() error = %v, want nil", err)
 	}
 
+	if pr.BaseRef != "layer-1" || pr.DefaultBranch != "trunk" {
+		t.Errorf("BaseRef %q, DefaultBranch %q; want layer-1 and trunk", pr.BaseRef, pr.DefaultBranch)
+	}
 	if pr.Stack == nil {
 		t.Fatal("PullRequest.Stack = nil, want non-nil when GitHub reports a stack object")
 	}

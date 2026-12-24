@@ -343,6 +343,7 @@ func Fetch(ctx context.Context, logger *slog.Logger, fetcher Fetcher, timeouts p
 		// field to read here at all (D11; see the doc comment on the
 		// ResolveBranchSHA call above for the full "why").
 		BaseRef:           pr.BaseRef,
+		DefaultBranch:     pr.DefaultBranch,
 		BaseSHA:           baseSHA,
 		AncestorChain:     review.AncestorChainFromStack(stack, liveAncestorBaseSHA),
 		PolicyVersion:     autoapproval.CurrentPolicyVersion,
