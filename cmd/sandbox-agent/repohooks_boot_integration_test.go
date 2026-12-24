@@ -1,14 +1,14 @@
 //go:build integration
 
-// Technical plan §6.4, §27.1, §30.4: a pull request's review session whose
-// head is not in its base repository boots without the repository's hooks,
-// so code the pull request brings never runs at boot. This file runs the
-// real boot path -- runBootSequence, in-process, cloning (fresh, build) or
-// syncing (repo_image, snapshot_restore) real repositories served by this
-// package's git-http-backend harness -- for each kind of session, the
-// SESSION_CONFIG flag computed by the same rule the control plane applies
-// (reposource.ReviewSessionSkipsRepoHooks): every hook writes a marker
-// file, and a session that skips them leaves none, in every boot mode.
+// Technical plan §6.4: a pull request's review session boots without the
+// repository's hooks. This file runs the real boot path -- runBootSequence,
+// in-process, cloning (fresh, build) or syncing (repo_image,
+// snapshot_restore) real repositories served by this package's
+// git-http-backend harness -- with SESSION_CONFIG's skipRepoHooks as the
+// control plane sets it for a review session and for any other
+// (TestAssembleSessionConfig_SkipRepoHooksExactlyForAReviewSession): every
+// hook writes a marker file, and a session that skips them leaves none, in
+// every boot mode.
 package main
 
 import (
@@ -18,10 +18,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/contracts/gen/go/sessionconfig"
-	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/sandboxboot"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
@@ -152,26 +152,17 @@ func bootWithRepoHooks(t *testing.T, mode sandboxboot.BootMode, serverURL string
 		noopProgress, noopGitSync, noopFetchTiming, noopCheckoutTiming, noopHookTiming, nil)
 }
 
-// TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHook:
-// in every boot mode, a fork's pull request's review session runs none of
-// the repository's hooks and starts none of its services -- as does every
-// session the control plane tells to skip them, a claim nothing has
-// recorded included (TestReviewSessionSkipsRepoHooks); a same-repository
-// pull request's review session, and a session with no pull request, run
+// TestRunBootSequence_AReviewSessionRunsNoRepositoryHook: in every boot
+// mode, a pull request's review session runs none of the repository's hooks
+// and starts none of its services, and a session with no pull request runs
 // what the mode runs.
-func TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHook(t *testing.T) {
-	const claim = "acme/widgets"
-	inBase, notInBase := true, false
-	const sameRepoSpec = `[{"name":"widgets","url":"https://github.com/acme/widgets.git","branch":"feature-x"}]`
-	const forkSpec = `[{"name":"widgets","url":"https://github.com/acme/widgets.git","branch":null}]`
+func TestRunBootSequence_AReviewSessionRunsNoRepositoryHook(t *testing.T) {
 	sessions := []struct {
-		name     string
-		skip     bool
-		wantSkip bool
+		name string
+		skip bool
 	}{
-		{name: "a fork's pull request's review session", skip: reposource.ReviewSessionSkipsRepoHooks(true, claim, &notInBase, []byte(forkSpec)), wantSkip: true},
-		{name: "a same-repository pull request's review session", skip: reposource.ReviewSessionSkipsRepoHooks(true, claim, &inBase, []byte(sameRepoSpec))},
-		{name: "a session with no pull request", skip: reposource.ReviewSessionSkipsRepoHooks(false, "", nil, []byte(sameRepoSpec))},
+		{name: "a pull request's review session", skip: true},
+		{name: "a session with no pull request"},
 	}
 	modes := []struct {
 		mode sandboxboot.BootMode
@@ -187,9 +178,6 @@ func TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHo
 		{mode: sandboxboot.BootModeSnapshotRestore, want: []string{"start-ran", "service-ran"}},
 	}
 	for _, s := range sessions {
-		if s.skip != s.wantSkip {
-			t.Fatalf("%s: skipRepoHooks = %v, want %v", s.name, s.skip, s.wantSkip)
-		}
 		for _, m := range modes {
 			t.Run(s.name+", "+string(m.mode), func(t *testing.T) {
 				markerDir := t.TempDir()
@@ -212,5 +200,20 @@ func TestRunBootSequence_AReviewSessionWhoseHeadIsNotInItsBaseRunsNoRepositoryHo
 				}
 			})
 		}
+	}
+}
+
+// TestRunBootSequence_ABrokenStartScriptNeverStopsAReview: a start.sh that
+// fails stops the boot of a session that runs the primary repository's
+// hooks, and not a review's, so a pull request that breaks its own start.sh
+// can still be reviewed.
+func TestRunBootSequence_ABrokenStartScriptNeverStopsAReview(t *testing.T) {
+	// The hooks touch a marker in a directory that does not exist, so each fails.
+	serverURL := seedHookRepos(t, filepath.Join(t.TempDir(), "missing"))
+	if err := bootWithRepoHooks(t, sandboxboot.BootModeFresh, serverURL, false); err == nil || !strings.Contains(err.Error(), "start.sh") {
+		t.Fatalf("a boot that runs the hooks = %v, want start.sh's failure", err)
+	}
+	if err := bootWithRepoHooks(t, sandboxboot.BootModeFresh, serverURL, true); err != nil {
+		t.Fatalf("a review's boot = %v, want nil", err)
 	}
 }

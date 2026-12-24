@@ -1,18 +1,18 @@
 package sessionactor
 
-// This file implements the session actor's half of technical plan §6.4,
-// §27.1 and §30.4's rule that a pull request's review session whose head
-// is not in its base repository boots without the repository's hooks, so
-// code the pull request brings never runs at boot.
+// This file implements the session actor's half of technical plan §6.4's
+// rule that a pull request's review session boots without the repository's
+// hooks: a review reads the tree under review and runs none of it, wherever
+// the pull request's head is.
 //
-// The decision is the claim's: reposource.ReviewSessionSkipsRepoHooks over
-// the session's github_pr_sessions claim -- its head_in_base record -- and
-// its spec. assembleSessionConfig writes it into SESSION_CONFIG's
-// skipRepoHooks for each spawn and restore, from the claim as it is then; a
-// mention that records the head in the base later reaches the next boot.
-// The sandbox agent then runs none of setup.sh, sync.sh and start.sh, and
-// starts none of the services .narvi/services.yml declares, in every boot
-// mode.
+// The claim decides it: a session with a github_pr_sessions row is a review
+// session (isReviewSession). The row names the session in the transaction
+// that creates it and never names another, so the answer does not change
+// over a session's life. assembleSessionConfig writes it into
+// SESSION_CONFIG's skipRepoHooks for each spawn and restore, a claim that
+// cannot be read counting as one. The sandbox agent then runs none of
+// setup.sh, sync.sh and start.sh, and starts none of the services
+// .narvi/services.yml declares, in every boot mode.
 //
 // What a gen's agent can do is not what its boot did: a current agent
 // advertises capabilities.skipRepoHooks on every ready
@@ -20,13 +20,14 @@ package sessionactor
 // SESSION_CONFIG said. So each gen also records what it was told
 // (sandboxes.skip_repo_hooks_told_gen, migrations/000175), written in the
 // transaction that spawns or restores it and carried by a resume, and a
-// turn of a session that skips the hooks is sent only to a gen that was
-// told to skip them and advertised it honours that (applyRepoHooksGate,
+// turn of a review session is sent only to a gen that was told to skip
+// them and advertised it honours that (applyRepoHooksGate,
 // turn.DecideRepoHooksGate):
 //
-//   - a gen that was not told -- one the previous binary spawned, which
-//     never writes the key -- ran the hooks: it is retired at once, its
-//     snapshot cleared, and the next gen boots fresh, told;
+//   - a gen that was not told -- one a previous binary spawned, which ran
+//     the hooks of a review whose head is in the base repository, or never
+//     wrote the key -- ran them: it is retired at once, its snapshot
+//     cleared, and the next gen boots fresh, told;
 //   - a told gen whose agent predates the key ran them too: with a
 //     snapshot it is retired and the snapshot cleared; a fresh one has its
 //     turn refused naming the remedy, rebuild the sandbox image;
@@ -40,27 +41,23 @@ package sessionactor
 // records whether the gen that minted it skipped the hooks
 // (sandboxes.snapshot_skipped_repo_hooks_id, its own id when it did, with
 // the rest of its provenance), and a restore crosses no boundary of the
-// hooks (sandbox.DecideRepoHooksRestore). A session that skips them
-// restores only a snapshot of an agent of protocol 1.28.0 or later whose
-// gen skipped them -- the record names that snapshot; an older or unknown
-// agent would run them at the restored boot -- and a session that runs
-// them restores none while the record names any snapshot: one whose gen
-// skipped them never ran setup.sh, and one the previous binary minted from
-// a restore of it may descend from it. Either way the sandbox spawns fresh
-// and the snapshot is cleared.
+// hooks (sandbox.DecideRepoHooksRestore). A review session restores only a
+// snapshot of an agent of protocol 1.28.0 or later whose gen skipped them
+// -- the record names that snapshot; an older or unknown agent would run
+// them at the restored boot -- and a session that runs them restores none
+// while the record names any snapshot: one whose gen skipped them never
+// ran setup.sh, and one the previous binary minted from a restore of it
+// may descend from it. Either way the sandbox spawns fresh and the
+// snapshot is cleared.
 //
-// The gate reads the claim as it is at dispatch. The decision only ever
-// moves from skipping the hooks to running them -- a claim's record is
-// written only from a read of the pull request's head, which never moves
-// off its base, and the spec only ever gains a branch -- so a gen told to
-// skip them is one whose session still skips them or no longer needs to;
-// one whose session no longer skips them is sent its turn: its pull
-// request's head is the base repository's own.
+// Any other session runs the hooks, and is sent its turns on every gen. It
+// can still hold a snapshot taken without them, from a gen spawned while
+// its claim could not be read, which is why the restore is decided for it
+// too.
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -68,7 +65,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
-	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/domain/turn"
@@ -110,16 +106,6 @@ func snapshotMintedWithoutRepoHooks(row sqlcgen.Sandbox, snapshotID string) bool
 	return snapshotID != "" && row.SnapshotSkippedRepoHooksID != nil && *row.SnapshotSkippedRepoHooksID == snapshotID
 }
 
-// sessionSkipsRepoHooks reports whether a session whose pull request claim
-// is claim -- nil for none -- and whose spec is sessionRepos boots without
-// the repository's hooks (reposource.ReviewSessionSkipsRepoHooks).
-func sessionSkipsRepoHooks(claim *sqlcgen.GithubPrSession, sessionRepos []byte) bool {
-	if claim == nil {
-		return false
-	}
-	return reposource.ReviewSessionSkipsRepoHooks(true, claim.RepoFullName, claim.HeadInBase, sessionRepos)
-}
-
 // applyRepoHooksGate decides, inside the dispatch evaluation's
 // transaction, whether target -- the turn about to be sent to sandboxRow's
 // live gen, pending, or processing and re-sent after a gen change -- may
@@ -133,16 +119,15 @@ func (a *Actor) applyRepoHooksGate(ctx context.Context, tx pgx.Tx, sessionRow sq
 	if sessionRow.SpawnSource != sqlcgen.SessionSpawnSourceGithub || a.stores.githubPRSession == nil {
 		return notNeeded, nil
 	}
-	claim, err := a.stores.githubPRSession.WithTx(tx).GetBySessionID(ctx, a.sessionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return notNeeded, nil
-	}
+	review, err := a.isReviewSession(ctx, a.stores.githubPRSession.WithTx(tx))
 	if err != nil {
 		return reviewCheckoutResult{}, fmt.Errorf("sessionactor: repository hooks: read the session's pull request claim: %w", err)
 	}
+	if !review {
+		return notNeeded, nil
+	}
 
 	action := turn.DecideRepoHooksGate(turn.RepoHooksGateFacts{
-		SkipRepoHooks: sessionSkipsRepoHooks(&claim, sessionRow.Repos),
 		Told:          skipRepoHooksTold(sandboxRow),
 		AwaitingReady: genAwaitingReady(sandboxRow),
 		GenCapable:    skipRepoHooksCapable(sandboxRow),
@@ -255,9 +240,9 @@ func (a *Actor) forgetRetiredGensSnapshot(ctx context.Context, tx pgx.Tx, sandbo
 // repoHooksRefusal is the texts of a turn the gate refuses.
 func repoHooksRefusal() reviewCheckoutRefusalText {
 	return reviewCheckoutRefusalText{
-		reason: "the sandbox's agent cannot boot without the repository's hooks, which a review of a pull request whose head is not in its base repository requires",
-		warning: "This turn was not run: its sandbox's agent cannot boot without the repository's hooks, which a review of a pull request " +
-			"whose head is not in its base repository requires. Rebuild the sandbox image so it carries a current agent, then ask again.",
+		reason: "the sandbox's agent cannot boot without the repository's hooks, which a review never runs",
+		warning: "This turn was not run: its sandbox's agent cannot boot without the repository's hooks, which a review never runs. " +
+			"Rebuild the sandbox image so it carries a current agent, then ask again.",
 		notAssessed: reviewcheck.NotAssessedRepoHooksUnsupported,
 	}
 }
@@ -276,17 +261,16 @@ func repoHooksNotToldMessageID(gen int32) string {
 // because it was not told to boot without the repository's hooks, when
 // the sandbox has no snapshot to discard with it: a continuity warning,
 // written at the retired gen.
-const repoHooksNotToldWarning = "This session's sandbox was stopped: it booted with the repository's hooks, which a review of a pull request " +
-	"whose head is not in its base repository does not run. A fresh sandbox is starting from the repository. Work that was not pushed, " +
-	"and the agent's own conversation, are not in the new sandbox."
+const repoHooksNotToldWarning = "This session's sandbox was stopped: it booted with the repository's hooks, which a review never runs. " +
+	"A fresh sandbox is starting from the repository. Work that was not pushed, and the agent's own conversation, are not in the new sandbox."
 
 // repoHooksNotToldSnapshotWarning is the session warning of a snapshot,
 // snapshotID, the gate discards with a gen that was not told to boot
 // without the repository's hooks.
 func repoHooksNotToldSnapshotWarning(snapshotID string) string {
 	return "This session's sandbox was stopped and its last snapshot, " + snapshotID + ", discarded: that sandbox booted with the " +
-		"repository's hooks, which a review of a pull request whose head is not in its base repository does not run. A fresh sandbox " +
-		"is starting from the repository. Work that was not pushed, and the agent's own conversation, are not in the new sandbox."
+		"repository's hooks, which a review never runs. A fresh sandbox is starting from the repository. Work that was not pushed, " +
+		"and the agent's own conversation, are not in the new sandbox."
 }
 
 // repoHooksRestoreRefusal decides, in tryPlanSpawn's transaction, whether
@@ -298,7 +282,7 @@ func repoHooksNotToldSnapshotWarning(snapshotID string) string {
 // included.
 func (a *Actor) repoHooksRestoreRefusal(ctx context.Context, tx pgx.Tx, sessionRow sqlcgen.Session, sandboxRow sqlcgen.Sandbox, snapshotID string) *snapshotRefusal {
 	claim, claimReadFailed := a.reviewClaim(ctx, tx, sessionRow)
-	skips := claimReadFailed || sessionSkipsRepoHooks(claim, sessionRow.Repos)
+	skips := claimReadFailed || claim != nil
 	provenance := snapshotProvenance(sandboxRow)
 	record := sandbox.RepoHooksSnapshotRecord{
 		MintedWithoutHooks: snapshotMintedWithoutRepoHooks(sandboxRow, snapshotID),
@@ -344,7 +328,7 @@ func repoHooksRestoreRefusalWarning(snapshotID string, mintedAt pgtype.Timestamp
 // without the repository's hooks.
 func repoHooksRetirementWarning(snapshotID string) string {
 	return "This session's sandbox was stopped and its last snapshot, " + snapshotID + ", discarded: the sandbox's agent cannot boot " +
-		"without the repository's hooks, which a review of a pull request whose head is not in its base repository requires, and a " +
-		"restore of the snapshot may bring that agent back. A fresh sandbox is starting from the repository. Work that was not pushed, " +
+		"without the repository's hooks, which a review never runs, and a restore of the snapshot may bring that agent back. " +
+		"A fresh sandbox is starting from the repository. Work that was not pushed, " +
 		"and the agent's own conversation, are not in the new sandbox."
 }

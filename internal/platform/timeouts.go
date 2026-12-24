@@ -837,6 +837,14 @@ type Timeouts struct {
 	// reaped within its own grace.
 	ProcessOutputWaitDelay time.Duration
 
+	// ProcessGroupPollInterval is how often sandbox-agent's supervisor
+	// asks the kernel, while it stops a process group whose leader has
+	// already exited, whether the group still exists, so the stop ends with
+	// its last member rather than with its whole grace. Not specified in
+	// the plan; chosen as 10ms: each look is one signal 0. Strictly below
+	// ProcessStopGracePeriod.
+	ProcessGroupPollInterval time.Duration
+
 	// SupervisorShutdownTimeout is the outer bound across ALL of
 	// sandbox-agent's supervised processes during its own bounded
 	// shutdown (Supervisor.StopAll), distinct from the per-process
@@ -1585,6 +1593,15 @@ type Timeouts struct {
 	// an explicit figure in the plan; chosen as 5 minutes, matching
 	// Slack's own commonly recommended replay window.
 	WebhookTimestampFreshnessWindow time.Duration
+
+	// WebhookClaimReleaseTimeout bounds giving back the claim of a webhook
+	// delivery that could not be processed (postgres.WebhookDeliveryStore's
+	// and LinearAgentSessionStore's Release). The release is detached from
+	// the request: a provider that hangs up cancels it, and a claim left
+	// behind would have every redelivery skipped as a duplicate. Standalone.
+	// Not specified in the plan; 5s for one DELETE by primary key, the wait
+	// for a pool connection included.
+	WebhookClaimReleaseTimeout time.Duration
 
 	// --- §8.10 standalone additions ("Linear ingress", §8.10): no
 	// ordering relationship with either invariant chain above (or with any
@@ -5177,11 +5194,12 @@ func DefaultTimeouts() Timeouts {
 		ActorLockServerKeepaliveInterval: 5 * time.Second,  // not specified; chosen
 		ActorLockServerKeepaliveCount:    3,                // not specified; chosen -- a reap time of 25 s, under TimerClaimDuration
 
-		HookTimeout:               10 * time.Minute, // not specified; chosen generously (setup.sh may install deps)
-		ProcessStopGracePeriod:    10 * time.Second, // not specified; chosen
-		ProcessOutputWaitDelay:    2 * time.Second,  // not specified; chosen, see the field's doc comment
-		SupervisorShutdownTimeout: 30 * time.Second, // not specified; chosen
-		RepoSHADiscoveryTimeout:   5 * time.Second,  // not specified; chosen
+		HookTimeout:               10 * time.Minute,      // not specified; chosen generously (setup.sh may install deps)
+		ProcessStopGracePeriod:    10 * time.Second,      // not specified; chosen
+		ProcessOutputWaitDelay:    2 * time.Second,       // not specified; chosen, see the field's doc comment
+		ProcessGroupPollInterval:  10 * time.Millisecond, // not specified; chosen
+		SupervisorShutdownTimeout: 30 * time.Second,      // not specified; chosen
+		RepoSHADiscoveryTimeout:   5 * time.Second,       // not specified; chosen
 
 		ServiceReadinessTimeout:      30 * time.Second,       // not specified; chosen
 		ServiceReadinessPollInterval: 250 * time.Millisecond, // not specified; chosen
@@ -5261,6 +5279,7 @@ func DefaultTimeouts() Timeouts {
 		GitSyncStepTimeout: 30 * time.Second, // not specified; chosen, generous for a local-only stash/checkout/pop step without stalling boot
 
 		WebhookTimestampFreshnessWindow: 5 * time.Minute, // not specified; chosen, matches Slack's own commonly recommended replay window
+		WebhookClaimReleaseTimeout:      5 * time.Second, // not specified; chosen, see its doc comment
 
 		LinearWebhookTimestampWindow:  60 * time.Second, // Linear's own docs, explicit ("within a minute")
 		LinearOutboundActivityTimeout: 3 * time.Second,  // not specified; chosen, comfortably below Linear's own 5s webhook-response requirement
@@ -5759,6 +5778,9 @@ func (t Timeouts) Validate() error {
 	// §51.5: a zero bound would fail every read of the stall gauges, and
 	// their alerts would fall silent with nothing else wrong.
 	mustBePositive("StallReadTimeout", t.StallReadTimeout)
+	// A zero one would release no claim: every delivery that failed would be
+	// skipped when it is sent again.
+	mustBePositive("WebhookClaimReleaseTimeout", t.WebhookClaimReleaseTimeout)
 
 	// §21.2's required checks: a zero bound would fail every read of a
 	// base's requirements, and every pull request would read ineligible
@@ -6239,6 +6261,10 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ProcessOutputWaitDelay", t.ProcessOutputWaitDelay)
 	strictlyBelow("ProcessStopGracePeriod > ProcessOutputWaitDelay",
 		"ProcessOutputWaitDelay", t.ProcessOutputWaitDelay, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
+	// See ProcessGroupPollInterval's doc comment.
+	mustBePositive("ProcessGroupPollInterval", t.ProcessGroupPollInterval)
+	strictlyBelow("ProcessStopGracePeriod > ProcessGroupPollInterval",
+		"ProcessGroupPollInterval", t.ProcessGroupPollInterval, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {
