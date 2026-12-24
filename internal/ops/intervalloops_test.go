@@ -20,6 +20,7 @@ import (
 var intervalLoopExemptions = map[string]string{
 	"internal/adapters/inbound/wshub/client.go:pingClientLoop":           "one per browser socket, ended with it: it pings that socket's peer",
 	"internal/adapters/inbound/wshub/client.go:recheckClientAccessLoop":  "one per browser socket, ended with it: it rechecks that socket's reader, and counts each check itself",
+	"internal/app/modelrelay/relay.go:Relay.stream":                      "one per relayed model call, ended with it: it keeps that call's host awake while the provider is silent",
 	"internal/adapters/outbound/opencode/adapter.go:Adapter.waitForTurn": "one per turn, inside the sandbox's agent, which is another process",
 }
 

@@ -51,6 +51,7 @@ GET /api/me/mcp-authorizations
 GET /api/members
 GET /api/members/{userID}/mcp-authorizations
 GET /api/model-router
+GET /api/model-router/choices
 GET /api/model-router/readout
 GET /api/models
 GET /api/models/added
