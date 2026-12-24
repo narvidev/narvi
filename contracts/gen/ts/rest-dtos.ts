@@ -1488,7 +1488,7 @@ export interface ReviewEngineBase {
 export interface ReviewEngineModels {
   primary: ReviewEngineModel;
   /**
-   * The counter-review's model on the deep path; null on the light path, which runs no counter-review.
+   * The counter-review's model on the deep path. Null on the light path, which runs no counter-review, and on the deep path when no known model wrote the pull request, or when the session's credentials could not be read: the counter-review then runs on the primary model, and nothing is said of its family.
    */
   counterReviewer: ReviewEngineCounterReviewer | null;
 }
@@ -6161,7 +6161,7 @@ export interface TurnPlatformSwitchOffRequest {
   reason: string;
 }
 /**
- * GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential. Until enforcing exists the trigger cannot be set to enforcing (409).
+ * GET /api/model-router's response body, and the body PUT /api/model-router/mode and POST /api/model-router/parameters/{versionID}/activate return on success (technical plan §50.1, §50.2): the model router's trigger and every version of its parameters. Readable by every role that reads the analytics (authz.ActionViewAnalytics); changing the trigger, saving a version and activating one are admin only (authz.ActionManageModelRouter), from an interactive session, never through an agent-held credential.
  *
  * This interface was referenced by `RestDtos`'s JSON-Schema
  * via the `definition` "ModelRouter".
@@ -6336,6 +6336,54 @@ export interface ModelRouterLevelPick {
    * "provider/model", another model held to the same checks, tried when the model cannot be picked. Null for none.
    */
   fallback: string | null;
+}
+/**
+ * GET /api/model-router/choices's response body (technical plan §50.2, §50.4): what a new version of the model router's parameters may name at the answering replica's pin. Readable by every role that reads the analytics (authz.ActionViewAnalytics), as GET /api/model-router is. It names no credential: whether a session can pick a model also depends on the credentials it resolves, read when it picks.
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterChoices".
+ */
+export interface ModelRouterChoices {
+  /**
+   * Every model a level or its fallback may name, by name: the models pi's generated catalogue lists with a price and pi can run, and the models added in Settings and active. POST /api/model-router/parameters judges a version's models by the same check, again, when it is saved: a model may stop being active in between.
+   */
+  models: ModelRouterChoice[];
+  /**
+   * The providers the control plane's model port runs, e.g. "anthropic": the rater's model must name one of them.
+   */
+  raterProviders: string[];
+  /**
+   * The rater's instruction a first version starts from: the five levels, and what is rated. Offered, never applied: a version holds the instruction it was saved with.
+   */
+  defaultInstruction: string;
+}
+/**
+ * One model a version of the model router's parameters may name (technical plan §50.2).
+ *
+ * This interface was referenced by `RestDtos`'s JSON-Schema
+ * via the `definition` "ModelRouterChoice".
+ */
+export interface ModelRouterChoice {
+  /**
+   * The name a version gives it, "provider/model".
+   */
+  model: string;
+  /**
+   * Its display name: the catalogue's, or the one the administrator who added it gave it, its id when none.
+   */
+  name: string;
+  /**
+   * Whether an administrator added it in Settings (GET /api/models/added), rather than pi's generated catalogue listing it.
+   */
+  addedInSettings: boolean;
+  /**
+   * The efforts it serves, in pi's order (off, minimal, low, medium, high, xhigh, max): what a level's effort and the ends of its range may be. Empty for a model that serves none: it may be a fallback, never a level's model.
+   */
+  efforts: string[];
+  /**
+   * The effort a turn on it runs at when it names none, one of efforts; null when it serves none.
+   */
+  defaultEffort: string | null;
 }
 /**
  * PUT /api/model-router/mode's request body (technical plan §50.1; admin only, authz.ActionManageModelRouter, from an interactive session). reason is trimmed and must be 1 to 500 characters: blank is refused 400 "reason is required", longer 400 "reason must be at most 500 characters", one holding a NUL 400. The mode the trigger already has is refused 409. In enforcing, a routed session's turns naming neither model nor effort run on the router's pick (technical plan §50.5). Answers 200 with the ModelRouter; the change and its model_router.mode_changed audit row commit together.

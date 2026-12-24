@@ -26,6 +26,6 @@
 // facts about the provider they rest on are recorded, each with its source,
 // in docs/DECISIONS.md.
 //
-// internal/app/modelrelay keeps the ledger. The relay's routes, which will
-// call both, come with the rest of the relay.
+// internal/app/modelrelay keeps the ledger and makes the calls. The relay's
+// routes come with the rest of the relay.
 package modelrelay

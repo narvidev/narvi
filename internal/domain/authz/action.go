@@ -747,8 +747,10 @@ const (
 	// session's spend. Each write is refused with an MCP grant on the
 	// request, as a platform switch's is: an agent-held credential never
 	// moves the deployment's spend. Reading the router is NOT this action:
-	// GET /api/model-router and its readout, GET /api/model-router/readout,
-	// are gated by ActionViewAnalytics, as GET /api/models is.
+	// GET /api/model-router, what a version may name (GET
+	// /api/model-router/choices) and its readout (GET
+	// /api/model-router/readout) are gated by ActionViewAnalytics, as GET
+	// /api/models is.
 	ActionManageModelRouter Action = "manage_model_router"
 	// ActionConfigureRequestStore turns a repository's request store on
 	// and off (technical plan §52.4: the exact provider request of each

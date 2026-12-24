@@ -9,8 +9,8 @@
 //
 // CI records them again and fails on any difference, so a pi bump that adds a
 // field to a request meets the relay's tests in the pull request that bumps
-// it. A pi-<scenario>.json holds the anthropic-beta header and the body, as
-// sent but for the white space; pi-models.json holds the same for one
+// it. A pi-<scenario>.json holds the address called, the anthropic-version and
+// anthropic-beta headers and the body, as sent but for the white space; pi-models.json holds the same for one
 // conversation on every Anthropic model pi-ai lists, by the model's id, one a
 // line, so a model pi adds is met there too. The conversations are written to
 // reach every part of a request pi-ai builds: each thinking protocol, tools
@@ -121,7 +121,10 @@ async function record(id, messages, options) {
       maxRetries: 0,
       fetch: async (url, init) => {
         const request = new Request(url, init);
+        const { pathname, search } = new URL(request.url);
         sent.push({
+          path: pathname + search,
+          "anthropic-version": request.headers.get("anthropic-version"),
           "anthropic-beta": request.headers.get("anthropic-beta"),
           body: JSON.parse(await request.text()),
         });

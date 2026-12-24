@@ -131,18 +131,15 @@ import (
 	"github.com/narvidev/narvi/internal/app/auditlog"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	appreviewtriage "github.com/narvidev/narvi/internal/app/reviewtriage"
 	"github.com/narvidev/narvi/internal/app/turnguard"
-	"github.com/narvidev/narvi/internal/domain/autoapproval"
 	domainautonomy "github.com/narvidev/narvi/internal/domain/autonomy"
-	"github.com/narvidev/narvi/internal/domain/knowledge"
 	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
-	domainreviewtriage "github.com/narvidev/narvi/internal/domain/reviewtriage"
-	"github.com/narvidev/narvi/internal/domain/reviewverdict"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
@@ -200,32 +197,6 @@ type reviewRetriggerDecision struct {
 	autoRetriggerCount      int32
 	budgetNoticeAlreadySent bool
 	latestVerdictRiskLevel  string
-
-	// The four fields below are §26.3's own computed OUTPUT (§26.3),
-	// set by handleReviewRetriggerDebounceTimer between phase 2 (fetch)
-	// and phase 3 (finish/insert) -- never set by readReviewRetriggerState
-	// itself. finalReviewDepth is decision.Depth AFTER §24's Floor has
-	// been applied against ComputeDecision's own prior depth (the floor
-	// every lane reads, which skips a depth chosen for an unreadable
-	// input) -- see insertAutoRetriggerTurn's own doc comment for how
-	// these four ride onto the inserted turn's own row.
-	finalReviewDepth        string
-	reviewDepthDecisionJSON []byte
-	triageModelID           *string
-	triageEffort            *string
-
-	// knowledgeDecisionJSON (§31.6) is composeAutoRetriggerPrompt's own
-	// marshaled knowledge.InjectedRecord -- mirrors reviewDepthDecisionJSON's
-	// own identical "computed between phase 2 and phase 3" shape, one
-	// field over. Set only when composeAutoRetriggerPrompt actually runs
-	// (the Enqueue branch); nil otherwise, exactly like
-	// reviewDepthDecisionJSON.
-	knowledgeDecisionJSON []byte
-
-	// givenFindings (§22.1.2's amendment) is the identities the composed
-	// prompt's already-answered block lists, set with knowledgeDecisionJSON
-	// and recorded on the inserted turn (turns.review_given_findings).
-	givenFindings []string
 }
 
 type reviewRetriggerAction int
@@ -278,10 +249,9 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 		return nil
 	}
 
-	var reviewCtx review.PreFetchedContext
-	var prompt string
+	var attempt reviewattempt.Attempt
 	if decision.action == reviewRetriggerActionEnqueue {
-		reviewCtx = a.fetchAutoRetriggerReviewContext(ctx, decision.repoFullName, decision.prNumber)
+		reviewCtx := a.fetchAutoRetriggerReviewContext(ctx, decision.repoFullName, decision.prNumber)
 		if reviewCtx.HeadSHA == "" {
 			// §24's own fail-closed direction: an error path in this
 			// feature must never guess-and-dispatch. Without a live,
@@ -296,21 +266,11 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 				"repo_full_name", decision.repoFullName, "pr_number", decision.prNumber)
 			decision.action = reviewRetriggerActionFetchFailed
 		} else {
-			// (§26.3, §31.6, §22): the depth decision floored at the PR's
-			// own, the prompt composed for it -- composeReviewTurn, the one
-			// composition this package's review turns share (the owed
-			// request's re-run is the other, owedreviewrequest.go).
-			composed := a.composeReviewTurn(ctx, decision.repoFullName, decision.prNumber, reviewCtx, autoRetriggerPromptText)
-			prompt, reviewCtx = composed.prompt, composed.reviewCtx
-			decision.finalReviewDepth = composed.reviewDepth
-			decision.reviewDepthDecisionJSON = composed.reviewDepthDecisionJSON
-			decision.triageModelID, decision.triageEffort = composed.modelID, composed.effort
-			decision.knowledgeDecisionJSON = composed.knowledgeDecisionJSON
-			decision.givenFindings = composed.givenFindings
+			attempt = a.composeReviewAttempt(ctx, decision.repoFullName, decision.prNumber, reviewCtx, autoRetriggerPromptText)
 		}
 	}
 
-	enqueued, err := a.finishReviewRetrigger(ctx, decision, reviewCtx, prompt)
+	enqueued, err := a.finishReviewRetrigger(ctx, decision, attempt)
 	if err != nil {
 		return err
 	}
@@ -323,135 +283,18 @@ func (a *Actor) handleReviewRetriggerDebounceTimer(ctx context.Context) error {
 	return nil
 }
 
-// composedReviewTurn is what composeReviewTurn decides for a review turn
-// this package inserts, beside its head: the prompt, the depth and the
-// model tier it routes to, and the records of both decisions.
-type composedReviewTurn struct {
-	prompt                  string
-	reviewCtx               review.PreFetchedContext
-	reviewDepth             string
-	reviewDepthDecisionJSON []byte
-	modelID                 *string
-	effort                  *string
-	knowledgeDecisionJSON   []byte
-	// givenFindings (§22.1.2's amendment) is the identities the prompt's
-	// already-answered block lists (reviewcontext.FetchAlreadyAnswered's
-	// second result), recorded on the turn inserted with this prompt.
-	givenFindings []string
-}
-
-// composeReviewTurn decides the depth of a review turn this package
-// inserts for repoFullName's pull request prNumber, from reviewCtx -- the
-// live read the turn is anchored to -- and composes its prompt from
-// baseText, the lane's own sentence: the automatic re-review's
-// (autoRetriggerPromptText), or a person's request's own text when its
-// re-run is composed for the head the pull request has now
-// (owedreviewrequest.go). Called with no transaction open, after the
-// live read: composeAutoRetriggerPrompt's false-positive fetch writes a hit
-// count that must never ride a transaction that may roll back.
-func (a *Actor) composeReviewTurn(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string) composedReviewTurn {
-	var out composedReviewTurn
-	// (§26.3): depth re-evaluated on the delta (this
-	// PR's own CURRENT diff, reviewCtx above), THEN floored at
-	// the PR's own previous depth ("once deep, a PR stays deep,
-	// even if the delta itself would independently route
-	// light") -- UNLESS this fresh decision is itself an explicit
-	// always_light admin override (D9, below). The prior depth is
-	// ComputeDecision's own third return value, the SAME floor
-	// read every other lane uses: unfiltered by shadow (a
-	// shadow-era depth is a fact about how this platform reviews,
-	// not an effect on anyone's repository, so a shadow
-	// evaluation escalates exactly like the live system it
-	// predicts), and stepping over any verdict whose depth was
-	// chosen only because its input could not be read, which is
-	// never a floor (reviewtriage.NonFloorReasons).
-	//
-	// Adversarial-review fix (§26.4/§26.7): computed
-	// BEFORE composeAutoRetriggerPrompt now, not after -- this
-	// lane previously rendered the prompt FIRST and only computed
-	// the floored depth afterward, so reviewCtx.DeepPath (never
-	// assigned at all) stayed permanently false regardless of what
-	// turns.review_depth eventually recorded: an auto-re-review
-	// turn floored to deep by §24's own history rule persisted
-	// review_depth="deep" while its OWN prompt kept telling the
-	// agent every deep-path-only field was merely "REQUESTED, not
-	// required" and never mentioned counterReview at all -- exactly
-	// the D2-class contradiction the OTHER two trigger lanes
-	// (internal/adapters/inbound/httpapi/reviewretrigger.go,
-	// internal/adapters/inbound/github/handler.go) were already
-	// fixed against, that this lane alone had never received. Previously
-	// this only mis-set the prompt's own wording; now it
-	// makes it a guaranteed 400 (reviewpost.ValidateVerdictInput's
-	// own ErrInvalidCounterReview/ErrEmptyDigestArchDecisions) on
-	// every such verdict, since the agent was never told
-	// counterReview/the three digest fields were required at all.
-	triageDeps := appreviewtriage.Deps{RepoSettings: a.stores.repoSettings, ReviewVerdicts: a.stores.reviewVerdict, Artifacts: a.stores.artifact, Sessions: a.stores.session, SizeExclusions: a.reviewSizeExclusions}
-	triageDecision, triageConfig, priorReviewDepth := appreviewtriage.ComputeDecision(ctx, triageDeps, repoFullName, prNumber, reviewCtx)
-	triageProvenance := appreviewtriage.ResolveProvenance(ctx, triageDeps, repoFullName, prNumber)
-	// D9 (adversarial-review fix): skip the floor entirely when
-	// the FRESH decision's own Reason is ReasonAlwaysLightConfig
-	// -- an explicit admin cost-control override (reviewDepth.
-	// mode=always_light) outranks this history-based "always add
-	// rigor" floor -- see domainreviewtriage.Floor's own doc
-	// comment (depth.go) for the full "why" this precedence exists
-	// and why it was never explicitly decided before this fix.
-	// Without this guard, a PR that had EVER gone deep once would
-	// stay deep on every subsequent auto-triggered push forever,
-	// even after an admin flipped this repo to always_light --
-	// and the persisted decision record would self-contradict
-	// (mode "always_light" alongside depth "deep").
-	flooredDepth := triageDecision.Depth
-	if triageDecision.Reason != domainreviewtriage.ReasonAlwaysLightConfig {
-		flooredDepth = domainreviewtriage.Floor(triageDecision.Depth, priorReviewDepth)
-	}
-	out.reviewDepth = string(flooredDepth)
-	out.modelID, out.effort = domainreviewtriage.ModelAndEffort(flooredDepth, a.reviewModelDeep)
-	// D4 (nice-to-have adversarial-review fix): see internal/
-	// adapters/inbound/httpapi/reviewretrigger.go's own identical
-	// log line for the full "why" -- an operator otherwise has no
-	// signal that a deep-routed turn's model-tier override is
-	// silently inert.
-	if flooredDepth == domainreviewtriage.DepthDeep && a.reviewModelDeep == "" {
-		a.logger.Info("sessionactor: review routed deep but no deep-tier model configured (NARVI_REVIEW_MODEL_DEEP unset), dispatching with the default model at forced high effort", "repo_full_name", repoFullName, "pr_number", prNumber)
-	}
-	// (§31.6): computed once, reused both for the write-time
-	// stamp immediately below AND for the prior-decisions fetch
-	// composeAutoRetriggerPrompt performs -- see internal/
-	// adapters/inbound/github/handler.go's own identical addition
-	// for the full "why this carrier, why computed once" reasoning.
-	archTagStrings := autoapproval.TagStrings(autoapproval.ClassifyChangedPaths(reviewCtx.ChangedPaths))
-	archRoots := autoapproval.ClassifyChangedRoots(reviewCtx.ChangedPaths)
-	if recordJSON, marshalErr := json.Marshal(domainreviewtriage.NewDecisionRecord(triageDecision, triageConfig, flooredDepth, triageProvenance, out.modelID, out.effort, reviewCtx.ChangedFilesCount, reviewCtx.Diff == "", reviewCtx.DiffTruncated, archTagStrings, archRoots)); marshalErr != nil {
-		a.logger.Warn("sessionactor: marshal review-depth decision record failed, turn will carry review_depth but no review_depth_decision", "error", marshalErr, "repo_full_name", repoFullName, "pr_number", prNumber)
-	} else {
-		out.reviewDepthDecisionJSON = recordJSON
-	}
-
-	// reviewCtx is a plain value here (never a pointer) -- both of
-	// these MUST be set before composeAutoRetriggerPrompt below,
-	// the one and only place this lane calls review.RenderTurnPrompt.
-	// reviewcontext.ApplyReviewDepth sets DeepPath, the depth's cost
-	// budget and the safety margin, the one helper every lane and the
-	// review bench's prompt hash share.
-	reviewCtx = reviewcontext.ApplyReviewDepth(reviewCtx, triageConfig, flooredDepth)
-
-	// Rereview fix (finding 1): compose §22.3's own false-positive
-	// advisory block and §22.1's own already-answered-facts block
-	// HERE, in this phase-2 window with no transaction open --
-	// see composeAutoRetriggerPrompt's own doc comment for why
-	// FetchFalsePositivePatterns' own IncrementHitCount side
-	// effect must never run inside a transaction that might still
-	// roll back -- before calling review.RenderTurnPrompt, mirroring
-	// httpapi.RetriggerReview's own manual-button lane and
-	// internal/adapters/inbound/github/handler.go's own mention/
-	// label lane byte-for-byte in ordering. Moved to AFTER the
-	// depth/cost-budget computation above (§26.4, this
-	// block's own doc comment) -- reviewCtx.DeepPath/
-	// ReviewCostBudgetUSD must already reflect the FLOORED depth
-	// this turn is about to persist before its own prompt renders.
-	out.prompt, out.knowledgeDecisionJSON, out.givenFindings = a.composeAutoRetriggerPrompt(ctx, repoFullName, prNumber, reviewCtx, baseText, archTagStrings, archRoots)
-	out.reviewCtx = reviewCtx
-	return out
+// composeReviewAttempt composes the attempt of a review turn this package
+// inserts (reviewattempt.Composer), on reviewCtx, the live read it is
+// anchored to, from baseText: the automatic re-review's fixed sentence, or
+// a person's own request when its re-run is composed for the head the pull
+// request has now (owedreviewrequest.go). Called with no transaction open,
+// after the live read (this file's top comment).
+func (a *Actor) composeReviewAttempt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string) reviewattempt.Attempt {
+	return reviewattempt.Composer{
+		Findings: a.stores.reviewFinding, Patterns: a.stores.falsePositivePattern, Decisions: a.stores.reviewVerdict, Ranker: a.knowledgeRanker,
+		Triage:    appreviewtriage.Deps{RepoSettings: a.stores.repoSettings, ReviewVerdicts: a.stores.reviewVerdict, Artifacts: a.stores.artifact, Sessions: a.stores.session, SizeExclusions: a.reviewSizeExclusions},
+		DeepModel: a.reviewModelDeep, Timeouts: a.timeouts,
+	}.Compose(ctx, a.logger, reviewattempt.Request{RepoFullName: repoFullName, PRNumber: prNumber, Text: baseText, Context: reviewCtx, Read: true})
 }
 
 // readReviewRetriggerState is handleReviewRetriggerDebounceTimer's own
@@ -740,26 +583,19 @@ func (a *Actor) fetchAutoRetriggerReviewContext(ctx context.Context, repoFullNam
 			"repo_full_name", repoFullName, "pr_number", prNumber)
 		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
 	}
-	owner, repo, ok := reposource.SplitFullName(repoFullName)
-	if !ok {
-		a.logger.Warn("sessionactor: review_retrigger_debounce: repo_full_name not in owner/repo shape",
-			"repo_full_name", repoFullName)
-		return review.PreFetchedContext{InputRead: review.InputReadNotFetched}
-	}
-	return reviewcontext.Fetch(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, owner, repo, prNumber, outbound.BotToken(), nil)
+	reviewCtx, _ := reviewattempt.Read(ctx, a.logger, a.reviewDiffFetcher, a.timeouts, repoFullName, prNumber, outbound.BotToken(), nil)
+	return reviewCtx
 }
 
 // finishReviewRetrigger is handleReviewRetriggerDebounceTimer's own act
-// phase -- a single, fresh a.transact call applying decision (enriched
-// with reviewCtx/prompt when decision.action ==
-// reviewRetriggerActionEnqueue, both already fully resolved by phase 2,
-// with no transaction open -- see composeAutoRetriggerPrompt's own doc
-// comment) -- see this file's own top comment for why every write here is
-// a guarded UPDATE, and why this is a SEPARATE transaction from
-// readReviewRetriggerState's. Returns whether a turn was actually
-// enqueued (the caller's own signal to call handleEnsureDispatched
-// afterward).
-func (a *Actor) finishReviewRetrigger(ctx context.Context, decision *reviewRetriggerDecision, reviewCtx review.PreFetchedContext, prompt string) (bool, error) {
+// phase -- a single, fresh a.transact call applying decision, and
+// inserting attempt when decision.action is reviewRetriggerActionEnqueue,
+// composed by phase 2 with no transaction open. See this file's own top
+// comment for why every write here is a guarded UPDATE, and why this is a
+// SEPARATE transaction from readReviewRetriggerState's. Returns whether a
+// turn was actually enqueued (the caller's own signal to call
+// handleEnsureDispatched afterward).
+func (a *Actor) finishReviewRetrigger(ctx context.Context, decision *reviewRetriggerDecision, attempt reviewattempt.Attempt) (bool, error) {
 	enqueued := false
 
 	err := a.transact(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -871,24 +707,7 @@ func (a *Actor) finishReviewRetrigger(ctx context.Context, decision *reviewRetri
 				a.logger.Info("sessionactor: review_retrigger_debounce: declining to enqueue an automatic re-review turn -- a plan is awaiting approval on this session",
 					"repo_full_name", decision.repoFullName, "pr_number", decision.prNumber)
 			} else {
-				// reviewVerdictContextJSON (§21.1's amendment) mirrors
-				// reviewCtx.HeadSHA's own identical "already resolved by
-				// fetchAutoRetriggerReviewContext above, just marshaled
-				// and persisted here" shape -- see internal/adapters/
-				// inbound/github/handler.go's own identical addition for
-				// the full "why".
-				reviewVerdictContextJSON, verdictContextErr := json.Marshal(reviewverdict.Context{
-					BaseRef:       reviewCtx.BaseRef,
-					BaseSHA:       reviewCtx.BaseSHA,
-					AncestorChain: reviewCtx.AncestorChain,
-					PolicyVersion: reviewCtx.PolicyVersion,
-				})
-				if verdictContextErr != nil {
-					a.logger.Warn("sessionactor: review_retrigger_debounce: marshal review verdict context failed, turn will carry review_head_sha but no review_verdict_context",
-						"error", verdictContextErr, "repo_full_name", decision.repoFullName, "pr_number", decision.prNumber)
-					reviewVerdictContextJSON = nil
-				}
-				if err := a.insertAutoRetriggerTurn(ctx, tx, decision, prompt, reviewCtx.HeadSHA, reviewVerdictContextJSON, admission); err != nil {
+				if err := a.insertAutoRetriggerTurn(ctx, tx, decision, attempt, admission); err != nil {
 					return err
 				}
 				if _, err := a.stores.githubPRSession.WithTx(tx).IncrementAutoRetriggerCount(ctx, decision.repoFullName, decision.prNumber); err != nil {
@@ -972,83 +791,6 @@ func (a *Actor) reviewSessionHasAwaitingApprovalPlan(ctx context.Context, tx pgx
 	return false, nil
 }
 
-// composeAutoRetriggerPrompt builds the Enqueue branch's own final review-
-// turn prompt text -- called by handleReviewRetriggerDebounceTimer's own
-// phase 2, with NO transaction open (rereview fix, finding 1), through
-// composeReviewTurn, which the owed request's re-run calls too
-// (owedreviewrequest.go). Prepends
-// §22.3's own learned false-positive advisory block, then §22.1's own
-// already-answered-facts block, to baseText -- autoRetriggerPromptText for
-// this lane, a person's own request text for a re-run -- exactly like
-// httpapi.RetriggerReview's own manual-button lane and internal/adapters/
-// inbound/github/handler.go's own mention/label lane already do -- before
-// this fix, the automatic lane was the ONLY review-turn producer in this
-// codebase that skipped both, self-defeating against §24.6's own per-PR
-// budget (the budget exists to break an automated-fix-to-automated-review
-// loop; telling the agent what was already rebutted/taught-as-false-
-// positive is the strongest suppressant of that exact loop). Only THEN
-// calls review.RenderTurnPrompt with reviewCtx, mirroring both of those
-// callers' own identical ordering (prepend context blocks, then render
-// diff/stack/verdict-tool-instructions last) -- all three through the one
-// composition, reviewcontext.ComposeReviewTurnPrompt.
-//
-// Deliberately called here, not inside insertAutoRetriggerTurn: this
-// function calls reviewcontext.FetchFalsePositivePatterns, whose own
-// IncrementHitCount is a real, best-effort Postgres WRITE side effect
-// (§22.4's usage-signal bookkeeping) that must never run inside a
-// transaction that might still roll back -- insertAutoRetriggerTurn runs
-// inside finishReviewRetrigger's own transact call, but this function
-// runs before that transaction ever opens, exactly like
-// fetchAutoRetriggerReviewContext's own live network fetch already does
-// for the same reason (this file's own top comment).
-// archTags/archRoots (§31.6) are the SAME server-derived gate key the
-// caller already computed (once) for the write-time stamp -- passed in
-// rather than recomputed here, mirroring reviewCtx itself. Returns the
-// composed prompt AND the marshaled knowledge.InjectedRecord (nil when
-// a.stores.reviewVerdict is nil, or on a marshal failure) for the caller
-// to persist onto decision.knowledgeDecisionJSON, exactly like
-// reviewDepthDecisionJSON's own identical "computed here, stored on
-// decision" shape; and (§22.1.2's amendment) the identities the
-// already-answered block lists, for the turn inserted with this prompt to
-// record (turns.review_given_findings).
-func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName string, prNumber int32, reviewCtx review.PreFetchedContext, baseText string, archTags, archRoots []string) (string, []byte, []string) {
-	var blocks reviewcontext.ReviewPromptBlocks
-	advisory := reviewcontext.FetchFalsePositivePatterns(ctx, a.logger, a.stores.falsePositivePattern, repoFullName)
-	blocks.Advisory = advisory
-	// (§31.6 item 1): placed between the advisory and already-answered
-	// blocks above/below, mirroring the OTHER two review-turn producers'
-	// own identical relative ordering (handler.go, httpapi/
-	// reviewretrigger.go) -- still entirely before RenderTurnPrompt.
-	// a.stores.reviewVerdict already satisfies reviewcontext.
-	// ArchDecisionsFetcher directly (reviewverdictarchdecisions.go); no
-	// separate fetcher field needed on this Actor.
-	var knowledgeDecisionJSON []byte
-	var archBlock string
-	if a.stores.reviewVerdict != nil {
-		var injected knowledge.InjectedRecord
-		archBlock, injected = reviewcontext.FetchPriorArchDecisions(ctx, a.logger, a.stores.reviewVerdict, a.knowledgeRanker, a.timeouts, knowledge.Query{
-			RepoFullName: repoFullName,
-			Tags:         archTags,
-			Roots:        archRoots,
-			ChangedPaths: reviewCtx.ChangedPaths,
-			Title:        reviewCtx.Title,
-			PRNumber:     prNumber,
-		})
-		blocks.PriorDecisions = archBlock
-		if recJSON, marshalErr := json.Marshal(injected); marshalErr != nil {
-			a.logger.Warn("sessionactor: marshal knowledge injected-ids record failed, turn will carry review_knowledge_mode but no review_knowledge_decision", "error", marshalErr, "repo_full_name", repoFullName, "pr_number", prNumber)
-		} else {
-			knowledgeDecisionJSON = recJSON
-		}
-	}
-	// (§31.2's own "instrumented trigger"): the token gauge, mirrors
-	// handler.go's own identical call site.
-	reviewcontext.RecordKnowledgeBlockTokens(ctx, advisory, archBlock)
-	var givenFindings []string
-	blocks.AlreadyAnswered, givenFindings = reviewcontext.FetchAlreadyAnswered(ctx, a.logger, a.stores.reviewFinding, repoFullName, prNumber, reviewCtx.ChangedPaths, reviewCtx.DiffTruncated)
-	return reviewcontext.ComposeReviewTurnPrompt(blocks, baseText, reviewCtx), knowledgeDecisionJSON, givenFindings
-}
-
 // insertAutoRetriggerTurn is §24.3 step 4's own turn creation -- CANNOT
 // call httpapi.CreateTurnForBot (§8.2's manual path): internal/app/
 // sessionactor cannot import internal/adapters/inbound/httpapi (httpapi
@@ -1060,12 +802,9 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 // (internal/adapters/inbound/httpapi/turn.go) -- mirroring §8.2's
 // manual path at the storage layer rather than calling through it.
 //
-// prompt is ALREADY the fully-composed, fully-rendered turn text
-// (composeAutoRetriggerPrompt, called by this handler's own phase 2,
-// BEFORE this transaction ever opened) -- this function itself never
-// calls review.RenderTurnPrompt or either reviewcontext Fetch* function,
-// it only persists what phase 2 already built. headSHA is reviewCtx.
-// HeadSHA, threaded through as its own parameter for the same reason.
+// attempt was composed by this handler's own phase 2, before this
+// transaction opened (composeReviewAttempt): this function decides and
+// reads nothing of it, it only persists it.
 //
 // # Which of createTurnLocked's own extra logic is duplicated here, and why
 //
@@ -1106,31 +845,11 @@ func (a *Actor) composeAutoRetriggerPrompt(ctx context.Context, repoFullName str
 // (a signal with no meaning for a review-only session) and can rewrite
 // prompt/model/effort via a step's own PromptTemplate, which risks
 // silently reshaping the carefully delimited §22.1/§22.3/verdict-tool-
-// instructions text composeAutoRetriggerPrompt just built, in ways no
+// instructions text composeReviewAttempt just built, in ways no
 // test in this codebase exercises today. Left as a documented, deliberate
 // omission (rereview finding 9) rather than a speculative rewrite of this
 // file's own prompt-composition contract.
-// reviewDepth/reviewDepthDecision/modelID/effort (§26.3) are
-// decision's own finalReviewDepth/reviewDepthDecisionJSON/triageModelID/
-// triageEffort fields, already computed and FLOORED (§24) by
-// handleReviewRetriggerDebounceTimer before this function's own caller
-// (finishReviewRetrigger) ever runs -- this function does no further
-// triage computation of its own, it only persists what was already
-// decided, mirroring headSHA's own identical "already resolved
-// upstream, just persisted here" shape.
-// reviewVerdictContextJSON (§21.1's amendment) mirrors headSHA's own
-// identical "already resolved by this function's one caller,
-// finishReviewRetrigger, just persisted here" shape -- see that call
-// site's own doc comment for the full "why".
-func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision *reviewRetriggerDecision, prompt string, headSHA string, reviewVerdictContextJSON []byte, admission sessionguard.Admission) error {
-	var reviewDepth *string
-	if decision.finalReviewDepth != "" {
-		reviewDepth = &decision.finalReviewDepth
-	}
-	// knowledgeMode (§31.2) is unconditionally knowledge.ModeA today --
-	// see that constant's own doc comment for why (the admin-facing
-	// mode switch does not exist yet).
-	knowledgeMode := knowledge.ModeA
+func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision *reviewRetriggerDecision, attempt reviewattempt.Attempt, admission sessionguard.Admission) error {
 	// correlationID (§12.2 item 1's own session-rail gap, migrations/
 	// 000121_turns_correlation_id.up.sql): the debounce timer firing here
 	// carries no live request of its own, so this is nil (an honest "no
@@ -1144,19 +863,17 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 	created, err := a.stores.turn.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:               a.sessionID,
 		Status:                  sqlcgen.TurnStatusPending,
-		Prompt:                  &prompt,
-		ModelID:                 decision.triageModelID,
-		Effort:                  decision.triageEffort,
+		Prompt:                  &attempt.Prompt,
+		ModelID:                 attempt.ModelID,
+		Effort:                  attempt.Effort,
 		PlanMode:                false,
-		ReviewHeadSha:           &headSHA,
-		ReviewDepth:             reviewDepth,
-		ReviewDepthDecision:     decision.reviewDepthDecisionJSON,
-		ReviewKnowledgeMode:     &knowledgeMode,
-		ReviewKnowledgeDecision: decision.knowledgeDecisionJSON,
-		ReviewVerdictContext:    reviewVerdictContextJSON,
-		// ReviewGivenFindings (§22.1.2's amendment): the identities the
-		// prompt's already-answered block lists, composed in phase 2.
-		ReviewGivenFindings: decision.givenFindings,
+		ReviewHeadSha:           &attempt.Context.HeadSHA,
+		ReviewDepth:             &attempt.Depth,
+		ReviewDepthDecision:     attempt.DepthDecision,
+		ReviewKnowledgeMode:     &attempt.KnowledgeMode,
+		ReviewKnowledgeDecision: attempt.KnowledgeDecision,
+		ReviewVerdictContext:    attempt.VerdictContext,
+		ReviewGivenFindings:     attempt.GivenFindings,
 		// IsReviewAttempt: true (finding A4) -- §24's own automatic
 		// push-triggered retrigger is, by construction, always a genuine
 		// review attempt.
@@ -1175,7 +892,7 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 	if err := auditlog.Record(ctx, a.stores.auditLog.WithTx(tx), pgtype.UUID{}, "turn.create", "turn", created.ID.String(), map[string]any{
 		"session_id": a.sessionID.String(),
 		"trigger":    "review_auto_retrigger",
-		"head_sha":   headSHA,
+		"head_sha":   attempt.Context.HeadSHA,
 		"repo":       decision.repoFullName,
 		"pr_number":  decision.prNumber,
 	}); err != nil {

@@ -10,7 +10,7 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
-## [1.75.2]
+## [1.76.1]
 
 ### manifest.json
 
@@ -29,6 +29,33 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   `OpenCodeConfig` and `PutOpenCodeConfigRequest`. The same routes under
   `agent-config`, with `AgentConfig` and `PutAgentConfigRequest`, carry what
   any runtime reads: MCP servers and instructions.
+
+## [1.76.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.2, §50.4): `ModelRouterChoices` and
+  `ModelRouterChoice`, what a new version of the model router's parameters
+  may name: every model a level or a fallback may name, with the efforts it
+  serves, the providers the rater may run on, and the default instruction.
+- Changed: `ModelRouter`'s description no longer says the trigger cannot be
+  set to `enforcing`, which it can since 1.67.0. No shape changes: PATCH
+  (row 35).
+- Two `$defs` entries added, reached by no request: MINOR (row 32).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/choices`. One route added: MINOR
+  (row 41).
+
+## [1.75.2]
+
+### rest/v1/dtos.schema.json
+
+- Changed, a description only (PATCH, row 35):
+  `ReviewEngineModels.counterReviewer` is also null on the deep path when no
+  known model wrote the pull request, or when the session's credentials could
+  not be read: the counter-review then runs on the primary model.
 
 ## [1.75.1]
 

@@ -12,6 +12,11 @@ import (
 	"time"
 )
 
+// waitForSignal is the shell loop a process waits for its signal in. It lasts
+// at least 30s, longer than any assertion here waits, then ends: a run that
+// is interrupted before its stop leaves nothing running for good.
+const waitForSignal = `i=0; while [ $i -lt 600 ]; do i=$((i+1)); sleep 0.05; done`
+
 // spawnShell spawns `/bin/sh -c script` under sup, failing the test
 // immediately on a Spawn error. /bin/sh is always present on both macOS
 // and Linux CI runners.
@@ -26,7 +31,7 @@ func spawnShell(t *testing.T, sup *Supervisor, script string) *Process {
 }
 
 // spawnTrapped spawns a shell that runs setup, which ends by setting its
-// TERM trap, then loops until a signal ends it. It returns only once the
+// TERM trap, then runs waitForSignal. It returns only once the
 // shell has written a file after setup, so the trap is in place: a SIGTERM
 // that arrives earlier kills the shell at once, and Stop returns without
 // ever meeting the leader the test describes.
@@ -34,7 +39,7 @@ func spawnTrapped(t *testing.T, sup *Supervisor, setup string) *Process {
 	t.Helper()
 
 	readyFile := filepath.Join(t.TempDir(), "ready")
-	proc := spawnShell(t, sup, fmt.Sprintf(`%s; echo $$ > '%s'; while true; do :; done`, setup, readyFile))
+	proc := spawnShell(t, sup, fmt.Sprintf(`%s; echo $$ > '%s'; %s`, setup, readyFile, waitForSignal))
 	waitForChildPID(t, readyFile)
 	return proc
 }
@@ -146,7 +151,7 @@ func TestWait_ContextDeadlineExceeded(t *testing.T) {
 	t.Parallel()
 
 	sup := New()
-	proc := spawnShell(t, sup, `trap "exit 0" TERM; while true; do :; done`)
+	proc := spawnShell(t, sup, `trap "exit 0" TERM; `+waitForSignal)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -232,7 +237,7 @@ func TestStop_ProcessGroupKill(t *testing.T) {
 
 	// The parent shell backgrounds a `sleep`, records its pid, then
 	// ignores SIGTERM itself (only then: a child inherits an ignored
-	// signal) and busy-loops -- so it survives the initial
+	// signal) and loops -- so it survives the initial
 	// SIGTERM and requires SIGKILL escalation, while its backgrounded
 	// child does NOT ignore SIGTERM (default disposition) and dies
 	// straight from the group signal, proving the signal reaches the
@@ -334,16 +339,11 @@ func TestStop_ProcessGroupKill_LeaderExitsDuringGrace(t *testing.T) {
 	sup := New()
 	stubbornPIDFile := filepath.Join(t.TempDir(), "stubbornpid")
 
-	// sleep 0.05 instead of a tight `while true; do :; done` busy-loop:
-	// keeps this test's own CPU footprint low without weakening what it
-	// proves -- SIGKILL is unblockable and kills the descendant regardless
-	// of what its loop body does between iterations, and the shell's TERM
-	// trap (or lack thereof) is checked between commands either way.
 	script := fmt.Sprintf(
-		`sh -c 'trap "" TERM; echo $$ > %s; while true; do sleep 0.05; done' &
+		`sh -c 'trap "" TERM; echo $$ > %s; %s' &
 trap "exit 0" TERM
-while true; do sleep 0.05; done`,
-		stubbornPIDFile,
+%s`,
+		stubbornPIDFile, waitForSignal, waitForSignal,
 	)
 	proc := spawnShell(t, sup, script)
 
@@ -404,7 +404,7 @@ func TestProcess_Exited(t *testing.T) {
 	t.Parallel()
 
 	sup := New()
-	proc := spawnShell(t, sup, `trap "exit 0" TERM; while true; do :; done`)
+	proc := spawnShell(t, sup, `trap "exit 0" TERM; `+waitForSignal)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

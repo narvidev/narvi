@@ -837,6 +837,14 @@ type Timeouts struct {
 	// reaped within its own grace.
 	ProcessOutputWaitDelay time.Duration
 
+	// ProcessGroupPollInterval is how often sandbox-agent's supervisor
+	// asks the kernel, while it stops a process group whose leader has
+	// already exited, whether the group still exists, so the stop ends with
+	// its last member rather than with its whole grace. Not specified in
+	// the plan; chosen as 10ms: each look is one signal 0. Strictly below
+	// ProcessStopGracePeriod.
+	ProcessGroupPollInterval time.Duration
+
 	// SupervisorShutdownTimeout is the outer bound across ALL of
 	// sandbox-agent's supervised processes during its own bounded
 	// shutdown (Supervisor.StopAll), distinct from the per-process
@@ -1585,6 +1593,15 @@ type Timeouts struct {
 	// an explicit figure in the plan; chosen as 5 minutes, matching
 	// Slack's own commonly recommended replay window.
 	WebhookTimestampFreshnessWindow time.Duration
+
+	// WebhookClaimReleaseTimeout bounds giving back the claim of a webhook
+	// delivery that could not be processed (postgres.WebhookDeliveryStore's
+	// and LinearAgentSessionStore's Release). The release is detached from
+	// the request: a provider that hangs up cancels it, and a claim left
+	// behind would have every redelivery skipped as a duplicate. Standalone.
+	// Not specified in the plan; 5s for one DELETE by primary key, the wait
+	// for a pool connection included.
+	WebhookClaimReleaseTimeout time.Duration
 
 	// --- §8.10 standalone additions ("Linear ingress", §8.10): no
 	// ordering relationship with either invariant chain above (or with any
@@ -2651,6 +2668,14 @@ type Timeouts struct {
 	// comment): a timeout here degrades to "no pre-fetched diff", never a
 	// reason to fail the review session's own turn creation.
 	GitHubPRDiffTimeout time.Duration
+
+	// GitHubConventionsTimeout bounds reading a repository's conventions
+	// files for a review (internal/app/reviewattempt.ReadConventions): the
+	// default branch's commit when it is not already known, then the files,
+	// at once. Standalone. Not specified in the plan; 10s, GitHubGetPRTimeout's
+	// figure for a lightweight GET: the reads are small and, past it, the
+	// review runs without its bundle, never late.
+	GitHubConventionsTimeout time.Duration
 
 	// --- §15 standalone addition ("release PR review", §15.2): no
 	// ordering relationship with either invariant chain above (or with any
@@ -4890,6 +4915,40 @@ type Timeouts struct {
 	// ever count as in flight, and MinTimeoutMargin below TurnDeadline, how
 	// long an attempt's tokens last.
 	ModelRelayCallTimeout time.Duration
+	// ModelRelayIdleTimeout is how long the relay waits for the provider
+	// before it ends the call: for its answer to begin, once it has the
+	// request, then for each next byte, and for the whole of an error's body.
+	// 5 minutes: a long thinking is told by the provider's own pings, and
+	// what says nothing for that long is not coming back. Validate keeps it
+	// positive and MinTimeoutMargin below ModelRelayCallTimeout.
+	ModelRelayIdleTimeout time.Duration
+	// ModelRelayPingInterval is how long a connection to the provider may be
+	// silent before the relay asks, by an HTTP/2 ping, whether it is still
+	// there, and ModelRelayPingTimeout how long it has to say so before it is
+	// closed. 15 seconds each. Calls share a connection: without them, a
+	// dead one takes every call after it, each charged its reservation, until
+	// the system gives it up. Validate keeps both positive, a zero being no
+	// ping at all, and their sum MinTimeoutMargin below
+	// ModelRelayIdleTimeout, or a call would be given up before its
+	// connection is.
+	ModelRelayPingInterval time.Duration
+	ModelRelayPingTimeout  time.Duration
+	// ModelRelayKeepAliveInterval is how often the relay writes to a host it
+	// has had nothing to send, so no proxy in between takes the call for
+	// dead. 15 seconds, well under the 60 seconds of silence a common proxy
+	// allows. Validate keeps it positive, a ticker's need, and
+	// MinTimeoutMargin below ModelRelayIdleTimeout.
+	ModelRelayKeepAliveInterval time.Duration
+	// ModelRelaySettleTimeout bounds the write of a call's cost, made even
+	// when the host has gone. 5 seconds, for a write of milliseconds that can
+	// wait for its attempt's lock. Validate keeps it positive.
+	ModelRelaySettleTimeout time.Duration
+	// ModelRelayDrainGrace is how long the calls in progress have to finish
+	// once this process shuts down, before the relay ends them itself and
+	// records them. 3 seconds. Validate keeps it positive, and its sum with
+	// ModelRelaySettleTimeout below ShutdownGracePeriod: a call cut later
+	// would stay open in the ledger and hold its attempt's place.
+	ModelRelayDrainGrace time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5166,11 +5225,12 @@ func DefaultTimeouts() Timeouts {
 		ActorLockServerKeepaliveInterval: 5 * time.Second,  // not specified; chosen
 		ActorLockServerKeepaliveCount:    3,                // not specified; chosen -- a reap time of 25 s, under TimerClaimDuration
 
-		HookTimeout:               10 * time.Minute, // not specified; chosen generously (setup.sh may install deps)
-		ProcessStopGracePeriod:    10 * time.Second, // not specified; chosen
-		ProcessOutputWaitDelay:    2 * time.Second,  // not specified; chosen, see the field's doc comment
-		SupervisorShutdownTimeout: 30 * time.Second, // not specified; chosen
-		RepoSHADiscoveryTimeout:   5 * time.Second,  // not specified; chosen
+		HookTimeout:               10 * time.Minute,      // not specified; chosen generously (setup.sh may install deps)
+		ProcessStopGracePeriod:    10 * time.Second,      // not specified; chosen
+		ProcessOutputWaitDelay:    2 * time.Second,       // not specified; chosen, see the field's doc comment
+		ProcessGroupPollInterval:  10 * time.Millisecond, // not specified; chosen
+		SupervisorShutdownTimeout: 30 * time.Second,      // not specified; chosen
+		RepoSHADiscoveryTimeout:   5 * time.Second,       // not specified; chosen
 
 		ServiceReadinessTimeout:      30 * time.Second,       // not specified; chosen
 		ServiceReadinessPollInterval: 250 * time.Millisecond, // not specified; chosen
@@ -5250,6 +5310,7 @@ func DefaultTimeouts() Timeouts {
 		GitSyncStepTimeout: 30 * time.Second, // not specified; chosen, generous for a local-only stash/checkout/pop step without stalling boot
 
 		WebhookTimestampFreshnessWindow: 5 * time.Minute, // not specified; chosen, matches Slack's own commonly recommended replay window
+		WebhookClaimReleaseTimeout:      5 * time.Second, // not specified; chosen, see its doc comment
 
 		LinearWebhookTimestampWindow:  60 * time.Second, // Linear's own docs, explicit ("within a minute")
 		LinearOutboundActivityTimeout: 3 * time.Second,  // not specified; chosen, comfortably below Linear's own 5s webhook-response requirement
@@ -5302,6 +5363,8 @@ func DefaultTimeouts() Timeouts {
 		OTelShutdownTimeout: 10 * time.Second, // audit-remediation batch B7; not specified, chosen -- matches ShutdownGracePeriod/ProcessStopGracePeriod's own precedent
 
 		GitHubActorNoticeTTL: 24 * time.Hour, // batch fix/deny-unlinked-github-actors; not specified, chosen -- see field doc comment for why this is a DISTINCT constant from IdentityLinkPromptTTL despite sharing its value
+
+		GitHubConventionsTimeout: 10 * time.Second, // §26.4, not specified; chosen, see its doc comment
 
 		GitHubPRDiffTimeout: 20 * time.Second, // not specified (this value postdates the plan); chosen, double GitHubGetPRTimeout's own 10s -- generous for a real, possibly-large diff transfer
 
@@ -5509,7 +5572,13 @@ func DefaultTimeouts() Timeouts {
 		RequestSegmentSendBudget:  time.Second,         // §52.4; chosen
 		PiSpoolRemovalTimeout:     2 * time.Second,     // §52.4; chosen
 
-		ModelRelayCallTimeout: 15 * time.Minute, // §45.5; chosen
+		ModelRelayCallTimeout:       15 * time.Minute, // §45.5; chosen
+		ModelRelayIdleTimeout:       5 * time.Minute,  // §45.5; chosen
+		ModelRelayPingInterval:      15 * time.Second, // §45.5; chosen
+		ModelRelayPingTimeout:       15 * time.Second, // §45.5; chosen
+		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
+		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
+		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
 	}
 }
 
@@ -5746,6 +5815,9 @@ func (t Timeouts) Validate() error {
 	// §51.5: a zero bound would fail every read of the stall gauges, and
 	// their alerts would fall silent with nothing else wrong.
 	mustBePositive("StallReadTimeout", t.StallReadTimeout)
+	// A zero one would release no claim: every delivery that failed would be
+	// skipped when it is sent again.
+	mustBePositive("WebhookClaimReleaseTimeout", t.WebhookClaimReleaseTimeout)
 
 	// §21.2's required checks: a zero bound would fail every read of a
 	// base's requirements, and every pull request would read ineligible
@@ -5800,6 +5872,27 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ModelRelayCallTimeout", t.ModelRelayCallTimeout)
 	check("TurnDeadline > ModelRelayCallTimeout",
 		"TurnDeadline", t.TurnDeadline, "ModelRelayCallTimeout", t.ModelRelayCallTimeout)
+	mustBePositive("ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	check("ModelRelayCallTimeout > ModelRelayIdleTimeout",
+		"ModelRelayCallTimeout", t.ModelRelayCallTimeout, "ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	mustBePositive("ModelRelayPingInterval", t.ModelRelayPingInterval)
+	mustBePositive("ModelRelayPingTimeout", t.ModelRelayPingTimeout)
+	check("ModelRelayIdleTimeout > ModelRelayPingInterval + ModelRelayPingTimeout",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayPingInterval + ModelRelayPingTimeout", t.ModelRelayPingInterval+t.ModelRelayPingTimeout)
+	mustBePositive("ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	check("ModelRelayIdleTimeout > ModelRelayKeepAliveInterval",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	mustBePositive("ModelRelaySettleTimeout", t.ModelRelaySettleTimeout)
+	mustBePositive("ModelRelayDrainGrace", t.ModelRelayDrainGrace)
+	if t.ModelRelayDrainGrace+t.ModelRelaySettleTimeout >= t.ShutdownGracePeriod {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserField:  "ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserValue:  t.ModelRelayDrainGrace + t.ModelRelaySettleTimeout,
+			GreaterField: "ShutdownGracePeriod",
+			GreaterValue: t.ShutdownGracePeriod,
+		})
+	}
 
 	// §3.3's prompt receipts: a zero window re-sends nothing, ever; one at or
 	// past TurnDeadline would re-send a prompt with no budget left before its
@@ -6226,6 +6319,10 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ProcessOutputWaitDelay", t.ProcessOutputWaitDelay)
 	strictlyBelow("ProcessStopGracePeriod > ProcessOutputWaitDelay",
 		"ProcessOutputWaitDelay", t.ProcessOutputWaitDelay, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
+	// See ProcessGroupPollInterval's doc comment.
+	mustBePositive("ProcessGroupPollInterval", t.ProcessGroupPollInterval)
+	strictlyBelow("ProcessStopGracePeriod > ProcessGroupPollInterval",
+		"ProcessGroupPollInterval", t.ProcessGroupPollInterval, "ProcessStopGracePeriod", t.ProcessStopGracePeriod)
 	strictlyBelow("MCPWaitMaxDuration > MCPWaitPollInterval",
 		"MCPWaitPollInterval", t.MCPWaitPollInterval, "MCPWaitMaxDuration", t.MCPWaitMaxDuration)
 	if t.MCPWaitPollInterval > t.MCPStatusDelayFloor {

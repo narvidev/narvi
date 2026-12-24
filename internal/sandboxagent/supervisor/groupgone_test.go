@@ -55,7 +55,7 @@ func TestSignalGroup_AGroupWhoseOnlyMemberExitedIsStopped(t *testing.T) {
 	t.Cleanup(func() { _ = cmd.Wait() })
 	time.Sleep(200 * time.Millisecond) // the shell exits at once; nothing reaps it yet
 
-	if err := signalGroup(cmd.Process.Pid, syscall.SIGTERM); err != nil {
+	if err := (&Process{pgid: cmd.Process.Pid, kill: syscall.Kill}).signalGroup(syscall.SIGTERM); err != nil {
 		t.Errorf("signalGroup on a group whose only member exited = %v, want nil: the group is stopped", err)
 	}
 }

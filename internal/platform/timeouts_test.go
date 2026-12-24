@@ -780,6 +780,9 @@ func TestDefaultTimeouts_Step31StandaloneField(t *testing.T) {
 	if to.WebhookTimestampFreshnessWindow != 5*time.Minute {
 		t.Errorf("WebhookTimestampFreshnessWindow = %v, want %v", to.WebhookTimestampFreshnessWindow, 5*time.Minute)
 	}
+	if to.WebhookClaimReleaseTimeout != 5*time.Second {
+		t.Errorf("WebhookClaimReleaseTimeout = %v, want %v", to.WebhookClaimReleaseTimeout, 5*time.Second)
+	}
 
 	if err := to.Validate(); err != nil {
 		t.Fatalf("Validate() = %v, want nil (this field must not disturb either invariant chain)", err)
@@ -1573,6 +1576,58 @@ func TestModelRelayCallTimeout(t *testing.T) {
 	}
 }
 
+// TestModelRelayTimeouts pins the relay's other waits and the links Validate
+// keeps between them (technical plan §45.5).
+func TestModelRelayTimeouts(t *testing.T) {
+	t.Parallel()
+
+	to := platform.DefaultTimeouts()
+	for _, tc := range []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{"ModelRelayIdleTimeout", to.ModelRelayIdleTimeout, 5 * time.Minute},
+		{"ModelRelayPingInterval", to.ModelRelayPingInterval, 15 * time.Second},
+		{"ModelRelayPingTimeout", to.ModelRelayPingTimeout, 15 * time.Second},
+		{"ModelRelayKeepAliveInterval", to.ModelRelayKeepAliveInterval, 15 * time.Second},
+		{"ModelRelaySettleTimeout", to.ModelRelaySettleTimeout, 5 * time.Second},
+		{"ModelRelayDrainGrace", to.ModelRelayDrainGrace, 3 * time.Second},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(*platform.Timeouts)
+		want string
+	}{
+		{"an idle wait of none", func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = 0 }, "ModelRelayIdleTimeout"},
+		{"an idle wait as long as the call", func(to *platform.Timeouts) { to.ModelRelayIdleTimeout = to.ModelRelayCallTimeout }, "ModelRelayCallTimeout > ModelRelayIdleTimeout"},
+		{"no ping", func(to *platform.Timeouts) { to.ModelRelayPingInterval = 0 }, "ModelRelayPingInterval"},
+		{"no time to answer a ping", func(to *platform.Timeouts) { to.ModelRelayPingTimeout = 0 }, "ModelRelayPingTimeout"},
+		{"a dead connection found after the idle wait", func(to *platform.Timeouts) { to.ModelRelayPingInterval = to.ModelRelayIdleTimeout }, "ModelRelayIdleTimeout > ModelRelayPingInterval + ModelRelayPingTimeout"},
+		{"no pause between two comments", func(to *platform.Timeouts) { to.ModelRelayKeepAliveInterval = 0 }, "ModelRelayKeepAliveInterval"},
+		{"a comment after the idle wait", func(to *platform.Timeouts) { to.ModelRelayKeepAliveInterval = to.ModelRelayIdleTimeout }, "ModelRelayIdleTimeout > ModelRelayKeepAliveInterval"},
+		{"no time to record", func(to *platform.Timeouts) { to.ModelRelaySettleTimeout = 0 }, "ModelRelaySettleTimeout"},
+		{"no time to finish", func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 0 }, "ModelRelayDrainGrace"},
+		{"both as long as the shutdown", func(to *platform.Timeouts) {
+			to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout
+		}, "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout"},
+	} {
+		to := platform.DefaultTimeouts()
+		tc.edit(&to)
+		if err := to.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: Validate() = %v, want it to name %q", tc.name, err, tc.want)
+		}
+	}
+	to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout - time.Millisecond
+	if err := to.Validate(); err != nil {
+		t.Errorf("Validate() = %v just under the shutdown, want nil", err)
+	}
+}
+
 // TestValidate_ReportsAllViolations proves Validate collects every broken
 // link (via errors.Join) rather than stopping at the first one.
 func TestValidate_ReportsAllViolations(t *testing.T) {
@@ -1679,6 +1734,11 @@ func TestDefaultTimeouts_Step173StandaloneField(t *testing.T) {
 	}
 	if to.GitHubResolveBaseBranchSHATimeout != 10*time.Second {
 		t.Errorf("GitHubResolveBaseBranchSHATimeout = %v, want %v", to.GitHubResolveBaseBranchSHATimeout, 10*time.Second)
+	}
+
+	// The conventions files a review's bundle carries (§26.4), standalone too.
+	if to.GitHubConventionsTimeout != 10*time.Second {
+		t.Errorf("GitHubConventionsTimeout = %v, want %v", to.GitHubConventionsTimeout, 10*time.Second)
 	}
 
 	if to.DecisionInboxResolveBranchSHATimeout <= 0 {
@@ -1836,6 +1896,11 @@ func TestValidate_RequiresPositiveFields(t *testing.T) {
 			name:      "StallReadTimeout == 0",
 			mutate:    func(to *platform.Timeouts) { to.StallReadTimeout = 0 },
 			wantField: "StallReadTimeout",
+		},
+		{
+			name:      "WebhookClaimReleaseTimeout == 0",
+			mutate:    func(to *platform.Timeouts) { to.WebhookClaimReleaseTimeout = 0 },
+			wantField: "WebhookClaimReleaseTimeout",
 		},
 		{
 			name:      "ClientWSAccessRecheckInterval == 0",
@@ -4958,6 +5023,28 @@ func TestValidate_ProcessOutputWaitDelay(t *testing.T) {
 				t.Fatalf("Validate() = %v, want nil", err)
 			}
 		})
+	}
+}
+
+// TestValidate_ProcessGroupPollInterval: a stop looks at the members a
+// leader left behind every 10ms by default, always, and within its grace.
+func TestValidate_ProcessGroupPollInterval(t *testing.T) {
+	t.Parallel()
+
+	if got := platform.DefaultTimeouts().ProcessGroupPollInterval; got != 10*time.Millisecond {
+		t.Errorf("ProcessGroupPollInterval = %v, want 10ms", got)
+	}
+	never := platform.DefaultTimeouts()
+	never.ProcessGroupPollInterval = 0
+	var pos *platform.TimeoutMustBePositiveError
+	if err := never.Validate(); !errors.As(err, &pos) || pos.Field != "ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want a zero ProcessGroupPollInterval refused", err)
+	}
+	once := platform.DefaultTimeouts()
+	once.ProcessGroupPollInterval = once.ProcessStopGracePeriod
+	var inv *platform.TimeoutInvariantError
+	if err := once.Validate(); !errors.As(err, &inv) || inv.Chain != "ProcessStopGracePeriod > ProcessGroupPollInterval" {
+		t.Errorf("Validate() = %v, want an interval as long as the grace refused", err)
 	}
 }
 
