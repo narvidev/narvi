@@ -112,9 +112,9 @@ func TestGitHubIntegration_MentionPromptIsTheSharedComposition(t *testing.T) {
 				fetched = reviewcontext.ApplyReviewDepth(fetched, domainreviewtriage.DefaultConfig(), domainreviewtriage.ReviewDepth(*depth))
 			}
 			want := reviewcontext.ReviewPromptBlocks{
-				AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{{
+				AlreadyAnswered: reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{{
 					IdentityHash: finding.IdentityHash, FilePath: finding.FilePath, Description: finding.Description, Status: reviewpost.FindingStatusOpen,
-				}}, fetched.ChangedPaths, fetched.DiffTruncated),
+				}}, fetched.ChangedPaths, fetched.DiffTruncated)),
 				PriorDecisions: knowledge.RenderPriorDecisionsBlock([]knowledge.Candidate{{
 					PRNumber: otherPR, Decision: decision.Decision, RejectedAlternative: decision.RejectedAlternative, ConventionConformance: decision.ConventionConformance,
 				}}),

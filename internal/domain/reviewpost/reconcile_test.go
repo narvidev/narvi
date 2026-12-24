@@ -8,16 +8,16 @@ import (
 )
 
 func TestRenderAlreadyAnsweredFacts_EmptyReturnsEmptyString(t *testing.T) {
-	if got := reviewpost.RenderAlreadyAnsweredFacts(nil, nil, false); got != "" {
+	if got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(nil, nil, false)); got != "" {
 		t.Errorf("RenderAlreadyAnsweredFacts(nil, nil, false) = %q, want empty string", got)
 	}
-	if got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{}, nil, false); got != "" {
+	if got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{}, nil, false)); got != "" {
 		t.Errorf("RenderAlreadyAnsweredFacts([], nil, false) = %q, want empty string", got)
 	}
 	// An empty-but-non-nil findings slice with a real changedPaths list
 	// still short-circuits on the same len(findings) == 0 check -- the
 	// retirement machinery never even runs.
-	if got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{}, []string{"a.go"}, false); got != "" {
+	if got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{}, []string{"a.go"}, false)); got != "" {
 		t.Errorf("RenderAlreadyAnsweredFacts([], [a.go], false) = %q, want empty string", got)
 	}
 }
@@ -42,7 +42,7 @@ func TestRenderAlreadyAnsweredFacts_RendersEveryFindingAndRebuttal(t *testing.T)
 		},
 	}
 
-	got := reviewpost.RenderAlreadyAnsweredFacts(findings, nil, false)
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, nil, false))
 
 	for _, want := range []string{
 		"internal/foo/bar.go",
@@ -77,7 +77,7 @@ func TestRenderAlreadyAnsweredFacts_OpenFindingOmitsRebuttalText(t *testing.T) {
 		},
 	}
 
-	got := reviewpost.RenderAlreadyAnsweredFacts(findings, nil, false)
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, nil, false))
 	if strings.Contains(got, leftover) {
 		t.Errorf("RenderAlreadyAnsweredFacts() rendered rebuttal text for a non-rebutted finding:\n%s", got)
 	}
@@ -87,9 +87,9 @@ func TestRenderAlreadyAnsweredFacts_OpenFindingOmitsRebuttalText(t *testing.T) {
 // internal/domain/review's own diff/stack delimiter discipline: the
 // rendered block is wrapped in a fixed, recognizable open/close tag pair.
 func TestRenderAlreadyAnsweredFacts_IsWrappedInADelimitedBlock(t *testing.T) {
-	got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{
 		{IdentityHash: "abc", FilePath: "a.go", Description: "x", Status: reviewpost.FindingStatusOpen},
-	}, nil, false)
+	}, nil, false))
 
 	open := "<already_answered_findings>"
 	closeTag := "</already_answered_findings>"
@@ -178,7 +178,7 @@ func TestRenderAlreadyAnsweredFacts_Retirement(t *testing.T) {
 					Status:       reviewpost.FindingStatusOpen,
 				},
 			}
-			got := reviewpost.RenderAlreadyAnsweredFacts(findings, tt.changedPaths, tt.diffTruncated)
+			got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, tt.changedPaths, tt.diffTruncated))
 
 			// "RETIRED:" (with the colon) is the per-finding annotation's
 			// own marker -- distinct from the block's fixed header
@@ -217,7 +217,7 @@ func TestRenderAlreadyAnsweredFacts_RetirementNeverAppliesJudgement(t *testing.T
 
 	// internal/foo.go left the diff entirely -- both findings on it
 	// retire together, regardless of their differing descriptions.
-	got := reviewpost.RenderAlreadyAnsweredFacts(findings, []string{"internal/bar.go"}, false)
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, []string{"internal/bar.go"}, false))
 
 	if strings.Count(got, "RETIRED:") != 2 {
 		t.Errorf("RenderAlreadyAnsweredFacts() = %q, want exactly 2 RETIRED markers (one per finding on the out-of-diff file)", got)
@@ -239,7 +239,7 @@ func TestRenderAlreadyAnsweredFacts_DiffTruncatedNeverRetiresAnything(t *testing
 	// changedPaths reflects only the truncated PREFIX of the real diff --
 	// internal/auth/token.go is genuinely still changed, it simply sorted
 	// past the cut and never made it into this partial list.
-	got := reviewpost.RenderAlreadyAnsweredFacts(findings, []string{"vendor/aaa_padding_asset.bin"}, true)
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, []string{"vendor/aaa_padding_asset.bin"}, true))
 
 	if strings.Contains(got, "RETIRED:") {
 		t.Errorf("RenderAlreadyAnsweredFacts() retired a finding against a TRUNCATED diff's own partial changedPaths -- want no retirement at all; got:\n%s", got)
@@ -293,7 +293,7 @@ func TestRenderAlreadyAnsweredFacts_PathVocabularyReconciliation(t *testing.T) {
 			findings := []reviewpost.ReconciledFinding{
 				{IdentityHash: "abc123", FilePath: tt.filePath, Description: "some finding", Status: reviewpost.FindingStatusOpen},
 			}
-			got := reviewpost.RenderAlreadyAnsweredFacts(findings, changedPaths, false)
+			got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired(findings, changedPaths, false))
 
 			gotRetired := strings.Contains(got, "RETIRED:")
 			if gotRetired != tt.wantRetired {
@@ -313,9 +313,9 @@ func TestRenderAlreadyAnsweredFacts_PathVocabularyReconciliation(t *testing.T) {
 // with that id.
 func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
 	hash := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	got := reviewpost.RenderAlreadyAnsweredFacts([]reviewpost.ReconciledFinding{
+	got := reviewpost.RenderAlreadyAnsweredFacts(reviewpost.MarkRetired([]reviewpost.ReconciledFinding{
 		{IdentityHash: hash, FilePath: "a.go", Description: "x", Status: reviewpost.FindingStatusOpen},
-	}, nil, false)
+	}, nil, false))
 	head, _, ok := strings.Cut(got, "<already_answered_findings>")
 	if !ok {
 		t.Fatalf("no delimited block:\n%s", got)
@@ -333,5 +333,21 @@ func TestRenderAlreadyAnsweredFacts_StatesTheOutcomeRule(t *testing.T) {
 	}
 	if !strings.Contains(got, "id: "+hash[:reviewpost.FindingOutcomeIDLen]+")") {
 		t.Errorf("the finding is not listed by its %d-character id:\n%s", reviewpost.FindingOutcomeIDLen, got)
+	}
+}
+
+// TestMarkRetired_LeavesItsArgument pins that marking is a copy: a caller's
+// findings keep what they said, and a mark is settled anew each time.
+func TestMarkRetired_LeavesItsArgument(t *testing.T) {
+	findings := []reviewpost.ReconciledFinding{{FilePath: "gone.go"}, {FilePath: "live.go", Retired: true}}
+	got := reviewpost.MarkRetired(findings, []string{"live.go"}, false)
+	if !got[0].Retired || got[1].Retired {
+		t.Errorf("marked %v and %v, want the finding whose file left the diff alone", got[0].Retired, got[1].Retired)
+	}
+	if findings[0].Retired || !findings[1].Retired {
+		t.Error("MarkRetired changed the findings it was given")
+	}
+	if got := reviewpost.MarkRetired(findings, nil, false); got[0].Retired || got[1].Retired {
+		t.Error("with no list of changed paths, a finding is marked retired")
 	}
 }

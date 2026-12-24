@@ -59,8 +59,8 @@ var (
 //   - the encoded bundle against MaxBundleBytes, then decoded again with
 //     the generated type, which checks the rest of the contract: the
 //     required texts, the other patterns, the enums and the minimums. That
-//     refusal names no field, because the decoder's error can quote a
-//     value.
+//     refusal names the part of the bundle, not why, because the decoder's
+//     error can quote a value.
 func ValidateBundle(b restdtos.ReviewEngineBundle) error {
 	if string(b.Mode) != reviewengine.ModeWhole {
 		return bundleInvalid("mode", "not a mode this engine runs")
@@ -101,9 +101,41 @@ func ValidateBundle(b restdtos.ReviewEngineBundle) error {
 	}
 	var decoded restdtos.ReviewEngineBundle
 	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		return bundleInvalid("the bundle", "the contract's decoder refuses it")
+		return bundleInvalid(refusedField(b), "the contract's decoder refuses it")
 	}
 	return nil
+}
+
+// refusedField names the part of b the contract's decoder refuses, each
+// decoded on its own: the decoder's own error can quote a value.
+func refusedField(b restdtos.ReviewEngineBundle) string {
+	for _, part := range []struct {
+		field          string
+		value, decoded any
+	}{
+		{"request.trigger", b.Request.Trigger, new(restdtos.ReviewEngineInvocationTrigger)},
+		{"request", b.Request, new(restdtos.ReviewEngineInvocation)},
+		{"pullRequest", b.PullRequest, new(restdtos.ReviewEnginePullRequest)},
+		{"base", b.Base, new(restdtos.ReviewEngineBase)},
+		{"stack", b.Stack, new(*restdtos.ReviewEngineBundleStack)},
+		{"diff", b.Diff, new(*restdtos.ReviewEngineBundleDiff)},
+		{"models", b.Models, new(restdtos.ReviewEngineModels)},
+		{"budget", b.Budget, new(restdtos.ReviewEngineBudget)},
+		{"alreadyAnswered", b.AlreadyAnswered, new([]restdtos.ReviewEngineAnsweredFinding)},
+		{"falsePositivePatterns", b.FalsePositivePatterns, new([]restdtos.ReviewEngineFalsePositivePattern)},
+		{"archDecisions", b.ArchDecisions, new([]restdtos.ReviewEngineArchDecision)},
+		{"conventions.defaultBranch", b.Conventions.DefaultBranch, new(restdtos.ReviewEngineBranch)},
+		{"conventions.files", b.Conventions.Files, new([]restdtos.ReviewEngineConventionsFile)},
+	} {
+		raw, err := json.Marshal(part.value)
+		if err == nil {
+			err = json.Unmarshal(raw, part.decoded)
+		}
+		if err != nil {
+			return part.field
+		}
+	}
+	return "the bundle"
 }
 
 // checkBundleCommits checks the head, and the two commits that may be null.

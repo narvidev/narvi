@@ -82,8 +82,8 @@ func estimateTokens(block string) int64 {
 
 // RecordKnowledgeBlockTokens emits §31.2's own three-number split for one
 // review turn's own assembled knowledge blocks -- falsePositiveBlock is
-// FetchFalsePositivePatterns' own return value, archDecisionsBlock is
-// FetchPriorArchDecisions' own returned block string, both already
+// falsepositive.RenderAdvisoryBlock's, archDecisionsBlock is
+// knowledge.RenderPriorDecisionsBlock's, both already
 // rendered (or "" when that source had nothing to inject) by the time the
 // caller has them in hand. Never returns anything and never blocks the
 // caller's own request path on a construction failure -- a nil histogram
