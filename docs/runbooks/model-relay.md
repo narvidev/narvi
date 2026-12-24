@@ -66,12 +66,20 @@ stays far lower.
   at least.
 - `token_*`: a host that calls for an attempt that ended or moved on. Nothing
   to do.
+- `replica_full`: see [Memory](#memory).
+- `shutting_down`: a call that came while a replica was stopping, on a deploy.
+  Nothing to do.
 
 ## Memory
 
-A replica holds 64 MiB of request bodies at most and relays 16 calls at once.
-Past either, a call is answered 503 and comes back by itself; if reviews wait
-on it, add a replica. One review takes half of each at most: past that it is
-answered 429 and counted as `calls_in_flight`. A body sent with no
-`Content-Length` counts as the longest: a proxy in front that removes the
-header has a review send its bodies one at a time.
+A replica holds 64 MiB of request bodies at most and relays 16 calls at once,
+each for as long as it lasts, up to 15 minutes. Past either, a call is answered
+503 and counted as `replica_full`. The engine tries again for a while, 14
+seconds with pi's own settings, then the review fails: add a replica as soon as
+that reason moves.
+
+One review takes half of each at most: past that it is answered 429 and counted
+as `calls_in_flight`. A body sent with no `Content-Length` counts as the longest
+until it is read: behind a proxy that removes the header, a review sends a body
+only once the provider has begun to answer the one before, and two reviews that
+send at once keep the others out.

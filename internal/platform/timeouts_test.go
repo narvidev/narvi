@@ -1589,6 +1589,7 @@ func TestModelRelayTimeouts(t *testing.T) {
 		{"ModelRelayDrainGrace", to.ModelRelayDrainGrace, 3 * time.Second},
 		{"ModelRelayBodyTimeout", to.ModelRelayBodyTimeout, time.Minute},
 		{"ModelRelayWriteTimeout", to.ModelRelayWriteTimeout, 30 * time.Second},
+		{"ModelRelayCutWriteTimeout", to.ModelRelayCutWriteTimeout, 500 * time.Millisecond},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("%s = %v, want %v", tc.name, tc.got, tc.want)
@@ -1610,9 +1611,10 @@ func TestModelRelayTimeouts(t *testing.T) {
 		{"no time to finish", func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 0 }, "ModelRelayDrainGrace"},
 		{"no time for a body", func(to *platform.Timeouts) { to.ModelRelayBodyTimeout = 0 }, "ModelRelayBodyTimeout"},
 		{"no time for a write", func(to *platform.Timeouts) { to.ModelRelayWriteTimeout = 0 }, "ModelRelayWriteTimeout"},
-		{"both as long as the shutdown", func(to *platform.Timeouts) {
-			to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout
-		}, "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout"},
+		{"no time for the last write", func(to *platform.Timeouts) { to.ModelRelayCutWriteTimeout = 0 }, "ModelRelayCutWriteTimeout"},
+		{"an ending as long as the shutdown", func(to *platform.Timeouts) {
+			to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout - 2*to.ModelRelayCutWriteTimeout
+		}, "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout + 2 ModelRelayCutWriteTimeout"},
 	} {
 		to := platform.DefaultTimeouts()
 		tc.edit(&to)
@@ -1620,7 +1622,7 @@ func TestModelRelayTimeouts(t *testing.T) {
 			t.Errorf("%s: Validate() = %v, want it to name %q", tc.name, err, tc.want)
 		}
 	}
-	to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout - time.Millisecond
+	to.ModelRelayDrainGrace = to.ShutdownGracePeriod - to.ModelRelaySettleTimeout - 2*to.ModelRelayCutWriteTimeout - time.Millisecond
 	if err := to.Validate(); err != nil {
 		t.Errorf("Validate() = %v just under the shutdown, want nil", err)
 	}

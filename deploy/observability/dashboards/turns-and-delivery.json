@@ -161,7 +161,7 @@
     {
       "id": "model-relay-refused-rate",
       "title": "Relayed requests refused (rate)",
-      "description": "Rate of model_relay_refused_total by reason (technical plan §45.5), each at no cost. unknown_field or not_allowed on every review: the engine's client sends something the relay has no rule for. ceiling or call_limit: reviews stop before their verdict. token_replaced or token_expired: a host still calling for an attempt that moved on.",
+      "description": "Rate of model_relay_refused_total by reason (technical plan §45.5), each at no cost. unknown_field or not_allowed on every review: the engine's client sends something the relay has no rule for. ceiling or call_limit: reviews stop before their verdict. replica_full: this replica has no room, and the reviews it sends back too long fail: add one. token_replaced or token_expired: a host still calling for an attempt that moved on.",
       "type": "counter_rate",
       "metrics": ["model_relay_refused_total"],
       "unit": "{request}/hour"

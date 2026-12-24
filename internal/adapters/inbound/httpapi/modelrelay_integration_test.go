@@ -14,13 +14,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/inbound/httpapi"
@@ -57,6 +60,7 @@ func answering(status int, body string) relayProvider {
 type relayRig struct {
 	t      *testing.T
 	pool   *pgxpool.Pool
+	relay  *modelrelay.Relay
 	srv    *httptest.Server
 	ledger *modelrelay.Service
 	turn   pgtype.UUID
@@ -76,30 +80,45 @@ func newRelayRig(t *testing.T, provider ports.ModelProvider, edit func(*platform
 	if _, err := credentials.Create(ctx, sqlcgen.ProviderCredentialScopeGlobal, nil, sqlcgen.ProviderCredentialProviderAnthropic, sealed); err != nil {
 		t.Fatalf("store the key: %v", err)
 	}
-	if err := r.pool.QueryRow(ctx, `
-		WITH s AS (INSERT INTO sessions (spawn_source) VALUES ('github') RETURNING id)
-		INSERT INTO turns (session_id, status, prompt) SELECT id, 'processing', 'review' FROM s RETURNING id`).Scan(&r.turn); err != nil {
-		t.Fatalf("insert a turn: %v", err)
-	}
 	timeouts := platform.DefaultTimeouts()
 	if edit != nil {
 		edit(&timeouts)
 	}
 	r.ledger = modelrelay.New(r.pool, narvipg.NewModelRelayStore(r.pool), timeouts, time.Now)
-	relay := modelrelay.NewRelay(r.ledger, modelrelay.Keys{
+	r.relay = modelrelay.NewRelay(r.ledger, modelrelay.Keys{
 		Sessions: narvipg.NewSessionStore(r.pool), PRSessions: narvipg.NewGitHubPRSessionStore(r.pool), Credentials: credentials, EncryptionKey: key,
 	}, modelcatalog.NewResolver("", 1), narvipg.NewAddedModelStore(r.pool), provider, timeouts)
-	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e7, Deadline: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatalf("IssueAttempt: %v", err)
-	}
+	r.attempt()
 	mux := http.NewServeMux()
-	mux.Handle("POST /model-relay/anthropic/v1/messages", httpapi.ModelRelayMessages(relay, timeouts))
+	mux.Handle("POST /model-relay/anthropic/v1/messages", httpapi.ModelRelayMessages(r.relay, timeouts))
 	mux.Handle("GET /model-relay/usage", httpapi.ModelRelayUsage(r.ledger))
 	// Behind the middleware production serves it behind, which wraps the
 	// response writer.
 	r.srv = httptest.NewServer(platform.HTTPTelemetry(func(*http.Request) string { return "" })(mux))
 	t.Cleanup(r.srv.Close)
 	return r
+}
+
+// attempt makes the rig's turn a new one, with its tokens.
+func (r *relayRig) attempt() {
+	r.t.Helper()
+	if err := r.pool.QueryRow(context.Background(), `
+		WITH s AS (INSERT INTO sessions (spawn_source) VALUES ('github') RETURNING id)
+		INSERT INTO turns (session_id, status, prompt) SELECT id, 'processing', 'review' FROM s RETURNING id`).Scan(&r.turn); err != nil {
+		r.t.Fatalf("insert a turn: %v", err)
+	}
+	r.issue(1e7)
+}
+
+// issue gives the turn's attempt new tokens.
+func (r *relayRig) issue(ceiling domain.MicroUSD) {
+	r.t.Helper()
+	var err error
+	if r.tokens, err = r.ledger.IssueAttempt(context.Background(), modelrelay.Attempt{
+		TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: ceiling, Deadline: time.Now().Add(time.Hour),
+	}); err != nil {
+		r.t.Fatalf("IssueAttempt: %v", err)
+	}
 }
 
 func (r *relayRig) request(ctx context.Context, body io.Reader) *http.Request {
@@ -111,6 +130,50 @@ func (r *relayRig) request(ctx context.Context, body io.Reader) *http.Request {
 	req.Header.Set("Authorization", "Bearer "+r.tokens[reviewengine.PassPrimary])
 	req.Header.Set("X-Api-Key", "a-placeholder")
 	return req
+}
+
+// post is the head of a call under token, for a request no client would send.
+func post(token string, headers ...string) string {
+	return "POST /model-relay/anthropic/v1/messages HTTP/1.1\r\nHost: relay\r\nAuthorization: Bearer " + token + "\r\n" + strings.Join(headers, "\r\n") + "\r\n\r\n"
+}
+
+// dial sends text on a connection of its own.
+func (r *relayRig) dial(text string) *net.TCPConn {
+	r.t.Helper()
+	conn, err := net.Dial("tcp", r.srv.Listener.Addr().String())
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = conn.Close() })
+	if _, err := io.WriteString(conn, text); err != nil {
+		r.t.Fatal(err)
+	}
+	return conn.(*net.TCPConn)
+}
+
+// statusOn is the status answered on conn, 0 when none comes.
+func statusOn(conn net.Conn) int {
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		return 0
+	}
+	return resp.StatusCode
+}
+
+// states are the states of the attempt's calls.
+func (r *relayRig) states() []string {
+	r.t.Helper()
+	rows, err := r.pool.Query(context.Background(), `
+		SELECT c.state FROM model_relay_calls c JOIN model_relay_scopes s ON s.id = c.scope_id WHERE s.turn_id = $1 ORDER BY c.started_at`, r.turn)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	states, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return states
 }
 
 func (r *relayRig) charged() domain.MicroUSD {
@@ -137,8 +200,9 @@ func do(t *testing.T, req *http.Request) (*http.Response, string) {
 }
 
 // TestModelRelay_StreamsPastTheBodysDeadline: an answer goes out event by
-// event as it comes, for longer than the body had to arrive in: the body's
-// deadline, left on the connection, would read as the host leaving.
+// event as it comes, its headers before any, for longer than the body had to
+// arrive in: the body's deadline, left on the connection, would read as the
+// host leaving.
 func TestModelRelay_StreamsPastTheBodysDeadline(t *testing.T) {
 	const bodyTimeout = 150 * time.Millisecond
 	next := make(chan struct{})
@@ -146,6 +210,7 @@ func TestModelRelay_StreamsPastTheBodysDeadline(t *testing.T) {
 		pr, pw := io.Pipe()
 		context.AfterFunc(ctx, func() { _ = pw.CloseWithError(ctx.Err()) })
 		go func() {
+			<-next
 			_, _ = io.WriteString(pw, relayStart)
 			<-next
 			_, _ = io.WriteString(pw, relayEnd)
@@ -153,11 +218,14 @@ func TestModelRelay_StreamsPastTheBodysDeadline(t *testing.T) {
 		}()
 		return ports.ModelResponse{Status: http.StatusOK, Stream: true, Body: pr}, nil
 	}), func(to *platform.Timeouts) { to.ModelRelayBodyTimeout = bodyTimeout })
-	resp, err := http.DefaultClient.Do(r.request(context.Background(), strings.NewReader(relayRequest)))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	resp, err := http.DefaultClient.Do(r.request(ctx, strings.NewReader(relayRequest)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("no headers before the first event: %v", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	next <- struct{}{}
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" || resp.Header.Get("X-Accel-Buffering") != "no" || resp.Header.Get("Cache-Control") != "no-cache" {
 		t.Errorf("answered %d %v, want a stream no proxy gathers", resp.StatusCode, resp.Header)
 	}
@@ -205,9 +273,8 @@ func TestModelRelay_TheHostLeaves(t *testing.T) {
 		t.Fatal("the provider still answers a host that left")
 	}
 	r.srv.Close() // waits for the handler, which records the call
-	var state string
-	if err := r.pool.QueryRow(context.Background(), `SELECT state FROM model_relay_calls`).Scan(&state); err != nil || state != "failed" {
-		t.Errorf("the call is %q (%v), want it ended", state, err)
+	if got := r.states(); !slices.Equal(got, []string{"failed"}) {
+		t.Errorf("the calls are %v, want one ended", got)
 	}
 }
 
@@ -276,20 +343,25 @@ func TestModelRelay_Bodies(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d in the provider's shape", tc.name, resp.StatusCode, body, tc.status)
 		}
 	}
-	// A body announced and never sent, on a call that would be relayed and
-	// on one refused before its body is read.
-	for token, status := range map[string]int{r.tokens[reviewengine.PassPrimary]: http.StatusRequestTimeout, "x": http.StatusUnauthorized} {
-		conn, err := net.Dial("tcp", r.srv.Listener.Addr().String())
-		if err != nil {
-			t.Fatal(err)
+	// What no client sends.
+	token := r.tokens[reviewengine.PassPrimary]
+	for name, tc := range map[string]struct {
+		text   string
+		leaves bool
+		status int
+	}{
+		"never sent":                    {post(token, "Content-Length: 100") + "{", false, http.StatusRequestTimeout},
+		"never sent, on a refused call": {post("x", "Content-Length: 100") + "{", false, http.StatusUnauthorized},
+		"cut short":                     {post(token, "Content-Length: 100") + "{", true, http.StatusBadRequest},
+		"in chunks that are none":       {post(token, "Transfer-Encoding: chunked") + "zz\r\n", false, http.StatusBadRequest},
+	} {
+		conn := r.dial(tc.text)
+		if tc.leaves {
+			_ = conn.CloseWrite()
 		}
-		_, _ = io.WriteString(conn, "POST /model-relay/anthropic/v1/messages HTTP/1.1\r\nHost: relay\r\nAuthorization: Bearer "+token+"\r\nContent-Length: 100\r\n\r\n{")
-		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil || resp.StatusCode != status {
-			t.Errorf("a body that never comes = %v (%v), want %d", resp, err, status)
+		if got := statusOn(conn); got != tc.status {
+			t.Errorf("%s: %d, want %d", name, got, tc.status)
 		}
-		_ = conn.Close()
 	}
 	if got := r.charged(); got != 0 {
 		t.Errorf("charged %d, want nothing", got)
@@ -298,10 +370,15 @@ func TestModelRelay_Bodies(t *testing.T) {
 
 // TestModelRelay_Usage: any of the attempt's tokens reads what it has spent
 // and each call, an earlier issuance's and an open one included, past the
-// ceiling too; a token that stopped reads nothing.
+// ceiling too.
 func TestModelRelay_Usage(t *testing.T) {
+	const took = 50 * time.Millisecond
 	ctx := context.Background()
-	r := newRelayRig(t, answering(http.StatusOK, relayStart+relayEnd), nil)
+	cached := strings.Replace(relayStart, `"cache_read_input_tokens":0,"cache_creation_input_tokens":0`, `"cache_read_input_tokens":500,"cache_creation_input_tokens":200`, 1)
+	r := newRelayRig(t, relayProvider(func(ctx context.Context, req ports.ModelRequest) (ports.ModelResponse, error) {
+		time.Sleep(took)
+		return answering(http.StatusOK, cached+relayEnd)(ctx, req)
+	}), nil)
 	usage := func(token string) (int, restdtos.ModelRelayUsage) {
 		t.Helper()
 		req, err := http.NewRequest(http.MethodGet, r.srv.URL+"/model-relay/usage", nil)
@@ -321,12 +398,9 @@ func TestModelRelay_Usage(t *testing.T) {
 	if code, got := usage(r.tokens[reviewengine.PassSynthesis]); code != http.StatusOK || got.ChargedUsd != 0 || got.CeilingUsd != 10 || got.Refusal != nil || got.Calls == nil || len(got.Calls) != 0 {
 		t.Errorf("before any call: %d %+v, want an empty list under 10 USD", code, got)
 	}
+	began := time.Now().Truncate(time.Microsecond) // as the database keeps it
 	do(t, r.request(ctx, strings.NewReader(relayRequest)))
-	earlier := r.tokens[reviewengine.PassPrimary]
-	var err error
-	if r.tokens, err = r.ledger.IssueAttempt(ctx, modelrelay.Attempt{TurnID: r.turn, Models: []string{"anthropic/claude-sonnet-5"}, Ceiling: 1e6, Deadline: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
+	r.issue(1e6)
 	model := domain.Model{ID: "claude-sonnet-5"}
 	if _, err := r.ledger.Reserve(ctx, r.tokens[reviewengine.PassFactCheck], "anthropic", domain.Admitted{Model: model, Reservation: 900_000}); err != nil {
 		t.Fatalf("Reserve: %v", err)
@@ -335,22 +409,211 @@ func TestModelRelay_Usage(t *testing.T) {
 		t.Fatal("a call past the ceiling was reserved")
 	}
 	code, got := usage(r.tokens[reviewengine.PassPrimary])
-	if code != http.StatusOK || got.CeilingUsd != 1 || got.ChargedUsd != 0.903 || got.Refusal == nil || *got.Refusal != "ceiling" || len(got.Calls) != 2 {
+	if code != http.StatusOK || got.CeilingUsd != 1 || got.ChargedUsd != 0.9036 || got.Refusal == nil || *got.Refusal != "ceiling" || len(got.Calls) != 2 {
 		t.Fatalf("after two calls: %d %+v", code, got)
 	}
 	first, open := got.Calls[0], got.Calls[1]
-	if first.Current || first.Pass != "primary" || first.Model != "anthropic/claude-sonnet-5" || first.State != "answered" || first.CostUsd != 0.003 ||
+	if first.Current || first.Pass != "primary" || first.Model != "anthropic/claude-sonnet-5" || first.State != "answered" || first.CostUsd != 0.0036 ||
 		first.AnsweredModel == nil || *first.AnsweredModel != "claude-sonnet-5" || first.InputTokens == nil || *first.InputTokens != 1000 ||
+		first.CacheReadTokens == nil || *first.CacheReadTokens != 500 || first.CacheWriteTokens == nil || *first.CacheWriteTokens != 200 ||
 		first.OutputTokens == nil || *first.OutputTokens != 100 || first.EndedAt == nil {
 		t.Errorf("the first call reads %+v", first)
+	} else if first.StartedAt.Before(began) || first.EndedAt.Sub(first.StartedAt) < took || first.EndedAt.After(time.Now()) {
+		t.Errorf("the first call ran from %v to %v, want at least %v after %v", first.StartedAt, first.EndedAt, took, began)
 	}
 	if !open.Current || open.Pass != "fact_check" || open.State != "open" || open.CostUsd != 0.9 || open.AnsweredModel != nil || open.InputTokens != nil || open.EndedAt != nil {
 		t.Errorf("the open call reads %+v, want its reservation", open)
 	}
-	for name, token := range map[string]string{"an earlier token": earlier, "no token": "", "an unknown token": "x"} {
-		if code, _ := usage(token); code != http.StatusUnauthorized {
-			t.Errorf("%s reads %d, want 401", name, code)
+}
+
+// TestModelRelay_Tokens: the two routes open to a bearer token that is still
+// good, in its own header, and to nothing else. Every other call gets one
+// same answer, which does not say what was wrong.
+func TestModelRelay_Tokens(t *testing.T) {
+	ctx := context.Background()
+	r := newRelayRig(t, answering(http.StatusOK, relayStart+relayEnd), nil)
+	replaced := r.tokens[reviewengine.PassPrimary]
+	r.issue(1e7)
+	r.attempt()
+	revoked := r.tokens[reviewengine.PassPrimary]
+	if err := r.ledger.RevokeAttempt(ctx, r.turn); err != nil {
+		t.Fatal(err)
+	}
+	r.attempt()
+	expired := r.tokens[reviewengine.PassPrimary]
+	if _, err := r.pool.Exec(ctx, `UPDATE model_relay_scopes SET expires_at = now() - interval '1 minute' WHERE turn_id = $1`, r.turn); err != nil {
+		t.Fatal(err)
+	}
+	r.attempt()
+	good := r.tokens[reviewengine.PassPrimary]
+
+	for _, route := range []struct{ method, path, body string }{
+		{http.MethodPost, "/model-relay/anthropic/v1/messages", relayRequest},
+		{http.MethodGet, "/model-relay/usage", ""},
+	} {
+		answer := func(query string, header ...string) (int, string) {
+			t.Helper()
+			req, err := http.NewRequest(route.method, r.srv.URL+route.path+query, strings.NewReader(route.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < len(header); i += 2 {
+				req.Header.Set(header[i], header[i+1])
+			}
+			resp, body := do(t, req)
+			resp.Header.Del("Date")
+			return resp.StatusCode, headerText(resp.Header) + body
 		}
+		if code, got := answer("", "Authorization", "bearer "+good); code != http.StatusOK {
+			t.Fatalf("%s with a good token: %d %s: nothing is proven", route.path, code, got)
+		}
+		_, refused := answer("")
+		for name, tc := range map[string]struct {
+			query  string
+			header []string
+		}{
+			"no token":               {},
+			"an unknown one":         {header: []string{"Authorization", "Bearer x"}},
+			"a replaced one":         {header: []string{"Authorization", "Bearer " + replaced}},
+			"a revoked one":          {header: []string{"Authorization", "Bearer " + revoked}},
+			"an expired one":         {header: []string{"Authorization", "Bearer " + expired}},
+			"another scheme":         {header: []string{"Authorization", "Basic " + good}},
+			"no scheme":              {header: []string{"Authorization", good}},
+			"the provider's header":  {header: []string{"X-Api-Key", good}},
+			"a cookie":               {header: []string{"Cookie", "token=" + good}},
+			"the address, as a rule": {query: "?token=" + good + "&access_token=" + good + "&key=" + good},
+		} {
+			if code, got := answer(tc.query, tc.header...); code != http.StatusUnauthorized || got != refused {
+				t.Errorf("%s, %s: %d %q, want 401 %q", route.path, name, code, got, refused)
+			}
+		}
+	}
+}
+
+// TestModelRelay_SaysWhenToComeBack: an answer carries the headers by which
+// the engine's client knows whether to try again, and when.
+func TestModelRelay_SaysWhenToComeBack(t *testing.T) {
+	r := newRelayRig(t, relayProvider(func(context.Context, ports.ModelRequest) (ports.ModelResponse, error) {
+		return ports.ModelResponse{Status: http.StatusTooManyRequests, RetryAfter: "7", ShouldRetry: "true", Body: http.NoBody}, nil
+	}), nil)
+	resp, _ := do(t, r.request(context.Background(), strings.NewReader(relayRequest)))
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") != "7" || resp.Header.Get("X-Should-Retry") != "true" {
+		t.Errorf("answered %d %v, want to be told to come back in 7 seconds", resp.StatusCode, resp.Header)
+	}
+}
+
+// oneConn is a listener of one connection.
+type oneConn chan net.Conn
+
+func (l oneConn) Accept() (net.Conn, error) {
+	if c, ok := <-l; ok {
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+func (l oneConn) Close() error   { return nil }
+func (l oneConn) Addr() net.Addr { return &net.TCPAddr{} }
+
+// closing tells when its server closes it.
+type closing struct {
+	net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *closing) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+// TestModelRelay_AnAnswerNoOneReads: a host that does not read a refusal, on
+// a connection that holds nothing for it, keeps it open for one write's time.
+func TestModelRelay_AnAnswerNoOneReads(t *testing.T) {
+	r := newRelayRig(t, answering(http.StatusOK, relayStart+relayEnd), func(to *platform.Timeouts) { to.ModelRelayWriteTimeout = 200 * time.Millisecond })
+	host, server := net.Pipe()
+	conn := &closing{Conn: server, closed: make(chan struct{})}
+	l := make(oneConn, 1)
+	l <- conn
+	close(l)
+	srv := &http.Server{Handler: r.srv.Config.Handler}
+	_ = srv.Serve(l)
+	defer func() { _ = srv.Close() }()
+	if _, err := io.WriteString(host, post("x", "Content-Length: 0")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(10 * time.Second):
+		t.Error("an answer no one reads still holds its connection")
+	}
+}
+
+// TestModelRelay_Shutdown: whatever a host does, the server's shutdown ends
+// within its grace period, with the call recorded, and a host that reads
+// learns that its call was cut, or refused.
+func TestModelRelay_Shutdown(t *testing.T) {
+	filler := "event: content_block_delta\ndata: " + `{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + strings.Repeat("a", 64<<10) + `"}}` + "\n\n"
+	for name, tc := range map[string]struct {
+		token, sent string
+		length      int
+		// stops is set for a host that reads nothing.
+		stops  bool
+		says   string
+		states []string
+	}{
+		"a host that reads":              {sent: relayRequest, length: len(relayRequest), says: "the answer was cut short", states: []string{"failed"}},
+		"a host that stopped reading":    {sent: relayRequest, length: len(relayRequest), stops: true, states: []string{"failed"}},
+		"a body still coming":            {sent: "{", length: 100, says: "HTTP/1.1 408 "},
+		"a refused call's, still coming": {token: "x", sent: "{", length: 100, says: "HTTP/1.1 401 "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRelayRig(t, relayProvider(func(ctx context.Context, _ ports.ModelRequest) (ports.ModelResponse, error) {
+				pr, pw := io.Pipe()
+				context.AfterFunc(ctx, func() { _ = pw.CloseWithError(ctx.Err()) })
+				go func() {
+					_, err := io.WriteString(pw, relayStart)
+					for err == nil {
+						_, err = io.WriteString(pw, filler)
+					}
+				}()
+				return ports.ModelResponse{Status: http.StatusOK, Stream: true, Body: pr}, nil
+			}), func(to *platform.Timeouts) { to.ModelRelayDrainGrace = 200 * time.Millisecond })
+			r.srv.Config.RegisterOnShutdown(r.relay.Drain)
+			if tc.token == "" {
+				tc.token = r.tokens[reviewengine.PassPrimary]
+			}
+			conn := r.dial(post(tc.token, "Content-Length: "+strconv.Itoa(tc.length)) + tc.sent)
+			var reading errgroup.Group
+			var end []byte
+			if !tc.stops {
+				reading.Go(func() error {
+					buf := make([]byte, 256<<10)
+					for {
+						n, err := conn.Read(buf)
+						end = append(end, buf[:n]...)
+						end = end[max(0, len(end)-2048):]
+						if err != nil {
+							return nil
+						}
+					}
+				})
+			}
+			time.Sleep(300 * time.Millisecond) // the call is made, and its answer waits for a host that stopped
+
+			ctx, cancel := context.WithTimeout(context.Background(), platform.DefaultTimeouts().ShutdownGracePeriod)
+			defer cancel()
+			if err := r.srv.Config.Shutdown(ctx); err != nil {
+				t.Errorf("Shutdown = %v", err)
+				_ = conn.Close()
+			}
+			_ = reading.Wait()
+			if !strings.Contains(string(end), tc.says) {
+				t.Errorf("the host's last bytes are %q, want %q", end, tc.says)
+			}
+			if got := r.states(); !slices.Equal(got, tc.states) {
+				t.Errorf("the calls are %v, want %v", got, tc.states)
+			}
+		})
 	}
 }
 

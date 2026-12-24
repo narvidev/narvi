@@ -30,7 +30,7 @@ func TestRoom(t *testing.T) {
 		}
 		return out
 	}
-	const denied, full = "denied", "full"
+	const denied, full = string(modelrelay.ReasonCallsInFlight), string(reasonReplicaFull)
 	for name, takings := range map[string][]taking{
 		"a run's calls":               append(fill(of(1, 1), 8, 1), taking{of(1, 1), 0, denied}, taking{of(2, 1), 1, ""}),
 		"a run's bytes":               append(fill(of(1, 1), 1, most), taking{of(1, 1), 1, denied}, taking{of(2, 1), most, ""}),
@@ -46,10 +46,8 @@ func TestRoom(t *testing.T) {
 				var denial *Denial
 				got := ""
 				switch {
-				case errors.As(err, &denial) && denial.Reason == modelrelay.ReasonCallsInFlight:
-					got = denied
-				case errors.Is(err, errNoRoom):
-					got = full
+				case errors.As(err, &denial):
+					got = string(denial.Reason)
 				case err != nil:
 					got = err.Error()
 				default:

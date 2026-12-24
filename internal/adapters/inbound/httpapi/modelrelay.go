@@ -19,7 +19,9 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
@@ -40,12 +42,18 @@ func ModelRelayMessages(relay *modelrelay.Relay, timeouts platform.Timeouts) htt
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
+		host := &relayHost{w: w, rc: rc, writeTimeout: timeouts.ModelRelayWriteTimeout, cutTimeout: timeouts.ModelRelayCutWriteTimeout}
+		defer relay.OnCut(host.cut)()
 		relay.Do(r.Context(), modelrelay.Incoming{
 			Token:    relayToken(r),
 			Length:   r.ContentLength,
 			Features: r.Header.Values("Anthropic-Beta"),
-			Body:     func() ([]byte, error) { return readRelayBody(w, r, rc) },
-		}, &relayHost{w: w, rc: rc, writeTimeout: timeouts.ModelRelayWriteTimeout})
+			Body:     func() ([]byte, error) { return host.body(r) },
+		}, host)
+		// Sends the answer of a refused call from here, where a shutdown
+		// still ends the wait for the rest of its body: the server would do
+		// both once this has returned.
+		_ = rc.Flush()
 	}
 }
 
@@ -59,16 +67,49 @@ func relayToken(r *http.Request) string {
 	return token
 }
 
-// readRelayBody reads r's body whole, within the relay's bound, and then
-// lifts the deadline it had to come in: the server learns that the host has
-// left by reading its connection, so a deadline left in place would end the
-// call as if it had.
-func readRelayBody(w http.ResponseWriter, r *http.Request, rc *http.ResponseController) ([]byte, error) {
+// relayHost is modelrelay.Host over a request and its response.
+type relayHost struct {
+	w  http.ResponseWriter
+	rc *http.ResponseController
+
+	// mu keeps a deadline cut sets from being replaced by a longer one.
+	mu sync.Mutex
+	// writeTimeout is how long a write may take, and cutTimeout what it
+	// becomes once the shutdown has ended the calls in progress.
+	writeTimeout, cutTimeout time.Duration
+	// received is set once the body has come whole.
+	received bool
+}
+
+// cut stops waiting for the host: for the rest of its body at once, and for
+// it to take a write after a last moment.
+func (h *relayHost) cut() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.writeTimeout = h.cutTimeout
+	_ = h.rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
+	if !h.received {
+		_ = h.rc.SetReadDeadline(time.Now())
+	}
+}
+
+// boundWrite gives the next write its time.
+func (h *relayHost) boundWrite() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
+}
+
+// body reads r's body whole, within the relay's bound, and then lifts the
+// deadline it had to come in: the server learns that the host has left by
+// reading its connection, so a deadline left in place would end the call as
+// if it had.
+func (h *relayHost) body(r *http.Request) ([]byte, error) {
 	var body bytes.Buffer
 	if r.ContentLength > 0 && r.ContentLength <= modelrelay.MaxBodyBytes {
 		body.Grow(int(r.ContentLength) + bytes.MinRead) // read in place, never grown by copies
 	}
-	_, err := body.ReadFrom(platform.MaxBytesReader(w, r.Body, modelrelay.MaxBodyBytes))
+	_, err := body.ReadFrom(platform.MaxBytesReader(h.w, r.Body, modelrelay.MaxBodyBytes))
 	var tooLarge *http.MaxBytesError
 	switch {
 	case errors.As(err, &tooLarge):
@@ -76,22 +117,19 @@ func readRelayBody(w http.ResponseWriter, r *http.Request, rc *http.ResponseCont
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return nil, modelrelay.ErrBodySlow
 	case err != nil:
-		return nil, err
+		return nil, modelrelay.ErrBodyBroken
 	}
-	return body.Bytes(), rc.SetReadDeadline(time.Time{})
-}
-
-// relayHost is modelrelay.Host over a response.
-type relayHost struct {
-	w            http.ResponseWriter
-	rc           *http.ResponseController
-	writeTimeout time.Duration
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.received = true
+	return body.Bytes(), h.rc.SetReadDeadline(time.Time{})
 }
 
 func (h *relayHost) Answer(a modelrelay.Answer) {
-	_ = h.rc.SetWriteDeadline(time.Now().Add(h.writeTimeout))
+	_ = h.boundWrite()
 	header := h.w.Header()
 	header.Set("Content-Type", "application/json")
+	header.Set("Content-Length", strconv.Itoa(len(a.Body)))
 	if a.RetryAfter != "" {
 		header.Set("Retry-After", a.RetryAfter)
 	}
@@ -113,7 +151,7 @@ func (h *relayHost) Stream() error {
 }
 
 func (h *relayHost) Write(events []byte) error {
-	if err := h.rc.SetWriteDeadline(time.Now().Add(h.writeTimeout)); err != nil {
+	if err := h.boundWrite(); err != nil {
 		return err
 	}
 	if _, err := h.w.Write(events); err != nil {

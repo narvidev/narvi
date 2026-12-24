@@ -1,7 +1,6 @@
 package modelrelay
 
 import (
-	"errors"
 	"sync"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -27,8 +26,12 @@ const (
 	runPart = 2
 )
 
-// errNoRoom is a call the replica has no room for now.
-var errNoRoom = errors.New("modelrelay: this replica has no room for the call")
+// The reasons of a replica that sends a call back, whoever made it: another
+// replica, or this one later, can take it.
+const (
+	reasonReplicaFull  modelrelay.Reason = "replica_full"
+	reasonShuttingDown modelrelay.Reason = "shutting_down"
+)
 
 // run is an attempt under one issuance of its tokens. What an earlier
 // issuance still holds is not the next one's.
@@ -57,9 +60,9 @@ type room struct {
 	runs  map[run]share
 }
 
-// take gives a call of by its place, and bytes for its body. A run at its
-// part of the room is told, by a *Denial, that its own calls are too many;
-// errNoRoom says the replica is full.
+// take gives a call of by its place, and bytes for its body, or a *Denial:
+// ReasonCallsInFlight for a run at its part of the room, whose own calls are
+// too many, reasonReplicaFull when all of them are.
 func (r *room) take(by run, bytes int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -69,7 +72,7 @@ func (r *room) take(by run, bytes int64) error {
 		return &Denial{Reason: modelrelay.ReasonCallsInFlight}
 	}
 	if all.over(1) {
-		return errNoRoom
+		return &Denial{Reason: reasonReplicaFull}
 	}
 	if r.runs == nil {
 		r.runs = map[run]share{}

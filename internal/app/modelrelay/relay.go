@@ -33,8 +33,8 @@ type Incoming struct {
 	// Length is the body's announced length, below 0 when none was.
 	Length int64
 	// Body reads the body, once, when the relay has room for it. It returns
-	// ErrBodyTooLarge past MaxBodyBytes and ErrBodySlow when it did not come
-	// in time.
+	// ErrBodyTooLarge past MaxBodyBytes, ErrBodySlow when it did not come in
+	// time and ErrBodyBroken when it ended before its end.
 	Body func() ([]byte, error)
 	// Features are the optional features the request asks for, as received.
 	Features []string
@@ -44,6 +44,7 @@ type Incoming struct {
 var (
 	ErrBodyTooLarge = errors.New("modelrelay: the request body is too large")
 	ErrBodySlow     = errors.New("modelrelay: the request body did not come in time")
+	ErrBodyBroken   = errors.New("modelrelay: the request body did not come whole")
 )
 
 // Host is the way back to whoever made the call. The relay uses it from one
@@ -95,6 +96,10 @@ func (r *Relay) Drain() {
 	r.cut()
 }
 
+// OnCut runs f once Drain ends the calls in progress, for what a call waits
+// for outside the relay: its host. stop forgets f, when it has not begun.
+func (r *Relay) OnCut(f func()) (stop func() bool) { return context.AfterFunc(r.cutting, f) }
+
 // Do makes the call in asks for and gives host its answer. It returns once
 // the call has ended and its cost is recorded. Whatever the outcome, the
 // host sees the call's end only after that record: its last event, or the
@@ -122,7 +127,8 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 		host.Answer(r.refusal(ctx, err))
 		return
 	}
-	release := func(n int64) { r.room.give(grant.run, share{bytes: n}); counted -= n }
+	// keep gives back all but n of the bytes counted.
+	keep := func(n int64) { r.room.give(grant.run, share{bytes: counted - n}); counted = n }
 	defer func() { r.room.give(grant.run, share{calls: 1, bytes: counted}) }()
 
 	admitted, err := r.admit(ctx, in, grant, string(provider))
@@ -130,7 +136,8 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 		host.Answer(r.refusal(ctx, err))
 		return
 	}
-	release(size) // the body as it came: admit let it go
+	// The body as it came is let go, and the length it could have had with it.
+	keep(int64(len(admitted.Body)))
 	// The key before the reservation: a call that cannot be made for want of
 	// one costs nothing.
 	key, err := r.keys.Key(ctx, grant.SessionID, provider)
@@ -139,16 +146,16 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 		return
 	}
 	if r.draining.Load() {
-		host.Answer(busy)
+		host.Answer(r.refusal(ctx, &Denial{Reason: reasonShuttingDown}))
 		return
 	}
-	call, err := r.ledger.Reserve(ctx, in.Token, string(provider), admitted)
+	call, err := r.reserve(ctx, in.Token, string(provider), admitted)
 	if err != nil {
 		host.Answer(r.refusal(ctx, err))
 		return
 	}
 
-	out := r.run(ctx, call, ports.ModelRequest{Key: key, Body: admitted.Body, Features: admitted.Betas}, func() { release(counted) }, host)
+	out := r.run(ctx, call, ports.ModelRequest{Key: key, Body: admitted.Body, Features: admitted.Betas}, func() { keep(0) }, host)
 	switch {
 	case ctx.Err() != nil:
 		// The host is gone: there is no one to tell.
@@ -157,6 +164,14 @@ func (r *Relay) Do(ctx context.Context, in Incoming, host Host) {
 	default:
 		_ = host.Write(out.last)
 	}
+}
+
+// reserve is the ledger's Reserve, seen through when the host leaves: given
+// up during its commit, it would leave a call that no one knows to end.
+func (r *Relay) reserve(ctx context.Context, token, provider string, admitted modelrelay.Admitted) (Call, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.timeouts.ModelRelaySettleTimeout)
+	defer cancel()
+	return r.ledger.Reserve(ctx, token, provider, admitted)
 }
 
 // admit reads the body and holds it to the provider's rules. The body as it

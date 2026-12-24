@@ -26,7 +26,25 @@ import (
 	domain "github.com/narvidev/narvi/internal/domain/modelrelay"
 	"github.com/narvidev/narvi/internal/domain/reviewengine"
 	"github.com/narvidev/narvi/internal/platform"
+	"github.com/narvidev/narvi/internal/platform/metrictest"
 )
+
+// The relay's counters: every call by its outcome, every refusal by its
+// reason.
+const (
+	callsTotal   = "model_relay_calls_total"
+	refusedTotal = "model_relay_refused_total"
+)
+
+func outcome(o string) metrictest.Attrs { return metrictest.Attrs{"model": sonnet, "outcome": o} }
+
+// reason is nil, for a counter that must not move, when why is "".
+func reason(why string) metrictest.Attrs {
+	if why == "" {
+		return nil
+	}
+	return metrictest.Attrs{"reason": why}
+}
 
 const (
 	providerKey = "sk-ant-the-deployments-own-key"
@@ -238,7 +256,7 @@ func TestDo_AWholeCall(t *testing.T) {
 	}
 	in := incoming(r.token)
 	in.Features = []string{"interleaved-thinking-2025-05-14"}
-	r.Do(context.Background(), in, h)
+	metrictest.Moved(t, callsTotal, outcome("answered"), func() { r.Do(context.Background(), in, h) })
 
 	if h.answer != nil || !h.streamed || h.events() != start+text+delta+stop {
 		t.Errorf("the host got %+v and %q, want the provider's events", h.answer, h.events())
@@ -274,15 +292,17 @@ func TestDo_NotSent(t *testing.T) {
 		kind    string
 		says    string
 		retry   string
+		reason  string
 	}{
-		{name: "an unknown token", in: func(in *modelrelay.Incoming) { in.Token = "x" }, status: 401, kind: "authentication_error", says: "the token is refused", retry: "false"},
+		{name: "an unknown token", reason: "token_unknown", in: func(in *modelrelay.Incoming) { in.Token = "x" }, status: 401, kind: "authentication_error", says: "the token is refused", retry: "false"},
 		{name: "a body announced too long", in: func(in *modelrelay.Incoming) { in.Length = modelrelay.MaxBodyBytes + 1 }, status: 413, kind: "request_too_large", says: "too large", retry: "false"},
 		{name: "a body too long", in: body("", modelrelay.ErrBodyTooLarge), status: 413, kind: "request_too_large", says: "too large", retry: "false"},
 		{name: "a body too slow", in: body("", modelrelay.ErrBodySlow), status: 408, kind: "timeout_error", says: "in time", retry: "true"},
-		{name: "a field the relay does not know", in: body(strings.Replace(request, `"stream"`, `"container":"SECRET","stream"`, 1), nil), status: 400, kind: "invalid_request_error", says: "unknown_field: container", retry: "false"},
-		{name: "another model", in: body(strings.Replace(request, "sonnet-5", "opus-5", 1), nil), status: 400, kind: "invalid_request_error", says: "model_not_allowed: model", retry: "false"},
+		{name: "a body cut short", in: body(request[:20], modelrelay.ErrBodyBroken), status: 400, kind: "invalid_request_error", says: "did not come whole", retry: "false"},
+		{name: "a field the relay does not know", reason: "unknown_field", in: body(strings.Replace(request, `"stream"`, `"container":"SECRET","stream"`, 1), nil), status: 400, kind: "invalid_request_error", says: "unknown_field: container", retry: "false"},
+		{name: "another model", reason: "model_not_allowed", in: body(strings.Replace(request, "sonnet-5", "opus-5", 1), nil), status: 400, kind: "invalid_request_error", says: "model_not_allowed: model", retry: "false"},
 		{name: "no key", edit: noKey(nil), status: 403, kind: "permission_error", says: "no API key", retry: "false"},
-		{name: "past the ceiling", ceiling: 10_000, status: 402, kind: "billing_error", says: "out of budget: this review is charged $0.00 of its $0.01, and this call could cost $0.71", retry: "false"},
+		{name: "past the ceiling", reason: "ceiling", ceiling: 10_000, status: 402, kind: "billing_error", says: "out of budget: this review is charged $0.00 of its $0.01, and this call could cost $0.71", retry: "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.ceiling == 0 {
@@ -293,7 +313,9 @@ func TestDo_NotSent(t *testing.T) {
 			if tc.in != nil {
 				tc.in(&in)
 			}
-			r.Do(context.Background(), in, h)
+			metrictest.Moved(t, callsTotal, nil, func() {
+				metrictest.Moved(t, refusedTotal, reason(tc.reason), func() { r.Do(context.Background(), in, h) })
+			})
 			if h.answer == nil || h.streamed {
 				t.Fatalf("the host got no answer, or a stream: %q", h.events())
 			}
@@ -353,8 +375,11 @@ func TestDo_ProviderErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRelayRig(t, 1e7, tc.provider, nil)
-			h := &host{}
-			r.Do(context.Background(), incoming(r.token), h)
+			h, ended := &host{}, "reserved"
+			if tc.charged == 0 {
+				ended = "unbilled"
+			}
+			metrictest.Moved(t, callsTotal, outcome(ended), func() { r.Do(context.Background(), incoming(r.token), h) })
 			if h.answer == nil || h.streamed {
 				t.Fatalf("the host got no answer, or a stream: %q", h.events())
 			}
@@ -458,7 +483,7 @@ data: {"type":"error","error":{"type":"api_error","message":"model relay: the an
 					return nil
 				})
 			}
-			r.Do(ctx, incoming(r.token), h)
+			metrictest.Moved(t, callsTotal, outcome("reserved"), func() { r.Do(ctx, incoming(r.token), h) })
 			_ = beside.Wait()
 			if h.answer != nil || h.events() != tc.want {
 				t.Errorf("the host got %+v and\n%q, want\n%q", h.answer, h.events(), tc.want)
@@ -488,7 +513,7 @@ func TestDo_NoCallOnceDraining(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	for _, when := range []string{"while the last calls finish", "once they were ended"} {
 		h := &host{}
-		r.Do(context.Background(), incoming(r.token), h)
+		metrictest.Moved(t, refusedTotal, reason("shutting_down"), func() { r.Do(context.Background(), incoming(r.token), h) })
 		if h.answer == nil || h.answer.Status != http.StatusServiceUnavailable || h.answer.ShouldRetry != "true" {
 			t.Errorf("%s: answered %+v, want to be told to come back", when, h.answer)
 		}
@@ -497,6 +522,35 @@ func TestDo_NoCallOnceDraining(t *testing.T) {
 	if len(r.provider.calls) != 0 || r.callStates() != nil {
 		t.Errorf("%d calls sent, %v recorded; want none", len(r.provider.calls), r.callStates())
 	}
+}
+
+// TestDo_TheHostLeavesDuringTheReservation: the reservation goes to its end
+// without the host, so the ledger never holds a call no one knows to end. The
+// call is not sent, and costs nothing.
+func TestDo_TheHostLeavesDuringTheReservation(t *testing.T) {
+	r := newRelayRig(t, 1e7, &provider{send: func(ctx context.Context, _ ports.ModelRequest) (ports.ModelResponse, error) {
+		if ctx.Err() == nil {
+			t.Error("the call is made for a host that left")
+		}
+		return ports.ModelResponse{}, ports.ErrModelNotSent
+	}}, nil)
+	ctx, leave := context.WithCancel(context.Background())
+	h := &host{}
+	var call errgroup.Group
+	r.holdAttempt(1, "", func() {
+		call.Go(func() error {
+			r.Do(ctx, incoming(r.token), h)
+			return nil
+		})
+	}, leave)
+	_ = call.Wait()
+	if got := r.callStates(); !slices.Equal(got, []string{"failed"}) {
+		t.Errorf("the calls are %v, want the reserved one ended", got)
+	}
+	if h.answer != nil || h.streamed {
+		t.Errorf("a host that left got %+v", h.answer)
+	}
+	r.wantCharged(0)
 }
 
 // TestDo_WhatRunningCallsHold: a call the ceiling has room for once another
@@ -686,7 +740,7 @@ func TestDo_ACallThatCannotBeRecorded(t *testing.T) {
 		}
 		return nil
 	}}
-	r.Do(context.Background(), incoming(r.token), h)
+	metrictest.Moved(t, callsTotal, outcome("unrecorded"), func() { r.Do(context.Background(), incoming(r.token), h) })
 	if got := h.events(); strings.Contains(got, "message_stop") || !strings.HasSuffix(got, `"message":"model relay: the call could not be recorded"}}`+"\n\n") {
 		t.Errorf("the host got %q, want an error in place of the end", got)
 	}
@@ -763,6 +817,8 @@ func TestDo_BoundsAReplica(t *testing.T) {
 	// Bodies of the longest kind, 16 MiB, in the 64 MiB a replica holds: each
 	// twice while it is admitted, and once until the provider has it.
 	const calls, admitting, sending = 16, 2, 3
+	noLength := func(in *modelrelay.Incoming) { in.Length = -1 }
+	longest := strings.Replace(request, "Review this.", strings.Repeat("a", modelrelay.MaxBodyBytes-len(request)), 1)
 	for _, tc := range []struct {
 		name string
 		room int
@@ -772,11 +828,15 @@ func TestDo_BoundsAReplica(t *testing.T) {
 		inBody, inSend bool
 	}{
 		{name: "calls", room: calls},
-		{name: "bodies being read", room: admitting, inBody: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+		{name: "bodies being read", room: admitting, inBody: true, in: noLength},
 		// The third is admitted beside two being sent; a fourth has no room
 		// for its two copies.
-		{name: "bodies being sent", room: sending, inSend: true, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
-		{name: "bodies the provider has", room: calls, in: func(in *modelrelay.Incoming) { in.Length = -1 }},
+		{name: "bodies being sent", room: sending, inSend: true, in: func(in *modelrelay.Incoming) {
+			in.Length, in.Body = int64(len(longest)), func() ([]byte, error) { return []byte(longest), nil }
+		}},
+		// Once read, a body with no length counts as what it is.
+		{name: "short bodies with no length, being sent", room: calls, inSend: true, in: noLength},
+		{name: "bodies the provider has", room: calls, in: noLength},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			waiting, release := make(chan struct{}, calls+1), make(chan struct{})
@@ -824,7 +884,11 @@ func TestDo_BoundsAReplica(t *testing.T) {
 				})
 				<-waiting
 			}
-			do(tc.room)
+			logs := captureLogs(t)
+			metrictest.Moved(t, refusedTotal, reason("replica_full"), func() { do(tc.room) })
+			if said := logs.take(); !strings.Contains(said, "reason=replica_full") {
+				t.Errorf("the log says %q, want why the call was sent back", said)
+			}
 			refused := hosts[tc.room].answer
 			if refused == nil || refused.Status != http.StatusServiceUnavailable || refused.ShouldRetry != "true" || refused.RetryAfter == "" {
 				t.Errorf("one call too many got %+v, want to be told to come back", refused)
@@ -845,7 +909,7 @@ func TestDo_BoundsAReplica(t *testing.T) {
 
 // TestDo_OneRunLeavesTheOthersRoom: a host whose bodies never finish coming,
 // under every token of its attempt, is stopped at its part of the replica,
-// and another review's call goes through.
+// whatever calls it made before, and another review's call goes through.
 func TestDo_OneRunLeavesTheOthersRoom(t *testing.T) {
 	for name, tc := range map[string]struct {
 		length int64
@@ -864,24 +928,30 @@ func TestDo_OneRunLeavesTheOthersRoom(t *testing.T) {
 			}
 			waiting, release := make(chan struct{}), make(chan struct{})
 			var group errgroup.Group
-			slow := func(i int, h *host) {
+			call := func(i int, h *host, body func() ([]byte, error)) {
 				in := incoming(tokens[i%len(tokens)])
-				in.Length, in.Body = tc.length, func() ([]byte, error) {
-					waiting <- struct{}{}
-					<-release
-					return nil, modelrelay.ErrBodySlow
-				}
+				in.Length, in.Body = tc.length, body
 				r.Do(context.Background(), in, h)
+			}
+			for i := range 3 {
+				h := &host{}
+				if call(i, h, func() ([]byte, error) { return []byte(request), nil }); h.answer != nil {
+					t.Fatalf("a call on its own got %+v, want its answer", h.answer)
+				}
 			}
 			for i := range tc.room {
 				group.Go(func() error {
-					slow(i, &host{})
+					call(i, &host{}, func() ([]byte, error) {
+						waiting <- struct{}{}
+						<-release
+						return nil, modelrelay.ErrBodySlow
+					})
 					return nil
 				})
 				<-waiting
 			}
 			h := &host{}
-			slow(tc.room, h)
+			call(tc.room, h, func() ([]byte, error) { return nil, modelrelay.ErrBodySlow })
 			if h.answer == nil || h.answer.Status != http.StatusTooManyRequests || h.answer.ShouldRetry != "true" || h.answer.RetryAfter == "" {
 				t.Errorf("one more of that run got %+v, want to be told to come back", h.answer)
 			}

@@ -12,8 +12,8 @@
 // and RevokeAttempt ends the attempt.
 //
 // It knows no HTTP: a request comes in as an Incoming and its answer goes to
-// a Host. Nothing calls it yet: the relay's routes and the hosts that issue
-// tokens come with later parts of the relay.
+// a Host. The relay's routes are internal/adapters/inbound/httpapi's
+// (modelrelay.go). Nothing issues a token yet, so every call is refused.
 package modelrelay
 
 import (
@@ -47,7 +47,8 @@ var (
 	ErrCallEnded = errors.New("modelrelay: the call has already ended")
 )
 
-// Denial is a call the ledger refuses, or a token that opens none.
+// Denial is a call the relay refuses for what its attempt or this replica
+// already holds, or a token that opens none.
 type Denial struct {
 	Reason modelrelay.Reason
 	// Charged, Ceiling and Reservation are set for ReasonCeiling and

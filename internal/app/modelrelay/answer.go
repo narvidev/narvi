@@ -32,10 +32,7 @@ func passing(status int, after, kind, message string) Answer {
 	return Answer{Status: status, RetryAfter: after, ShouldRetry: "true", Body: modelrelay.AnthropicError(kind, "model relay: "+message)}
 }
 
-var (
-	busy        = passing(http.StatusServiceUnavailable, "2", modelrelay.AnthropicOverloaded, "too many calls at once")
-	unreachable = passing(http.StatusServiceUnavailable, "", modelrelay.AnthropicAPIError, "the provider could not be reached")
-)
+var unreachable = passing(http.StatusServiceUnavailable, "", modelrelay.AnthropicAPIError, "the provider could not be reached")
 
 // refusal is the answer to a call the relay does not make. It names the
 // field or the bound at fault, never a value of the request, and says of a
@@ -55,6 +52,8 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 		countRefusal(ctx, denied.Reason)
 		log.Warn("modelrelay: call denied", "reason", string(denied.Reason))
 		switch denied.Reason {
+		case reasonReplicaFull, reasonShuttingDown:
+			return passing(http.StatusServiceUnavailable, "2", modelrelay.AnthropicOverloaded, "too many calls at once")
 		case modelrelay.ReasonCallsInFlight, modelrelay.ReasonCeilingHeld:
 			return passing(http.StatusTooManyRequests, "5", modelrelay.AnthropicRateLimit, "too many calls of this review at once")
 		case modelrelay.ReasonCeiling:
@@ -69,12 +68,12 @@ func (r *Relay) refusal(ctx context.Context, err error) Answer {
 		default:
 			return final(http.StatusUnauthorized, modelrelay.AnthropicAuthentication, "the token is refused")
 		}
-	case errors.Is(err, errNoRoom):
-		return busy
 	case errors.Is(err, ErrBodyTooLarge):
 		return final(http.StatusRequestEntityTooLarge, modelrelay.AnthropicTooLarge, "the request is too large")
 	case errors.Is(err, ErrBodySlow):
 		return passing(http.StatusRequestTimeout, "", modelrelay.AnthropicTimeout, "the request did not come in time")
+	case errors.Is(err, ErrBodyBroken):
+		return final(http.StatusBadRequest, modelrelay.AnthropicInvalidRequest, "the request's body did not come whole")
 	case errors.Is(err, ErrNoKey):
 		log.Error("modelrelay: no API key of the deployment serves this review's provider", "error", err)
 		return final(http.StatusForbidden, modelrelay.AnthropicPermission, "this deployment has no API key a review can use for this provider")

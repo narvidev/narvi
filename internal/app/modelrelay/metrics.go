@@ -58,7 +58,7 @@ func countCall(ctx context.Context, model, outcome string) {
 var refusedTotal = sync.OnceValue(func() metric.Int64Counter {
 	c, err := otel.Meter(meterName).Int64Counter(
 		"model_relay_refused_total",
-		metric.WithDescription("Count of every request the model relay (technical plan §45.5) refused before any reservation, by reason (modelrelay.Reason): the request asks for something the relay does not forward (unknown_field, not_allowed, model_not_allowed, ...), its token opens no call (token_*), or its attempt is at a bound (ceiling, call_limit, calls_in_flight)."),
+		metric.WithDescription("Count of every request the model relay (technical plan §45.5) refused before any reservation, by reason (modelrelay.Reason): the request asks for something the relay does not forward (unknown_field, not_allowed, model_not_allowed, ...), its token opens no call (token_*), its attempt is at a bound (ceiling, ceiling_held, call_limit, calls_in_flight), or its replica sends it back (replica_full, shutting_down)."),
 		metric.WithUnit("{request}"),
 	)
 	if err != nil {
