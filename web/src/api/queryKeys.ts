@@ -59,11 +59,17 @@ export const platformSwitchQueryKeys = {
   list: () => ['platform-switches'] as const,
 }
 
-// modelRouterQueryKeys (technical plan §50.7) -- the model router's trigger
-// and every version of its parameters, GET /api/model-router: one key, no
-// params. The Session view reads a version's limits from it.
+// modelRouterQueryKeys (technical plan §50.7) -- the model router: its
+// trigger and every version of its parameters (GET /api/model-router, whose
+// limits the Session view's chip reads too), what a version may name
+// (/choices), and the readout, by the version read, the one it is compared
+// with and how many days back. Every readout sits under readouts(), which a
+// label or a change of the trigger or of the active version invalidates.
 export const modelRouterQueryKeys = {
-  detail: () => ['model-router'] as const,
+  detail: () => ['model-router', 'detail'] as const,
+  choices: () => ['model-router', 'choices'] as const,
+  readouts: () => ['model-router', 'readout'] as const,
+  readout: (versionId: string | null, compareId: string | null, days: number | null) => ['model-router', 'readout', versionId, compareId, days] as const,
 }
 
 // authQueryKeys (§13.1) -- the sign-in view's own "am I signed

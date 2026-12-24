@@ -69,6 +69,15 @@ const CALLS: Record<EndpointName, () => Promise<unknown>> = {
   retireAddedModel: async () => endpoints.retireAddedModel((await endpoints.listAddedModels()).models.find((m) => m.status === 'active')?.id ?? ''),
   restoreAddedModel: async () => endpoints.restoreAddedModel((await endpoints.listAddedModels()).models.find((m) => m.inactiveReason === 'retired')?.id ?? ''),
   getModelRouter: () => endpoints.getModelRouter(),
+  getModelRouterChoices: () => endpoints.getModelRouterChoices(),
+  setModelRouterMode: () => endpoints.setModelRouterMode({ mode: 'shadow', reason: 'Read the labels first.' }),
+  createModelRouterVersion: async () => {
+    const active = (await endpoints.getModelRouter()).versions.find((v) => v.active)
+    if (!active) throw new Error('no active version')
+    return endpoints.createModelRouterVersion({ parameters: { ...active.parameters, noRatingLevel: 'M' }, note: null })
+  },
+  activateModelRouterVersion: async () => endpoints.activateModelRouterVersion((await endpoints.getModelRouter()).versions.find((v) => !v.active)?.id ?? ''),
+  getModelRouterReadout: () => endpoints.getModelRouterReadout({}),
   labelModelRouterSession: () => endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'S' }),
   createSession: () =>
     endpoints.createSession({ spawnSource: 'web', title: 'Tidy the README', prompt: 'Tidy the README', repos: [{ name: 'acme/narvi', url: 'https://github.example/acme/narvi', branch: null }], modelId: null, effort: null, planMode: false }),
