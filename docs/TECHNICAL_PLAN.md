@@ -15838,19 +15838,23 @@ entered, the launch warns above 3, and the aggregate never reads "never weighs" 
 283) with the deployment's credential, after an estimate and a confirmation:
 
 - **Preconditions**, each a `not_measured` reason with no spend: the request stored and unexpired
-  (`expired`, `not_stored`); a manifest recorded and segmented (`not_declared`); a deployment
-  credential served the gen, never a personal one (§45.1, `personal_credential`), so the replay runs on
-  the account that served the original; the response's model still listed and priced (`model_unavailable`,
-  `unpriced`); no provider-executed tool declared (`server_tools`); the trace key unchanged
-  (`key_rotated`); the original decision computable (`decision_cut`).
+  (`expired`, `not_stored`); a manifest recorded and segmented (`not_declared`), its units each tied to
+  their bytes in the request (`unplaced`); a deployment credential served the gen, never a personal one
+  (§45.1, `personal_credential`), so the replay runs on the account that served the original; the
+  response's model still listed and priced (`model_unavailable`, `unpriced`); no provider-executed tool
+  declared (`server_tools`); the trace key unchanged (`key_rotated`); the original decision computable
+  (`decision_cut`).
 - **Arms.** Each is the stored request parsed into an ordered tree, every thinking block removed (in
   every arm, the baseline included), the mask's units replaced by a placeholder, `[removed for a
-  measurement]` (or deleted where §52.6's T6 says so and the structure allows), serialised by one
-  serialiser; the request's effort and cache markers unchanged. A response is read to the end of its
-  assistant message, its calls normalised as in §52.3, and never executed nor continued.
+  measurement]` (or deleted where §52.6's T6 says so and the structure allows: the system text alone,
+  since the provider refuses a call without its result), serialised by one serialiser; the request's
+  effort and cache markers unchanged. A response is read to the end of its assistant message, its calls
+  normalised as in §52.3, and never executed nor continued.
 - **Candidates.** By default every guidance unit present at the step: skill listings, bodies and files,
   instruction files, ADRs, Narvi's instructions and, from Step 326, the turn prompt's layers; an
   administrator may add any file or tool-result unit. Prior assistant messages and thinking never are.
+  What one command read together goes together, and so does each reading of one version of one origin:
+  one candidate, naming every unit it removes.
 - **Order.** A baseline of K0 = 32 replays, shared by every mask; `unstable` when its rate is under 0.5
   at the chosen level; one mask removing every candidate, K = 16 replays; if that mask does not move the
   decision, the measure stops; otherwise halves in request order, recursing only into a half that
@@ -15927,6 +15931,26 @@ each set of units that weigh or do not, a rate over 0.10 failing by an exact bin
 planted effect of 1.0, 0.5 and 0.25, at the start and at the end of a request, found within 5 points of
 what `FindPower` states; two units that stand in for each other read `group_effect`. `traceimportban`
 holds the package to itself until a caller is added.
+
+**As built (Step 328's second pull request, the arms and the decision; nothing calls them yet).** *Each
+unit's bytes.* The stored request labels a span with a kind and a reference, the manifest names a unit by
+its origin, and nothing says which is which: a file read is a `file` with a path in the one, a
+`tool_result` with a call's id in the other. `Place` walks the two together, since both are in the
+request's order (`Fold` sorts by ordinal, which is not that order once a conversation was compacted),
+and checks them on the way: each kind, each call's id, and the paths a call's input names, read by
+`Normalize` as pi's adapter read them. Any difference refuses the step (`unplaced`): a guess would
+measure one unit under another's name. No contract changed for it. *The arms.* `Arm` takes the thinking
+blocks out, with a message that held nothing else, and the mask's units: a tool's result keeps its block,
+its call's id and its cache marker, its content replaced; a skill's listing or Narvi's instructions are
+cut out of the system text. Every value it does not change keeps its bytes. *The decision.*
+`ReadAnthropicAnswer` reads the calls and the stop reason from the event stream of the one family whose
+requests are stored, `anthropic-messages`; a stream with no finished message is no replay. An answer cut
+or refused counts as another decision, in the baseline as under a mask. The exact level needs the trace
+key the recorded decision was kept under, by its id. *The tests* walk six requests cut by Narvi's own
+extension, with the manifests pi's adapter makes of them, compare every arm with the same change made
+apart on the decoded request, and hold each to the model relay's own reading (`AdmitAnthropic`), as they
+do the baseline of every request the pinned pi was recorded sending; on the pinned pi,
+`TestStoredRequest_EachUnitHasItsBytes` places every step of a storing turn.
 
 ### 52.6 The feasibility measure
 

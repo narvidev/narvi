@@ -160,7 +160,7 @@ var stepRefPins = []stepRefPin{
 	{"docs/DECISIONS.md", "323", "a step's context, an influence measure and the units' aggregate, drawn (shipped)"},
 	{"docs/DECISIONS.md", "324", "each unit's presence across a deployment's sessions (shipped)"},
 	{"docs/DECISIONS.md", "327", "the exact provider request of each step, kept 14 days on a repository's opt-in (shipped)"},
-	{"docs/DECISIONS.md", "328", "a stored step replayed with units removed, and the feasibility tool (PR 1 of 3 shipped: the planner and its statistics, `internal/domain/influence`, which decides from counts alone which masks to replay and what they say; nothing calls it yet)"},
+	{"docs/DECISIONS.md", "328", "a stored step replayed with units removed, and the feasibility tool (PRs 1 and 2 of 3 shipped: the planner and its statistics, `internal/domain/influence`, which decides from counts alone which masks to replay and what they say; the arms, each unit tied to its bytes in the stored request, and the decision read from a response; nothing calls them yet)"},
 	{"docs/DECISIONS.md", "329", "the feasibility measure, run once against its written thresholds"},
 	{"docs/DECISIONS.md", "331", "an administrator measures what weighed on one decision"},
 	{"docs/DECISIONS.md", "333", "a repository's hooks run as the runtime's user, as its services do (shipped)"},

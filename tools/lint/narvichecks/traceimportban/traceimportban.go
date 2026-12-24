@@ -10,7 +10,8 @@
 // session's reader, pi's adapter in the sandbox agent, which builds each
 // step's manifest and sends it to the control plane as the step_manifest
 // event (technical plan §52.2), the one path a manifest takes into the
-// system, and the request store (§52.4). The request store,
+// system, the request store (§52.4), and the influence measure's package,
+// which ties a manifest's units to the bytes of a stored request (§52.5). The request store,
 // internal/app/requeststore, may be imported by the composition root, the
 // HTTP adapter that turns it on and off and serves a step's request, and
 // the session actor that writes what a turn sends. The influence measure's
@@ -47,7 +48,8 @@ github.com/narvidev/narvi/internal/domain/decisiontrace is allowed only
 in controlplane, internal/adapters/outbound/postgres,
 internal/app/sessionactor, internal/adapters/inbound/httpapi,
 internal/adapters/outbound/pi (which builds the manifest it sends),
-internal/app/requeststore and the package itself; importing
+internal/app/requeststore, internal/domain/influence and the package itself;
+importing
 github.com/narvidev/narvi/internal/app/requeststore only in controlplane,
 internal/adapters/inbound/httpapi, internal/app/sessionactor and the
 package itself; importing
@@ -78,8 +80,9 @@ var allowedImporters = map[string]map[string]bool{
 		"github.com/narvidev/narvi/internal/app/sessionactor":           true,
 		"github.com/narvidev/narvi/internal/adapters/inbound/httpapi":   true,
 		"github.com/narvidev/narvi/internal/adapters/outbound/pi":       true,
-		storePath: true,
-		tracePath: true,
+		storePath:     true,
+		influencePath: true,
+		tracePath:     true,
 	},
 	storePath: {
 		"github.com/narvidev/narvi/controlplane":                      true,
