@@ -12932,7 +12932,9 @@ proves the runtime.** `NARVI_AGENT_RUNTIME_DEFAULT` (`opencode` when unset, or `
 into `sessions.agent_runtime` when a session's row is inserted, by the one store every creation
 path inserts through, and never changes; `NARVI_PI_DEFAULT_MODEL` is required for a pi default and
 must be listed in pi's generated catalogue whenever set, and a pi session's spawn is refused, the
-variable named, while none is set. A pi session's `SESSION_CONFIG` names pi and that model; an
+variable named, while none is set. **(Amended 2026-12-24, Step 272, docs/DECISIONS.md: while the
+default is pi, `serve` also refuses a `NARVI_REVIEW_MODEL_DEEP` pi does not run or that does not
+serve a deep review's effort; `docs/runbooks/agent-runtime-pi.md` is the operator's procedure.)** A pi session's `SESSION_CONFIG` names pi and that model; an
 OpenCode session's names no runtime, as before. Each gen's first ready records the runtime its
 agent states (`sandboxes.ready_runtime_name`, keyed by gen); a ready stating none is an agent that
 predates the statement and runs OpenCode, and is never read as pi. A turn is sent only to a gen
