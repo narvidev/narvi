@@ -197,6 +197,15 @@
       "severity": "warning",
       "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention, in WatchdogFalseAlarmRateHigh's shape: no Go constant governs a share. A rater that is down takes the share to 1; a rating now and then late, on a sandbox that was ready before the answer came, is ordinary, so two of five do not fire. A slow drift is the readout's to show (GET /api/model-router/readout), not an alert's. A session is rated once, so ratings are as rare as new sessions: the window is an hour and the floor 5, below which a share says nothing, and a deployment that starts fewer routed sessions than that is told so by the runbook. Only mode enforcing: in shadow no turn depends on the rating.",
       "runbook": "docs/runbooks/model-router-ratings.md"
+    },
+    {
+      "name": "ModelRelayCallsCutHigh",
+      "description": "A meaningful share of the reviews' model calls end before the provider's message does, or fail in a way that may have been billed: each is charged the most it could cost, so reviews reach their ceiling early and end with no verdict.",
+      "metrics": ["model_relay_calls_total"],
+      "condition": "ratio(sum(increase(model_relay_calls_total{outcome=~\"reserved|unrecorded\"}[1h])), sum(increase(model_relay_calls_total[1h]))) > 0.10, minimum 20 calls in the window",
+      "severity": "warning",
+      "thresholdDerivation": "Chosen, following platform/timeouts.go's 'not specified; chosen' convention. A deploy cuts the few calls in progress and a provider drops one now and then, so the ordinary share is a few percent; one call in ten is a cause that repeats: a proxy that times out, a provider in trouble, a database that does not record. The floor of 20 keeps one cut on a quiet hour from firing. An overload the provider reports itself is unbilled, and is not in the share.",
+      "runbook": "docs/runbooks/model-relay.md"
     }
   ]
 }

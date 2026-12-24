@@ -4942,16 +4942,33 @@ type Timeouts struct {
 	// allows. Validate keeps it positive, a ticker's need, and
 	// MinTimeoutMargin below ModelRelayIdleTimeout.
 	ModelRelayKeepAliveInterval time.Duration
-	// ModelRelaySettleTimeout bounds the write of a call's cost, made even
-	// when the host has gone. 5 seconds, for a write of milliseconds that can
-	// wait for its attempt's lock. Validate keeps it positive.
+	// ModelRelaySettleTimeout bounds each write of a call to the ledger, its
+	// reservation and then its cost, both made even when the host has gone. 5
+	// seconds, for a write of milliseconds that can wait for its attempt's
+	// lock. Validate keeps it positive.
 	ModelRelaySettleTimeout time.Duration
 	// ModelRelayDrainGrace is how long the calls in progress have to finish
 	// once this process shuts down, before the relay ends them itself and
 	// records them. 3 seconds. Validate keeps it positive, and its sum with
-	// ModelRelaySettleTimeout below ShutdownGracePeriod: a call cut later
-	// would stay open in the ledger and hold its attempt's place.
+	// ModelRelaySettleTimeout and two of ModelRelayCutWriteTimeout below
+	// ShutdownGracePeriod: a call cut later would stay open in the ledger and
+	// hold its attempt's place.
 	ModelRelayDrainGrace time.Duration
+	// ModelRelayBodyTimeout is how long a request to the relay has to send
+	// its body, once the relay has room for it. 60 seconds: 16 MiB, the
+	// longest, on a link of some 2 Mbit/s. Validate keeps it positive.
+	ModelRelayBodyTimeout time.Duration
+	// ModelRelayWriteTimeout is how long one write to the host may take. The
+	// server sets no write timeout of its own, so without it a host that
+	// stops reading would hold its call past every other bound. 30 seconds.
+	// Validate keeps it positive.
+	ModelRelayWriteTimeout time.Duration
+	// ModelRelayCutWriteTimeout takes its place once the shutdown has ended
+	// the calls in progress, for the write a host is not taking and then for
+	// the last one, which tells the host: ModelRelayWriteTimeout alone would
+	// outlast the process. Half a second, for bytes the connection's buffer
+	// has room for unless the host reads nothing. Validate keeps it positive.
+	ModelRelayCutWriteTimeout time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5581,7 +5598,10 @@ func DefaultTimeouts() Timeouts {
 		ModelRelayPingTimeout:       15 * time.Second, // §45.5; chosen
 		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
 		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
-		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
+		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle and the last writes
+		ModelRelayBodyTimeout:       60 * time.Second, // §45.5; chosen
+		ModelRelayWriteTimeout:      30 * time.Second, // §45.5; chosen
+		ModelRelayCutWriteTimeout:   time.Second / 2,  // §45.5; chosen
 	}
 }
 
@@ -5887,11 +5907,14 @@ func (t Timeouts) Validate() error {
 		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
 	mustBePositive("ModelRelaySettleTimeout", t.ModelRelaySettleTimeout)
 	mustBePositive("ModelRelayDrainGrace", t.ModelRelayDrainGrace)
-	if t.ModelRelayDrainGrace+t.ModelRelaySettleTimeout >= t.ShutdownGracePeriod {
+	mustBePositive("ModelRelayBodyTimeout", t.ModelRelayBodyTimeout)
+	mustBePositive("ModelRelayWriteTimeout", t.ModelRelayWriteTimeout)
+	mustBePositive("ModelRelayCutWriteTimeout", t.ModelRelayCutWriteTimeout)
+	if ending := t.ModelRelayDrainGrace + t.ModelRelaySettleTimeout + 2*t.ModelRelayCutWriteTimeout; ending >= t.ShutdownGracePeriod {
 		errs = append(errs, &TimeoutInvariantError{
-			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout",
-			LesserField:  "ModelRelayDrainGrace + ModelRelaySettleTimeout",
-			LesserValue:  t.ModelRelayDrainGrace + t.ModelRelaySettleTimeout,
+			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout + 2 ModelRelayCutWriteTimeout",
+			LesserField:  "ModelRelayDrainGrace + ModelRelaySettleTimeout + 2 ModelRelayCutWriteTimeout",
+			LesserValue:  ending,
 			GreaterField: "ShutdownGracePeriod",
 			GreaterValue: t.ShutdownGracePeriod,
 		})

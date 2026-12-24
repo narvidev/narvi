@@ -122,7 +122,7 @@ func (q *Queries) GetModelRelayCall(ctx context.Context, arg GetModelRelayCallPa
 }
 
 const getModelRelayToken = `-- name: GetModelRelayToken :one
-SELECT t.issuance AS token_issuance, t.pass, s.issuance, s.models, s.expires_at, s.revoked_at, u.session_id
+SELECT t.issuance AS token_issuance, t.pass, s.id AS scope_id, s.issuance, s.models, s.expires_at, s.revoked_at, u.session_id
 FROM model_relay_tokens AS t
 JOIN model_relay_scopes AS s ON s.id = t.scope_id
 JOIN turns AS u ON u.id = s.turn_id
@@ -132,6 +132,7 @@ WHERE t.token_hash = $1
 type GetModelRelayTokenRow struct {
 	TokenIssuance int32              `json:"token_issuance"`
 	Pass          string             `json:"pass"`
+	ScopeID       pgtype.UUID        `json:"scope_id"`
 	Issuance      int32              `json:"issuance"`
 	Models        []string           `json:"models"`
 	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
@@ -146,6 +147,7 @@ func (q *Queries) GetModelRelayToken(ctx context.Context, tokenHash string) (Get
 	err := row.Scan(
 		&i.TokenIssuance,
 		&i.Pass,
+		&i.ScopeID,
 		&i.Issuance,
 		&i.Models,
 		&i.ExpiresAt,
@@ -259,6 +261,83 @@ func (q *Queries) IssueModelRelayScope(ctx context.Context, arg IssueModelRelayS
 	var i IssueModelRelayScopeRow
 	err := row.Scan(&i.ID, &i.Issuance)
 	return i, err
+}
+
+const listModelRelayUsage = `-- name: ListModelRelayUsage :many
+SELECT t.issuance AS token_issuance, s.issuance, s.expires_at, s.revoked_at, s.ceiling_micros, s.refusal,
+       c.id AS call_id, c.issuance AS call_issuance, c.pass, c.model, c.answered_model, c.state,
+       COALESCE(c.cost_micros, c.reserved_micros, 0)::bigint AS charged_micros,
+       c.input_tokens, c.cache_read_tokens, c.cache_write_tokens, c.output_tokens, c.started_at, c.ended_at
+FROM model_relay_tokens AS t
+JOIN model_relay_scopes AS s ON s.id = t.scope_id
+LEFT JOIN model_relay_calls AS c ON c.scope_id = s.id
+WHERE t.token_hash = $1
+ORDER BY c.started_at, c.id
+`
+
+type ListModelRelayUsageRow struct {
+	TokenIssuance    int32              `json:"token_issuance"`
+	Issuance         int32              `json:"issuance"`
+	ExpiresAt        pgtype.Timestamptz `json:"expires_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	CeilingMicros    int64              `json:"ceiling_micros"`
+	Refusal          *string            `json:"refusal"`
+	CallID           pgtype.UUID        `json:"call_id"`
+	CallIssuance     *int32             `json:"call_issuance"`
+	Pass             *string            `json:"pass"`
+	Model            *string            `json:"model"`
+	AnsweredModel    *string            `json:"answered_model"`
+	State            *string            `json:"state"`
+	ChargedMicros    int64              `json:"charged_micros"`
+	InputTokens      *int64             `json:"input_tokens"`
+	CacheReadTokens  *int64             `json:"cache_read_tokens"`
+	CacheWriteTokens *int64             `json:"cache_write_tokens"`
+	OutputTokens     *int64             `json:"output_tokens"`
+	StartedAt        pgtype.Timestamptz `json:"started_at"`
+	EndedAt          pgtype.Timestamptz `json:"ended_at"`
+}
+
+// A token's attempt and every call it made, oldest first, in one statement
+// and so one snapshot: one row with no call when it made none, and none at
+// all for a token never issued. Without a lock.
+func (q *Queries) ListModelRelayUsage(ctx context.Context, tokenHash string) ([]ListModelRelayUsageRow, error) {
+	rows, err := q.db.Query(ctx, listModelRelayUsage, tokenHash)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListModelRelayUsageRow
+	for rows.Next() {
+		var i ListModelRelayUsageRow
+		if err := rows.Scan(
+			&i.TokenIssuance,
+			&i.Issuance,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.CeilingMicros,
+			&i.Refusal,
+			&i.CallID,
+			&i.CallIssuance,
+			&i.Pass,
+			&i.Model,
+			&i.AnsweredModel,
+			&i.State,
+			&i.ChargedMicros,
+			&i.InputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.OutputTokens,
+			&i.StartedAt,
+			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockModelRelayScope = `-- name: LockModelRelayScope :exec

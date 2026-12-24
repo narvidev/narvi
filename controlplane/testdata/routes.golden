@@ -95,6 +95,7 @@ GET /auth/linear/install
 GET /auth/oidc/callback
 GET /auth/oidc/login
 GET /health
+GET /model-relay/usage
 GET /oauth/authorize
 GET /oauth/consent
 GET /sessions/{sessionID}/git/{repoName}/info/refs
@@ -158,6 +159,7 @@ POST /api/workflow-definitions
 POST /api/workflow-runs/{runId}/steps/{stepRunId}/decide
 POST /auth/logout
 POST /mcp
+POST /model-relay/anthropic/v1/messages
 POST /oauth/consent
 POST /oauth/register
 POST /oauth/revoke

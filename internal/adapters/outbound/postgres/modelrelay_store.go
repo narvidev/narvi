@@ -55,6 +55,12 @@ func (s *ModelRelayStore) GetToken(ctx context.Context, tokenHash string) (sqlcg
 	return s.q.GetModelRelayToken(ctx, tokenHash)
 }
 
+// ListUsage reads a token's attempt with every call it made, oldest first;
+// one row with no call when it made none, and none for an unknown token.
+func (s *ModelRelayStore) ListUsage(ctx context.Context, tokenHash string) ([]sqlcgen.ListModelRelayUsageRow, error) {
+	return s.q.ListModelRelayUsage(ctx, tokenHash)
+}
+
 // LockToken reads a token's pass and attempt under the attempt's row lock,
 // held to the end of the transaction.
 func (s *ModelRelayStore) LockToken(ctx context.Context, tokenHash string) (sqlcgen.LockModelRelayTokenRow, error) {

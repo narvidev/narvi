@@ -42,6 +42,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [model-router-ratings.md](model-router-ratings.md) | `ModelRouterRatingFailureShareHigh` | none (see entry) |
 | [sandbox-history.md](sandbox-history.md) | none (a query, one session at a time, see entry) | none |
 | [review-latency.md](review-latency.md) | none (a query, see entry) | none |
+| [model-relay.md](model-relay.md) | `ModelRelayCallsCutHigh` | none (see entry) |
 
 ## Cross-references, not duplicated here
 

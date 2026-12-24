@@ -13328,8 +13328,9 @@ Steps 209-211, Phase 21: accounts and the adapter in either order, then the choi
 The model relay is the control plane's route between an engine run and a model's provider: the run
 holds a token, never the provider's key. This section is what a relayed call may ask and what it
 costs, `internal/domain/modelrelay`, pure, the ledger that holds an attempt to it and the call itself,
-`internal/app/modelrelay`; the routes are Step 283's later pull requests. The defaults, and the page
-each fact about a provider comes from, are in docs/DECISIONS.md.
+`internal/app/modelrelay`, and its two routes (`internal/adapters/inbound/httpapi/modelrelay.go`):
+`POST /model-relay/anthropic/v1/messages`, and `GET /model-relay/usage`, what the token's attempt has
+spent. The defaults, and the page each fact about a provider comes from, are in docs/DECISIONS.md.
 
 The relay speaks the provider's own protocol, so pi keeps its own client and only the address
 changes. Each provider's protocol is a set of three pure readings; Anthropic's Messages API is the
@@ -13384,8 +13385,9 @@ the provider; its events, each given whole as it comes; the record of the cost; 
   session's sandbox would be given, when it is an API key and not a person's own, read again for each
   call. It is in the provider's request alone: never in an answer, a log or a table.
 - **The host learns that a call finished only once its cost is recorded.** When the record fails, it
-  gets an error in place of the last event. The record is made even when the host has gone, and when
-  the call ends in a panic.
+  gets an error in place of the last event. The reservation and the record are both made even when the
+  host has gone, and the record when the call ends in a panic: a reservation given up during its
+  commit would leave a call `open` that nothing ends.
 - **A call is cut** when the host leaves or stops reading, when the provider, once it has been sent
   the whole request, is silent for `ModelRelayIdleTimeout`, before its answer begins or during it,
   after `ModelRelayCallTimeout`, which alone bounds how long the request takes to send, and
@@ -13393,10 +13395,15 @@ the provider; its events, each given whole as it comes; the record of the cost; 
   the reservation charged, and the host told by an `error` event, which pi may take as a reason to
   try again. Once an answer has begun, the host is written a comment every
   `ModelRelayKeepAliveInterval` while the provider says nothing. No call is reserved once the
-  shutdown has begun.
+  shutdown has begun, and when it cuts the calls it stops waiting for their hosts too: for the rest of
+  a body at once, and for a write after `ModelRelayCutWriteTimeout`.
 - **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting twice
-  while it is admitted and once until the provider has begun its answer. Past either, a call is told
-  to come back.
+  while it is admitted and once until the provider has begun its answer. A body with no length counts
+  as the longest until it is read. Past either, a call is told to come back (503, counted as
+  `replica_full`). One run takes half of each at most, so a host that sends slowly leaves the other
+  reviews theirs. A place is held for the whole of a call, minutes, and pi as it ships gives up after
+  four such answers, 14 seconds in all, not heeding `Retry-After`: the engine sets its
+  `retry.provider.maxRetries` (Steps 279 and 281).
 - **An error keeps the provider's shape, and says whether trying again can help**, in the relay's own
   words. The provider's are never passed on: the four that pi acts on are said again from a closed
   list. An error the provider sends in the middle of an answer is held back like its last event, and
