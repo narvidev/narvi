@@ -906,7 +906,7 @@ func TestRunwayRotation_ReviewTurn_NoCheckoutToAGenAboutToRotate_ChecksOutOnTheN
 	}
 	seedRunwaySandbox(ctx, t, pool, f.sessionID, sqlcgen.SandboxStatusReady, 10*time.Minute, true)
 	// A current agent's gen this release spawned: it can check out, and it
-	// was told to skip the repository's hooks, as the session's unrecorded
+	// was told to skip the repository's hooks, as the session's
 	// claim has it boot, and honours that (technical plan §6.4).
 	if _, err := pool.Exec(ctx, `UPDATE sandboxes SET review_checkout_gen = 1, skip_repo_hooks_gen = 1, skip_repo_hooks_told_gen = 1 WHERE session_id = $1`, f.sessionID); err != nil {
 		t.Fatal(err)

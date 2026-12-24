@@ -353,7 +353,9 @@ Boot modes: `build | fresh | repo_image | snapshot_restore` (env `NARVI_BOOT_MOD
 
 **Amendment (§19.4, warm-boot shared images, Step 42):** under `repo_image`, `setup.sh`'s `ShouldRun` is no longer a flat "never" — it reruns, non-fatally, whenever the boot-time workspace has moved from the image's own built SHA. This is a breaking change to the contract as stated above (Conventional-Commits `!` marker required on the landing PR) — see §19.4 for the full redefinition and rationale.
 
-**Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
+**Amendment (Step 204): a review session whose head is not in its base repository boots without the repository's hooks, so code the pull request brings never runs at boot.** **(Which sessions: superseded by the Step 257 amendment below, every review session. How a gen is told, gated and restored stands.)** SESSION_CONFIG's `skipRepoHooks` (contracts 1.28.0) is true for a pull request's review session whose head is not known to be a branch of its base repository (`reposource.ReviewSessionSkipsRepoHooks`: the claim's `head_in_base` record and the spec, §27.1, §30.4), decided from the claim each time the control plane assembles the document for a spawn or a restore; a claim that cannot be read counts as not in the base. The sandbox agent then runs, in every boot mode, nothing the checked-out tree provides: none of `setup.sh`, `sync.sh` and `start.sh`, and none of the services `.narvi/services.yml` declares, for every repo; its `AGENTS.md` says so, so the agent does not take a missing dependency or service for one the repository never declared. Those are everything the agent executes from the tree at boot: git runs hardened (no hooks, no repository-configured filter or merge driver, no fsmonitor), the dependency-digest ladder only reads lockfiles and runs git, `dockerd` is the image's binary, and `opencode serve` runs from the workspace root, outside every repo, with its configuration only in the slots the agent writes (§27.2), so it loads no configuration from a repo's tree. A same-repository pull request's review session whose claim records the head in the base, and every other session, run the hooks as before; one opened before that record existed skips them until a mention records it (§27.1). What an agent can do is not what a boot did, so the control plane records both. Every ready of a current agent advertises `capabilities.skipRepoHooks` (`sandboxes.skip_repo_hooks_gen`, migration `000174`), whatever its SESSION_CONFIG said; each gen also records what it was told (`sandboxes.skip_repo_hooks_told_gen`, migration `000175`), written in the transaction that spawns or restores it and carried by a resume. The session actor sends a turn of such a session only to a gen that was told to skip the hooks and advertised it honours that (`turn.DecideRepoHooksGate`). A gen that was not told -- one the previous binary spawned, which never writes the key -- ran the hooks, so it is retired at once, its snapshot cleared, and the next gen spawns fresh, told. A told gen whose agent predates the key ran them too: with a snapshot it is retired and the snapshot cleared, and a fresh one has its turn refused, naming the remedy -- rebuild the sandbox image. A told gen that has sent no ready yet is waited for (`RepoHooksReadyRecheckInterval`). A gen the gate retires is retired at once, even mid-snapshot: the snapshot in progress is forgotten, so its late report matches nothing, and no snapshot that never reports holds the session. That gate only ever sees a gen after its boot, so a restore is decided before it: a restore brings back the agent a snapshot holds, and each snapshot records whether the gen that minted it skipped the hooks (`sandboxes.snapshot_skipped_repo_hooks_id`, the snapshot's own id when it did, keyed as the rest of its provenance is, §35.5b, so a snapshot minted by a binary that does not write it never reads an earlier snapshot's record as its own). A restore crosses no boundary of the hooks (`sandbox.DecideRepoHooksRestore`): a session that skips them restores only a snapshot of an agent of protocol 1.28.0 or later whose gen skipped them -- not an older or unknown agent, whatever `RestoreWhenProvenanceUnknown` says, nor a gen that ran them -- and a session that runs them restores no snapshot while the record names any: one whose gen skipped them never ran `setup.sh`, which a restore does not run, and one the record does not name may descend from it, minted from a restore of it by the previous release, which never writes the record. This release's mint and clear keep the record on the live snapshot or NULL, so only such a snapshot pays that fresh spawn. Either way the sandbox spawns fresh, the snapshot is cleared, and one warning says why; a rotation's restore (§35.3) is decided the same way. The gate runs before §35.3's runway gate, and both before the review checkout, so a gen that ran the hooks is retired, never rotated: a rotation would snapshot its filesystem and carry it forward. Deploy prerequisite: the sandbox image and every repo image carry an agent built since this release before it deploys.
+
+**Amendment (Step 257, the owner's decision of 2026-12-23): no pull request's review session runs the repository's hooks, wherever the pull request's head is.** SESSION_CONFIG's `skipRepoHooks` is true for every session with a pull request claim (`github_pr_sessions`), a same-repository pull request's included, and for one whose claim cannot be read. A review reads the tree under review and runs none of it (D-15); running its hooks installed dependencies and started services no review uses, and `start.sh`, fatal to the primary repository's boot, made a pull request that breaks its own `start.sh` impossible to review. The price: a review has no development stack, and its dependencies are the sandbox image's, which may not match the pull request; the pull request's tests run in its CI. `AGENTS.md` says so to the agent. The claim names the session in the transaction that creates it and never another, so a session's answer no longer changes over its life: `head_in_base` no longer decides its hooks, and what else it decides is unchanged (§27.1, §30.4). A session with no claim runs the hooks; it can still hold a snapshot minted without them, by a gen spawned while its claim could not be read, which is what refusing such a snapshot is still for. A same-repository review session whose sandbox a previous release booted with the hooks loses that sandbox and its snapshot at its next turn or restore, once, with the warning above.
 
 **Amendment (Step 333): a repository's hooks run as the agent runtime, in every boot mode.** `setup.sh`, `sync.sh` and `start.sh` run with the runtime's credential (`runtimeCredentialFor`, §30.5), as the commands `.narvi/services.yml` declares already did: at a fresh boot, a repo image's boot, a snapshot's restore, and an image build alike, an image build's `setup.sh` included, and so does every process a hook leaves running. Both get one environment (`boot.RepoCodeEnv`): sandbox-agent's own without the session configuration, then the sandbox secrets (§27.1), then the runtime's home as `HOME`, last, so no secret can move it. `RunBoot` takes that identity as one value (`boot.RepoCodeIdentity`) and refuses to run any repository's code without a credential and a home (`boot.ErrNoRepoCodeIdentity`); it re-owns a repository to the runtime before its hooks, as before its services (§30.5). What a hook may do is what the runtime may: write its repository and the runtime's home; not install system packages, write outside the workspace and that home, bind a port below 1024, or reach Docker's socket, which is sandbox-agent's (§27.5). System packages come with the sandbox's base image; `docs/environments.md` says so to repository authors. An image build gives the runtime, before its `setup.sh`, the package-manager cache directories it mounts under that home (§19.1). `skipRepoHooks` (the amendment above) keeps its meaning: whether a repository's hooks run at all, with the session's secrets. sandbox-agent's own files in the workspace and the runtime's home -- the generated `AGENTS.md`, the workspace's `opencode.json`, OpenCode's global configuration, a repository's `.narvi/services.yml` -- are read and written following no link below the directory they are under (`internal/sandboxagent/nofollow`): a read refuses a link or anything but a regular file, and a write puts a new file in place, replacing whatever entry had the name.
 
@@ -4199,19 +4201,10 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   the base. The cost of failing closed: a same-repository pull request's review session opened
   before the record existed gets no secret, no repository-scoped provider credential, no
   apply-suggestion and no sentinel auto-fix until someone mentions the bot on the pull request again,
-  and so does one opened while its head could not be read; it also boots without the repository's
-  hooks (§6.4's Step 204 amendment), so code the pull request brings never runs at boot. Its
-  sandbox goes too: at its first turn that no such mention precedes, a live gen the previous release
-  spawned, which was told nothing of the hooks, is retired and its snapshot cleared, and a stopped
-  sandbox's snapshot, which no gen told to skip the hooks minted, is not restored -- the agent's
-  conversation and any work not pushed are lost, and a session warning says so. An operator who
-  wants to keep a same-repository session's sandbox mentions the bot on the pull request before its
-  next turn. The hooks
-  are decided at each spawn and restore from the claim as it is then, so a mention that records the
-  head in the base takes effect at the session's next boot -- a fresh one: a snapshot taken while the
-  session skipped the hooks is not restored into a boot that runs them, since its lineage never ran
-  `setup.sh`. That mention updates the record, and the
-  spec when it has no branch; it pushes nothing into a sandbox already running. The sandbox agent
+  and so does one opened while its head could not be read. Its sandbox does not depend on the record:
+  no review session runs the repository's hooks (§6.4's Step 257 amendment). That mention updates the
+  record, and the spec when it has no branch; it pushes nothing into a sandbox already running. The
+  sandbox agent
   fetches the secrets and the provider credentials once, at boot (Injection, below), so both reach
   the session's sandbox at its next boot: one already running keeps what it booted with, for this
   turn too, until it stops and boots again. Apply-suggestion and the sentinel auto-fix read the
@@ -4219,8 +4212,9 @@ sandbox_secrets(id, scope sandbox_secret_scope ENUM('automation','environment','
   needs them mentions the bot.
   Such a session's spec names the base repository for a pull request from a fork too (§30.4), and
   its sandbox boots on the pull request's head -- code a person outside the base repository may have
-  written -- without the repository's hooks (§6.4's Step 204 amendment). So a fork's pull request, a deleted fork's, one opened while its head could not be read
-  and not yet given its branch, a legacy session still naming the fork, and a claim not yet recorded
+  written -- without the repository's hooks, as every review session's does (§6.4). So a fork's pull
+  request, a deleted fork's, one opened while its head could not be read and not yet given its branch,
+  a legacy session still naming the fork, and a claim not yet recorded
   are answered as a session with no secrets is: an empty map, global, environment and repository scopes alike, the table never read,
   logged at Info. This is the rule a CI system applies to a pull request from a fork: its code runs,
   the repository's secrets do not reach it. A session with no claim, and a review session of a pull
@@ -5689,18 +5683,17 @@ recommendation:**
    apply-suggestion — which commits to the claim's repository at the spec's branch, a fork's branch
    name often being the base's own `main` — answers 409 naming the fork, and saying that a mention
    records a same-repository head, after which a retry applies the suggestion, instead of committing
-   to the base. And such a session's sandbox boots without the repository's hooks (§6.4's Step 204
-   amendment), so code the pull request brings never runs at boot. A review session opened before the spec named the base names
-   the fork, and its gens cloned the fork, whose origin holds no pull ref; it moves onto the base
-   only when no gen holds its old spec — migration `000172` moved every such session with no live gen,
-   and the actor moves the rest in the transaction that spawns or restores the next gen, before that
-   gen's SESSION_CONFIG is assembled, never on a resume, which delivers none (§3.3); a session a previous
-   replica opens while the migration runs is left to the actor too, since the migration moves only
-   the sessions it locked. Until it moves, its head is not known to be a branch of the base, so it
-   gets no secret and apply-suggestion and the sentinel auto-fix refuse it as they refuse a fork's;
-   and the gen that cloned the fork was told nothing of the repository's hooks, so it is sent no turn
-   of the session: it is retired, and the next gen spawns fresh on the base, without the hooks
-   (§6.4's Step 204 amendment).
+   to the base. Its sandbox boots without the repository's hooks, as every review session's does
+   (§6.4). A review session opened before the spec named the base names the fork, and its gens cloned
+   the fork, whose origin holds no pull ref; it moves onto the base only when no gen holds its old
+   spec — migration `000172` moved every such session with no live gen, and the actor moves the rest
+   in the transaction that spawns or restores the next gen, before that gen's SESSION_CONFIG is
+   assembled, never on a resume, which delivers none (§3.3); a session a previous replica opens while
+   the migration runs is left to the actor too, since the migration moves only the sessions it locked.
+   Until it moves, its head is not known to be a branch of the base, so it gets no secret and
+   apply-suggestion and the sentinel auto-fix refuse it as they refuse a fork's; and the gen that
+   cloned the fork was told nothing of the repository's hooks, so it is sent no turn of the session:
+   it is retired, and the next gen spawns fresh on the base, without the hooks (§6.4).
 2. **The image-build path must never hold a write token — this is an in-repo bug, not an
    external-service caveat.** `gitclone.CleanForImageBuild`
    (`internal/sandboxagent/gitclone/sync.go:941`), the pre-snapshot cleanup for `BootModeBuild`,
@@ -15680,7 +15673,7 @@ before the setting's and the turn's, as the session actor locks the session (`FO
 writes the session's turns: neither waits on the other in a cycle. Each write runs in a transaction
 of its own and is never called inside the actor's, where it would wait on its own caller's locks, a
 wait the database does not see as a deadlock. Both writes
-leave a `request_store.set` audit row. No measure exists yet to cancel (Step 328). The read,
+leave a `request_store.set` audit row. No measure exists yet to cancel (Step 331). The read,
 `GET /api/sessions/{sessionID}/steps/{stepID}/request`, answers each step's state: `stored` with the
 body (base64), the spans, the sha256 and the expiry; `not_stored` with its reason (the step's own:
 `store_off`, `turn_budget`, `incomplete`, `not_segmented`, or `not_received`); `deleted`; `expired`,
@@ -15819,27 +15812,57 @@ entered, the launch warns above 3, and the aggregate never reads "never weighs" 
   instruction files, ADRs, Narvi's instructions and, from Step 326, the turn prompt's layers; an
   administrator may add any file or tool-result unit. Prior assistant messages and thinking never are.
 - **Order.** A baseline of K0 = 32 replays, shared by every mask; `unstable` when its rate is under 0.5
-  at the chosen level; one mask removing every candidate, K = 16 replays; if that difference's interval
-  spans zero, the measure stops; otherwise halves in request order, recursing only into a half that
+  at the chosen level; one mask removing every candidate, K = 16 replays; if that mask does not move the
+  decision, the measure stops; otherwise halves in request order, recursing only into a half that
   moves, a unit alone at the leaf; a group that moves while none of its halves does reads
-  `group_effect`. Each mask's first replay is sent alone, then the rest at most
+  `group_effect`, which does not say why: the units may stand in for each other, or each weigh less than
+  a half could show. Each mask's first replay is sent alone, then the rest at most
   `MaxInfluenceParallelReplays` (4) at a time; one measure at a time per deployment.
-- **Statistics.** Fisher's exact test, one-sided, Holm's correction over the measure's planned
-  comparisons at a family level of 0.10; each unit's difference with a 90% Newcombe hybrid score
-  interval; with each score, the smallest drop it could detect with 80% power at its K0, K and base
-  rate, computed exactly by enumeration. A pure function in `internal/domain/influence`. At K0 = 32 and
-  K = 16 that drop is 0.25 at a base rate of 1, 0.38 at 0.9 and 0.42 at 0.75; at K = 8 throughout it
-  would be 0.59, 0.70 and 0.68.
+- **Statistics.** A mask moves the decision when Fisher's exact test, one-sided, passes at the mask's
+  level and the 90% Newcombe hybrid score interval of its difference leaves zero out: both, since they
+  disagree on a few counts and a mask that moved with an interval holding zero would read both ways. The
+  family level is 0.10, shared down the tree of halves: the mask removing every candidate is tested at
+  0.10, and a half at its group's level times its share of the group's candidates, so one unit of ten is
+  tested at 0.01. A candidate alone that moves hands its level to the other half, which is Holm's step.
+- **Why the level is shared, and what it holds.** Which masks are sent depends on what the ones before
+  them said, so Holm's correction over a list fixed in advance does not apply: it would test the first
+  mask of ten candidates at 0.10 / 19. Shared, the chance that a measure reads one mask or more as moved
+  though removing it changes nothing is at most 0.10, whatever the units do. On each path from the root,
+  take the first mask that changes nothing: a mask is tested only once those above it moved, so any false
+  move needs one of these to move; none of them holds another, so their levels add up to 0.10 at most,
+  and the chance that one moves is at most the sum of their own. A sum of chances assumes nothing of how
+  the tests depend on each other: the masks are not independent, since they all share the one baseline
+  K0, and they need not be. A level handed over breaks nothing: if the candidate that moved does weigh,
+  its level was not in the sum; if it does not, the error is already counted. This is hierarchical testing
+  (N. Meinshausen, "Hierarchical testing of variable importance", *Biometrika* 95, 2008) with the
+  hand-over of the inheritance procedure (J. J. Goeman and L. Finos, "The inheritance procedure: multiple
+  testing of tree-structured hypotheses", *Statistical Applications in Genetics and Molecular Biology*
+  11, 2012).
+- **What a comparison can show.** With each score, two drops, computed exactly by enumeration at the
+  measure's K0 and K and the baseline's observed rate: the smallest the comparison shows with 80% power at
+  its own level, and the smallest the whole path of masks down to it finds with 80% power, never smaller,
+  since every mask above must move too. The first, at K0 = 32 and K = 16 unless said, rounded up:
+
+  | Base rate | At 0.05, before any correction | Every candidate (0.10) | One unit of ten (0.01) | Every candidate, K0 = 48 and K = 32 | One unit of ten, K0 = 48 and K = 32 |
+  |---|---|---|---|---|---|
+  | 1 | 0.25 | 0.25 | 0.32 | 0.13 | 0.21 |
+  | 0.9 | 0.38 | 0.31 | 0.47 | 0.22 | 0.33 |
+  | 0.75 | 0.42 | 0.36 | 0.51 | 0.27 | 0.38 |
+
+  At K = 8 throughout, before any correction, it would be 0.59, 0.70 and 0.68. The path costs more: at
+  K0 = 32 and K = 16, one unit of ten that lowers a base rate of 0.9 by 0.5 is found by about three
+  measures in four, and one that lowers it by 0.25 by fewer than one in ten.
 - **Results per unit.** `measured` (the difference, its interval, the detectable drop); `group_effect`;
-  `inconclusive` when the interval spans zero and a drop of 0.3 had under 80% power; `unstable`;
+  `inconclusive` when the mask did not move the decision and a drop of 0.3 had under 80% power at its
+  level; `unstable`;
   `not_measured` with its reason (above, plus `ceiling`, `cancelled`, `provider_error`). The level is
   `exact` or `class`, chosen at launch; the base rate is reported at both.
 - **Cost.** Estimated from the step's recorded tokens (Step 291) and Step 273's checked prices: per mask,
   one cache write of the context, K minus 1 cache reads and K outputs at the recorded output times the
-  measured ratio (§52.6, T3); shown as an expected figure and a ceiling (the worst case, 2n minus 2 masks
-  for n candidates). The ceiling the administrator confirms is the measure's hard cap, enforced by the
-  relay's reservations. The cost is recorded on the measure, outside the session's spend and
-  `turns.cost_usd`, as the router's rater's is (§50.9); §40.1's cap never counts it.
+  measured ratio (§52.6, T3); shown as an expected figure and a ceiling (the worst case, 2n minus 1 masks
+  for n candidates, the one removing them all included). The ceiling the administrator confirms is the
+  measure's hard cap, enforced by the relay's reservations. The cost is recorded on the measure, outside
+  the session's spend and `turns.cost_usd`, as the router's rater's is (§50.9); §40.1's cap never counts it.
 - **The relay** gains a second scope kind beside the engine attempt, `influence_measure`: an in-process
   caller, the step's response model only, the deployment's credential only, each call's output capped
   and its maximum cost reserved, the measure's confirmed ceiling.
@@ -15849,6 +15872,21 @@ entered, the launch warns above 3, and the aggregate never reads "never weighs" 
   an audit row at launch and at cancel. Tables `influence_measures`, `influence_results`,
   `influence_replays`. The launch's refusals and the ceiling are counted on the measure, not entries of
   Step 270's registry, whose families decide merges and bound sessions.
+
+**As built (Step 328's first pull request, the planner and its statistics; nothing calls it yet).**
+`internal/domain/influence` is pure and knows counts alone: `Measure` says which masks to replay next
+(`Next`), takes each one's count (`Record`), or that its replays did not all run (`Fail`, `Stop`), and
+reads the results (`Results`, each candidate in exactly one) and every mask counted (`Comparisons`). A
+partial count is no count: the group reads `not_measured` with its reason, and a group one of whose halves
+was not counted never reads `group_effect`. Halves are read together, once both have their counts, since
+one can raise the other's level. Fisher's test, the drops and `FindPower`, the chance that a measure ends
+on one unit alone, are sums over every outcome a design can have. Summed so, a decision nothing weighs on
+is read as moved in at most 5.9% of the measures at K0 = 32 and K = 16, and 6.2% at 48 and 32, at any
+base rate. The tests also run whole measures against a model of known rates, from fixed seeds: 2,000 for
+each set of units that weigh or do not, a rate over 0.10 failing by an exact binomial test; 2,000 for each
+planted effect of 1.0, 0.5 and 0.25, at the start and at the end of a request, found within 5 points of
+what `FindPower` states; two units that stand in for each other read `group_effect`. `traceimportban`
+holds the package to itself until a caller is added.
 
 ### 52.6 The feasibility measure
 
@@ -15993,10 +16031,11 @@ for; a viewer of a stored request's text in the web (a download only).
   units' kinds and two-level identity; presence as a delta; the decision's classes, its HMACs and its two
   levels; `NARVI_TRACE_KEY`; `decision_trace`, pi only, never refused; the request store per turn,
   content-addressed, in Postgres, encrypted, bounded per turn; the served credential's record; the
-  estimand; K0 = 32 and K = 16; Fisher's test with Holm's correction and Newcombe's interval; the result
-  kinds; the relay's measure scope; the estimate and the hard ceiling; the measure's cost outside the
-  session's spend; one measure at a time; the aggregate with its basis; the lists of instruction files and
-  ADR paths; the launch's refusals outside Step 270's registry.
+  estimand; K0 = 32 and K = 16; Fisher's test with Holm's correction (its level shared down the tree,
+  §52.5) and Newcombe's interval; the result kinds; the relay's measure scope; the estimate and the hard
+  ceiling; the measure's cost outside the session's spend; one measure at a time; the aggregate with its
+  basis; the lists of instruction files and ADR paths; the launch's refusals outside Step 270's
+  registry.
 
 ### 52.12 Phasing
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -109,7 +110,9 @@ type Spec struct {
 // Supervisor tracks a set of concurrently-running Processes, each spawned
 // into its own process group (see doc.go's "Mechanics").
 type Supervisor struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// processes are those StopAll stops: one is forgotten as soon as it is
+	// reaped with its group empty.
 	processes []*Process
 	// spawnCalls counts every Spawn call, failed ones included -- see
 	// SpawnCount. Guarded by mu.
@@ -180,6 +183,7 @@ func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	proc := &Process{
 		pgid:   cmd.Process.Pid,
 		doneCh: make(chan struct{}),
+		kill:   syscall.Kill,
 	}
 
 	s.mu.Lock()
@@ -189,6 +193,9 @@ func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	s.group.Go(func() error {
 		waitErr := cmd.Wait()
 		proc.result = exitResultFromWaitErr(waitErr)
+		if proc.gone = proc.groupIsGone(); proc.gone {
+			s.forget(proc)
+		}
 		close(proc.doneCh)
 		// The reap goroutine itself never fails: a child's own non-zero
 		// exit or wait failure is reported via ExitResult on the
@@ -199,6 +206,13 @@ func (s *Supervisor) Spawn(spec Spec) (*Process, error) {
 	})
 
 	return proc, nil
+}
+
+// forget stops tracking proc.
+func (s *Supervisor) forget(proc *Process) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.processes = slices.DeleteFunc(s.processes, func(p *Process) bool { return p == proc })
 }
 
 // SpawnCount reports how many times Spawn has been called on this

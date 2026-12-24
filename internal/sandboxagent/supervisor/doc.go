@@ -20,7 +20,8 @@
 //   - Stopping a group signals the NEGATIVE of the leader's pid
 //     (syscall.Kill(-pgid, sig)) -- POSIX killpg semantics. syscall.ESRCH
 //     (no such process -- it already exited) is treated as a benign no-op,
-//     never propagated as an error.
+//     never propagated as an error. A process reaped with its group empty
+//     is forgotten: nothing waits for it or signals it again.
 //   - Reaping is automatic and unconditional: Spawn launches exactly one
 //     background goroutine (via the Supervisor's own errgroup.Group,
 //     never a bare `go` statement) that calls cmd.Wait() exactly once and
