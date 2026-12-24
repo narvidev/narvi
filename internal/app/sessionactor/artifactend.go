@@ -363,7 +363,7 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 		Readable:          true,
 		ReviewSession:     inReview,
 		WholeAttempt:      attributed.IsReviewAttempt,
-		Narrowed:          turn.IsNarrowedRequest(narrowedRequestFacts(processing, inReview)),
+		Narrowed:          turn.ReviewMode(stringOrEmpty(processing.ReviewMode)) == turn.ReviewModeNarrowed,
 		VerdictPosted:     attributed.VerdictPostedAt.Valid,
 		StepMandated:      stepMandated,
 		StepOutcomePosted: stepPosted,
@@ -385,15 +385,14 @@ func (a *Actor) readArtifactEvidence(ctx context.Context, tx pgx.Tx, processing 
 	return evidence, true, sp.Commit(ctx)
 }
 
-// narrowedRequestFacts are t's columns as turn.IsNarrowedRequest and
-// turn.IsCompositionPass read them; inReview is whether its session is a
-// pull request's review session.
-func narrowedRequestFacts(t sqlcgen.Turn, inReview bool) turn.NarrowedRequestFacts {
+// compositionPassFacts are t's columns as turn.IsCompositionPass reads them;
+// inReview is whether its session is a pull request's review session.
+func compositionPassFacts(t sqlcgen.Turn, inReview bool) turn.CompositionPassFacts {
 	prompt := ""
 	if t.Prompt != nil {
 		prompt = *t.Prompt
 	}
-	return turn.NarrowedRequestFacts{
+	return turn.CompositionPassFacts{
 		ReviewSession:     inReview,
 		IsReviewAttempt:   t.IsReviewAttempt,
 		HasReviewHead:     t.ReviewHeadSha != nil && *t.ReviewHeadSha != "",

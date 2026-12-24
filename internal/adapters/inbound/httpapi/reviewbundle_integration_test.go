@@ -86,12 +86,16 @@ func TestRetriggerReview_ALightReviewsBundle(t *testing.T) {
 }
 
 // storedBundle reads the one turn of sessionID and the bundle stored with
-// it, and fails unless that bundle renders the text the turn stores.
+// it, and fails unless the turn records a whole review and that bundle
+// renders the text the turn stores.
 func storedBundle(ctx context.Context, t *testing.T, pool *pgxpool.Pool, sessionID pgtype.UUID) (sqlcgen.Turn, restdtos.ReviewEngineBundle) {
 	t.Helper()
 	turns, err := narvipg.NewTurnStore(pool).ListForSession(ctx, sessionID)
 	if err != nil || len(turns) != 1 {
 		t.Fatalf("%d turns (%v), want 1", len(turns), err)
+	}
+	if mode := turns[0].ReviewMode; mode == nil || *mode != string(turn.ReviewModeWhole) {
+		t.Errorf("the turn records the mode %v, want whole", mode)
 	}
 	var row sqlcgen.ReviewAttemptBundle
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {

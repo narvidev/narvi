@@ -445,7 +445,8 @@ type CreateTurnOptions struct {
 	// ReviewAttempt is the composed attempt this turn carries, whose bundle
 	// is stored with it (reviewattempt.Attempt.Store). Set by the lanes that
 	// compose one, and read only with IsReviewAttempt: a follow-up mention is
-	// composed as a review is and is none.
+	// composed as a review is and is none. With it alone the turn records
+	// that its review was narrowed (turn.ReviewModeOf, turns.review_mode).
 	ReviewAttempt *reviewattempt.Attempt
 
 	// IsReviewAttempt (migrations/000133_turns_is_review_attempt.up.sql,
@@ -743,6 +744,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	var reviewVerdictContext []byte
 	var reviewGivenFindings []string
 	var isReviewAttempt bool
+	var reviewMode turn.ReviewMode
 	var reviewAttempt *reviewattempt.Attempt
 	var requestTrigger, requestText *string
 	var checkSessionRuntime bool
@@ -759,6 +761,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		reviewVerdictContext = opts[0].ReviewVerdictContext
 		reviewGivenFindings = opts[0].ReviewGivenFindings
 		isReviewAttempt = opts[0].IsReviewAttempt
+		reviewMode = turn.ReviewModeOf(isReviewAttempt, opts[0].ReviewAttempt != nil)
 		if isReviewAttempt {
 			reviewAttempt = opts[0].ReviewAttempt
 		}
@@ -1207,6 +1210,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		ReviewVerdictContext:    reviewVerdictContext,
 		ReviewGivenFindings:     reviewGivenFindings,
 		IsReviewAttempt:         isReviewAttempt,
+		ReviewMode:              nonEmptyColumn(string(reviewMode)),
 		// answerOnly (§23.2) is nil ("classification did not
 		// apply") for every turn that predates this Step, or that never hit
 		// the plan_followup block above -- see that block's own doc

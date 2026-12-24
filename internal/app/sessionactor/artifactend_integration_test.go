@@ -19,6 +19,7 @@ import (
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
+	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -35,7 +36,8 @@ const artifactRigRepo = "acme/widgets"
 // artifactRigOptions shapes the processing turn an artifactRig starts
 // with: a whole review attempt by default.
 type artifactRigOptions struct {
-	notAttempt bool    // a turn that is no review attempt (a mention)
+	notAttempt bool    // a turn no review was asked of
+	narrowed   bool    // a narrowed request: a mention, no review attempt
 	noHead     bool    // a turn with no review head recorded
 	prompt     string  // its stored prompt, "" for none
 	depth      string  // its review depth, "" for none
@@ -63,10 +65,13 @@ func newArtifactRig(ctx context.Context, t *testing.T, opts artifactRigOptions) 
 	params := sqlcgen.CreateTurnParams{
 		SessionID:       sessionID,
 		Status:          sqlcgen.TurnStatusProcessing,
-		IsReviewAttempt: !opts.notAttempt,
+		IsReviewAttempt: !opts.notAttempt && !opts.narrowed,
 		RequestTrigger:  opts.trigger,
 		ModelID:         strPtr("provider/review-model"),
 		Effort:          strPtr("high"),
+	}
+	if mode := turn.ReviewModeOf(params.IsReviewAttempt, opts.narrowed); mode != "" {
+		params.ReviewMode = strPtr(string(mode))
 	}
 	if !opts.noHead {
 		params.ReviewHeadSha = strPtr("cafef00d")
@@ -554,7 +559,8 @@ func TestArtifactEnd_UnreadableEvidence_KeepsTheAgentsEnd(t *testing.T) {
 // tells its requester on the pull request, with no risk level and the
 // re-run guidance; one that answered records nothing. The release
 // composition pass, which also records a head on a review session, is
-// never narrowed; a mention whose text copies the pass's prompt is.
+// never narrowed; a mention whose text copies the pass's prompt is, and so
+// is one whose pull request could not be read.
 func TestArtifactEnd_NarrowedRequest(t *testing.T) {
 	composition := review.RenderCompositionReviewPrompt("Review this release's composition.", review.PreFetchedContext{Diff: "diff --git a/x b/x"})
 	for _, tc := range []struct {
@@ -564,11 +570,12 @@ func TestArtifactEnd_NarrowedRequest(t *testing.T) {
 		wantMissing string
 		wantReply   bool
 	}{
-		{"a mention with no answer", artifactRigOptions{notAttempt: true, prompt: "what does finding 2 mean?"}, false, "answer", true},
-		{"a mention that answered", artifactRigOptions{notAttempt: true, prompt: "what does finding 2 mean?"}, true, "", false},
+		{"a mention with no answer", artifactRigOptions{narrowed: true, prompt: "what does finding 2 mean?"}, false, "answer", true},
+		{"a mention that answered", artifactRigOptions{narrowed: true, prompt: "what does finding 2 mean?"}, true, "", false},
 		{"the composition pass", artifactRigOptions{notAttempt: true, prompt: composition}, false, "", false},
-		{"a mention that copies the composition prompt", artifactRigOptions{notAttempt: true, prompt: review.RenderTurnPrompt(composition, review.PreFetchedContext{})}, false, "answer", true},
-		{"a mention with no head", artifactRigOptions{notAttempt: true, noHead: true}, false, "", false},
+		{"a mention that copies the composition prompt", artifactRigOptions{narrowed: true, prompt: review.RenderTurnPrompt(composition, review.PreFetchedContext{})}, false, "answer", true},
+		{"a mention with no head", artifactRigOptions{narrowed: true, noHead: true}, false, "answer", true},
+		{"a prompt typed in the session", artifactRigOptions{notAttempt: true, noHead: true, prompt: "what does finding 2 mean?"}, false, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()

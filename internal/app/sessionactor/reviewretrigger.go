@@ -859,7 +859,7 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 	if id, ok := platform.CorrelationIDFromContext(ctx); ok && id != "" {
 		correlationID = &id
 	}
-	requestTrigger := turn.RequestTriggerAuto
+	requestTrigger, mode := turn.RequestTriggerAuto, string(turn.ReviewModeWhole)
 	created, err := a.stores.turn.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:               a.sessionID,
 		Status:                  sqlcgen.TurnStatusPending,
@@ -878,6 +878,7 @@ func (a *Actor) insertAutoRetriggerTurn(ctx context.Context, tx pgx.Tx, decision
 		// push-triggered retrigger is, by construction, always a genuine
 		// review attempt.
 		IsReviewAttempt: true,
+		ReviewMode:      &mode,
 		CorrelationID:   correlationID,
 		// RequestTrigger (technical plan §24.9): this lane's own mark, so a
 		// dispatch that finds the attempt waited behind another turn checks

@@ -44,7 +44,8 @@ type ArtifactEvidence struct {
 	// attempt (turns.is_review_attempt today).
 	WholeAttempt bool
 	// Narrowed is true when the turn is a narrowed review request
-	// (IsNarrowedRequest).
+	// (ReviewModeNarrowed): it owes its requester an answer and carries no
+	// verdict mandate.
 	Narrowed bool
 	// VerdictPosted is true when the verdict endpoint recorded a verdict
 	// attributed to the attributed turn (turns.verdict_posted_at).
@@ -174,9 +175,8 @@ func DecideArtifactEnd(e ArtifactEvidence) ArtifactDecision {
 	return ArtifactDecision{Kind: ArtifactRemind, Missing: missing, Unanswered: unanswered}
 }
 
-// NarrowedRequestFacts are the turn columns IsNarrowedRequest and
-// IsCompositionPass read.
-type NarrowedRequestFacts struct {
+// CompositionPassFacts are the turn columns IsCompositionPass reads.
+type CompositionPassFacts struct {
 	// ReviewSession is true when the turn's session is a pull request's
 	// review session (a github_pr_sessions row names it).
 	ReviewSession bool
@@ -195,17 +195,6 @@ type NarrowedRequestFacts struct {
 	CompositionPass bool
 }
 
-// IsNarrowedRequest reports whether a turn is a narrowed review request:
-// a mention on a pull request's review session that already exists, which
-// carries its diff's head but is no review attempt, no lane recorded its
-// trigger, and it is neither a follow-up nor the release composition pass.
-// Such a turn owes its requester an answer and carries no verdict mandate
-// (technical plan §36.2). Once a turn records its review kind (§21.1b),
-// that column replaces this body.
-func IsNarrowedRequest(f NarrowedRequestFacts) bool {
-	return f.ReviewSession && !f.IsReviewAttempt && f.HasReviewHead && !f.HasRequestTrigger && !f.IsReminder && !f.CompositionPass
-}
-
 // IsCompositionPass reports whether a turn is the release composition pass
 // (technical plan §15.3): a turn of a pull request's review session that
 // carries its diff's head and the composition prompt, is no review
@@ -214,7 +203,7 @@ func IsNarrowedRequest(f NarrowedRequestFacts) bool {
 // anything in a turn's text, and a turn taken for this pass is dispatched
 // to a runtime that runs no other turn of a review session
 // (agentruntime.Needs).
-func IsCompositionPass(f NarrowedRequestFacts) bool {
+func IsCompositionPass(f CompositionPassFacts) bool {
 	return f.ReviewSession && !f.IsReviewAttempt && f.HasReviewHead && !f.HasRequestTrigger && !f.IsReminder && f.CompositionPass
 }
 

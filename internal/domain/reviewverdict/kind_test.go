@@ -4,11 +4,12 @@ import (
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/reviewverdict"
+	"github.com/narvidev/narvi/internal/domain/turn"
 )
 
 // TestKindOf pins §21.1b's one rule for a verdict's kind: a recorded mode
 // gives its kind; without one, a review attempt is whole and any other turn
-// unknown, never narrowed; a mode the rule does not know is unknown.
+// narrowed; a mode the rule does not know is unknown.
 func TestKindOf(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
@@ -17,10 +18,10 @@ func TestKindOf(t *testing.T) {
 		want            reviewverdict.Kind
 	}{
 		{"a review attempt with no mode recorded", "", true, reviewverdict.KindWhole},
-		{"a follow-up mention's turn with no mode recorded", "", false, reviewverdict.KindUnknown},
-		{"a recorded whole mode", "whole", true, reviewverdict.KindWhole},
-		{"a recorded narrowed mode", "narrowed", false, reviewverdict.KindNarrowed},
-		{"a recorded delta mode", "delta", false, reviewverdict.KindDelta},
+		{"any other turn with no mode recorded", "", false, reviewverdict.KindNarrowed},
+		{"a recorded whole mode", string(turn.ReviewModeWhole), true, reviewverdict.KindWhole},
+		{"a recorded narrowed mode", string(turn.ReviewModeNarrowed), false, reviewverdict.KindNarrowed},
+		{"a recorded delta mode", string(turn.ReviewModeDelta), false, reviewverdict.KindDelta},
 		{"a recorded mode wins over the attempt flag", "narrowed", true, reviewverdict.KindNarrowed},
 		{"a mode the rule does not know", "partial", true, reviewverdict.KindUnknown},
 		{"the unknown kind recorded as a mode", "unknown", true, reviewverdict.KindUnknown},

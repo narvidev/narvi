@@ -306,7 +306,7 @@ func TestRun_AggregateReviewTriggered_DispatchesCompositionReviewTurn(t *testing
 	// The dispatch gate tells this pass from every other turn of the review
 	// session by these columns (turn.IsCompositionPass): one that stopped
 	// matching would be refused on a runtime that runs no review (§45.3).
-	if p := turns.lastParams; p.Prompt == nil || !turn.IsCompositionPass(turn.NarrowedRequestFacts{
+	if p := turns.lastParams; p.Prompt == nil || !turn.IsCompositionPass(turn.CompositionPassFacts{
 		ReviewSession:     true,
 		IsReviewAttempt:   p.IsReviewAttempt,
 		HasReviewHead:     p.ReviewHeadSha != nil && *p.ReviewHeadSha != "",

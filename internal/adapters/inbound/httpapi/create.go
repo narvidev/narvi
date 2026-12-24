@@ -1291,10 +1291,13 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 			// finds an existing github_pr_sessions claim row and takes the
 			// REUSE branch instead).
 			IsReviewAttempt: opts.ReviewHeadSHA != nil,
-			CorrelationID:   correlationID,
-			RequestTrigger:  opts.RequestTrigger,
-			RequestedBy:     requestedByFor(opts.RequestTrigger, createdBy),
-			RequestText:     opts.RequestText,
+			// A pull request nothing was read of has no head: what opened
+			// the session is then a question, not a review of the whole.
+			ReviewMode:     nonEmptyColumn(string(turn.ReviewModeOf(opts.ReviewHeadSHA != nil, opts.ReviewAttempt != nil))),
+			CorrelationID:  correlationID,
+			RequestTrigger: opts.RequestTrigger,
+			RequestedBy:    requestedByFor(opts.RequestTrigger, createdBy),
+			RequestText:    opts.RequestText,
 			// The session guard (technical plan §40.1) admits a session's
 			// first turn when the session is created in this same
 			// transaction: it has spent nothing, and no cap -- always
