@@ -4303,7 +4303,8 @@ documents on pi").** pi replaces OpenCode, and of everything an OpenCode documen
 things are functions a session uses rather than settings of OpenCode itself: MCP servers and extra
 instructions. They move to a Narvi-owned document every runtime reads, beside the one above until
 OpenCode's removal takes `opencode_configs`, its routes and its Settings editor (a MAJOR contract
-change, Step 272's PR 9):
+change, Step 272's PR 9; `contracts/manifest.json` lists the seven routes and two definitions as
+retired, which is what lets that pull request remove them):
 
 - **Storage**: `agent_configs` (migration 000215), the scopes, the `scope_target_id` convention and
   the partial unique indexes of `opencode_configs`: one global document, at most one per
