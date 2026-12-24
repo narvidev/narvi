@@ -11,7 +11,7 @@ control-plane seed -manifest ./my-manifest.yaml -dry-run   # preview: computes a
 control-plane seed -manifest ./my-manifest.yaml            # applies it for real
 ```
 
-`seed` applies embedded migrations itself (the same mechanism `serve` uses), so it works against a brand-new database with no prior `control-plane serve` run required. It needs the same environment variables `serve` does — in particular `NARVI_DATABASE_URL`, `NARVI_TOKEN_ENCRYPTION_KEY`, and (for participants) `NARVI_INITIAL_ADMIN_EMAILS`.
+`seed` applies embedded migrations itself (the same mechanism `serve` uses), so it works against a brand-new database with no prior `control-plane serve` run required. It needs the same environment variables `serve` does — in particular `NARVI_DATABASE_URL`, `NARVI_TOKEN_ENCRYPTION_KEY`, (for participants) `NARVI_INITIAL_ADMIN_EMAILS`, and the two of the agent runtime when `serve` has them, `NARVI_PI_DEFAULT_MODEL` and `NARVI_AGENT_RUNTIME_DEFAULT`: a seeded automation is created on the default runtime ([runbook](runbooks/agent-runtime-pi.md)).
 
 Exit code is non-zero if any manifest entry fails (setup error, e.g. a malformed manifest) **or** if any individual item in the report errored — the report is always printed first, so you can see exactly what happened before deciding what to fix.
 

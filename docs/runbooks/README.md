@@ -26,6 +26,7 @@ automated outbox dead-letter replay) is stated as a gap, not glossed over.
 | [sandbox-capability-refusals.md](sandbox-capability-refusals.md) | none (counted, one session at a time, see entry) | #17 (restore-with-docker) |
 | [signing-key-rotation.md](signing-key-rotation.md) | none (routine admin procedure, not a failure) | n/a |
 | [mcp-client-cutoff.md](mcp-client-cutoff.md) | none (routine admin procedure, not a failure) | n/a |
+| [agent-runtime-pi.md](agent-runtime-pi.md) | none (routine operator procedure, not a failure) | n/a |
 | [autonomy-freeze.md](autonomy-freeze.md) | none (an operator control, not a failure — see entry) | #20 (its freeze half) |
 | [guard-readout.md](guard-readout.md) | `GuardNeverEvaluated` | none (see entry) |
 | [control-plane.md](control-plane.md) | `ActorLockConnLostAny`, `DBPoolSaturated` | #1 (control-plane pod killed mid-turn) and #12 (rolling deploy), adjacent: both rehydrate actors |

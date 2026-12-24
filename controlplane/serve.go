@@ -408,6 +408,10 @@ func serve(modules ...extension.Module) error {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 
+	if err := checkDeepReviewModel(ctx, slog.Default(), cfg, postgres.NewAddedModelStore(pool)); err != nil {
+		return err
+	}
+
 	// §51.5: after the migrations, since each collection reads two tables.
 	unregisterStallMetrics, err := registerStallMetrics(otel.Meter(meterName), postgres.NewStallStore(pool), cfg.Timeouts.StallReadTimeout, slog.Default())
 	if err != nil {
