@@ -1508,7 +1508,8 @@ func TestDefaultTimeouts_Step70StandaloneField(t *testing.T) {
 // TestDefaultTimeouts_RequestStoreFields pins the request store's
 // retention, sweep and call bound (technical plan §52.4): 14 days, the
 // owner's figure; a sweep every hour, a positive interval a ticker can run
-// on; and 2 seconds for each call the session actor makes.
+// on; 2 seconds for each call the session actor makes; and, on the agent's
+// side, 1 second for a step's segments and 2 for a spool's removal.
 func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 	t.Parallel()
 
@@ -1521,6 +1522,8 @@ func TestDefaultTimeouts_RequestStoreFields(t *testing.T) {
 		{"RequestStoreRetention", to.RequestStoreRetention, 14 * 24 * time.Hour},
 		{"RequestStoreSweepInterval", to.RequestStoreSweepInterval, time.Hour},
 		{"RequestStoreCallTimeout", to.RequestStoreCallTimeout, 2 * time.Second},
+		{"RequestSegmentSendBudget", to.RequestSegmentSendBudget, time.Second},
+		{"PiSpoolRemovalTimeout", to.PiSpoolRemovalTimeout, 2 * time.Second},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

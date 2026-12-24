@@ -359,12 +359,32 @@ func CounterReviewRecordForGen(sandbox sqlcgen.Sandbox, gen int32) reviewverdict
 	if sandbox.CounterReviewPinGen == nil || *sandbox.CounterReviewPinGen != gen {
 		return reviewverdict.CounterReviewRecord{}
 	}
-	var record reviewverdict.CounterReviewRecord
-	if sandbox.CounterReviewPin != nil {
-		record.Pin = review.CounterReviewPin(*sandbox.CounterReviewPin)
+	return counterReviewRecord(sandbox.CounterReviewPin, sandbox.CounterReviewerModel)
+}
+
+// CounterReviewRecordForVerdict is the counter-reviewer a verdict names: the
+// one the gen that ran the review was told of. attributed is the turn the
+// verdict is attributed to, the reminded review's for a follow-up, and its
+// own record (turns.counter_review_pin, migrations/000227) is that gen's
+// while it names the gen the turn was sent to; a follow-up may run on a
+// later gen, told of another. A turn with no such record, one sent before
+// turns kept any or by a previous binary, leaves the posting gen's
+// (CounterReviewRecordForGen), as before.
+func CounterReviewRecordForVerdict(attributed sqlcgen.Turn, sandbox sqlcgen.Sandbox, postingGen int32) reviewverdict.CounterReviewRecord {
+	if told, sent := attributed.CounterReviewGen, attributed.DispatchedSandboxGen; told != nil && sent != nil && *told == *sent {
+		return counterReviewRecord(attributed.CounterReviewPin, attributed.CounterReviewerModel)
 	}
-	if sandbox.CounterReviewerModel != nil {
-		record.Model = *sandbox.CounterReviewerModel
+	return CounterReviewRecordForGen(sandbox, postingGen)
+}
+
+// counterReviewRecord is the record two nullable columns hold.
+func counterReviewRecord(pin, model *string) reviewverdict.CounterReviewRecord {
+	var record reviewverdict.CounterReviewRecord
+	if pin != nil {
+		record.Pin = review.CounterReviewPin(*pin)
+	}
+	if model != nil {
+		record.Model = *model
 	}
 	return record
 }

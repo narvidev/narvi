@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/narvidev/narvi/internal/app/modelcatalog"
 )
 
 // testEntries is a two-provider set: a reasoning model offered at three
@@ -123,6 +125,8 @@ func TestModelsFile_Refuses(t *testing.T) {
 		{"an unknown provider", func(e *ModelEntry) { e.Provider = "otherlab" }},
 		{"a provider in another case", func(e *ModelEntry) { e.Provider = "Anthropic" }},
 		{"no provider", func(e *ModelEntry) { e.Provider = "" }},
+		{"a provider served through two APIs", func(e *ModelEntry) { e.Provider = "openrouter" }},
+		{"a provider pi takes no key for", func(e *ModelEntry) { e.Provider = ProviderOpenAICodex }},
 		{"a zero input price", func(e *ModelEntry) { e.Prices.Input = 0 }},
 		{"a negative input price", func(e *ModelEntry) { e.Prices.Input = -3 }},
 		{"a zero output price", func(e *ModelEntry) { e.Prices.Output = 0 }},
@@ -139,8 +143,11 @@ func TestModelsFile_Refuses(t *testing.T) {
 		{"no default level", func(e *ModelEntry) { e.DefaultLevel = "" }},
 		{"a context window too small", func(e *ModelEntry) { e.ContextWindow = 1023 }},
 		{"a context window too large", func(e *ModelEntry) { e.ContextWindow = 10_000_001 }},
-		{"an id with a slash", func(e *ModelEntry) { e.ID = "claude/next" }},
-		{"an id in capitals", func(e *ModelEntry) { e.ID = "Claude-Next" }},
+		{"an id starting with a slash", func(e *ModelEntry) { e.ID = "/claude-next" }},
+		{"an id ending with a slash", func(e *ModelEntry) { e.ID = "claude-next/" }},
+		{"an id with a parent segment", func(e *ModelEntry) { e.ID = "claude/../next" }},
+		{"an id with a space", func(e *ModelEntry) { e.ID = "claude next" }},
+		{"an id of 129 characters", func(e *ModelEntry) { e.ID = strings.Repeat("a", 129) }},
 		{"an empty id", func(e *ModelEntry) { e.ID = "" }},
 		{"a name that makes the file too large", func(e *ModelEntry) { e.Name = strings.Repeat("n", MaxModelsFileBytes) }},
 	}
@@ -165,6 +172,44 @@ func TestModelsFile_Refuses(t *testing.T) {
 	other.Provider, other.ID = ProviderGoogle, "claude-haiku-4-5"
 	if _, err := ModelsFile([]ModelEntry{other}); err != nil {
 		t.Errorf("ModelsFile(google/claude-haiku-4-5) = %v, want it declared", err)
+	}
+}
+
+// TestModelsFile_OpenedProvider: a model added to every opened provider pi
+// serves through one API is declared on that API, under an id that names
+// its maker in either case; the two pi serves through two APIs are refused,
+// saying so.
+func TestModelsFile_OpenedProvider(t *testing.T) {
+	declared, refused := 0, 0
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if _, keyed := KeyEnvName(p.ID); !keyed {
+			continue
+		}
+		e := testEntries()[0]
+		e.Provider, e.ID = p.ID, "some-maker/Large-Next.2"
+		raw, err := ModelsFile([]ModelEntry{e})
+		if p.API == nil {
+			refused++
+			if !errors.Is(err, ErrModelsFile) || !strings.Contains(err.Error(), "more than one API") {
+				t.Errorf("ModelsFile(%s) = %q, %v; want a refusal naming its two APIs", p.ID, raw, err)
+			}
+			continue
+		}
+		declared++
+		if err != nil {
+			t.Errorf("ModelsFile(%s) = %v, want it declared", p.ID, err)
+			continue
+		}
+		var doc modelsFileDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if models := doc.Providers[p.ID].Models; len(models) != 1 || models[0].ID != e.ID || models[0].API != *p.API {
+			t.Errorf("%s declares %+v, want %s on %s", p.ID, models, e.ID, *p.API)
+		}
+	}
+	if declared == 0 || refused == 0 {
+		t.Errorf("%d providers declared and %d refused; the catalogue should hold both", declared, refused)
 	}
 }
 

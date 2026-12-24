@@ -10,7 +10,7 @@ import "time"
 import "unicode/utf8"
 
 // Acknowledge one of the 6 critical event types by its deterministic ackId (§6.1
-// ack protocol).
+// ack protocol), or a request_segment whose chunks' fate is settled (§52.4).
 type Ack struct {
 	// The ackId being acknowledged, formatted '{type}:{messageId}' (§6.1).
 	AckId string `json:"ackId" yaml:"ackId" mapstructure:"ackId"`
@@ -1271,11 +1271,13 @@ type ModelsFileEntry struct {
 	// declares a model without reasoning.
 	Efforts []ModelsFileEntryEffortsElem `json:"efforts" yaml:"efforts" mapstructure:"efforts"`
 
-	// The model's id at the provider, the one a turn names after 'provider/'. One the
-	// agent's generated catalogue lists for the provider leaves the entry out, the
-	// catalogue's model serving instead. An OPEN pattern (manifest.json's
-	// openPatterns): a later version may accept more, never less, and an agent that
-	// predates it refuses such a value with the whole command.
+	// The model's id at the provider, the one a turn names after 'provider/', slashes
+	// included where the provider names a maker's model ('<maker>/<model>'): the
+	// agent refuses one with a segment that is empty or does not start with a letter
+	// or a digit. One the agent's generated catalogue lists for the provider leaves
+	// the entry out, the catalogue's model serving instead. An OPEN pattern
+	// (manifest.json's openPatterns): a later version may accept more, never less,
+	// and an agent that predates it refuses such a value with the whole command.
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
 	// The model's display name. Empty: the agent declares its id as its name.
@@ -1426,13 +1428,43 @@ func (j *ModelsFileEntryEffortsElem) UnmarshalJSON(value []byte) error {
 type ModelsFileEntryProvider string
 
 const ModelsFileEntryProviderAnthropic ModelsFileEntryProvider = "anthropic"
+const ModelsFileEntryProviderBaseten ModelsFileEntryProvider = "baseten"
+const ModelsFileEntryProviderCerebras ModelsFileEntryProvider = "cerebras"
+const ModelsFileEntryProviderDeepseek ModelsFileEntryProvider = "deepseek"
+const ModelsFileEntryProviderFireworks ModelsFileEntryProvider = "fireworks"
 const ModelsFileEntryProviderGoogle ModelsFileEntryProvider = "google"
+const ModelsFileEntryProviderGroq ModelsFileEntryProvider = "groq"
+const ModelsFileEntryProviderHuggingface ModelsFileEntryProvider = "huggingface"
+const ModelsFileEntryProviderMinimax ModelsFileEntryProvider = "minimax"
+const ModelsFileEntryProviderMinimaxCn ModelsFileEntryProvider = "minimax-cn"
+const ModelsFileEntryProviderMistral ModelsFileEntryProvider = "mistral"
+const ModelsFileEntryProviderMoonshotai ModelsFileEntryProvider = "moonshotai"
 const ModelsFileEntryProviderOpenai ModelsFileEntryProvider = "openai"
+const ModelsFileEntryProviderOpenrouter ModelsFileEntryProvider = "openrouter"
+const ModelsFileEntryProviderTogether ModelsFileEntryProvider = "together"
+const ModelsFileEntryProviderVercelAiGateway ModelsFileEntryProvider = "vercel-ai-gateway"
+const ModelsFileEntryProviderXai ModelsFileEntryProvider = "xai"
+const ModelsFileEntryProviderXiaomi ModelsFileEntryProvider = "xiaomi"
 
 var enumValues_ModelsFileEntryProvider = []interface{}{
 	"anthropic",
+	"baseten",
+	"cerebras",
+	"deepseek",
+	"fireworks",
 	"google",
+	"groq",
+	"huggingface",
+	"minimax",
+	"minimax-cn",
+	"mistral",
+	"moonshotai",
 	"openai",
+	"openrouter",
+	"together",
+	"vercel-ai-gateway",
+	"xai",
+	"xiaomi",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -1493,8 +1525,8 @@ func (j *ModelsFileEntry) UnmarshalJSON(value []byte) error {
 	if plain.Efforts != nil && len(plain.Efforts) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "efforts", 1)
 	}
-	if matched, _ := regexp.MatchString(`^[a-z0-9][a-z0-9._:-]{0,127}$`, string(plain.Id)); !matched {
-		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[a-z0-9][a-z0-9._:-]{0,127}$`)
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`, string(plain.Id)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Id", `^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 	}
 	*j = ModelsFileEntry(plain)
 	return nil
@@ -2046,6 +2078,13 @@ type ReadyCapabilities struct {
 	// plane sends this gen none.
 	ModelsFile *bool `json:"modelsFile,omitempty,omitzero" yaml:"modelsFile,omitempty" mapstructure:"modelsFile,omitempty"`
 
+	// True when the agent, advertising modelsFile, also reads a prompt's models entry
+	// whose provider is one opened after anthropic, google and openai, or whose id
+	// holds a slash or a capital. Absent: the agent predates them and would drop the
+	// whole prompt, so the control plane sends this gen no such entry, and refuses
+	// the turn naming why (technical plan §45.3).
+	ModelsFileOpened *bool `json:"modelsFileOpened,omitempty,omitzero" yaml:"modelsFileOpened,omitempty" mapstructure:"modelsFileOpened,omitempty"`
+
 	// True when the agent answers every prompt that sets receiptRequested with a
 	// prompt_received event, a duplicate included, and runs a prompt messageId at
 	// most once for its gen, across a restart of the agent process too.
@@ -2184,22 +2223,35 @@ func (j *RequestPart) UnmarshalJSON(value []byte) error {
 
 // Technical plan §52.4, contracts 1.72.0: one chunk of one segment of a step's
 // request, on a turn whose prompt set requestStore (sent only then). An agent
-// writes one, live or replayed from its buffer, only on a connection whose
-// handshake response carries X-Request-Segments: 1, which every control plane that
-// consumes the event sends: on any other connection, a control plane built before
-// the event among them, the agent holds it back. A segment is the bytes of one
-// part of the request (step_manifest's requestParts), as the agent cut them at the
-// spans' byte ranges; the turn sends each segment once, before the first
-// step_manifest that cites it, in chunks of at most 524288 bytes of data (fewer
-// when the connection states a smaller read limit), so every frame stays under the
-// event bound. The control plane consumes it into the turn's stored segments,
-// encrypted, each (segment, chunk) held once per turn, a replay stored once; it
-// never stores it in the session's events nor relays it to a page. Nothing is
-// stored for a stale gen, for a prompt that is not the turn processing, for a turn
-// that does not store, once one of the turn's repositories turned the store off,
-// or past the turn's 64 MiB bound. Not critical: it carries no ackId, and a chunk
-// lost leaves the steps citing its segment not stored (incomplete).
+// writes one only on a connection whose handshake response carries
+// X-Request-Segments: 2, which every control plane that reads more and acks the
+// event sends: on any other connection, a control plane built before the event
+// among them, the agent writes none. It never keeps one to replay: a chunk no ack
+// answered is sent again with the turn's next step whose request holds its
+// segment. A segment is the bytes of one part of the request (step_manifest's
+// requestParts), as the agent cut them at the spans' byte ranges; the turn sends
+// each segment until it is acked, before each step_manifest that cites it, in
+// chunks. A request is hundreds of short segments, so one event carries as many
+// chunks as fit: the first in the event's own fields, the others in more. An event
+// carries at most 1024 chunks, its own included, and at most 524288 bytes of data,
+// all of them together, so every frame stays under the event bound; the agent
+// writes none on a connection that reads less. The control plane checks both
+// bounds before it decodes anything, drops an event past either one whole, and
+// acks it, since it would never be stored. The control plane consumes it into the
+// turn's stored segments, encrypted, each (segment, chunk) held once per turn, a
+// replay stored once; it never stores it in the session's events nor relays it to
+// a page. Nothing is stored for a stale gen, for a prompt that is not the turn
+// processing, for a turn that does not store, once one of the turn's repositories
+// turned the store off, or past the turn's 64 MiB bound. Not one of the critical
+// types: it is acked by its ackId once the fate of every chunk it carries is
+// settled (held, or never to be), never when the store did not answer, and a chunk
+// still missing leaves the steps citing its segment not stored (incomplete) until
+// it arrives.
 type RequestSegment struct {
+	// 'request_segment:{messageId}', the id the control plane acks the event by
+	// (contracts 1.75.0). Absent, it is never acked.
+	AckId *string `json:"ackId,omitempty,omitzero" yaml:"ackId,omitempty" mapstructure:"ackId,omitempty"`
+
 	// This chunk's place in the segment, from 0, below chunks.
 	Chunk int `json:"chunk" yaml:"chunk" mapstructure:"chunk"`
 
@@ -2208,8 +2260,8 @@ type RequestSegment struct {
 	// checks.
 	Chunks int `json:"chunks" yaml:"chunks" mapstructure:"chunks"`
 
-	// The chunk's bytes, in standard base64 with padding: at most 524288 bytes,
-	// 699052 characters, which the control plane checks before it decodes them.
+	// The chunk's bytes, in standard base64 with padding: with every chunk of more,
+	// at most 524288 bytes, which the control plane checks before it decodes them.
 	Data string `json:"data" yaml:"data" mapstructure:"data"`
 
 	// Gen corresponds to the JSON schema field "gen".
@@ -2217,6 +2269,10 @@ type RequestSegment struct {
 
 	// MessageId corresponds to the JSON schema field "messageId".
 	MessageId string `json:"messageId" yaml:"messageId" mapstructure:"messageId"`
+
+	// Other chunks the event carries, each of any segment of the same turn's
+	// requests: at most 1023 (contracts 1.75.0).
+	More []RequestSegmentChunk `json:"more,omitempty,omitzero" yaml:"more,omitempty" mapstructure:"more,omitempty"`
 
 	// The messageId of the prompt command whose turn this segment belongs to, the key
 	// the control plane joins it to its turn by (turns.dispatched_message_id): a
@@ -2232,6 +2288,62 @@ type RequestSegment struct {
 
 	// Type corresponds to the JSON schema field "type".
 	Type string `json:"type" yaml:"type" mapstructure:"type"`
+}
+
+// Technical plan §52.4, contracts 1.75.0: one more chunk a request_segment
+// carries, its fields those of the event's own.
+type RequestSegmentChunk struct {
+	// This chunk's place in the segment, from 0, below chunks.
+	Chunk int `json:"chunk" yaml:"chunk" mapstructure:"chunk"`
+
+	// How many chunks the segment is sent in.
+	Chunks int `json:"chunks" yaml:"chunks" mapstructure:"chunks"`
+
+	// The chunk's bytes, in standard base64 with padding: they count in the event's
+	// 524288 bytes.
+	Data string `json:"data" yaml:"data" mapstructure:"data"`
+
+	// The hex sha256 of the whole segment.
+	Sha256 string `json:"sha256" yaml:"sha256" mapstructure:"sha256"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RequestSegmentChunk) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["chunk"]; raw != nil && !ok {
+		return fmt.Errorf("field chunk in RequestSegmentChunk: required")
+	}
+	if _, ok := raw["chunks"]; raw != nil && !ok {
+		return fmt.Errorf("field chunks in RequestSegmentChunk: required")
+	}
+	if _, ok := raw["data"]; raw != nil && !ok {
+		return fmt.Errorf("field data in RequestSegmentChunk: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in RequestSegmentChunk: required")
+	}
+	type Plain RequestSegmentChunk
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Chunk {
+		return fmt.Errorf("field %s: must be >= %v", "chunk", 0)
+	}
+	if 1 > plain.Chunks {
+		return fmt.Errorf("field %s: must be >= %v", "chunks", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Data)) < 4 {
+		return fmt.Errorf("field %s length: must be >= %d", "data", 4)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	*j = RequestSegmentChunk(plain)
+	return nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -2271,6 +2383,11 @@ func (j *RequestSegment) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.AckId != nil {
+		if matched, _ := regexp.MatchString(`^request_segment:.+$`, string(*plain.AckId)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "AckId", `^request_segment:.+$`)
+		}
 	}
 	if 0 > plain.Chunk {
 		return fmt.Errorf("field %s: must be >= %v", "chunk", 0)

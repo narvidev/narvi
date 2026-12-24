@@ -263,9 +263,26 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // headerName is the names a header may have: an HTTP token.
 var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
-// Parse reads raw as a document of the closed shape and returns it, or an
-// *Error naming the first place it is not one.
+// Parse reads raw, a document to store, as one of the closed shape and
+// returns it, or an *Error naming the first place it is not one.
 func Parse(raw []byte) (Document, error) {
+	return parse(raw, sandboxsecret.ValidateName)
+}
+
+// ParseStored reads raw, a document Parse accepted when it was stored, as
+// Parse does but for one rule: a secret reference may name a variable
+// reserved since (§27.1: a provider that joins the credential table takes
+// its key variable with it). No session holds a sandbox secret under such a
+// name, so the delivery leaves that one server out, as for any secret a
+// session does not have, rather than the whole document; and Settings still
+// shows the document, to be corrected.
+func ParseStored(raw []byte) (Document, error) {
+	return parse(raw, sandboxsecret.ValidateShape)
+}
+
+// parse reads raw as a document whose secret references name what
+// secretName accepts.
+func parse(raw []byte, secretName func(string) error) (Document, error) {
 	if len(raw) > MaxDocumentBytes {
 		return Document{}, refuse("", "the document is %d bytes, over the %d a document may hold", len(raw), MaxDocumentBytes)
 	}
@@ -277,7 +294,7 @@ func Parse(raw []byte) (Document, error) {
 	for _, key := range sortedKeys(top) {
 		switch key {
 		case keyMCPServers:
-			servers, err := parseServers(top[key])
+			servers, err := parseServers(top[key], secretName)
 			if err != nil {
 				return Document{}, err
 			}
@@ -295,7 +312,7 @@ func Parse(raw []byte) (Document, error) {
 	return doc, nil
 }
 
-func parseServers(raw json.RawMessage) (map[string]MCPServer, error) {
+func parseServers(raw json.RawMessage, secretName func(string) error) (map[string]MCPServer, error) {
 	entries, err := object(raw, keyMCPServers)
 	if err != nil {
 		return nil, err
@@ -317,7 +334,7 @@ func parseServers(raw json.RawMessage) (map[string]MCPServer, error) {
 			return nil, refuse(where, "names the same server as %q (- and _ are read alike in a server's name)", other)
 		}
 		seen[folded] = name
-		server, err := parseServer(entries[name], where)
+		server, err := parseServer(entries[name], where, secretName)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +343,7 @@ func parseServers(raw json.RawMessage) (map[string]MCPServer, error) {
 	return servers, nil
 }
 
-func parseServer(raw json.RawMessage, where string) (MCPServer, error) {
+func parseServer(raw json.RawMessage, where string, secretName func(string) error) (MCPServer, error) {
 	fields, err := object(raw, where)
 	if err != nil {
 		return MCPServer{}, err
@@ -351,13 +368,13 @@ func parseServer(raw json.RawMessage, where string) (MCPServer, error) {
 		case key == keyEnv && hasCommand:
 			server.Env, err = parsePairs(value, at, envNameRule, envName)
 		case key == keySecretEnv && hasCommand:
-			server.SecretEnv, err = parseSecretRefs(value, at, envNameRule, envName)
+			server.SecretEnv, err = parseSecretRefs(value, at, envNameRule, envName, secretName)
 		case key == keyURL:
 			server.URL, err = parseURL(value, at)
 		case key == keyHeaders && hasURL:
 			server.Headers, err = parsePairs(value, at, headerNameRule, headerName)
 		case key == keySecretHeaders && hasURL:
-			server.SecretHeaders, err = parseSecretRefs(value, at, headerNameRule, headerName)
+			server.SecretHeaders, err = parseSecretRefs(value, at, headerNameRule, headerName, secretName)
 		case key == keyArgs || key == keyEnv || key == keySecretEnv:
 			err = refuse(at, "a url server takes %s and %s only", keyHeaders, keySecretHeaders)
 		case key == keyHeaders || key == keySecretHeaders:
@@ -418,10 +435,10 @@ const (
 
 // parseSecretRefs reads raw as an object of secret references by name,
 // each name valid, each reference an object holding secret (a sandbox
-// secret's name, as §27.1 accepts one) and, optionally, prefix (one line),
-// and nothing else. Whether the secret exists is not asked: it is read at
+// secret's name, as secretName accepts one) and, optionally, prefix (one
+// line), and nothing else. Whether the secret exists is not asked: it is read at
 // delivery, where one missing is reported then.
-func parseSecretRefs(raw json.RawMessage, where, nameRule string, valid *regexp.Regexp) (map[string]SecretRef, error) {
+func parseSecretRefs(raw json.RawMessage, where, nameRule string, valid *regexp.Regexp, secretName func(string) error) (map[string]SecretRef, error) {
 	entries, err := object(raw, where)
 	if err != nil {
 		return nil, err
@@ -448,7 +465,7 @@ func parseSecretRefs(raw json.RawMessage, where, nameRule string, valid *regexp.
 			case keySecret:
 				ref.Secret, err = line(fields[key], at+"."+key)
 				if err == nil {
-					if verr := sandboxsecret.ValidateName(ref.Secret); verr != nil {
+					if verr := secretName(ref.Secret); verr != nil {
 						err = refuse(at+"."+key, "is not a sandbox secret's name: %v", verr)
 					}
 				}

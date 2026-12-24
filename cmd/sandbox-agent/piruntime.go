@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 	"github.com/narvidev/narvi/internal/sandboxagent/boot"
 	"github.com/narvidev/narvi/internal/sandboxagent/credentials"
@@ -124,7 +125,11 @@ func piOwnership(cfg boot.Config) piproc.Ownership {
 // The delivery carries no refresh token (§29.6), so none can reach pi. Any
 // other OAuth credential, or one without its token or a positive expiry,
 // which piruntime.AuthFile would refuse and so fail every pi turn of the
-// sandbox, its key-only ones included, is only logged.
+// sandbox, its key-only ones included, is only logged. So is an API key
+// holding a NUL or a line break (providercredential.ValidateKey), stored
+// before the control plane refused one: piruntime.Env would refuse pi's
+// whole environment for it, and a turn on another provider's model fails
+// with it.
 func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credentials {
 	providers := make([]string, 0, len(resolved))
 	for provider := range resolved {
@@ -135,6 +140,8 @@ func piCredentials(resolved map[string]credentials.AuthValue) piruntime.Credenti
 	for _, provider := range providers {
 		value := resolved[provider]
 		switch {
+		case value.Type == "api" && value.Key != nil && providercredential.ValidateKey(*value.Key) != nil:
+			slog.Warn("sandbox-agent: a provider's key holds a NUL or a line break and is not given to pi: save it again", "provider", provider)
 		case value.Type == "api" && value.Key != nil && *value.Key != "" && isPiKeyProvider(provider):
 			creds.APIKeys = append(creds.APIKeys, piruntime.APIKey{Provider: provider, Key: *value.Key})
 		case value.Type == "oauth" && provider == piruntime.ProviderOpenAI && value.Access != nil && *value.Access != "" && value.Expires != nil && *value.Expires > 0:

@@ -110,9 +110,13 @@ func TestSessionConfigRoundTrip(t *testing.T) {
 	// a closed name and an optional default model; every document above,
 	// which omits it, stays valid and reads as OpenCode.
 	t.Run("AgentRuntime", func(t *testing.T) {
-		model := "anthropic/claude-sonnet-4-6"
+		// An opened provider's id names a maker's model, or an alias
+		// starting with ~ (contracts 1.74.0).
+		model, makers, alias := "anthropic/claude-sonnet-4-6", "together/maker/Next-Large", "openrouter/~maker/latest"
 		for i, rt := range []sessionconfig.SessionConfigAgentRuntime{
 			{Name: sessionconfig.SessionConfigAgentRuntimeNamePi, DefaultModel: &model},
+			{Name: sessionconfig.SessionConfigAgentRuntimeNamePi, DefaultModel: &makers},
+			{Name: sessionconfig.SessionConfigAgentRuntimeNamePi, DefaultModel: &alias},
 			{Name: sessionconfig.SessionConfigAgentRuntimeNameOpencode},
 		} {
 			roundTrip(t, sch, sessionconfig.SessionConfig{
@@ -140,6 +144,7 @@ func TestSessionConfigRoundTrip(t *testing.T) {
 			`{"defaultModel":"anthropic/claude-sonnet-4-6"}`,
 			`{"name":"pi","defaultModel":"claude-sonnet-4-6"}`,
 			`{"name":"pi","defaultModel":"anthropic/"}`,
+			`{"name":"pi","defaultModel":"anthropic//claude-sonnet-4-6"}`,
 			`{"name":"pi","defaultModel":"anthropic/claude sonnet"}`,
 			`{"name":"pi","version":"1.8.0"}`,
 		} {

@@ -117,9 +117,9 @@ func (s *RequestStore) AddTurnBytes(ctx context.Context, turnID pgtype.UUID, cha
 	return s.q.AddTurnRequestStoreBytes(ctx, sqlcgen.AddTurnRequestStoreBytesParams{TurnID: turnID, Charge: charge})
 }
 
-// InsertChunk stores one encrypted chunk once. Returns rows inserted.
-func (s *RequestStore) InsertChunk(ctx context.Context, arg sqlcgen.InsertTurnRequestChunkParams) (int64, error) {
-	return s.q.InsertTurnRequestChunk(ctx, arg)
+// InsertChunks stores encrypted chunks the turn does not hold yet.
+func (s *RequestStore) InsertChunks(ctx context.Context, arg sqlcgen.InsertTurnRequestChunksParams) error {
+	return s.q.InsertTurnRequestChunks(ctx, arg)
 }
 
 // InsertStep stores a step's sealed layout, or why it is not stored, once.

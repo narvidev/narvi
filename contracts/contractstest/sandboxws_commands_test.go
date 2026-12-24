@@ -217,6 +217,14 @@ func TestPrompt_ModelsRoundTrip(t *testing.T) {
 				ContextWindow: 400_000,
 				Cost:          sandboxws.ModelsFileEntryCost{Input: 0.25, Output: 2},
 			},
+			{
+				// A provider opened to pi, its id naming a maker's model.
+				Provider: sandboxws.ModelsFileEntryProviderTogether, Id: "maker/Next-Large:beta", Name: "",
+				Efforts:       []sandboxws.ModelsFileEntryEffortsElem{sandboxws.ModelsFileEntryEffortsElemHigh},
+				DefaultLevel:  sandboxws.ModelsFileEntryDefaultLevelHigh,
+				ContextWindow: 200_000,
+				Cost:          sandboxws.ModelsFileEntryCost{Input: 1, Output: 4},
+			},
 		},
 	}
 	roundTrip(t, sch, cmd)
@@ -234,10 +242,11 @@ func TestPrompt_ModelsRoundTrip(t *testing.T) {
 	entry := `{"provider":"anthropic","id":"claude-next-2","name":"","efforts":["high"],"defaultLevel":"high","contextWindow":200000,"cost":{"input":3,"output":15,"cacheRead":0,"cacheWrite":0}}`
 	for _, tc := range []struct{ name, models string }{
 		{"an empty set", `[]`},
-		{"a provider outside the three", strings.Replace(`[`+entry+`]`, `"anthropic"`, `"otherlab"`, 1)},
+		{"a provider outside the table", strings.Replace(`[`+entry+`]`, `"anthropic"`, `"otherlab"`, 1)},
 		{"a level pi does not have", strings.Replace(`[`+entry+`]`, `"efforts":["high"]`, `"efforts":["ultra"]`, 1)},
 		{"no level", strings.Replace(`[`+entry+`]`, `"efforts":["high"]`, `"efforts":[]`, 1)},
-		{"an id with a slash", strings.Replace(`[`+entry+`]`, `"claude-next-2"`, `"claude/next"`, 1)},
+		{"an id starting with a slash", strings.Replace(`[`+entry+`]`, `"claude-next-2"`, `"/claude-next"`, 1)},
+		{"an id holding a space", strings.Replace(`[`+entry+`]`, `"claude-next-2"`, `"claude next"`, 1)},
 		{"a context window below 1024", strings.Replace(`[`+entry+`]`, `200000`, `1000`, 1)},
 		{"a negative price", strings.Replace(`[`+entry+`]`, `"cacheRead":0`, `"cacheRead":-1`, 1)},
 		{"no cost", strings.Replace(`[`+entry+`]`, `,"cost":{"input":3,"output":15,"cacheRead":0,"cacheWrite":0}`, ``, 1)},
