@@ -13,6 +13,11 @@
 //	}
 //	results := m.Results()
 //
+// Place ties each unit of the step's manifest to its bytes in the stored
+// request, Candidates picks the units to remove, Arm writes the request to
+// replay for a mask of them, and Original.TakenBy says whether a response
+// took the recorded decision again.
+//
 // # The level is shared down the tree
 //
 // Which masks are sent depends on what the ones before them said, so a

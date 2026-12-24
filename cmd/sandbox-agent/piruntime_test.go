@@ -219,6 +219,7 @@ func TestDeclaresModelsFile(t *testing.T) {
 	t.Cleanup(piAdapter.Close)
 	ocAdapter := opencode.New("http://127.0.0.1:1", timeouts.SSEInactivityTimeout, timeouts.OpenCodeSSEReconnectInterval,
 		timeouts.OpenCodeRequestTimeout, timeouts.OpenCodeSummarizeTimeout, timeouts.OpenCodeTransientRetryBackoff, "1.0.0", "sbx", false)
+	t.Cleanup(ocAdapter.Close)
 	for _, tc := range []struct {
 		name    string
 		adapter runtimeAdapter
