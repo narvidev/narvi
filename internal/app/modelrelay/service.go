@@ -1,18 +1,19 @@
-// Package modelrelay is the model relay's ledger (technical plan §45.5):
-// what a review attempt may call, the token each of its passes calls under,
-// and what every call was reserved and has cost.
+// Package modelrelay is the model relay (technical plan §45.5): the ledger
+// of what a review attempt may call and what every call has cost (Service),
+// and the call itself (Relay).
 //
-// A caller issues an attempt's tokens (IssueAttempt) and hands them to the
-// host. For a call, the relay reads the presented token (Authenticate),
-// holds the request to its provider's rules with the attempt's models
-// (internal/domain/modelrelay), reserves its maximum cost (Reserve), calls
-// the provider, and records how it ended (Settle) before the host sees it
-// end. ReadAttempt gives what the ingest of a run record reads, and
-// RevokeAttempt ends the attempt.
+// A caller issues an attempt's tokens (Service.IssueAttempt) and hands them
+// to the host. For a call, Relay.Do reads the presented token
+// (Authenticate), holds the request to its provider's rules with the
+// attempt's models (internal/domain/modelrelay), reserves its maximum cost
+// (Reserve), calls the provider with the deployment's key, gives the answer
+// back event by event, and records how the call ended (Settle) before the
+// host sees it end. ReadAttempt gives what the ingest of a run record reads,
+// and RevokeAttempt ends the attempt.
 //
-// It knows no HTTP and makes no provider call. Nothing calls it yet: the
-// relay's routes and the hosts that issue tokens come with later parts of
-// the relay.
+// It knows no HTTP: a request comes in as an Incoming and its answer goes to
+// a Host. Nothing calls it yet: the relay's routes and the hosts that issue
+// tokens come with later parts of the relay.
 package modelrelay
 
 import (
@@ -171,7 +172,10 @@ func (s *Service) RevokeAttempt(ctx context.Context, turnID pgtype.UUID) error {
 
 // Grant is what a valid token opens.
 type Grant struct {
-	Pass reviewengine.Pass
+	// SessionID is the session of the attempt's turn, whose credentials the
+	// call runs on.
+	SessionID pgtype.UUID
+	Pass      reviewengine.Pass
 	// Models are the models a call may name, each "provider/model".
 	Models []string
 }
@@ -188,7 +192,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Grant, error)
 	if r := at.CheckToken(s.now()); r != "" {
 		return Grant{}, &Denial{Reason: r}
 	}
-	return Grant{Pass: reviewengine.Pass(row.Pass), Models: row.Models}, nil
+	return Grant{SessionID: row.SessionID, Pass: reviewengine.Pass(row.Pass), Models: row.Models}, nil
 }
 
 // Call is a call the ledger let through, to settle once.

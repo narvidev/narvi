@@ -166,7 +166,6 @@ func TestAnthropicStream_Usage(t *testing.T) {
 func TestAnthropicStream_Faults(t *testing.T) {
 	t.Parallel()
 
-	overloaded := event("error", `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
 	long := "event: content_block_delta\ndata: " + strings.Repeat("a", maxAnthropicEvent)
 	tests := []struct {
 		name, events, forwarded string
@@ -186,7 +185,6 @@ func TestAnthropicStream_Faults(t *testing.T) {
 		{"a count that is not a whole number", messageStart + event("message_delta", `{"type":"message_delta","usage":{"output_tokens":1.5}}`), messageStart, ErrStreamMalformed},
 		{"data broken inside a string", messageStart + event("message_delta", `{"type":"message_`+"\ndata:"+`delta"}`), messageStart, ErrStreamMalformed},
 		{"data of another type", messageStart + event("message_delta", `{"type":"message_stop"}`), messageStart, ErrStreamMalformed},
-		{"an error, then an end", messageStart + overloaded + messageDelta + messageStop, messageStart + overloaded + messageDelta, ErrStreamMalformed},
 		{"an event with no end", messageStart + long, messageStart, ErrStreamEventTooLarge},
 	}
 	for _, tt := range tests {
@@ -207,18 +205,25 @@ func TestAnthropicStream_Faults(t *testing.T) {
 	}
 }
 
-// TestAnthropicStream_ErrorAlone forwards the provider's error event, so the
-// host reads why, and gives no usage.
-func TestAnthropicStream_ErrorAlone(t *testing.T) {
+// TestAnthropicStream_TheProvidersError: an error the provider ends its
+// answer with is told by its type alone. The event, whose message is about the
+// deployment, is never forwarded, and what follows it is not read.
+func TestAnthropicStream_TheProvidersError(t *testing.T) {
 	t.Parallel()
 
-	events := messageStart + event("error", `{"type":"error","error":{"type":"overloaded_error"}}`)
-	var s AnthropicStream
-	if forwarded, err := feed(&s, events, 7); err != nil || forwarded != events {
-		t.Errorf("forwarded %q, %v, want both events", forwarded, err)
-	}
-	if _, _, ok := s.Final(); ok {
-		t.Error("Final() has a usage for an answer cut by an error")
+	for data, kind := range map[string]string{
+		`{"type":"error","error":{"type":"overloaded_error","message":"SECRET"}}`: "overloaded_error",
+		`{"type":"error","error":{"type":"SECRET","message":"SECRET"}}`:           "",
+	} {
+		var s AnthropicStream
+		forwarded, err := feed(&s, messageStart+event("error", data)+messageDelta+messageStop, 7)
+		var failed *StreamError
+		if forwarded != messageStart || !errors.As(err, &failed) || failed.Type != kind || strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("%s: forwarded %q, %v; want the events before it and the type %q", data, forwarded, err, kind)
+		}
+		if _, _, ok := s.Final(); ok {
+			t.Errorf("%s: Final() has a usage for an answer ended by an error", data)
+		}
 	}
 }
 

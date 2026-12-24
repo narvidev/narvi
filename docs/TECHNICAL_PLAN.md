@@ -13335,7 +13335,7 @@ Steps 209-211, Phase 21: accounts and the adapter in either order, then the choi
 
 The model relay is the control plane's route between an engine run and a model's provider: the run
 holds a token, never the provider's key. This section is what a relayed call may ask and what it
-costs, `internal/domain/modelrelay`, pure, and the ledger that holds an attempt to it,
+costs, `internal/domain/modelrelay`, pure, the ledger that holds an attempt to it and the call itself,
 `internal/app/modelrelay`; the routes are Step 283's later pull requests. The defaults, and the page
 each fact about a provider comes from, are in docs/DECISIONS.md.
 
@@ -13383,6 +13383,38 @@ current issuance that the provider answered. A read that fails gives an unread l
 one. An attempt whose ceiling, or whose number of calls, refused a call for good keeps that reason, and
 its review check says so when it ends with no verdict (`relay_ceiling`). A call the ceiling refuses
 only for what the running calls hold is told to wait, and nothing is kept.
+
+**The call** (`modelrelay.Relay.Do`) knows no HTTP: a request comes in, its answer goes to a host. In
+order: the token; room on the replica; the body; admission; the deployment's key; the reservation;
+the provider; its events, each given whole as it comes; the record of the cost; the last event.
+
+- **Nothing is charged before the reservation**, a missing key included. The key is the one the
+  session's sandbox would be given, when it is an API key and not a person's own, read again for each
+  call. It is in the provider's request alone: never in an answer, a log or a table.
+- **The host learns that a call finished only once its cost is recorded.** When the record fails, it
+  gets an error in place of the last event. The record is made even when the host has gone, and when
+  the call ends in a panic.
+- **A call is cut** when the host leaves or stops reading, when the provider, once it has been sent
+  the whole request, is silent for `ModelRelayIdleTimeout`, before its answer begins or during it,
+  after `ModelRelayCallTimeout`, which alone bounds how long the request takes to send, and
+  `ModelRelayDrainGrace` after this process begins to shut down. The provider's answer is cancelled,
+  the reservation charged, and the host told by an `error` event, which pi may take as a reason to
+  try again. Once an answer has begun, the host is written a comment every
+  `ModelRelayKeepAliveInterval` while the provider says nothing. No call is reserved once the
+  shutdown has begun.
+- **A replica relays 16 calls at once and holds 64 MiB of request bodies**, a body counting twice
+  while it is admitted and once until the provider has begun its answer. Past either, a call is told
+  to come back.
+- **An error keeps the provider's shape, and says whether trying again can help**, in the relay's own
+  words. The provider's are never passed on: the four that pi acts on are said again from a closed
+  list. An error the provider sends in the middle of an answer is held back like its last event, and
+  told once the call is recorded. A failure on the provider's side is a 503: the control plane's
+  alert on server errors counts every other 5xx.
+- **A dead connection to the provider loses the calls on it, and no other** (HTTP/2 pings,
+  `ModelRelayPingInterval` and `ModelRelayPingTimeout`).
+
+The provider is called at a constant address, the pinned pi's, with no redirect followed and no
+compression asked for.
 
 ## 46. Agent Skills: delivery, linting, measurement and the turn's facts (new capability)
 
@@ -14816,6 +14848,15 @@ Words used in this section:
   saved writes nothing and answers 409 naming its version; activating a version runs the checks again,
   so one whose model went inactive since it was saved answers 422 and is not activated; a key the
   contract does not name is refused 400; and `enforcing` answers 409 until the fourth pull request.
+- **What a version may name is served (the Step's seventh pull request):** `GET
+  /api/model-router/choices`, for every role that reads the analytics, answers every model a level or
+  a fallback may name at the binary's pin, with the efforts it serves, by the check that saves a
+  version (`modelrouter.MayBeNamed`, over the same facts): a model offered is refused only if it
+  stopped being active in between. `GET /api/models` could not serve the form, since its generated
+  half is OpenCode's snapshot, whose models and efforts are not pi's. It also answers the providers
+  the rater may run on and the default instruction (§50.4), `modelrouter.DefaultInstruction`, offered
+  to a first version and never applied. It reads no credential: what a session can pick is decided
+  when it picks (§50.5).
 
 ### 50.3 Which sessions it routes
 
