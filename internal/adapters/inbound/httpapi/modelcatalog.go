@@ -15,9 +15,11 @@
 // than relying on auth.Middleware alone, so this reuses that same
 // discipline instead of being the one exception.
 //
-// Beside OpenCode's snapshot (providers, byte for byte), settingsModels
+// Its providers are the catalogue of the deployment's default runtime
+// (technical plan §45.3, docs/DECISIONS.md): OpenCode's snapshot, byte for
+// byte, or pi's generated one (piProviders). Beside them, settingsModels
 // lists the models an administrator added in Settings for pi that are
-// active at this binary's pin (technical plan §45.3), read through the
+// active at this binary's pin, read through the
 // same resolver as the dispatch gate and the entry checks; MCP's
 // narvi_list_models is this handler, so its output follows.
 
@@ -25,20 +27,34 @@ package httpapi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/narvidev/narvi/contracts/gen/go/restdtos"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
+	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/modelcatalog"
 	"github.com/narvidev/narvi/internal/domain/addedmodel"
+	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/authz"
+	"github.com/narvidev/narvi/internal/domain/providercredential"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
 // ModelCatalogDeps is what GET /api/models reads beside the compiled-in
-// catalogues: the models added in Settings (technical plan §45.3) and the
-// resolver that judges them at this binary's pin.
+// catalogues: the deployment's default runtime, the credentials that say
+// which providers pi's list holds, the models added in Settings (technical
+// plan §45.3) and the resolver that judges them at this binary's pin.
 type ModelCatalogDeps struct {
+	// DefaultRuntime is the runtime new sessions run on, whose catalogue is
+	// listed: pi's when it is pi, OpenCode's otherwise.
+	DefaultRuntime agentruntime.Name
+	// Credentials is read when DefaultRuntime is pi, for which providers
+	// hold a credential, never for one's value.
+	Credentials *postgres.ProviderCredentialStore
 	// Added is the models added in Settings; nil lists none.
 	Added *postgres.AddedModelStore
 	// Resolver judges each at this binary's pin (the session store's,
@@ -46,9 +62,12 @@ type ModelCatalogDeps struct {
 	Resolver modelcatalog.Resolver
 }
 
-// GetModelCatalog backs GET /api/models: OpenCode's snapshot as
-// providers, byte for byte as before, and settingsModels, the models added
-// in Settings that are active at this binary's pin (settingsModels).
+// GetModelCatalog backs GET /api/models: the default runtime's catalogue as
+// providers (OpenCode's snapshot byte for byte, or piProviders), and
+// settingsModels, the models added in Settings that are active at this
+// binary's pin (settingsModels). It is what a person or a client picks from,
+// never a limit: a model it leaves out still runs when named, if its
+// runtime runs it.
 func GetModelCatalog(deps ModelCatalogDeps) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -56,6 +75,19 @@ func GetModelCatalog(deps ModelCatalogDeps) http.HandlerFunc {
 			return
 		}
 		out := modelCatalogResponse(modelcatalog.Catalog())
+		if deps.DefaultRuntime == agentruntime.Pi {
+			userID, ok := authenticatedUserID(w, r)
+			if !ok {
+				return
+			}
+			providers, err := piProviders(ctx, deps.Credentials, userID.String())
+			if err != nil {
+				platform.Logger(ctx).Error("httpapi: list pi's models failed", "error", err)
+				writeError(w, http.StatusInternalServerError, "internal error")
+				return
+			}
+			out.Providers = providers
+		}
 		settings, err := settingsModels(ctx, deps)
 		if err != nil {
 			platform.Logger(ctx).Error("httpapi: list the models added in Settings failed", "error", err)
@@ -64,6 +96,85 @@ func GetModelCatalog(deps ModelCatalogDeps) http.HandlerFunc {
 		}
 		out.SettingsModels = settings
 		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// piAlwaysListed are the providers pi's list always holds, the ones
+// OpenCode's holds, whether or not a credential is stored: a session may
+// bring its own.
+var piAlwaysListed = []providercredential.Provider{
+	providercredential.ProviderAnthropic, providercredential.ProviderGoogle, providercredential.ProviderOpenAI,
+}
+
+// piProviders is pi's generated catalogue as GET /api/models lists it
+// (docs/DECISIONS.md, "The model list each runtime offers"): the three of
+// piAlwaysListed; each other provider Narvi stores a key for only while the
+// deployment holds a credential for it that is not a person's own, since
+// some list hundreds of models; and openai-codex, the models a linked
+// ChatGPT account serves, only to a caller whose account is linked and
+// needs no new sign-in. A model pi has no price for is left out, never
+// listed as free, and so is a provider left with no model.
+func piProviders(ctx context.Context, credentials *postgres.ProviderCredentialStore, userID string) ([]restdtos.ModelCatalogProvider, error) {
+	listed := map[string]bool{}
+	for _, p := range piAlwaysListed {
+		listed[string(p)] = true
+	}
+	held, err := credentials.ServedNonPersonalKinds(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read which providers hold a credential: %w", err)
+	}
+	for _, row := range held {
+		listed[string(row.Provider)] = true
+	}
+	link, err := credentials.GetOAuthForUser(ctx, userID, sqlcgen.ProviderCredentialProviderOpenai)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("read the caller's ChatGPT link: %w", err)
+	default:
+		listed[string(agentruntime.ProviderOpenAICodex)] = !link.OauthNeedsRelink
+	}
+
+	out := []restdtos.ModelCatalogProvider{}
+	for _, p := range modelcatalog.PiCatalog().Providers {
+		if !listed[p.ID] {
+			continue
+		}
+		models := []restdtos.ModelCatalogModel{}
+		for _, m := range p.Models {
+			if m.Cost != nil {
+				models = append(models, piCatalogModel(m))
+			}
+		}
+		if len(models) > 0 {
+			out = append(out, restdtos.ModelCatalogProvider{Id: p.ID, Models: models})
+		}
+	}
+	return out, nil
+}
+
+// piCatalogModel is a priced model of pi's catalogue as the list shows it:
+// its base prices, and its thinking levels as its efforts, none for a model
+// that does not reason (pi records "off" alone for one). pi records 0 for a
+// cache price a provider does not have.
+func piCatalogModel(m modelcatalog.PiModel) restdtos.ModelCatalogModel {
+	variants := []string{}
+	if m.Reasoning {
+		variants = nonNilStrings(m.Variants)
+	}
+	cachePrice := func(usd float64) *float64 {
+		if usd == 0 {
+			return nil
+		}
+		return &usd
+	}
+	return restdtos.ModelCatalogModel{
+		Id: m.ID, Name: m.Name, ContextWindow: m.ContextWindow, ToolCall: m.ToolCall, Reasoning: m.Reasoning, Variants: variants,
+		Cost: restdtos.ModelCatalogCost{
+			Input: m.Cost.Input, Output: m.Cost.Output,
+			CacheRead:  restdtos.ModelCatalogCostCacheRead(cachePrice(m.Cost.CacheRead)),
+			CacheWrite: restdtos.ModelCatalogCostCacheWrite(cachePrice(m.Cost.CacheWrite)),
+		},
 	}
 }
 

@@ -75,7 +75,8 @@ import { createAutomation, getAgentRuntimes, getModelCatalog, listAutomationInvo
 import { ApiError } from '../api/http'
 import { automationQueryKeys, modelCatalogQueryKeys } from '../api/queryKeys'
 import { meQueryOptions } from '../auth/session'
-import { AUTO_PAUSE_THRESHOLD, automationModelOptions, automationStatusTone, creatorUnauthorizedLabel, heldText, lastRunTone, newAutomationRequest, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
+import { AUTO_PAUSE_THRESHOLD, automationStatusTone, creatorUnauthorizedLabel, heldText, lastRunTone, newAutomationRequest, nextRunSummary, runHealthLabel, runStatusTone, targetsSummary, triggerSummary } from './automationFormat'
+import { ModelOptions } from './ModelOptions'
 import { formatRelativeTime } from './relativeTime'
 import { truncateForDisplay } from './textSafety'
 
@@ -127,28 +128,12 @@ export function HeldHealth({ automation }: { automation: Pick<Automation, 'heldM
   )
 }
 
-/** ModelSelect offers the runtime's default and the models automationModelOptions lists for runtime; value '' is the runtime's default. */
+/** ModelSelect offers the runtime's default and the models ModelOptions lists for runtime; value '' is the runtime's default. */
 function ModelSelect({ catalog, runtime, value, onChange, label = 'Model' }: { catalog: ModelCatalog | undefined; runtime: string; value: string; onChange: (modelId: string) => void; label?: string }) {
-  const options = automationModelOptions(catalog, runtime)
-  const known = value === '' || [...options.catalogue, ...options.added].some((o) => o.value === value)
   return (
     <select className="sel" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">the runtime&rsquo;s default</option>
-      {!known && <option value={value}>{value}</option>}
-      {options.catalogue.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-      {options.added.length > 0 && (
-        <optgroup label="Added in Settings">
-          {options.added.map((o) => (
-            <option key={`added:${o.value}`} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </optgroup>
-      )}
+      <ModelOptions catalog={catalog} runtime={runtime} value={value} />
     </select>
   )
 }

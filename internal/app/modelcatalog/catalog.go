@@ -78,8 +78,9 @@ func mustParseSnapshot() []Provider {
 
 // Catalog returns every provider/model OpenCode's embedded snapshot
 // (opencode_snapshot.json) carries (§29's own "Catalog" deliverable), the
-// catalogue GET /api/models serves and the counter-reviewer is picked
-// from until OpenCode is removed -- a DEEP defensive copy:
+// catalogue GET /api/models serves while OpenCode is the deployment's
+// default runtime, and the one an OpenCode session's counter-reviewer is
+// picked from, until OpenCode is removed -- a DEEP defensive copy:
 // every caller gets its own independent Providers slice, own independent
 // per-provider Models slice, own independent per-model Variants slice, and
 // own independent Cost.CacheRead/CacheWrite pointers, so mutating anything
@@ -209,9 +210,9 @@ func mustParsePiSnapshot() PiCatalogue {
 	return c
 }
 
-// PiCatalog returns pi's generated catalogue, a deep copy as Catalog's is.
-// /api/models moves to it when OpenCode is removed (§45.3); until then
-// Lists reads it, through PiDefaultLevel.
+// PiCatalog returns pi's generated catalogue, a deep copy as Catalog's is:
+// what GET /api/models serves, less what it leaves out, while pi is the
+// deployment's default runtime (§45.3).
 func PiCatalog() PiCatalogue {
 	out := PiCatalogue{Source: piParsed.Source, Providers: make([]PiProvider, len(piParsed.Providers))}
 	for i, p := range piParsed.Providers {

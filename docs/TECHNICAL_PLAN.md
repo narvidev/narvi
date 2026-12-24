@@ -13318,6 +13318,15 @@ every placeholder, so neither a person's text nor a pull request's content makes
 other. A follow-up mention on a review session (`turn.IsNarrowedRequest`) stays refused on pi until
 Step 212, which comes before Step 272's flip.
 
+**Amendment (2026-12-24, the first part of Step 272's pull request 8, docs/DECISIONS.md): the model
+list follows the default runtime.** `GET /api/models` and `narvi_list_models` answer the catalogue of
+the deployment's default runtime, so the flip changes the list with no other change. On pi: the three
+providers OpenCode's snapshot holds; each other provider while a credential that is not a person's
+own is stored for it; `openai-codex` for a caller whose ChatGPT account is linked; no model pi has no
+price for. The list limits nothing: a model it leaves out runs when named, if the session's runtime
+runs it. A model or an effort already chosen in the web that the list no longer holds stays shown,
+marked "not listed", and changeable.
+
 ### 45.4 Phasing
 
 Steps 209-211, Phase 21: accounts and the adapter in either order, then the choice. Step 210 comes after Step 271 (Phase 23, D-14).
