@@ -81,8 +81,8 @@ func (s *ReviewVerdictStore) ExistsForAttempt(ctx context.Context, attemptID pgt
 }
 
 // IsNewestAttempt reports whether a verdict about to be inserted, in this
-// transaction, for an attempt created at attemptCreatedAt is the one
-// GetLatest will return once it is: no verdict already recorded for
+// transaction, for an attempt created at attemptCreatedAt is the newest: no
+// verdict of any kind already recorded for
 // repoFullName#prNumber ranks at or above it (see
 // ExistsReviewVerdictRankingAtOrAbove's generated doc comment for the
 // ordering and the tie). An attempt with no creation time is never the

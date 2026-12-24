@@ -140,12 +140,13 @@ func toIntPtr(v *int32) *int {
 // merge's own NULL-actor audit row, §17.5, this IS a human-attributed
 // action).
 //
-// The rebuttal records its head (§26.1): the head of the pull request's
-// latest verdict (appreviewverdict.GetLatest), the verdict whose findings
-// the person was shown, read from the store and never from the code host;
-// NULL when the pull request has no verdict. A failed read fails the
-// request (500) before anything is written: a rebuttal is never recorded
-// with a head nobody read.
+// The rebuttal records its head (§26.1), read from the store and never from
+// the code host: the head of the pull request's latest whole verdict
+// (appreviewverdict.GetLatest), or, for a finding raised since by a verdict
+// that is not whole, or on a pull request with no whole one, the head it was
+// raised at; NULL when that is unknown. A failed read fails the request
+// (500) before anything is written: a rebuttal is never recorded with a head
+// nobody read.
 func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.GitHubPRSessionStore, reviewVerdictDeps appreviewverdict.Deps, reviewFindings *postgres.ReviewFindingStore, auditLog *postgres.AuditLogStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sessionID, prSession, identityHash, ok := findingRouteContext(w, r, sessions, prSessions)
@@ -173,8 +174,18 @@ func RebutReviewFinding(sessions *postgres.SessionStore, prSessions *postgres.Gi
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
-		var rebuttedHead *string
-		if hasLatest && latest.HeadSHA != "" {
+		stored, err := reviewFindings.Get(ctx, prSession.RepoFullName, prSession.PrNumber, identityHash)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "no finding with this identity hash on this pull request")
+				return
+			}
+			logger.Error("httpapi: read the finding a rebuttal answers failed", "error", err)
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		rebuttedHead := stored.LastSeenHeadSha
+		if hasLatest && latest.HeadSHA != "" && !stored.LastSeenAt.Time.After(latest.CreatedAt) {
 			rebuttedHead = &latest.HeadSHA
 		}
 

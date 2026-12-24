@@ -840,7 +840,7 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// crossing's notice, held meanwhile, is withdrawn once that reply
 		// lands -- delivered instead if it does not.
 		answerCtx := turnguard.AnsweredOnChannel(ctx, sqlcgen.SessionSpawnSourceGithub)
-		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, mentionText, attempt)
+		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, m.AsksWholeReview, mentionText, attempt)
 		if err != nil {
 			if errors.Is(err, ErrActorNotAuthorized) {
 				// ErrActorNotAuthorized fires for TWO distinct reasons

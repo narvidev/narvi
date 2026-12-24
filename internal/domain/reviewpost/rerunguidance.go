@@ -2,6 +2,11 @@ package reviewpost
 
 import "fmt"
 
+// RerunCommand is what RerunGuidance tells a reader to write after the bot's
+// handle. Alone there, it asks for a review of the whole pull request
+// (§21.1b); internal/adapters/inbound/github recognizes it.
+const RerunCommand = "review"
+
 // RerunGuidance renders the exact, server-side re-run instruction every
 // posted verdict carries (§5.2: "Any re-run/re-review phrasing a posted
 // verdict... recommends to a user is rendered server-side from the
@@ -55,7 +60,7 @@ func RerunGuidance(botHandle string) string {
 		return "To ask for another review after pushing changes, use the Re-run review button on this pull request's review in Narvi."
 	}
 	return fmt.Sprintf(
-		"To ask for another review after pushing changes, comment @%s review on this pull request (or use this deployment's configured re-review label/button).",
-		botHandle,
+		"To ask for another review after pushing changes, comment @%s %s on this pull request (or use this deployment's configured re-review label/button).",
+		botHandle, RerunCommand,
 	)
 }

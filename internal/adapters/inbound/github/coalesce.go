@@ -253,8 +253,9 @@ type SessionCoalescer struct {
 }
 
 // asksForReview is whether m, about to be composed, will create a review
-// attempt, asked for by somebody who may: a label, or the first mention of a
-// pull request no session claims yet. It only spares the reads an attempt
+// attempt, asked for by somebody who may: a label, a mention that asks for a
+// review of the whole pull request, or the first mention of a pull request
+// no session claims yet. It only spares the reads an attempt
 // alone needs (reviewattempt.Read): CreateOrJoin decides both for good,
 // under the claim's lock.
 func (c *SessionCoalescer) asksForReview(ctx context.Context, logger *slog.Logger, m mention, actor pgtype.UUID) bool {
@@ -263,14 +264,26 @@ func (c *SessionCoalescer) asksForReview(ctx context.Context, logger *slog.Logge
 		logger.Warn("github: read the pull request's claim failed, its review will have no bundle", "error", err, "repo", m.RepoFullName, "pr_number", m.PRNumber)
 		return false
 	}
-	action := authz.ActionCreateSession
+	action, resource := authz.ActionCreateSession, authz.Resource{}
 	if claim.SessionID.Valid {
-		if !m.IsLabelRetrigger {
+		switch {
+		case m.IsLabelRetrigger:
+			action = authz.ActionRetriggerReview
+		case m.AsksWholeReview && actor.Valid:
+			action = authz.ActionPromptSession
+			session, err := c.Sessions.Get(ctx, claim.SessionID)
+			if err == nil {
+				resource.OwnedOrJoined, err = actorauthz.OwnedOrJoined(ctx, c.Participants, session, actor)
+			}
+			if err != nil {
+				logger.Warn("github: read whether the commenter joined the review session failed, its review will have no bundle", "error", err, "repo", m.RepoFullName, "pr_number", m.PRNumber)
+				return false
+			}
+		default:
 			return false
 		}
-		action = authz.ActionRetriggerReview
 	}
-	return actorauthz.AuthorizeLinkedActor(ctx, logger, authzSurface, c.Users, actor, action, authz.Resource{})
+	return actorauthz.AuthorizeLinkedActor(ctx, logger, authzSurface, c.Users, actor, action, resource)
 }
 
 // CreateOrJoin is §8.2's own per-PR coalescing entry point -- see
@@ -436,9 +449,14 @@ func (c *SessionCoalescer) asksForReview(ctx context.Context, logger *slog.Logge
 // effort, and what its prompt shows. This function decides none of it. Its
 // depth is floored for a new session too, which changes nothing there: a
 // pull request with no claim row has no verdict to floor at. A bundle is
-// stored with the turn when that turn is a review attempt, which a
-// follow-up mention is not (reviewattempt.Attempt.Store).
-func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger bool, classifyText string, attempt reviewattempt.Attempt) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
+// stored with the turn when that turn is a review attempt
+// (reviewattempt.Attempt.Store).
+//
+// asksWholeReview (mention.AsksWholeReview) makes a follow-up mention's turn
+// a review attempt (§21.1b), as a label's is; any other follow-up mention's
+// is none. It changes nothing for a new session, and nothing of who may:
+// the member who opened or joined the session may ask for a review again.
+func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string, prNumber int32, headInBase *bool, headBranch *string, req restdtos.CreateSessionRequest, actor pgtype.UUID, isLabelRetrigger, asksWholeReview bool, classifyText string, attempt reviewattempt.Attempt) (session sqlcgen.Session, turn sqlcgen.Turn, isNewSession bool, err error) {
 	logger := platform.Logger(ctx)
 	// requestTrigger/requestText (technical plan §24.9): for the configured
 	// label, its lane and its own text, classifyText (the label's fixed
@@ -446,10 +464,10 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// actor as its requester. A label's review attempt that meets a moved
 	// context when it is dispatched after waiting is owed to that person
 	// and re-run, from this text, for the new head (internal/app/
-	// sessionactor's owedreviewrequest.go). A mention records none: on a
-	// session that exists its turn is no review attempt, and on a new one
-	// it is the first turn, which waits behind nothing, so it is never
-	// owed.
+	// sessionactor's owedreviewrequest.go). A mention records none, so it is
+	// never owed: one that queues a review attempt behind another turn
+	// starts it unchecked, and a verdict on a head the pull request has left
+	// stands for nothing at the live one.
 	var requestTrigger, requestText *string
 	if isLabelRetrigger {
 		label := domainturn.RequestTriggerLabel
@@ -690,16 +708,14 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 		// unchanged behavior), deep forces high effort (and, when
 		// c.ReviewModelDeep is configured, a specific frontier model).
 		//
-		// isLabelRetrigger, passed straight through as
-		// CreateTurnForBot's own new isReviewAttempt parameter (finding
-		// A4): this REUSE branch is reached by BOTH an ordinary follow-up
-		// @mention and a "review:*" label re-trigger (reuseAction's own
-		// branch above already distinguishes the two for authorization);
-		// only the label re-trigger is a genuine review attempt that
-		// should ever move the narvi/review check -- see turns.
+		// CreateTurnForBot's isReviewAttempt (finding A4): this REUSE
+		// branch is reached by a "review:*" label re-trigger and by every
+		// follow-up @mention. The label, and a mention that asks for a
+		// review of the whole pull request, are genuine review attempts,
+		// which alone move the narvi/review check -- see turns.
 		// is_review_attempt's own migration doc comment for the full
 		// "why" an ordinary follow-up must NOT set this.
-		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, attempt.ModelID, req.PlanMode, false, actor, &classifyText, &attempt, isLabelRetrigger, requestTrigger, requestText)
+		createdTurn, err := httpapi.CreateTurnForBot(ctx, c.Pool, c.Sessions, c.Turns, c.Plans, c.IntentClassifier, c.AuditLog, c.Registry, c.SessionGuard, existing, prompt, attempt.ModelID, req.PlanMode, false, actor, &classifyText, &attempt, isLabelRetrigger || asksWholeReview, requestTrigger, requestText)
 		if err != nil {
 			// mention_count untouched here too (audit fix): this is the
 			// OTHER denial route the increment used to run ahead of --

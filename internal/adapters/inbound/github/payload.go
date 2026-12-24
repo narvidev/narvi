@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"strings"
+	"unicode"
 
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/review"
+	"github.com/narvidev/narvi/internal/domain/reviewpost"
 )
 
 // eventTypeIssueComment and eventTypePullRequestReviewComment are the two
@@ -125,6 +128,10 @@ type mention struct {
 	// the identical REUSE code path. false for every event type except a
 	// genuine label re-trigger.
 	IsLabelRetrigger bool
+
+	// AsksWholeReview reports whether a comment asks for a review of the
+	// whole pull request (asksWholeReview); a label's event leaves it false.
+	AsksWholeReview bool
 
 	// Stack ("review sessions", §17.6's amendment) is non-nil
 	// exactly when this event's own webhook payload directly embeds
@@ -260,6 +267,8 @@ func parseIssueComment(body []byte, mentionRE *regexp.Regexp) (mention, bool, er
 		CommentBody:    p.Comment.Body,
 		CommenterID:    p.Comment.User.ID,
 		CommenterLogin: p.Comment.User.Login,
+
+		AsksWholeReview: asksWholeReview(p.Comment.Body, mentionRE),
 	}, true, nil
 }
 
@@ -342,6 +351,8 @@ func parsePullRequestReviewComment(body []byte, mentionRE *regexp.Regexp) (menti
 		CommentBody:    p.Comment.Body,
 		CommenterID:    p.Comment.User.ID,
 		CommenterLogin: p.Comment.User.Login,
+
+		AsksWholeReview: asksWholeReview(p.Comment.Body, mentionRE),
 	}
 	// L15 audit fix: head.repo is null once the head repository is deleted
 	// (a fork removed after the PR was opened); HeadRepoFullName then stays
@@ -492,6 +503,28 @@ func parsePullRequestLabeled(body []byte, reReviewLabel string) (mention, bool, 
 		}
 	}
 	return m, true, nil
+}
+
+// asksWholeReview reports whether a comment that mentions the bot asks for a
+// review of the whole pull request (§21.1b): what follows its first mention
+// is the command every verdict recommends (reviewpost.RerunCommand), alone.
+// Quoted lines, letter case, surrounding whitespace, trailing punctuation
+// and what precedes the mention do not count. Anything more is a question,
+// "review only X" and "review please" included.
+func asksWholeReview(comment string, mentionRE *regexp.Regexp) bool {
+	var said strings.Builder
+	for line := range strings.Lines(comment) {
+		if !strings.HasPrefix(strings.TrimSpace(line), ">") {
+			said.WriteString(line)
+		}
+	}
+	at := mentionRE.FindStringSubmatchIndex(said.String())
+	if at == nil {
+		return false
+	}
+	// The pattern's last group is what ended the handle.
+	command := strings.TrimRightFunc(said.String()[at[4]:], func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
+	return strings.EqualFold(strings.TrimSpace(command), reviewpost.RerunCommand)
 }
 
 // compileMentionPattern builds the case-insensitive "@handle" detector

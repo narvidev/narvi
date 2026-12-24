@@ -634,6 +634,31 @@ func TestPostReviewVerdict_OlderAttemptPostedLateConfirmsNothing(t *testing.T) {
 	}
 }
 
+// TestPostReviewVerdict_LateReviewNeverUndoesANewerQuestion: a question at
+// sha-3 restates F while the review of sha-2 still runs, which then posts F
+// fixed. F stays open, since the newer request already judged newer code, and
+// a whole review of sha-4 that says nothing of F does not make the pull
+// request eligible.
+func TestPostReviewVerdict_LateReviewNeverUndoesANewerQuestion(t *testing.T) {
+	ctx := context.Background()
+	s := newFixScene(ctx, t, "acme/late-after-question", 2446)
+	s.reader.blobs[fixedFilePath+"@sha-2"] = "blob-2"
+	s.reader.blobs[fixedFilePath+"@sha-3"] = "blob-3"
+	seedRefoundTurn(ctx, t, s.rig, s.session, "sha-2", "v2", true)
+	setGiven(ctx, t, s.rig, s.session, "v2", []string{s.hash})
+	s.post(ctx, t, "sha-3", "question", false, []string{s.hash}, openFindingsVerdictJSON("low", "["+s.f+"]", ""))
+	if status, _ := postReviewVerdict(t, s.rig, s.session.String(), "sandbox-bearer-token", "1", "v2", s.statesFixed()); status != http.StatusCreated {
+		t.Fatalf("v2's late post: status %d", status)
+	}
+	if got := readFixedRow(ctx, t, s.rig, s.repo, s.pr, s.hash); got != (fixedRow{"open", "<nil>"}) {
+		t.Errorf("after v2's late post, F = %+v, want open, no confirming head", got)
+	}
+	resp := s.post(ctx, t, "sha-4", "v4", true, []string{s.hash}, validVerdictRequestJSON())
+	if open := liveTally(ctx, t, s.rig, s.repo, s.pr).Open.High; open != 1 || resp.Shippable == restdtos.PostReviewVerdictResponseShippableAuto {
+		t.Errorf("at sha-4 the class is %q with %d high findings counted, want F counted and no auto", resp.Shippable, open)
+	}
+}
+
 // TestPostReviewVerdict_ConfirmationOnlyFromTheNewestAttemptCreated: only
 // the newest review attempt created confirms a fix. The review of sha-2
 // (attempt v2) is given F and still running when the author pushes sha-3,

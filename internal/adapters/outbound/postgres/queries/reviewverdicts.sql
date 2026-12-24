@@ -558,13 +558,14 @@ SELECT EXISTS(
 
 -- name: ExistsReviewVerdictRankingAtOrAbove :one
 -- Technical plan §22.1.2: whether a verdict already recorded for the pull
--- request ranks at or above the one this transaction is about to insert,
--- for an attempt created at attempt_created_at, under
--- GetLatestReviewVerdict's ordering, whole verdicts alone: the producing attempt's creation time
+-- request, of any kind, ranks at or above the one this transaction is about
+-- to insert, for an attempt created at attempt_created_at, under
+-- GetLatestReviewVerdict's ordering: the producing attempt's creation time
 -- (COALESCE(t.created_at, rv.created_at)), then the post time, which for
 -- the row about to be inserted is this transaction's now() (the column's
--- default). False means that row is the one GetLatestReviewVerdict will
--- return once it is inserted: the newest attempt's verdict. A tie on both
+-- default). False means no newer request's verdict judged the pull request:
+-- one on a question counts too, since it may have restated a finding on
+-- newer code, which an older review's late verdict must not call fixed. A tie on both
 -- keys, which only the random id would break, counts as ranking above, so
 -- it never reads as the newest. The verdict endpoint reads it in its
 -- transaction, under the per-pull-request advisory lock every verdict post
@@ -576,6 +577,5 @@ SELECT EXISTS(
     SELECT 1 FROM review_verdicts rv
     LEFT JOIN turns t ON t.id = rv.attempt_id
     WHERE rv.repo_full_name = sqlc.arg(repo_full_name) AND rv.pr_number = sqlc.arg(pr_number)
-      AND (rv.kind IS NULL OR rv.kind = 'whole')
       AND (COALESCE(t.created_at, rv.created_at), rv.created_at) >= (sqlc.arg(attempt_created_at)::timestamptz, now())
 ) AS ranks_above;

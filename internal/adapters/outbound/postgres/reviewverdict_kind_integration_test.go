@@ -16,7 +16,8 @@ import (
 // TestVerdictReads_OnlyAWholeVerdictStandsForThePullRequest records a whole
 // verdict, one before the kind column among them, then a newer one of
 // another kind that says the opposite, and pins that every read of a pull
-// request's or a repository's verdicts answers with the first. Read the
+// request's or a repository's verdicts answers with the first, but the one
+// that asks which request judged last. Read the
 // other way round, a whole verdict that holds its pull request is never
 // lifted by a question answered after it.
 func TestVerdictReads_OnlyAWholeVerdictStandsForThePullRequest(t *testing.T) {
@@ -96,14 +97,15 @@ func TestVerdictReads_OnlyAWholeVerdictStandsForThePullRequest(t *testing.T) {
 					t.Errorf("%s: %d recent decisions (%v), want the whole review's", name, len(recent), err)
 				}
 
-				// A review attempt created between the two posts last: the
-				// other verdict, whose turn is newer, does not outrank it.
+				// Whether a newer request already judged the pull request is
+				// asked of every verdict: a review attempt created before
+				// the other verdict's turn is not the newest.
 				var between pgtype.Timestamptz
 				if err := pool.QueryRow(ctx, `SELECT max(t.created_at) - interval '1 microsecond' FROM turns t JOIN review_verdicts v ON v.attempt_id = t.id WHERE v.repo_full_name = $1`, repo).Scan(&between); err != nil {
 					t.Fatal(err)
 				}
-				if newest, err := verdicts.IsNewestAttempt(ctx, repo, pr, between); err != nil || !newest {
-					t.Errorf("%s: a review attempt created before the other verdict's turn is not the newest (%v)", name, err)
+				if newest, err := verdicts.IsNewestAttempt(ctx, repo, pr, between); err != nil || newest {
+					t.Errorf("%s: a review attempt created before the other verdict's turn reads as the newest (%v)", name, err)
 				}
 			}
 		}
