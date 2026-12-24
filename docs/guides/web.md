@@ -1453,7 +1453,9 @@ one at resolution time, never the other way around.
 refused (`400`): a key copied with the end of its line authenticates
 nothing. A sandbox secret cannot take the name of a provider's key variable
 (`HF_TOKEN`, `GROQ_API_KEY`); one stored under it before stays listed, but no
-session is given it, and the session's `AGENTS.md` says so.
+session is given it, and the session's `AGENTS.md` says so. A pull request's
+review session is given no sandbox secret at all, since a review reads the code
+and runs none of it, and its `AGENTS.md` says that too.
 A provider credential's or a sandbox secret's own value is
 **write-only** once saved — every GET above returns a masked placeholder
 proving a value is configured, never a partial or full reveal of the

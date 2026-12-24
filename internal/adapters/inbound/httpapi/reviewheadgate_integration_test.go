@@ -13,20 +13,23 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/domain/provenance"
 )
 
-// This file pins the readers that act on what a review session's head may
-// reach, through the real endpoints (technical plan §27.1, §30.4): a pull
+// This file pins, through the real endpoints, what a pull request's review
+// session is given and what its head may reach (technical plan §27.1,
+// §30.4). No review session is given a sandbox secret, wherever its head
+// is. The other readers ask one more question: a pull
 // request's review session whose head is not known to be a branch of its
 // base repository -- reposource.ReviewHeadInBaseRepository: a fork's pull
 // request, a deleted fork's, a session opened while its head could not be
 // read, a legacy session still naming the fork, a claim no mention has recorded
 // yet (a deleted fork's legacy spec is byte for byte a same-repository
 // one, so only the claim's record tells them apart) -- runs code a person outside the
-// base repository may have written. It is delivered no sandbox secret and
-// none of the base repository's repository-scoped provider credentials, and
-// apply-suggestion and the sentinel auto-fix, which act on the base
-// repository at the spec's branch, refuse it.
+// base repository may have written. It is delivered none of the base
+// repository's repository-scoped provider credentials, and apply-suggestion
+// and the sentinel auto-fix, which act on the base repository at the spec's
+// branch, refuse it.
 
 // reviewHeadCase is one review session shape, its spec written for repo
 // acme/<name>.
@@ -102,44 +105,111 @@ func seedReviewHeadCase(ctx context.Context, t *testing.T, rig testRig, tc revie
 	return session
 }
 
-// TestSandboxSecretsDelivery_AReviewSessionWhoseHeadIsNotInItsBaseGetsNoSecret:
-// with a global secret and a repository-scoped one on the base repository
-// configured, a review session whose head is not known to be a branch of
-// its base repository gets neither -- the answer a session with no secrets
-// gets -- whatever its spec's shape; a same-repository pull request's
-// review session, and a session that claims no pull request, resolve as
-// before.
-func TestSandboxSecretsDelivery_AReviewSessionWhoseHeadIsNotInItsBaseGetsNoSecret(t *testing.T) {
+// createSecretAtEveryScope stores one sandbox secret at each scope that
+// applies to a session of repoFullName in environmentID.
+func createSecretAtEveryScope(ctx context.Context, t *testing.T, rig testRig, repoFullName, environmentID string) {
+	t.Helper()
+	for _, secret := range []struct {
+		scope       sqlcgen.SandboxSecretScope
+		target      *string
+		name, value string
+	}{
+		{sqlcgen.SandboxSecretScopeGlobal, nil, "GLOBAL_TOKEN", "global-value"},
+		{sqlcgen.SandboxSecretScopeRepo, &repoFullName, "DEPLOY_TOKEN", "base-repo-value"},
+		{sqlcgen.SandboxSecretScopeEnvironment, &environmentID, "ENVIRONMENT_TOKEN", "environment-value"},
+	} {
+		if _, err := rig.sandboxSecrets.Create(ctx, secret.scope, secret.target, secret.name, encryptSecretForTest(t, rig, secret.value)); err != nil {
+			t.Fatalf("create the %s secret: %v", secret.scope, err)
+		}
+	}
+}
+
+// putInAnEnvironment gives session an Environment of its own and returns
+// its id.
+func putInAnEnvironment(ctx context.Context, t *testing.T, rig testRig, session sqlcgen.Session) string {
+	t.Helper()
+	env, err := rig.environments.Create(ctx, sqlcgen.CreateEnvironmentParams{PathScope: []byte(`[]`)})
+	if err != nil {
+		t.Fatalf("create the environment: %v", err)
+	}
+	if _, err := rig.pool.Exec(ctx, `UPDATE sessions SET environment_id = $1 WHERE id = $2`, env.ID, session.ID); err != nil {
+		t.Fatalf("give the session its environment: %v", err)
+	}
+	return env.ID.String()
+}
+
+// TestSandboxSecretsDelivery_AReviewSessionIsGivenNone: with a secret stored
+// at every scope that applies to it, a pull request's review session is
+// given none, wherever its head is and whatever its claim records, and the
+// answer says they are withheld. A session that claims no pull request is
+// given all three, and nothing is said to be withheld.
+func TestSandboxSecretsDelivery_AReviewSessionIsGivenNone(t *testing.T) {
 	for i, tc := range reviewHeadCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newTestRig(t)
 			ctx := context.Background()
-			repoName := fmt.Sprintf("review-head-secrets-%d-%d", i, time.Now().UnixNano())
-			repoFullName := "acme/" + repoName
-			if _, err := rig.sandboxSecrets.Create(ctx, sqlcgen.SandboxSecretScopeGlobal, nil, "GLOBAL_TOKEN", encryptSecretForTest(t, rig, "global-value")); err != nil {
-				t.Fatalf("create the global secret: %v", err)
-			}
-			if _, err := rig.sandboxSecrets.Create(ctx, sqlcgen.SandboxSecretScopeRepo, &repoFullName, "DEPLOY_TOKEN", encryptSecretForTest(t, rig, "base-repo-value")); err != nil {
-				t.Fatalf("create the base repository's secret: %v", err)
-			}
+			repoName := fmt.Sprintf("review-secrets-%d-%d", i, time.Now().UnixNano())
 			session := seedReviewHeadCase(ctx, t, rig, tc, repoName, int32(80+i))
+			createSecretAtEveryScope(ctx, t, rig, "acme/"+repoName, putInAnEnvironment(ctx, t, rig, session))
 
 			status, got := postSandboxSecrets(t, rig, session.ID.String(), "sandbox-bearer-token", "1")
 			if status != http.StatusOK {
 				t.Fatalf("status = %d, want %d", status, http.StatusOK)
 			}
-			want := map[string]string{}
-			switch {
-			case tc.headInBase && tc.caseOnly:
-				want = map[string]string{"GLOBAL_TOKEN": "global-value"}
-			case tc.headInBase:
-				want = map[string]string{"GLOBAL_TOKEN": "global-value", "DEPLOY_TOKEN": "base-repo-value"}
+			want := sandboxSecretsResp{Secrets: map[string]string{}, Withheld: true}
+			if !tc.claimed {
+				want = sandboxSecretsResp{Secrets: map[string]string{
+					"GLOBAL_TOKEN": "global-value", "DEPLOY_TOKEN": "base-repo-value", "ENVIRONMENT_TOKEN": "environment-value",
+				}}
 			}
-			if got.Secrets == nil {
-				got.Secrets = map[string]string{}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("delivery = %+v, want %+v", got, want)
 			}
-			if !reflect.DeepEqual(got.Secrets, want) {
-				t.Errorf("secrets = %v, want %v", got.Secrets, want)
+		})
+	}
+}
+
+// TestSandboxSecretsDelivery_AWorkSessionKeepsItsSecrets: whatever a session
+// comes from, one that claims no pull request is given the secrets of every
+// scope that applies to it, the sentinel's fix, a review session's child,
+// included.
+func TestSandboxSecretsDelivery_AWorkSessionKeepsItsSecrets(t *testing.T) {
+	sentinelFix := provenance.SentinelAutoFix
+	for i, tc := range []struct {
+		name          string
+		source        sqlcgen.SessionSpawnSource
+		provenanceTag *string
+		childOfReview bool
+	}{
+		{name: "web, and an automation's run", source: sqlcgen.SessionSpawnSourceWeb},
+		{name: "Slack", source: sqlcgen.SessionSpawnSourceSlack},
+		{name: "Linear", source: sqlcgen.SessionSpawnSourceLinear},
+		{name: "MCP", source: sqlcgen.SessionSpawnSourceMcp},
+		{name: "the sentinel's fix", source: sqlcgen.SessionSpawnSourceGithub, provenanceTag: &sentinelFix, childOfReview: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTestRig(t)
+			ctx := context.Background()
+			repoName := fmt.Sprintf("work-secrets-%d-%d", i, time.Now().UnixNano())
+			repos := fmt.Sprintf(`[{"name":%[1]q,"url":"https://github.com/acme/%[1]s.git","branch":null}]`, repoName)
+			params := sqlcgen.CreateSessionParams{SpawnSource: tc.source, Repos: []byte(repos), ProvenanceTag: tc.provenanceTag}
+			if tc.childOfReview {
+				params.ParentSessionID = seedReviewHeadCase(ctx, t, rig, reviewHeadCases()[0], repoName, 95).ID
+				params.SpawnDepth = 1
+			}
+			session, err := rig.sessions.Create(ctx, params)
+			if err != nil {
+				t.Fatalf("create the session: %v", err)
+			}
+			createSandboxWithToken(ctx, t, rig, session.ID, "work-sandbox-token")
+			createSecretAtEveryScope(ctx, t, rig, "acme/"+repoName, putInAnEnvironment(ctx, t, rig, session))
+
+			status, got := postSandboxSecrets(t, rig, session.ID.String(), "work-sandbox-token", "1")
+			want := sandboxSecretsResp{Secrets: map[string]string{
+				"GLOBAL_TOKEN": "global-value", "DEPLOY_TOKEN": "base-repo-value", "ENVIRONMENT_TOKEN": "environment-value",
+			}}
+			if status != http.StatusOK || !reflect.DeepEqual(got, want) {
+				t.Errorf("status = %d, delivery = %+v; want 200, %+v", status, got, want)
 			}
 		})
 	}
@@ -148,8 +218,7 @@ func TestSandboxSecretsDelivery_AReviewSessionWhoseHeadIsNotInItsBaseGetsNoSecre
 // TestSandboxSecretsDelivery_AFailedClaimReadDeliversNothing: whether a
 // session is a pull request's review session is asked of github_pr_sessions,
 // and when that read fails the answer is a 500 that delivers nothing --
-// never "no claim", which would deliver the base repository's secrets to a
-// fork's head. No integration test in this package runs in parallel, so no
+// never "no claim", which would deliver. No integration test in this package runs in parallel, so no
 // other test can observe the table renamed away.
 func TestSandboxSecretsDelivery_AFailedClaimReadDeliversNothing(t *testing.T) {
 	rig := newTestRig(t)
@@ -341,9 +410,9 @@ func TestReviewVerdict_LegacyForkSessionCutsNoSentinelFixBranch(t *testing.T) {
 // spec the head's branch with the sessions store's
 // SetReviewSessionHeadBranch, the statement the GitHub ingress runs
 // (technical plan §27.1). The record alone opens no gate; after the
-// statement every gate is open: the sandbox secrets, the base repository's
-// repository-scoped provider credential, apply-suggestion committing to
-// the head branch, and the sentinel auto-fix claiming a fix from it.
+// statement every gate is open: the base repository's repository-scoped
+// provider credential, apply-suggestion committing to the head branch, and
+// the sentinel auto-fix claiming a fix from it.
 func TestReviewHeadGate_AMentionGivingTheSpecItsHeadBranchOpensEveryGate(t *testing.T) {
 	const headBranch = "feature-x"
 	for i, repaired := range []bool{false, true} {
@@ -374,34 +443,6 @@ func TestReviewHeadGate_AMentionGivingTheSpecItsHeadBranchOpensEveryGate(t *test
 				seedDispatchedTurn(ctx, t, rig, session.ID)
 				return session
 			}
-
-			t.Run("sandbox secrets", func(t *testing.T) {
-				rig := newTestRig(t)
-				ctx := context.Background()
-				repoName := fmt.Sprintf("repair-secrets-%d-%d", i, time.Now().UnixNano())
-				repoFullName := "acme/" + repoName
-				if _, err := rig.sandboxSecrets.Create(ctx, sqlcgen.SandboxSecretScopeGlobal, nil, "GLOBAL_TOKEN", encryptSecretForTest(t, rig, "global-value")); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := rig.sandboxSecrets.Create(ctx, sqlcgen.SandboxSecretScopeRepo, &repoFullName, "DEPLOY_TOKEN", encryptSecretForTest(t, rig, "base-repo-value")); err != nil {
-					t.Fatal(err)
-				}
-				session := seed(ctx, t, rig, repoName, 120)
-				status, got := postSandboxSecrets(t, rig, session.ID.String(), "sandbox-bearer-token", "1")
-				if status != http.StatusOK {
-					t.Fatalf("status = %d, want %d", status, http.StatusOK)
-				}
-				want := map[string]string{}
-				if repaired {
-					want = map[string]string{"GLOBAL_TOKEN": "global-value", "DEPLOY_TOKEN": "base-repo-value"}
-				}
-				if got.Secrets == nil {
-					got.Secrets = map[string]string{}
-				}
-				if !reflect.DeepEqual(got.Secrets, want) {
-					t.Errorf("secrets = %v, want %v", got.Secrets, want)
-				}
-			})
 
 			t.Run("provider credential", func(t *testing.T) {
 				rig := newTestRig(t)

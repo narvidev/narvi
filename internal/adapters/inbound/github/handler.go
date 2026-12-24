@@ -374,10 +374,9 @@ type Config struct {
 // must not treat such a head as the base's own, with the claim's record
 // (headInBaseRecord): reposource.ReviewHeadInBaseRepository is true
 // only for a claim recorded in the base and a spec naming the claim's
-// repository with a branch. The sandbox secrets delivery then hands the
-// session no secret, the provider-credential scope resolves none of the
-// base repository's repository-scoped credentials -- the head and the
-// tools the agent runs over it are code a person outside the base
+// repository with a branch. The provider-credential scope then resolves
+// none of the base repository's repository-scoped credentials -- the head
+// and the tools the agent runs over it are code a person outside the base
 // repository may have written -- and apply-suggestion and the sentinel
 // auto-fix, which act on the base repository at the spec's branch, refuse
 // it. A same-repository pull request's session opened while

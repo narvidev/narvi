@@ -32,14 +32,19 @@ const maxSandboxSecretsResponseSize = 1 << 20 // 1 MiB
 // ProviderCredentialsFetcher's own identical "narrow interface alongside
 // the concrete struct" shape.
 type SandboxSecretsFetcher interface {
-	FetchSandboxSecrets(ctx context.Context, sessionID, sandboxToken string, gen int) (map[string]string, error)
+	FetchSandboxSecrets(ctx context.Context, sessionID, sandboxToken string, gen int) (SandboxSecretsDelivery, error)
 }
 
-// sandboxSecretsResponse mirrors internal/adapters/inbound/httpapi's own
-// (unexported) sandboxSecretsResponse -- a plain map from secret name to
-// its resolved plaintext value.
-type sandboxSecretsResponse struct {
+// SandboxSecretsDelivery is the route's answer, mirroring
+// internal/adapters/inbound/httpapi's own (unexported)
+// sandboxSecretsResponse.
+type SandboxSecretsDelivery struct {
+	// Secrets maps each secret's name to its resolved plaintext value.
 	Secrets map[string]string `json:"secrets"`
+	// Withheld says the session is given no secret whatever is stored: it is
+	// a pull request's review session. False from a control plane that does
+	// not send it.
+	Withheld bool `json:"withheld"`
 }
 
 // FetchSandboxSecrets POSTs (no body) to
@@ -50,7 +55,8 @@ type sandboxSecretsResponse struct {
 // 2xx response. A name with nothing configured for this session is
 // simply ABSENT from the map, never an error of its own; the map itself
 // may legitimately be empty (the overwhelming common case: no sandbox
-// secret configured at any scope for this session).
+// secret configured at any scope for this session), and is always empty for
+// a pull request's review session, whose answer also says "withheld": true.
 //
 // This METHOD itself makes exactly ONE HTTP attempt and applies no retry
 // of its own -- any non-2xx response is returned as a *DeliveryStatusError
@@ -70,24 +76,24 @@ type sandboxSecretsResponse struct {
 // The raw response body is deliberately never embedded in the returned
 // error -- mirrors Fetch/FetchProviderCredentials' own identical
 // rationale.
-func (c CPClient) FetchSandboxSecrets(ctx context.Context, sessionID, sandboxToken string, gen int) (map[string]string, error) {
+func (c CPClient) FetchSandboxSecrets(ctx context.Context, sessionID, sandboxToken string, gen int) (SandboxSecretsDelivery, error) {
 	path := fmt.Sprintf("%s/sessions/%s/sandbox-secrets", c.baseURL, url.PathEscape(sessionID))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, nil)
 	if err != nil {
-		return nil, fmt.Errorf("credentials: build sandbox-secrets request: %w", err)
+		return SandboxSecretsDelivery{}, fmt.Errorf("credentials: build sandbox-secrets request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+sandboxToken)
 	req.Header.Set("X-Sandbox-Gen", strconv.Itoa(gen))
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("credentials: sandbox-secrets request failed: %w", err)
+		return SandboxSecretsDelivery{}, fmt.Errorf("credentials: sandbox-secrets request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSandboxSecretsResponseSize))
 	if err != nil {
-		return nil, fmt.Errorf("credentials: read sandbox-secrets response: %w", err)
+		return SandboxSecretsDelivery{}, fmt.Errorf("credentials: read sandbox-secrets response: %w", err)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
@@ -95,12 +101,12 @@ func (c CPClient) FetchSandboxSecrets(ctx context.Context, sessionID, sandboxTok
 		// comment above. A typed *DeliveryStatusError (not a plain
 		// fmt.Errorf) so the caller's own retry wrapper can classify this
 		// by StatusCode alone -- see this func's own doc comment.
-		return nil, &DeliveryStatusError{Endpoint: "sandbox-secrets", StatusCode: resp.StatusCode}
+		return SandboxSecretsDelivery{}, &DeliveryStatusError{Endpoint: "sandbox-secrets", StatusCode: resp.StatusCode}
 	}
 
-	var parsed sandboxSecretsResponse
+	var parsed SandboxSecretsDelivery
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, fmt.Errorf("credentials: decode sandbox-secrets response: %w", err)
+		return SandboxSecretsDelivery{}, fmt.Errorf("credentials: decode sandbox-secrets response: %w", err)
 	}
-	return parsed.Secrets, nil
+	return parsed, nil
 }

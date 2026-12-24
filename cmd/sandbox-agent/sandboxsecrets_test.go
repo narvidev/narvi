@@ -98,6 +98,39 @@ func TestFetchSandboxSecrets_RealRoundTrip(t *testing.T) {
 	}
 }
 
+// TestFetchSandboxSecrets_Withheld: a pull request's review session is given
+// no secret, and AGENTS.md says why in one note -- which is no failed fetch,
+// and is not said to a session with nothing configured. A value delivered
+// beside "withheld" is not used.
+func TestFetchSandboxSecrets_Withheld(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"a review session", `{"secrets":{},"withheld":true}`, []string{sandboxSecretsWithheldNote}},
+		{"a review session delivered a value all the same", `{"secrets":{"MY_SECRET":"v"},"withheld":true}`, []string{sandboxSecretsWithheldNote}},
+		{"nothing configured", `{"secrets":{}}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			cfg := boot.Config{SessionConfig: &sessionconfig.SessionConfig{
+				ControlPlaneWsUrl: wsEquivalentForTest(server.URL), SessionId: "sess-1", SandboxToken: "tok", Gen: 1,
+			}}
+
+			got, notes, ok := fetchSandboxSecrets(context.Background(), cfg, testTimeouts())
+			if !ok || len(got) != 0 || !slices.Equal(notes, tc.want) {
+				t.Errorf("fetchSandboxSecrets() = %v, %q, %v; want no secret, %q, true", got, notes, ok, tc.want)
+			}
+		})
+	}
+}
+
 // TestFetchSandboxSecrets_DegradesToNilOnFailure proves the whole "warn
 // and continue" posture directly: a CP server returning a persistent
 // error must degrade to nil/false, never a panic or a propagated error

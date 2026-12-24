@@ -131,34 +131,42 @@ import (
 // callers must not conflate the two; that is exactly why this returns a
 // separate bool rather than overloading a nil map to mean "failed".
 //
-// dropped is one note for AGENTS.md per secret delivered under a name no
-// session is given (droppednames.go).
+// notes are what AGENTS.md says of the secrets this session is not given: one
+// per secret delivered under a name no session is given (droppednames.go),
+// or sandboxSecretsWithheldNote alone for a pull request's review session,
+// which the control plane gives none.
 //
 // Never logs any resolved secret VALUE, at any point -- only names (never
 // secret material) for observability, matching
 // fetchProviderCredentials' own identical discipline.
-func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, dropped []string, fetchOK bool) {
+func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform.Timeouts) (resolved map[string]string, notes []string, fetchOK bool) {
 	client, err := credentials.NewCPClient(cfg.SessionConfig.ControlPlaneWsUrl, timeouts.SandboxSecretFetchTimeout)
 	if err != nil {
 		slog.Warn("sandbox-agent: build sandbox-secrets CP client failed, booting with no resolved sandbox secret", "error", err)
 		return nil, nil, false
 	}
 
+	var delivery credentials.SandboxSecretsDelivery
 	retryErr := platform.Retry(ctx, timeouts.SandboxSecretFetchMaxAttempts, timeouts.SandboxSecretFetchRetryBaseDelay, timeouts.SandboxSecretFetchRetryMaxDelay, func() error {
 		fetchCtx, cancel := context.WithTimeout(ctx, timeouts.SandboxSecretFetchTimeout)
 		defer cancel()
 
-		r, fetchErr := client.FetchSandboxSecrets(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
+		d, fetchErr := client.FetchSandboxSecrets(fetchCtx, cfg.SessionConfig.SessionId, cfg.SessionConfig.SandboxToken, cfg.SessionConfig.Gen)
 		if fetchErr != nil {
 			return classifyDeliveryFetchError(fetchErr)
 		}
-		resolved = r
+		delivery = d
 		return nil
 	})
 	if retryErr != nil {
 		slog.Warn("sandbox-agent: fetch sandbox secrets exhausted every retry attempt, booting with no resolved sandbox secret", "error", retryErr)
 		return nil, nil, false
 	}
+	if delivery.Withheld {
+		slog.Info("sandbox-agent: this session is given no sandbox secret: it is a pull request's review session")
+		return nil, []string{sandboxSecretsWithheldNote}, true
+	}
+	resolved = delivery.Secrets
 
 	// Defense in depth: re-validate every DELIVERED name against the same
 	// sandboxsecret.ValidateName the control plane's own write path
@@ -176,8 +184,8 @@ func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform
 	// behaviour in Go: an entry deleted before it is reached is simply not
 	// produced. Drops the offending entry and continues, never fails the
 	// boot -- this feature's own degrade policy throughout.
-	dropped = dropRefusedNames(droppedSandboxSecret, resolved, sandboxsecret.ValidateName)
-	for _, note := range dropped {
+	notes = dropRefusedNames(droppedSandboxSecret, resolved, sandboxsecret.ValidateName)
+	for _, note := range notes {
 		slog.Warn("sandbox-agent: dropping a delivered sandbox secret whose name is not injectable", "note", note)
 	}
 
@@ -189,8 +197,16 @@ func fetchSandboxSecrets(ctx context.Context, cfg boot.Config, timeouts platform
 		sort.Strings(names)
 		slog.Info("sandbox-agent: resolved sandbox secrets", "names", names)
 	}
-	return resolved, dropped, true
+	return resolved, notes, true
 }
+
+// sandboxSecretsWithheldNote is the AGENTS.md notice of a pull request's
+// review session, so a session asked to run something that needs a secret
+// can say why it is absent. It names none: the control plane does not say
+// which are stored.
+const sandboxSecretsWithheldNote = "sandbox secrets: none is given to this session, whatever is stored, as to every pull request's review session: " +
+	"a review reads the code and runs none of it. A variable the repository expects from one is unset here; " +
+	"what needs it runs in the pull request's CI, or in a session that is not a review."
 
 // sandboxSecretSpawnEnv maps every entry in secrets onto its own
 // already-built "NAME=VALUE" string, ready to thread into

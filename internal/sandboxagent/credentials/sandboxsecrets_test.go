@@ -53,8 +53,8 @@ func TestCPClient_FetchSandboxSecrets_RequestShape(t *testing.T) {
 	if gotGen != "42" {
 		t.Errorf("X-Sandbox-Gen header = %q, want %q", gotGen, "42")
 	}
-	if got["MY_SECRET"] != "sk-real-value" {
-		t.Errorf("Secrets[MY_SECRET] = %q, want %q", got["MY_SECRET"], "sk-real-value")
+	if got.Secrets["MY_SECRET"] != "sk-real-value" || got.Withheld {
+		t.Errorf("delivery = %+v, want MY_SECRET=sk-real-value, not withheld", got)
 	}
 }
 
@@ -79,8 +79,32 @@ func TestCPClient_FetchSandboxSecrets_EmptyMapIsNotAnError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchSandboxSecrets() error = %v, want nil", err)
 	}
-	if len(got) != 0 {
-		t.Errorf("Secrets = %v, want empty", got)
+	if len(got.Secrets) != 0 || got.Withheld {
+		t.Errorf("delivery = %+v, want no secret, not withheld", got)
+	}
+}
+
+// TestCPClient_FetchSandboxSecrets_Withheld: the answer to a pull request's
+// review session says its secrets are withheld.
+func TestCPClient_FetchSandboxSecrets_Withheld(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"secrets":{},"withheld":true}`))
+	}))
+	defer server.Close()
+
+	client, err := credentials.NewCPClient(wsEquivalent(server.URL), testFetchTimeout)
+	if err != nil {
+		t.Fatalf("NewCPClient() error = %v", err)
+	}
+	got, err := client.FetchSandboxSecrets(context.Background(), "sess-1", "tok", 1)
+	if err != nil {
+		t.Fatalf("FetchSandboxSecrets() error = %v, want nil", err)
+	}
+	if len(got.Secrets) != 0 || !got.Withheld {
+		t.Errorf("delivery = %+v, want no secret, withheld", got)
 	}
 }
 
