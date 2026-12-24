@@ -978,6 +978,8 @@ Creating a session on a repository also needs the creator's own GitHub account t
 
 Stopping on own/joined sessions is owner decision O1 (default taken 2026-09-29, open to revision): a member can already start and prompt that work, and a stop only ever reduces what runs. Stopping a session also stops every session it started (§3.3), authorized by the one check on the session named. Resuming stays admin/maintainer only; in practice a person resumes a stopped session by prompting it, approving its plan, or approving or revising a workflow step awaiting their decision, each under its own permission (§3.3).
 
+A member re-runs the review of a pull request whose review session they opened or joined by writing the command a verdict recommends, "@handle review" (§21.1b; the owner's decision of 2026-12-23, Step 212): it is a prompt on that session, not the "re-trigger reviews" of the matrix, which stays the label's and the button's and admin or maintainer only. A re-run clears no open finding, and the member could already ask for the first review.
+
 O1 does not reach a pull request's review session — a session a `github_pr_sessions` row points at (decided 2026-09-29, review of Step 217). That session is shared: every review attempt on the pull request runs in it, a maintainer's label re-trigger and the automatic re-review included, and the sentinel auto-fix sessions it starts are its descendants. Its creator is only whoever first mentioned the bot on the pull request. A stop would let that member end work they could not have started, so stopping a review session needs admin or maintainer, as before O1, whoever created or joined it.
 
 Enforcement — **server-side only, channel-agnostic**:
@@ -1515,13 +1517,19 @@ session whose pull request could not be read is narrowed, there being no head to
 reader that orders verdicts or attempts (the check publisher's supersession, the latest-verdict
 reads, and through them MCP's result, acceptance applicability and auto-merge discovery, the
 automatic lane's comparison, a train's gate, the lifting of a block) reads whole verdicts only, since
-supersession by time alone would let a narrowed verdict replace a whole review. The endpoint's effects
+supersession by time alone would let a narrowed verdict replace a whole review. In the store the rule
+is one predicate beside each read of `review_verdicts`, `kind IS NULL OR kind = 'whole'`, before any
+pick, kept by a test over the queries, which names the three reads that take every kind; `unknown`, a verdict whose turn did not say, is not whole. The
+endpoint's effects
 follow the kind from one table: a whole verdict does everything; a narrowed one records its findings
 (still open for eligibility) and posts a formal review that is only ever a comment, and emits no check,
 syncs no label and runs no autofix; a delta one is only recorded (§24.8). A follow-up mention is a
 review attempt only when its text after the handle, ignoring case, whitespace, trailing punctuation
 and quoted reply lines, is `review`, the re-run command a verdict itself recommends, never by a
 model's reading; anything else is narrowed, and its answer says so and renders the re-run guidance.
+What such a comment says before the command never reaches the review's prompt, which opens with the
+lane's own sentence, as a label's does: it could narrow a review that stands for the whole. Its words
+stay on the turn (`turns.request_text`).
 The mention that opens a review session is always a whole review whatever its text: the requester's
 words are carried as an untrusted question answered beside the standard review, never as a scope
 (Step 212).
@@ -1742,7 +1750,7 @@ and 201) appears in the readouts once recorded.
 **Each verdict's kind and each finding's presence in it (amendment, Step 207).** The verdict endpoint
 records, in the verdict's own transaction, the verdict's kind (`review_verdicts.kind`, migration
 `000207`) by §21.1b's one rule applied to the turn the verdict is attributed to: `whole` for a review
-attempt, `narrowed` for a follow-up mention's turn and for one no review was asked of, and `unknown`
+attempt, `narrowed` for any other follow-up mention's turn and for one no review was asked of, and `unknown`
 for a turn whose recorded mode (`turns.review_mode`) this release does not know, or a follow-up
 mention's before turns recorded one (Step 212); a reader that needs a whole verdict never counts
 `unknown`, nor a row recorded before the column (NULL).
@@ -1881,8 +1889,8 @@ rebuttal recorded, at most eight heads per finding and 64 reads per verdict post
 head, so a new commit back to the code of a stated head (a revert) never confirms. A baseline not
 recorded, a read that fails or times out, GitHub outbound off, a file absent at a baseline (a wrong
 path, or a commit the code host no longer serves) and a finding past either bound are unread facts,
-and an unread fact never confirms. The newest verdict is the one the latest-verdict read
-(`GetLatestReviewVerdict`, ordered by its attempt's creation time, then its post time) returns once
+and an unread fact never confirms. The newest verdict is the first in the latest-verdict read's order
+(`GetLatestReviewVerdict`: its attempt's creation time, then its post time) once
 it is recorded, read under the per-pull-request lock every verdict post takes first: two attempts can
 be in flight (§21.1b), and an older one posting late judges a head a newer review already judged, so
 it neither confirms a finding the newer review restated nor ends a fix at a head the newer review
@@ -1890,7 +1898,9 @@ moved past. A confirmation also needs no other review attempt of the session cre
 verdict's (a tie counting as created, a turn ended for a reason of its own, §24.9, not counting): an
 attempt created since was given the finding as it stood then, not fixed, and told to state nothing
 while the defect holds, so its silence, at a head that may have brought the defect back, would keep a
-fix it was never told to check; it states `fixed` itself when it finds the fix. The session's attempts
+fix it was never told to check; it states `fixed` itself when it finds the fix. "Newest" counts a
+verdict of any kind (Step 212): a question about the pull request that restated the finding judged
+newer code too, so an older review posting after it confirms nothing. The session's attempts
 are the pull request's: a pull request has one review session for its whole life (its
 `github_pr_sessions` row's session, written once, under the row lock, by the first mention, and never
 cleared). A lapse does not need it. One window remains: a newer attempt's prompt is composed just
@@ -2184,8 +2194,8 @@ it lands, and the queued ones run in full on diffs that no longer exist. Two rul
   attempts excludes it (enumerated and pinned by a test); it notifies nobody, publishes no
   not-assessed check and fails nothing. The work is re-armed in the dispatching transaction, never by
   a call back into the actor handling the dispatch. An automatic request goes back to the lane as its
-  pending target. A human request -- the label's or the button's; a mention never queues a review
-  attempt, so it is never owed -- becomes a row of an owed-requests table keeping its requester,
+  pending target. A human request -- the label's or the button's; a mention's is never
+  owed yet (Step 212) -- becomes a row of an owed-requests table keeping its requester,
   trigger and text, and the same transaction upserts a named session timer, classified in §43.20's
   timer table, whose handler is the consumer: outside any transaction it refetches the context,
   composes the prompt for the new head and checks the requester's authorization again through an
@@ -2269,8 +2279,10 @@ it lands, and the queued ones run in full on diffs that no longer exist. Two rul
   `button`), `turns.requested_by` and `turns.request_text`, the lane's own text before any context
   is folded in -- the label's or the button's fixed sentence (`CreateTurnOptions.RequestTrigger`/
   `RequestText`, `httpapi.CreateTurnForBot`, `ChildSessionOptions` for the first turn of a session a
-  label opens). A mention records none: on a session that exists its turn is no review attempt, and
-  a new session's first turn waits behind nothing, so it is never owed. The pre-read walks for a
+  label opens). A mention records none, so it is never owed: a new session's first turn waits behind
+  nothing, and a follow-up mention that asks for a whole review (§21.1b, Step 212) starts unchecked
+  after waiting, until that Step gives it a trigger of its own; its verdict, at a head the pull
+  request has left, stands for nothing at the live one. The pre-read walks for a
   review attempt any of the three lanes asked for (`turn.ContextCheckedAtDispatch`); a
   person's that waited behind another turn is compared like an automatic one, and only an automatic
   one's start resets the pull request's count of moves. A person's moved attempt ends
@@ -3077,9 +3089,10 @@ in flight. A dismissed finding is in no count, as a resolved one is: the tally l
 identity (`OpenFindingTally.Dismissed`), the verdict's class does not read it, and the comment's
 appendix gives the dismissed findings one line with their number ("Dismissed (N): rebutted by a
 person; not counted in this verdict"), never their text. The rebut endpoint records, in the
-rebuttal's own write, the head of the pull request's latest verdict, the verdict whose findings the
-person was shown (`review_findings.rebutted_head_sha`, migration `000209`), NULL when the pull
-request has none; a failed read of it refuses the rebuttal, and every rebuttal rewrites it. The
+rebuttal's own write, the head of the pull request's latest whole verdict
+(`review_findings.rebutted_head_sha`, migration `000209`), or the head the finding was raised at when a
+verdict that is not whole raised it since, or no whole one was posted (Step 212), NULL when that is
+not known; a failed read of it refuses the rebuttal, and every rebuttal rewrites it. The
 review readout serves `dismissed`, and the four finding-status enums are open, so a status added
 later is a MINOR (contracts 1.55.0). That first part decided nothing: the class, the decision inbox,
 a person's Merge click and the auto-merge worker answered for a pull request with a rebutted finding
@@ -3601,7 +3614,8 @@ Every send of the turn, the first, one to a later gen and one after a missing re
 (`reviewattempt.Text`), renders its prompt from those bytes, checked against their sha256. An
 attempt that has no bundle records why (`refused`: `no_head`, `conventions_unreadable`,
 `model_unknown`, `invalid`) and is sent the text its turn stores, as is one whose stored bundle
-cannot be used; `review_bundle_total` counts each outcome. A follow-up mention is no attempt and has
+cannot be used; `review_bundle_total` counts each outcome. A follow-up mention that asks for no whole
+review (§21.1b) is no attempt and has
 no row. The repository's conventions files are read while the diff is, within 3 s, for an attempt
 alone: a code host that does not answer for them costs the review its bundle, never the review.
 Nothing purges a bundle: it lives as long as its turn, and takes about 162 KB, 58 KB once Postgres

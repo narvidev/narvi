@@ -476,7 +476,7 @@ func TestPostReviewVerdict_EveryPublishedFindingRecordsItsSource(t *testing.T) {
 			repo := fmt.Sprintf("acme/additions-source-%d", i)
 			session := setupReviewSessionWithSandbox(ctx, t, rig, repo, int32(330+i))
 			headSHA := "sha-additions-source"
-			created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+			created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 			if err != nil {
 				t.Fatalf("seed processing turn: %v", err)
 			}
@@ -595,7 +595,7 @@ func seedReviewTurnWithPrompt(ctx context.Context, t *testing.T, rig testRig, se
 		turn = seedProcessingDeepPathTurn(ctx, t, rig, sessionID, "sha-with-prompt", 1)
 	} else {
 		headSHA, light := "sha-with-prompt", string(reviewtriage.DepthLight)
-		created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &light})
+		created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &light, IsReviewAttempt: true})
 		if err != nil {
 			t.Fatalf("seed processing light-path turn: %v", err)
 		}
@@ -726,7 +726,7 @@ func seedLaterTurnAfterTimeout(ctx context.Context, t *testing.T, rig testRig, s
 		t.Fatalf("mark the earlier turn failed: %v", err)
 	}
 	headSHA, deep := "sha-later-turn", string(reviewtriage.DepthDeep)
-	later, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &deep})
+	later, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &deep, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("create the later turn: %v", err)
 	}
@@ -867,7 +867,7 @@ func markTurnEnded(ctx context.Context, t *testing.T, rig testRig, sessionID pgt
 func dispatchDeepTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pgtype.UUID, gen int32, messageID string) sqlcgen.Turn {
 	t.Helper()
 	headSHA, deep := "sha-"+messageID, string(reviewtriage.DepthDeep)
-	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &deep})
+	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: &deep, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("create turn %s: %v", messageID, err)
 	}

@@ -38,6 +38,7 @@ var promptNames = []string{
 	"rereview-automatic",
 	"rereview-label",
 	"rereview-manual",
+	"review-mention",
 	"subagents",
 	"subagents-default-counter-reviewer",
 }
@@ -133,6 +134,7 @@ func renderReviewPrompts(t *testing.T) map[string]string {
 		"rereview-automatic":                 reviewcontext.ComposeReviewTurnPrompt(blocks, reviewcontext.AutoRetriggerPromptText, light),
 		"rereview-manual":                    reviewcontext.ComposeReviewTurnPrompt(blocks, reviewcontext.ManualRetriggerPromptText, light),
 		"rereview-label":                     reviewcontext.ComposeReviewTurnPrompt(blocks, reviewcontext.LabelRetriggerPromptText, light),
+		"review-mention":                     reviewcontext.ComposeReviewTurnPrompt(blocks, reviewcontext.MentionReviewPromptText, light),
 	}
 }
 

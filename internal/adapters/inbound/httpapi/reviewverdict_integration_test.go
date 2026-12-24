@@ -393,7 +393,7 @@ func TestPostReviewVerdict_PersistsReviewVerdictRow_WhenReviewHeadSHAKnown(t *te
 	// (finding F3), never TurnStore.GetProcessingTurnForSession -- see
 	// that lookup's own doc comment two lines down.
 	reviewHeadSHA := "sha-persist-abc123"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -461,7 +461,7 @@ func TestPostReviewVerdict_Success_EnqueuesGitHubReviewCheckOutboxRow(t *testing
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-review-check", 77)
 
 	reviewHeadSHA := "sha-review-check-abc123"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -568,12 +568,12 @@ func TestPostReviewVerdict_DispatchedMessageIDScopedToSession_NeverResolvesAnoth
 	// of whether the scoping the mutation below removes is present at
 	// all.
 	headSHAA := "sha-session-a"
-	turnA, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionA.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHAA})
+	turnA, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionA.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHAA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed session A's own turn: %v", err)
 	}
 	headSHAB := "sha-session-b"
-	turnB, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionB.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHAB})
+	turnB, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionB.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHAB, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed session B's own turn: %v", err)
 	}
@@ -639,7 +639,7 @@ func TestPostReviewVerdict_PersistsDigestColumns(t *testing.T) {
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-digest-persist", 66)
 
 	reviewHeadSHA := "sha-digest-persist-abc123"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -1164,7 +1164,7 @@ func TestPostReviewVerdict_AdequacyNeverAffectsRiskLevel(t *testing.T) {
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-adequacy-risklevel", 13)
 
 	reviewHeadSHA := "sha-adequacy-risklevel-abc123"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -1394,6 +1394,7 @@ func seedProcessingTurnWithChangedFilesCount(ctx context.Context, t *testing.T, 
 		SessionID:           sessionID,
 		Status:              sqlcgen.TurnStatusProcessing,
 		ReviewHeadSha:       &reviewHeadSHA,
+		IsReviewAttempt:     true,
 		ReviewDepthDecision: recordJSON,
 	})
 	if err != nil {
@@ -1534,7 +1535,7 @@ func TestPostReviewVerdict_FilesChangedDriftCanary_ServerComputedZero_NeverFires
 	reviewHeadSHA := "sha-drift-zero-guard"
 	// Deliberately no ReviewDepthDecision -- review_depth_decision stays
 	// SQL NULL, exactly like a turn that predates this field.
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &reviewHeadSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with no review_depth_decision: %v", err)
 	}
@@ -1575,6 +1576,7 @@ func seedProcessingTurnWithUndeliveredDiff(ctx context.Context, t *testing.T, r 
 		SessionID:           sessionID,
 		Status:              sqlcgen.TurnStatusProcessing,
 		ReviewHeadSha:       &reviewHeadSHA,
+		IsReviewAttempt:     true,
 		ReviewDepthDecision: recordJSON,
 	})
 	if err != nil {
@@ -1728,10 +1730,11 @@ func seedProcessingDeepPathTurn(ctx context.Context, t *testing.T, r testRig, se
 	t.Helper()
 	deepDepth := string(reviewtriage.DepthDeep)
 	created, err := r.turns.Create(ctx, sqlcgen.CreateTurnParams{
-		SessionID:     sessionID,
-		Status:        sqlcgen.TurnStatusProcessing,
-		ReviewHeadSha: &reviewHeadSHA,
-		ReviewDepth:   &deepDepth,
+		SessionID:       sessionID,
+		Status:          sqlcgen.TurnStatusProcessing,
+		ReviewHeadSha:   &reviewHeadSHA,
+		IsReviewAttempt: true,
+		ReviewDepth:     &deepDepth,
 	})
 	if err != nil {
 		t.Fatalf("seed processing deep-path turn: %v", err)
@@ -1979,7 +1982,7 @@ func TestPostReviewVerdict_ServerOnlyCounterReview_RejectedOnEveryPath(t *testin
 			repo := fmt.Sprintf("acme/verdict-server-only-%d", i)
 			session := setupReviewSessionWithSandbox(ctx, t, rig, repo, int32(90+i))
 			headSHA := "sha-server-only"
-			created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: tc.depth})
+			created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewDepth: tc.depth, IsReviewAttempt: true})
 			if err != nil {
 				t.Fatalf("seed processing turn: %v", err)
 			}
@@ -2221,10 +2224,11 @@ func TestPostReviewVerdict_CounterReviewCorroborated_EarlierTurnSameGenDoesNotCo
 	// Turn 1: dispatched to sandbox gen 1, dispatched_at deliberately far
 	// in the past.
 	turn1, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{
-		SessionID:     session.ID,
-		Status:        sqlcgen.TurnStatusProcessing,
-		ReviewHeadSha: &turn1SHA,
-		ReviewDepth:   &deepDepth,
+		SessionID:       session.ID,
+		Status:          sqlcgen.TurnStatusProcessing,
+		ReviewHeadSha:   &turn1SHA,
+		IsReviewAttempt: true,
+		ReviewDepth:     &deepDepth,
 	})
 	if err != nil {
 		t.Fatalf("create turn 1: %v", err)
@@ -2281,10 +2285,11 @@ func TestPostReviewVerdict_CounterReviewCorroborated_EarlierTurnSameGenDoesNotCo
 	// Deliberately NO sub_task_start/finish events are ever persisted for
 	// turn 2 -- its own self-report below is entirely unverified.
 	turn2, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{
-		SessionID:     session.ID,
-		Status:        sqlcgen.TurnStatusProcessing,
-		ReviewHeadSha: &turn2SHA,
-		ReviewDepth:   &deepDepth,
+		SessionID:       session.ID,
+		Status:          sqlcgen.TurnStatusProcessing,
+		ReviewHeadSha:   &turn2SHA,
+		IsReviewAttempt: true,
+		ReviewDepth:     &deepDepth,
 	})
 	if err != nil {
 		t.Fatalf("create turn 2: %v", err)
@@ -2379,6 +2384,7 @@ func TestPostReviewVerdict_TimedOutTurnStillPostsAgainstOwnContext_NotTheNewerTu
 		SessionID:            session.ID,
 		Status:               sqlcgen.TurnStatusProcessing,
 		ReviewHeadSha:        &turnAHeadSHA,
+		IsReviewAttempt:      true,
 		ReviewVerdictContext: turnAContext,
 	})
 	if err != nil {
@@ -2414,6 +2420,7 @@ func TestPostReviewVerdict_TimedOutTurnStillPostsAgainstOwnContext_NotTheNewerTu
 		SessionID:            session.ID,
 		Status:               sqlcgen.TurnStatusProcessing,
 		ReviewHeadSha:        &turnBHeadSHA,
+		IsReviewAttempt:      true,
 		ReviewVerdictContext: turnBContext,
 	})
 	if err != nil {
@@ -2559,6 +2566,7 @@ func TestPostReviewVerdict_CorruptedReviewVerdictContext_LogsLoudErrorNeverSilen
 		SessionID:            session.ID,
 		Status:               sqlcgen.TurnStatusProcessing,
 		ReviewHeadSha:        &reviewHeadSHA,
+		IsReviewAttempt:      true,
 		ReviewVerdictContext: []byte("[1,2,3]"),
 	})
 	if err != nil {

@@ -119,6 +119,7 @@ func TestPostReviewVerdict_PersistsKnowledgeAndArchDecisionStamps(t *testing.T) 
 				SessionID:               session.ID,
 				Status:                  sqlcgen.TurnStatusProcessing,
 				ReviewHeadSha:           &reviewHeadSHA,
+				IsReviewAttempt:         true,
 				ReviewDepthDecision:     triageRecordJSON,
 				ReviewKnowledgeMode:     &knowledgeMode,
 				ReviewKnowledgeDecision: knowledgeDecisionJSON,

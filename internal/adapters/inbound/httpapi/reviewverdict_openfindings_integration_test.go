@@ -76,7 +76,7 @@ func seedHeadTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pgty
 	if err != nil {
 		t.Fatalf("marshal review context: %v", err)
 	}
-	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext})
+	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn: %v", err)
 	}
@@ -552,7 +552,7 @@ func TestPostReviewVerdict_LateOlderAttemptCouldNotReadStillHolds(t *testing.T) 
 		t.Fatal(err)
 	}
 	headSHA := head
-	newer, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext})
+	newer, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("create the newer attempt: %v", err)
 	}
@@ -838,7 +838,7 @@ func seedReviewTurn(ctx context.Context, t *testing.T, rig testRig, sessionID pg
 	if err != nil {
 		t.Fatalf("marshal review context: %v", err)
 	}
-	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext})
+	created, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: sessionID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, ReviewVerdictContext: verdictContext, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn: %v", err)
 	}

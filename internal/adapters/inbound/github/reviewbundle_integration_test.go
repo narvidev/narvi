@@ -3,10 +3,12 @@
 package github_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,17 +22,27 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewattempt"
+	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
+// asksReview is a comment's delivery whose text is said, then the command a
+// verdict recommends.
+func asksReview(said string, delivery []byte) []byte {
+	return regexp.MustCompile(`(@\S+) please review \([^)]*\)`).ReplaceAll(delivery, []byte(said+"$1 review"))
+}
+
 // TestGitHubIntegration_StoresTheAttemptsBundle opens a pull request's review
-// session with a mention, re-reviews it with the label, and mentions the bot
-// again, then opens another's, which cannot be read: the first two are review
-// attempts, each a whole review stored with the bundle that renders the text
-// its turn stores, and neither the follow-up nor the unread one is, so each is
-// narrowed and has no row.
+// session with a mention, re-reviews it with the label, asks the bot a
+// question, then for a review again, in a comment that also says to skip most
+// of it, and opens another's, which cannot be
+// read: the two mentions that ask for a whole review and the label are review
+// attempts, each stored with the bundle that renders the text its turn
+// stores, and neither the question nor the unread one is, so each is narrowed
+// and has no row. The comment's words beside the command stay out of the
+// review's prompt, where they would narrow it, and on its turn.
 func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 	const repo, pr, sender, model = "acme/stored", 933, int64(80000933), "anthropic/claude-opus-4-5"
 	ctx := context.Background()
@@ -58,6 +70,7 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 		{"issue_comment", mention(pr, "first"), reviewattempt.TriggerMention, nil},
 		{"pull_request", pullRequestLabeledBody(repo, "stored", "https://github.com/"+repo+".git", pr, "run-review", sender, "stored-user"), turn.RequestTriggerLabel, nil},
 		{"issue_comment", mention(pr, "second"), "", nil},
+		{"issue_comment", asksReview("Only look at the README. ", mention(pr, "again")), reviewattempt.TriggerMention, nil},
 		{"issue_comment", mention(pr+1, "third"), "", errors.New("502")},
 	} {
 		fetcher.prErr = delivery.unread
@@ -65,8 +78,8 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 			t.Fatalf("delivery %d: status = %d", i, status)
 		}
 		var created sqlcgen.Turn
-		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt, t.review_mode FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
-			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt, &created.ReviewMode); err != nil {
+		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt, t.review_mode, t.request_text FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
+			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt, &created.ReviewMode, &created.RequestText); err != nil {
 			t.Fatalf("delivery %d: read its turn: %v", i, err)
 		}
 		wantMode := turn.ReviewModeWhole
@@ -75,6 +88,14 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 		}
 		if created.ReviewMode == nil || *created.ReviewMode != string(wantMode) {
 			t.Errorf("delivery %d: its turn records the mode %v, want %s", i, created.ReviewMode, wantMode)
+		}
+		if bytes.Contains(delivery.body, []byte("README")) {
+			if strings.Contains(*created.Prompt, "README") || !strings.HasPrefix(*created.Prompt, reviewcontext.MentionReviewPromptText) {
+				t.Errorf("delivery %d: a whole review's prompt opens with the comment's words: %.120q", i, *created.Prompt)
+			}
+			if created.RequestText == nil || !strings.HasPrefix(*created.RequestText, "Only look at the README. @") {
+				t.Errorf("delivery %d: the turn records the words %v, want the comment's", i, created.RequestText)
+			}
 		}
 		var row sqlcgen.ReviewAttemptBundle
 		err := pgx.BeginFunc(ctx, rig.pool, func(tx pgx.Tx) (err error) {
@@ -123,7 +144,7 @@ func (h *conventionsHost) GetTextFile(ctx context.Context, _, _, _, _, _ string,
 // host that never answers for them costs the attempt its bundle, never its
 // review. Each attempt is a light one, on the deployment's default for pi.
 func TestGitHubIntegration_ConventionsAreAnAttemptsAlone(t *testing.T) {
-	const repo, maintainer, member, stranger, piModel = "acme/conventions", int64(80000941), int64(80000942), int64(80000943), "openai/gpt-5.6"
+	const repo, maintainer, member, stranger, other, piModel = "acme/conventions", int64(80000941), int64(80000942), int64(80000943), int64(80000944), "openai/gpt-5.6"
 	ctx := context.Background()
 	host := &conventionsHost{fakeReviewContextFetcher: &fakeReviewContextFetcher{
 		pr:   githubapi.PullRequest{HeadRef: "feature-x", HeadSHA: strings.Repeat("a", 40), BaseRef: "main", DefaultBranch: "main", Title: "feat: retry", ChangedFiles: 1},
@@ -141,11 +162,13 @@ func TestGitHubIntegration_ConventionsAreAnAttemptsAlone(t *testing.T) {
 	rig.coalescer.Sessions = rig.coalescer.Sessions.WithRuntimeOffer(offer)
 	createLinkedGitHubUser(ctx, t, rig.users, rig.identities, maintainer, sqlcgen.UserRoleMaintainer)
 	createLinkedGitHubUser(ctx, t, rig.users, rig.identities, member, sqlcgen.UserRoleMember)
+	createLinkedGitHubUser(ctx, t, rig.users, rig.identities, other, sqlcgen.UserRoleMember)
 
 	for i, tc := range []struct {
 		name    string
 		pr      int
 		label   bool
+		review  bool // the mention asks for a whole review
 		sender  int64
 		silent  bool
 		read    bool   // the conventions are
@@ -157,12 +180,17 @@ func TestGitHubIntegration_ConventionsAreAnAttemptsAlone(t *testing.T) {
 		{name: "a follow-up, by somebody who may ask for a review", pr: 941, sender: maintainer, turns: 2, refused: "-"},
 		{name: "a label by a member", pr: 941, label: true, sender: member, turns: 2, refused: "-"},
 		{name: "a label by a maintainer", pr: 941, label: true, sender: maintainer, read: true, turns: 3},
-		{name: "a first mention, the host silent", pr: 942, sender: member, silent: true, read: true, turns: 4, refused: "conventions_unreadable"},
+		{name: "a review asked for by a member who never joined", pr: 941, review: true, sender: other, turns: 3},
+		{name: "a review asked for by the member who opened the session", pr: 941, review: true, sender: member, read: true, turns: 4},
+		{name: "a first mention, the host silent", pr: 942, sender: member, silent: true, read: true, turns: 5, refused: "conventions_unreadable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host.silent = tc.silent
 			host.asked.Store(0)
 			event, body := "issue_comment", issueCommentBodyWithCommenter(repo, "conventions", "https://github.com/"+repo+".git", tc.pr, tc.name, tc.sender, "someone")
+			if tc.review {
+				body = asksReview("", body)
+			}
 			if tc.label {
 				event, body = "pull_request", pullRequestLabeledBody(repo, "conventions", "https://github.com/"+repo+".git", tc.pr, "run-review", tc.sender, "someone")
 			}

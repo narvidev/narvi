@@ -105,6 +105,40 @@ func TestRebutReviewFinding_RecordsTheLatestVerdictsHead(t *testing.T) {
 	}
 }
 
+// TestRebutReviewFinding_RaisedByAQuestion: a finding raised by a verdict
+// that is not whole is rebutted at the head it was raised at, whether the pull
+// request has a whole verdict, older, or none; once a whole review has come
+// since, at that review's head.
+func TestRebutReviewFinding_RaisedByAQuestion(t *testing.T) {
+	rig := newTestRig(t)
+	ctx := context.Background()
+	const repo, pr = "acme/rebutted-question", int32(240)
+	session := setupReviewSessionWithSandbox(ctx, t, rig, repo, pr)
+	_, maintainer := createUserWithRole(ctx, t, rig, sqlcgen.UserRoleMaintainer)
+	finding, hash := historyFinding("high", "internal/auth/token.go", "Logs the refresh token.")
+	for _, step := range []struct {
+		head, findings string
+		whole          bool
+		want           string
+	}{
+		{"sha-1", "[" + finding + "]", false, "sha-1"},
+		{"sha-2", "", true, "sha-2"},
+		{"sha-3", "[" + finding + "]", false, "sha-3"},
+		{"sha-4", "", false, "sha-3"},
+	} {
+		seedRefoundTurn(ctx, t, rig, session.ID, step.head, step.head, step.whole)
+		if status, _ := postReviewVerdict(t, rig, session.ID.String(), "sandbox-bearer-token", "1", step.head, openFindingsVerdictJSON("low", step.findings, "")); status != http.StatusCreated {
+			t.Fatalf("post at %s: status %d", step.head, status)
+		}
+		if status, _ := rebut(t, rig, session.ID.String(), hash, maintainer); status != http.StatusOK {
+			t.Fatalf("rebut after the verdict at %s: status %d", step.head, status)
+		}
+		if _, head := rebuttedHead(ctx, t, rig, repo, pr, hash); head != step.want {
+			t.Errorf("after the verdict at %s, rebutted at %s, want %s", step.head, head, step.want)
+		}
+	}
+}
+
 // TestRebutReviewFinding_UnreadVerdictFailsClosed proves a rebuttal whose
 // latest verdict cannot be read is refused (500) and writes nothing: the
 // finding stays open, with no rebuttal and no head.

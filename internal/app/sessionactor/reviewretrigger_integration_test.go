@@ -343,6 +343,29 @@ func TestReviewRetriggerDebounceTimer_OptInOff_DropsTimerNoTurn(t *testing.T) {
 	}
 }
 
+// TestReviewRetriggerDebounceTimer_ANarrowedVerdictIsNoReview: a pushed
+// head that only a question was answered at has not been reviewed, so the
+// automatic lane reviews it (§21.1b, §24.3).
+func TestReviewRetriggerDebounceTimer_ANarrowedVerdictIsNoReview(t *testing.T) {
+	ctx := context.Background()
+	pool := newTestPool(t)
+	f := newAutoRetriggerFixture(ctx, t, pool)
+	if _, err := f.repoSettings.UpsertAutoRetriggerReviewToggle(ctx, f.repoFullName, true); err != nil {
+		t.Fatal(err)
+	}
+	f.insertVerdict(ctx, t, "sha-asked-about", "low")
+	if _, err := pool.Exec(ctx, `UPDATE review_verdicts SET kind = 'narrowed' WHERE repo_full_name = $1`, f.repoFullName); err != nil {
+		t.Fatal(err)
+	}
+	f.setPendingHeadSHA(ctx, t, "sha-asked-about")
+	f.armDebounceTimer(ctx, t)
+	fireDebounceTimer(ctx, t, newAutoRetriggerRegistry(ctx, t, pool, &fakeReviewDiffFetcher{nextHeadSHA: "sha-asked-about", nextDiff: oneLineReadableDiff}), f)
+	turns, err := f.turns.ListForSession(ctx, f.sessionID)
+	if err != nil || len(turns) != 1 || !turns[0].IsReviewAttempt {
+		t.Errorf("turns created = %d (%v), want one review of the head", len(turns), err)
+	}
+}
+
 // TestReviewRetriggerDebounceTimer_HeadsMatch_ClearsPendingNoTurn covers
 // §24.3 step 3: pending_retrigger_head_sha already equals the latest
 // posted verdict's own head_sha (a race already reviewed this exact

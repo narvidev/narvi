@@ -198,9 +198,10 @@ ORDER BY f.first_seen_at ASC;
 -- The rebuttal endpoint's own write (POST .../findings/{identityHash}/rebut,
 -- maintainer+ only, authz.ActionEditReviewVerdict) -- sets status,
 -- rebuttal_text, rebutted_by, rebutted_at and rebutted_head_sha together,
--- atomically. rebutted_head_sha (§26.1) is the head of the pull
--- request's latest verdict when the person rebutted it, NULL when it had
--- none or the caller does not know it; every rebuttal rewrites it. A
+-- atomically. rebutted_head_sha (§26.1) is the head of the
+-- latest whole verdict when the person rebutted it, or the head the finding
+-- was raised at when no whole verdict came since, NULL when the caller does
+-- not know it; every rebuttal rewrites it. A
 -- rebuttal of a finding confirmed fixed makes it rebutted again (§22.1.2:
 -- a confirmation older than a person's answer says nothing about it) and
 -- clears fixed_head_sha, set only while the status is 'fixed' or

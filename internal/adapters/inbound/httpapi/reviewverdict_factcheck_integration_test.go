@@ -36,10 +36,11 @@ func seedProcessingTurnAtDepth(ctx context.Context, t *testing.T, r testRig, ses
 	t.Helper()
 	d := string(depth)
 	created, err := r.turns.Create(ctx, sqlcgen.CreateTurnParams{
-		SessionID:     sessionID,
-		Status:        sqlcgen.TurnStatusProcessing,
-		ReviewHeadSha: &headSHA,
-		ReviewDepth:   &d,
+		SessionID:       sessionID,
+		Status:          sqlcgen.TurnStatusProcessing,
+		ReviewHeadSha:   &headSHA,
+		IsReviewAttempt: true,
+		ReviewDepth:     &d,
 	})
 	if err != nil {
 		t.Fatalf("seed processing turn: %v", err)

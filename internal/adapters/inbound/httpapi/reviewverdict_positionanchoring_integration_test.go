@@ -98,7 +98,7 @@ func TestPostReviewVerdict_PositionAnchoring_MatchableFindingRendersAnchoredLine
 
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-anchor-match", 60)
 	headSHA := "anchoring-head-sha"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -158,7 +158,7 @@ func TestPostReviewVerdict_PositionAnchoring_UnmatchableFindingRendersNoLine(t *
 
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-anchor-nomatch", 61)
 	headSHA := "anchoring-head-sha-2"
-	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	createdTurn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed processing turn with review head sha: %v", err)
 	}
@@ -207,7 +207,7 @@ func TestPostReviewVerdict_WithANUL(t *testing.T) {
 	rig := newTestRig(t, func(r *testRig) { r.outbound = platform.MustNewGitHubOutboundConfig("test-bot-token") })
 	session := setupReviewSessionWithSandbox(ctx, t, rig, "acme/verdict-nul", 62)
 	headSHA, messageID := "nul-head-sha", testDispatchMessageID
-	turn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA})
+	turn, err := rig.turns.Create(ctx, sqlcgen.CreateTurnParams{SessionID: session.ID, Status: sqlcgen.TurnStatusProcessing, ReviewHeadSha: &headSHA, IsReviewAttempt: true})
 	if err != nil {
 		t.Fatalf("seed the review turn: %v", err)
 	}

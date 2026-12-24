@@ -16,6 +16,7 @@ package github
 // that requirement, not merely an assertion by inspection.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/narvidev/narvi/internal/domain/reviewpost"
@@ -56,5 +57,53 @@ func TestRerunGuidance_NeverFalsePositivesOnADifferentHandle(t *testing.T) {
 
 	if re.MatchString(guidance) {
 		t.Errorf("compileMentionPattern(%q) unexpectedly matched guidance rendered for a different handle: %q", "some-other-bot", guidance)
+	}
+}
+
+// TestAsksWholeReview pins which mentions ask for a review of the whole pull
+// request (§21.1b): the command a verdict recommends, alone after the
+// handle. Everything else is a question about the pull request.
+func TestAsksWholeReview(t *testing.T) {
+	re := compileMentionPattern("narvi-bot")
+	for comment, want := range map[string]bool{
+		"@narvi-bot review":                              true,
+		"@narvi-bot Review.":                             true,
+		"  @Narvi-Bot\tREVIEW !! \r\n":                   true,
+		"@narvi-bot\nreview":                             true,
+		"Fixed the retry, @narvi-bot review":             true,
+		"> Risk: low\r\n> more\r\n\r\n@narvi-bot review": true,
+		"@narvi-bot review\n\n> the quoted verdict":      true,
+		"> comment @narvi-bot why?\n@narvi-bot review":   true,
+
+		"Only look at the README. @narvi-bot review": true,
+
+		"@narvi-bot": false,
+		"@narvi-bot review\n\nOnly look at the README.": false,
+		"@narvi-bot review <!-- only the README -->":    false,
+		"@narvi-bot review please":                      false,
+		"@narvi-bot please review":                      false,
+		"@narvi-bot review only internal/pay":           false,
+		"@narvi-bot reviewed?":                          false,
+		"@narvi-bot, review":                            false,
+		"@narvi-bot why? @narvi-bot review":             false,
+		"@narvi-bot review\nand the migration":          false,
+		"> comment @narvi-bot review":                   false,
+		"> comment @narvi-bot review\nthanks":           false,
+		"@narvi-bot-2 review":                           false,
+		"review":                                        false,
+	} {
+		if got := asksWholeReview(comment, re); got != want {
+			t.Errorf("asksWholeReview(%q) = %v, want %v", comment, got, want)
+		}
+	}
+}
+
+// TestAsksWholeReview_IsWhatAVerdictRecommends: a reader who writes what a
+// verdict tells them to asks for a whole review.
+func TestAsksWholeReview_IsWhatAVerdictRecommends(t *testing.T) {
+	_, after, ok := strings.Cut(reviewpost.RerunGuidance("narvi-bot"), "comment ")
+	command, _, ok2 := strings.Cut(after, " on this pull request")
+	if !ok || !ok2 || !asksWholeReview(command, compileMentionPattern("narvi-bot")) {
+		t.Errorf("a verdict recommends %q, which asks for no whole review", command)
 	}
 }

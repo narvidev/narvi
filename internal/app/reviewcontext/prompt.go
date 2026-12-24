@@ -6,7 +6,8 @@ import (
 )
 
 // The fixed base texts a review turn starts from when no person wrote one
-// (§8.2's re-trigger lanes; a mention's base is the comment itself). Each
+// (§8.2's re-trigger lanes; the base of a mention that asks for anything but
+// a review of the whole pull request is the comment itself). Each
 // lane keeps its own name for its text; the text itself lives here, beside
 // the composition below, so the review bench's prompt hash (internal/
 // evalbench, §21.5) renders the texts and the composition every lane
@@ -22,6 +23,11 @@ const (
 	// LabelRetriggerPromptText is the GitHub label's base text
 	// (internal/adapters/inbound/github).
 	LabelRetriggerPromptText = "Manual re-review requested via the configured GitHub label."
+	// MentionReviewPromptText is the base text of a comment that asks for a
+	// review of the whole pull request (internal/adapters/inbound/github).
+	// What the comment says around the command never reaches the prompt,
+	// where it could narrow a review that stands for the whole.
+	MentionReviewPromptText = "Review of the whole pull request requested by a comment on it."
 )
 
 // ReviewPromptBlocks are the context blocks a review turn's prompt carries
