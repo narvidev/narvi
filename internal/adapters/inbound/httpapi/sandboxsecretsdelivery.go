@@ -39,29 +39,19 @@
 //     scope is simply ABSENT from the map -- never a null/empty-string
 //     entry, and never itself an error.
 //
-// # A pull request's review session whose head is not the base's
+// # A pull request's review session is given none
 //
 // A session that claims a pull request (github_pr_sessions) is delivered no
-// sandbox secret at all -- global, environment or repository-scoped --
-// unless its head is known to be a branch of the base repository
-// (reposource.ReviewHeadInBaseRepository: the claim records the head in
-// the base, and the primary repo names the claim's repository and carries
-// a branch; technical plan §27.1, §30.4).
-// Its spec names the base repository for a pull request from a fork too,
-// and its sandbox boots on the pull request's head -- code a person outside
-// the base repository may have written -- without the repository's hooks
-// (SESSION_CONFIG's skipRepoHooks, technical plan §6.4).
-// So a fork's pull request, a deleted fork's, one opened while its head
-// could not be read (no branch, until a mention that reads the head in the
-// base gives it one), a legacy session still naming the fork, and a claim
-// no mention has recorded yet (unknown, so not in the base until a mention
-// reads the head) get the answer a session with no secrets gets -- 200 with an empty map,
-// the secrets table never read, so nothing about which secrets exist leaks
-// -- logged at Info. This is the rule a CI system applies to a pull request
-// from a fork: its code runs, the repository's secrets do not reach it. A
-// session with no claim, and a review session whose head is a branch of its
-// base repository, resolve as before. A claim read that fails is a 500,
-// never "no claim", which would deliver.
+// sandbox secret at all, at any scope, wherever the pull request's head is
+// (technical plan §27.1): a review reads the code and runs none of it, and
+// its sandbox runs none of the repository's hooks (§6.4), so nothing in it
+// needs one. The claim alone decides it, the rule the session actor applies
+// to the hooks (sessionactor's isReviewSession): the answer is a 200 with an
+// empty map and withheld true, the secrets table never read, so nothing
+// says which secrets exist. withheld is what lets the sandbox agent tell the
+// session why a variable it expects is absent. A claim read that fails is a
+// 500, which delivers nothing and which the sandbox agent retries, never "no
+// claim", which would deliver.
 //
 // A single row that fails to decrypt (a genuinely corrupted/tampered
 // ciphertext) is logged loudly and simply OMITTED from the response,
@@ -85,7 +75,6 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/providercredential"
-	"github.com/narvidev/narvi/internal/domain/reposource"
 	"github.com/narvidev/narvi/internal/domain/sandbox"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -100,6 +89,9 @@ import (
 // string, not a struct.
 type sandboxSecretsResponse struct {
 	Secrets map[string]string `json:"secrets"`
+	// Withheld is true for a session given no secret whatever is stored: a
+	// pull request's review session. Left out otherwise.
+	Withheld bool `json:"withheld,omitempty"`
 }
 
 // SandboxSecretsDelivery backs POST /sessions/{sessionID}/sandbox-secrets
@@ -161,29 +153,24 @@ func SandboxSecretsDelivery(
 			return
 		}
 
-		sessionRow, err := sessions.Get(ctx, sessionID)
-		if err != nil {
-			logger.Error("httpapi: sandbox-secrets: get session failed", "error", err)
+		// A pull request's review session is given no secret (this file's
+		// top comment).
+		switch prSession, err := prSessions.GetBySessionID(ctx, sessionID); {
+		case err == nil:
+			logger.Info("httpapi: sandbox-secrets: delivering none: a pull request's review session is given no sandbox secret",
+				"repo", prSession.RepoFullName, "pr_number", prSession.PrNumber)
+			writeJSON(w, http.StatusOK, sandboxSecretsResponse{Secrets: map[string]string{}, Withheld: true})
+			return
+		case errors.Is(err, pgx.ErrNoRows):
+		default:
+			logger.Error("httpapi: sandbox-secrets: read the session's pull request claim failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}
 
-		// A pull request's review session whose head is not known to be a
-		// branch of its base repository gets no secret (this file's top
-		// comment).
-		prSession, err := prSessions.GetBySessionID(ctx, sessionID)
-		switch {
-		case err == nil:
-			if !reposource.ReviewHeadInBaseRepository(prSession.RepoFullName, prSession.HeadInBase, sessionRow.Repos) {
-				logger.Info("httpapi: sandbox-secrets: delivering none: the review session's head is not known to be a branch of its base repository",
-					"repo", prSession.RepoFullName, "pr_number", prSession.PrNumber)
-				writeJSON(w, http.StatusOK, sandboxSecretsResponse{Secrets: map[string]string{}})
-				return
-			}
-		case errors.Is(err, pgx.ErrNoRows):
-			// Not a pull request's review session: resolved as before.
-		default:
-			logger.Error("httpapi: sandbox-secrets: read the session's pull request claim failed", "error", err)
+		sessionRow, err := sessions.Get(ctx, sessionID)
+		if err != nil {
+			logger.Error("httpapi: sandbox-secrets: get session failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
 		}

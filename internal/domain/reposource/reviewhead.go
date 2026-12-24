@@ -53,11 +53,10 @@ func URLNamesRepository(rawURL, fullName string) bool {
 // not in owner/name shape all read false.
 //
 // Whatever reads false is code a person outside the base repository may
-// have written, or a branch that is not the pull request's: the sandbox
-// secrets and the repository-scoped provider credentials of the base
-// repository are withheld from such a session, and apply-suggestion and the
-// sentinel auto-fix, which act on the base repository at the spec's branch,
-// refuse it.
+// have written, or a branch that is not the pull request's: the
+// repository-scoped provider credentials of the base repository are withheld
+// from such a session, and apply-suggestion and the sentinel auto-fix, which
+// act on the base repository at the spec's branch, refuse it.
 func ReviewHeadInBaseRepository(claimRepoFullName string, claimHeadInBase *bool, sessionRepos []byte) bool {
 	if claimHeadInBase == nil || !*claimHeadInBase {
 		return false
