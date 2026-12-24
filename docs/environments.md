@@ -11,7 +11,7 @@ Every repo may define, at its root:
 
 Both are optional, closed-vocabulary hook names (`internal/domain/sandboxboot.Hook`) — there is no third hook, and no way to register an arbitrary script name.
 
-A pull request's review session runs neither of them, nor `sync.sh`, nor the services a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4): a review reads the code and runs none of it. Its dependencies are the sandbox image's, and the pull request's tests run in its CI. A `start.sh` a pull request breaks therefore never stops its review.
+A pull request's review session runs neither of them, nor `sync.sh`, nor the services a `.narvi/services.yml` declares (`docs/TECHNICAL_PLAN.md` §6.4): a review reads the code and runs none of it. Its dependencies are the sandbox image's, and the pull request's tests run in its CI. A `start.sh` a pull request breaks therefore never stops its review. For the same reason it is given none of the sandbox secrets configured in Settings, at any scope (§27.1), and its `AGENTS.md` says so: what needs one runs in the pull request's CI, or in a session that is not a review.
 
 ## Who a hook runs as
 

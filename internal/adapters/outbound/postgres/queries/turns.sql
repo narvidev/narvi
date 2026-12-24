@@ -111,8 +111,14 @@
 -- (reviewattempt.Attempt.GivenFindings), an empty array when
 -- it listed none; nil (NULL) for every other call site, the reminder's
 -- included. The verdict endpoint matches a posted outcome against it.
-INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves, reminder_of, review_given_findings)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, sqlc.narg('request_trigger'), sqlc.narg('requested_by'), sqlc.narg('request_text'), sqlc.narg('context_moves'), sqlc.narg('reminder_of'), sqlc.narg('review_given_findings'))
+--
+-- review_mode (migrations/000230, technical plan §21.1b) is what the turn's
+-- review covers (turn.ReviewModeOf): 'whole' for every review attempt,
+-- 'narrowed' for a mention that is none; nil for every other call site, a
+-- reminder's and the release composition pass's included. A CHECK refuses a
+-- mode that disagrees with is_review_attempt.
+INSERT INTO turns (session_id, status, prompt, model_id, plan_mode, effort, review_head_sha, answer_only, review_depth, review_depth_decision, review_knowledge_mode, review_knowledge_decision, correlation_id, review_verdict_context, is_review_attempt, request_trigger, requested_by, request_text, context_moves, reminder_of, review_given_findings, review_mode)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, sqlc.narg('request_trigger'), sqlc.narg('requested_by'), sqlc.narg('request_text'), sqlc.narg('context_moves'), sqlc.narg('reminder_of'), sqlc.narg('review_given_findings'), sqlc.narg('review_mode'))
 RETURNING *;
 
 -- name: GetTurn :one

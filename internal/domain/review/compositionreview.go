@@ -134,7 +134,7 @@ func RenderCompositionReviewPrompt(template string, ctx PreFetchedContext) strin
 // request controls, holds no placeholder (sanitizeDiffField). Such a turn
 // runs on the release pull request's review session and records a head,
 // but it posts to its own findings tool, never a verdict, so it owes no
-// answer (turn.IsNarrowedRequest) and needs no review capability
+// answer (turn.ReviewModeNarrowed) and needs no review capability
 // (turn.IsCompositionPass).
 func PromptIsCompositionReview(prompt string) bool {
 	return strings.Contains(prompt, CompositionFindingsToolURLPlaceholder) &&

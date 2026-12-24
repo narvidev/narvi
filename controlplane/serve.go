@@ -973,9 +973,13 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	}
 	sessionStore := postgres.NewSessionStore(pool).WithRuntimeOffer(runtimeOffer).
 		WithModelResolver(modelcatalog.NewResolver(resolverPin.PiVersion, cfg.Timeouts.AddedModelProbeMaxInconclusive))
-	// GET /api/models and MCP narvi_list_models list the models added in
+	// GET /api/models and MCP narvi_list_models list the catalogue of the
+	// runtime new sessions run on, and the models added in
 	// Settings that are active at this pin, judged by the same resolver.
-	modelCatalogDeps := httpapi.ModelCatalogDeps{Added: postgres.NewAddedModelStore(pool), Resolver: sessionStore.ModelResolver()}
+	modelCatalogDeps := httpapi.ModelCatalogDeps{
+		DefaultRuntime: runtimeOffer.Default(), Credentials: postgres.NewProviderCredentialStore(pool),
+		Added: postgres.NewAddedModelStore(pool), Resolver: sessionStore.ModelResolver(),
+	}
 	turnStore := postgres.NewTurnStore(pool)
 	sandboxStore := postgres.NewSandboxStore(pool)
 	eventStore := postgres.NewEventStore(pool)

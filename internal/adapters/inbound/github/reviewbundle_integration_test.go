@@ -28,8 +28,9 @@ import (
 // TestGitHubIntegration_StoresTheAttemptsBundle opens a pull request's review
 // session with a mention, re-reviews it with the label, and mentions the bot
 // again, then opens another's, which cannot be read: the first two are review
-// attempts, each stored with the bundle that renders the text its turn stores,
-// and neither the follow-up nor the unread one is, so neither has a row.
+// attempts, each a whole review stored with the bundle that renders the text
+// its turn stores, and neither the follow-up nor the unread one is, so each is
+// narrowed and has no row.
 func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 	const repo, pr, sender, model = "acme/stored", 933, int64(80000933), "anthropic/claude-opus-4-5"
 	ctx := context.Background()
@@ -64,9 +65,16 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 			t.Fatalf("delivery %d: status = %d", i, status)
 		}
 		var created sqlcgen.Turn
-		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
-			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt); err != nil {
+		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt, t.review_mode FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
+			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt, &created.ReviewMode); err != nil {
 			t.Fatalf("delivery %d: read its turn: %v", i, err)
+		}
+		wantMode := turn.ReviewModeWhole
+		if delivery.trigger == "" {
+			wantMode = turn.ReviewModeNarrowed
+		}
+		if created.ReviewMode == nil || *created.ReviewMode != string(wantMode) {
+			t.Errorf("delivery %d: its turn records the mode %v, want %s", i, created.ReviewMode, wantMode)
 		}
 		var row sqlcgen.ReviewAttemptBundle
 		err := pgx.BeginFunc(ctx, rig.pool, func(tx pgx.Tx) (err error) {

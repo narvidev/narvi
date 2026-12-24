@@ -23,7 +23,8 @@ import (
 )
 
 type sandboxSecretsResp struct {
-	Secrets map[string]string `json:"secrets"`
+	Secrets  map[string]string `json:"secrets"`
+	Withheld bool              `json:"withheld"`
 }
 
 func postSandboxSecrets(t *testing.T, r testRig, sessionID, bearer, gen string) (int, sandboxSecretsResp) {

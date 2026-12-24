@@ -16,9 +16,10 @@
 // difference, so it is never edited by hand.
 //
 // opencode_snapshot.json is OpenCode's catalogue, described below, kept by
-// hand until OpenCode's removal. Catalog serves it byte for byte: GET
-// /api/models and the counter-reviewer pick (internal/app/reviewtriage)
-// read it, and sessions on pi will read PiCatalog once they run.
+// hand until OpenCode's removal. Catalog serves it byte for byte. GET
+// /api/models lists the catalogue of the deployment's default runtime, and
+// the counter-reviewer pick (internal/app/reviewtriage) reads the one of
+// the session's.
 //
 // # Structural decision (named here, since §29 leaves it open)
 //

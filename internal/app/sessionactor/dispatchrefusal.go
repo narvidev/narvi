@@ -176,7 +176,7 @@ func (a *Actor) capabilityRefusal(ctx context.Context, tx pgx.Tx, sessionRow sql
 			reads.review = &review
 		}
 		facts.Review = *reads.review
-		facts.CompositionPass = turn.IsCompositionPass(narrowedRequestFacts(target, *reads.review))
+		facts.CompositionPass = turn.IsCompositionPass(compositionPassFacts(target, *reads.review))
 	}
 	missing := agentruntime.Missing(agentruntime.Needs(facts), have)
 	if len(missing) == 0 {

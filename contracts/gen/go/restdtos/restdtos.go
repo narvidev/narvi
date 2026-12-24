@@ -9081,29 +9081,22 @@ func (j *MintUploadResponse) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Response body for GET /api/models -- §8.8's own 'Catalog' deliverable (§8 item
-// 8; §29; §25.2). STRUCTURAL DECISION, named here since §29 leaves it open:
-// sourced from a control-plane-embedded snapshot of OpenCode's own GET /provider
-// catalog (live-verified against the pinned OpenCode 1.17.15 binary during this
-// Step's own implementation), NOT a live per-sandbox proxy -- the control-plane
-// image does not ship the OpenCode binary (§29.9's own identical reasoning for why
-// the ChatGPT device-flow client is a direct CP-side adapter rather than brokered
-// through a spawned sandbox), so there is no running OpenCode server this endpoint
-// could query live even if it wanted to. This is the SAME 'pinned known-good set'
-// convention §7 already established for the sandbox-side per-turn fallback (the
-// opencode adapter's own resolveProviderModel/fallbackModel), applied here as the
-// control plane's ONLY source rather than a fallback of last resort -- OpenCode's
-// snapshot is kept by hand until its removal and serves this endpoint; pi's
-// catalogue is generated from the pinned runtime's model data and checked in CI,
-// and serves no endpoint yet; settingsModels lists beside it the models an
-// administrator added in Settings for pi that are active at the answering
-// replica's pin (technical plan §45.3). Scope: the 3 providers §25.1 already wires
-// credential injection for (google/anthropic/openai) -- every model id is the
-// exact catalog id OpenCode itself recognizes, usable verbatim as the
-// '<providerId>/<modelId>' string modelId/buildModelId/effort/buildEffort already
-// accept end to end today (§25.1's own 'no Narvi-side allowlist' passthrough,
-// unchanged by this catalog's existence -- it is a discovery aid, never a
-// validating allowlist).
+// Response body for GET /api/models, and narvi_list_models' output: the models a
+// person or a client picks from when it names one (§8.8, §45.3). providers is the
+// catalogue of the deployment's default runtime
+// (AgentRuntimesResponse.defaultRuntime). For OpenCode it is a snapshot embedded
+// in the control plane, kept by hand, of the models of anthropic, google and
+// openai. For pi it is the catalogue generated from the pinned runtime's own model
+// data: those three providers; each other provider Narvi stores a key for, while
+// the deployment stores a credential for it that is not a person's own; and
+// openai-codex, the models the caller's linked ChatGPT account serves, only to a
+// caller who linked one. A model pi has no price for is left out. settingsModels
+// lists beside them the models an administrator added in Settings. The list never
+// limits what may be named: "<provider id>/<model id>" is what modelId and
+// buildModelId accept, and a model left out still runs when a session's runtime
+// runs it; one it cannot run is refused by name. It can change between two reads,
+// so a client keeps a choice already made that is no longer listed, and shows it
+// so.
 type ModelCatalog struct {
 	// Providers corresponds to the JSON schema field "providers".
 	Providers []ModelCatalogProvider `json:"providers" yaml:"providers" mapstructure:"providers"`
@@ -9178,21 +9171,20 @@ type ModelCatalogModel struct {
 	// Human-readable display name.
 	Name string `json:"name" yaml:"name" mapstructure:"name"`
 
-	// Whether this model exposes a reasoning-effort dial at all -- OpenCode's own
-	// catalog capabilities.reasoning. False means variants is always empty for this
-	// model: effort has nothing to override.
+	// Whether this model exposes a reasoning-effort dial at all, as the runtime's
+	// catalogue records it. False means variants is always empty for this model:
+	// effort has nothing to override.
 	Reasoning bool `json:"reasoning" yaml:"reasoning" mapstructure:"reasoning"`
 
-	// Whether this model supports tool calling -- OpenCode's own catalog
-	// capabilities.toolcall.
+	// Whether this model supports tool calling, as the runtime's catalogue records
+	// it.
 	ToolCall bool `json:"toolCall" yaml:"toolCall" mapstructure:"toolCall"`
 
-	// The valid effort/buildEffort override values for THIS model, e.g.
-	// ["none","low","medium","high","xhigh"] for an OpenAI reasoning model, or
-	// ["high","max"] for anthropic/claude-sonnet-4-5 (both live-verified during this
-	// Step) -- owned per-model by OpenCode's own catalog (§29.8), never a Narvi-side
-	// enum. The composer's own model/effort selector (§12.2 item 1, Phase 7) reads
-	// this list to populate its effort dropdown once a model is chosen.
+	// The effort/buildEffort values this model serves, owned per model by the
+	// runtime's catalogue (§29.8), never a Narvi-side enum: e.g.
+	// ["none","low","medium","high","xhigh"] for an OpenAI reasoning model on
+	// OpenCode, and pi's own names (off, minimal, low, medium, high, xhigh, max) on
+	// pi. The composer's effort select reads this list once a model is chosen.
 	Variants []string `json:"variants" yaml:"variants" mapstructure:"variants"`
 }
 
@@ -9233,9 +9225,9 @@ func (j *ModelCatalogModel) UnmarshalJSON(value []byte) error {
 }
 
 type ModelCatalogProvider struct {
-	// The catalog provider id, e.g. "openai" -- the exact string used as the
-	// '<providerId>/...' prefix, matching
-	// internal/domain/providercredential.Provider's own values.
+	// The catalog provider id, e.g. "openai": the exact string used as the
+	// '<providerId>/...' prefix. "openai-codex", on pi, is the models a linked
+	// ChatGPT account serves; every other id is one Narvi stores a credential for.
 	Id string `json:"id" yaml:"id" mapstructure:"id"`
 
 	// Models corresponds to the JSON schema field "models".

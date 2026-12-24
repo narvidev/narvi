@@ -1,0 +1,58 @@
+-- turns.review_mode: what a turn's review covers (technical plan §21.1b),
+-- recorded once, when the turn is inserted, and read for the kind of a
+-- verdict attributed to it (reviewverdict.KindOf).
+--
+--   - `whole`: the whole pull request. Every review attempt, and nothing
+--     else: the mention or the label that opens a review session, the
+--     label, the web's button, the automatic re-review, the re-run of a
+--     request owed to a person.
+--   - `narrowed`: a question about the pull request, or part of it. A
+--     mention on a review session that exists, and one that opens a session
+--     whose pull request could not be read.
+--   - `delta`: a stack layer's delta re-review, which nothing writes yet.
+--   - NULL: no review was asked for (a prompt typed in the session, a
+--     workflow's next step, a follow-up reminding a review of its verdict,
+--     the release composition pass), or a turn inserted before the column.
+--
+-- Go writes the values, with no CHECK on them, so a later mode needs no
+-- migration. The CHECK here holds the column to is_review_attempt
+-- (migrations/000133): a turn that records a mode is a review attempt
+-- exactly when that mode is `whole`, so a delta turn never is one. A turn
+-- that records none is outside it, for the previous binary's sake.
+--
+-- # Existing rows
+--
+-- Every turn that exists when this runs reads NULL, and nothing is
+-- backfilled: an attempt older than migration 000133 reads
+-- is_review_attempt false, and must not be taken for a narrowed request.
+-- A verdict already recorded keeps the kind on its own row.
+--
+-- # Locks
+--
+-- One ADD COLUMN with no default and one CHECK added NOT VALID, both catalog
+-- changes that read and rewrite no row, under ACCESS EXCLUSIVE on turns for
+-- the file's one implicit transaction. It waits behind any open transaction
+-- that has read or written turns, and every new read and write of the table
+-- queues behind it, an instant once granted. The CHECK is left NOT VALID:
+-- every row it did not check records no mode, which it accepts, and it
+-- applies to every insert and update from here on.
+--
+-- # Rolling deploy
+--
+-- The previous binary names its columns (sqlc writes each SELECT * and
+-- RETURNING * out as a column list), so it neither reads nor writes this
+-- one. A turn it inserts records no mode: its verdict, posted to this
+-- binary, is whole for a review attempt and narrowed otherwise, and a
+-- follow-up mention of its that ends without an answer is told nothing.
+--
+-- # Rolling back
+--
+-- The previous binary cannot boot on this version ("no migration found for
+-- version 230"). With the control plane scaled to zero, either keep the
+-- column (`migrate force` to the version before this one; this file, run
+-- again, keeps it and its values) or run the down, which drops it.
+ALTER TABLE turns ADD COLUMN IF NOT EXISTS review_mode TEXT;
+ALTER TABLE turns
+    DROP CONSTRAINT IF EXISTS turns_review_mode_attempt,
+    ADD CONSTRAINT turns_review_mode_attempt
+        CHECK (review_mode IS NULL OR is_review_attempt = (review_mode = 'whole')) NOT VALID;

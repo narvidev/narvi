@@ -1,12 +1,14 @@
 //go:build integration
 
 // The real sandbox-agent binary's boot notes for the stored variables this
-// session is not given because of their names (droppednames.go), through a
-// real boot. Reuses push_integration_test.go's binary build, git server,
+// session is not given, because of their names (droppednames.go) or because
+// it is a pull request's review session (sandboxsecrets.go), through a real
+// boot. Reuses push_integration_test.go's binary build, git server,
 // fake control plane and subprocess runner.
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -68,5 +70,68 @@ func checkRunDroppedNamesReachTheManifest(t *testing.T, agent wholeAgent) {
 	}
 	if strings.Contains(out.String(), value) {
 		t.Errorf("the sandbox agent logged a stored value:\n%s", out.String())
+	}
+}
+
+// TestRun_AReviewSessionSaysWhyItHasNoSecret: a session whose secrets the
+// control plane withholds boots, and its AGENTS.md says why in one note,
+// not that a fetch failed.
+func TestRun_AReviewSessionSaysWhyItHasNoSecret(t *testing.T) {
+	checkRunAReviewSessionSaysWhyItHasNoSecret(t, openCodeAgent(t))
+}
+
+// On pi the note reaches the instructions it reads, and what the commands it
+// runs are given is this boot's: a command environment file a snapshot
+// brought back, written by a boot that had secrets, is replaced.
+func TestRun_AReviewSessionSaysWhyItHasNoSecret_OnPi(t *testing.T) {
+	t.Parallel()
+	agent := piAgent(t)
+	var install piInstall
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(agent.env[0], testPiInstallEnvVar+"=")), &install); err != nil {
+		t.Fatalf("read the test's pi install: %v", err)
+	}
+	const earlier = "export DEPLOY_TOKEN='earlier-boot-value'\n"
+	if err := os.WriteFile(install.CommandEnvPath, []byte(earlier), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	checkRunAReviewSessionSaysWhyItHasNoSecret(t, agent)
+
+	instructions, err := os.ReadFile(install.InstructionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(instructions), "- "+sandboxSecretsWithheldNote+"\n") {
+		t.Errorf("pi's instructions do not say why the session has no secret:\n%s", instructions)
+	}
+	commandEnv, err := os.ReadFile(install.CommandEnvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(commandEnv), "DEPLOY_TOKEN") || !strings.Contains(string(commandEnv), "export HOME=") {
+		t.Errorf("the command environment file is not this boot's:\n%s", commandEnv)
+	}
+}
+
+func checkRunAReviewSessionSaysWhyItHasNoSecret(t *testing.T, agent wholeAgent) {
+	t.Helper()
+	gitServerURL := setUpBareRepoAndServer(t)
+	workspaceDir := t.TempDir()
+	const sessionID = "review-secrets-session"
+	fcp := newFakeControlPlane(t, sessionID, false)
+	fcp.mux.HandleFunc("/sessions/"+sessionID+"/sandbox-secrets", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"secrets":{},"withheld":true}`))
+	})
+
+	out, exited := runSandboxAgent(t, agent, gitServerURL, workspaceDir, fcp)
+	waitForBootComplete(t, out, exited)
+
+	manifest, err := os.ReadFile(filepath.Join(workspaceDir, "AGENTS.md"))
+	if err != nil {
+		t.Fatalf("read the manifest: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(string(manifest), "- "+sandboxSecretsWithheldNote+"\n") || strings.Contains(string(manifest), "sandbox secrets: boot-time fetch failed") {
+		t.Errorf("the manifest does not say why the session has no secret:\n%s", manifest)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/domain/reviewcheck"
+	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/domain/workflow"
 	"github.com/narvidev/narvi/internal/platform"
 )
@@ -96,7 +97,7 @@ func newStepRig(ctx context.Context, t *testing.T, opts stepRigOptions) *stepRig
 		params.ReviewHeadSha = strPtr("cafef00d")
 	}
 	if opts.narrowed {
-		params.Prompt = strPtr("what does finding 2 mean?")
+		params.Prompt, params.ReviewMode = strPtr("what does finding 2 mean?"), strPtr(string(turn.ReviewModeNarrowed))
 	}
 	created, err := turns.Create(ctx, params)
 	if err != nil {

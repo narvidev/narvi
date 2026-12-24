@@ -1651,8 +1651,8 @@ func run() error {
 		// var. See that function's own doc comment for why this call
 		// (not a test-reconstructed slice) is what a regression test
 		// exercises.
-		resolvedSandboxSecrets, sandboxSecretsDropped, sandboxSecretsFetchOK := fetchSandboxSecrets(ctx, cfg, timeouts)
-		bootDegradeNotes = append(bootDegradeNotes, sandboxSecretsDropped...)
+		resolvedSandboxSecrets, sandboxSecretNotes, sandboxSecretsFetchOK := fetchSandboxSecrets(ctx, cfg, timeouts)
+		bootDegradeNotes = append(bootDegradeNotes, sandboxSecretNotes...)
 		sandboxSecretEnv = automationAndSandboxSecretEnv(resolvedAutomationEnvVars, resolvedSandboxSecrets)
 		if !sandboxSecretsFetchOK {
 			// §27.1: "recorded in the boot log [already done, inside

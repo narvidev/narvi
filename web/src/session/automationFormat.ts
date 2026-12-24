@@ -1,7 +1,7 @@
 // automationFormat.ts -- small, pure formatting/mapping helpers for
 // AutomationsView.tsx, mirroring reviewFormat.ts/planFormat.ts's own
 // "closed-enum -> chip-tone/label mappings, no I/O, no rendering" shape.
-import type { AgentRuntimesResponse, Automation, AutomationRun, CreateAutomationRequest, ModelCatalog } from '@narvi/contracts/rest-dtos'
+import type { AgentRuntimesResponse, Automation, AutomationRun, CreateAutomationRequest } from '@narvi/contracts/rest-dtos'
 
 import { inactiveReasonLabel } from './modelsFormat'
 import type { ChipTone } from './reviewFormat'
@@ -121,28 +121,6 @@ export function newAutomationRequest(fields: { name: string; repoName: string; r
     body.modelId = fields.modelId
   }
   return body
-}
-
-/** A model an automation's form offers: its value is the "<provider>/<model id>" a turn names it by. */
-export interface AutomationModelOption {
-  value: string
-  label: string
-}
-
-/**
- * automationModelOptions is what the automation forms offer as a model,
- * besides the runtime's default (no model named): the catalogue's models,
- * as the composer offers them, and, on pi alone, the models added in
- * Settings and active at the answering replica's pin, marked "added in
- * Settings" (technical plan §45.3). The server checks the choice against
- * the automation's runtime and answers 422 naming why it cannot run it.
- */
-export function automationModelOptions(catalog: ModelCatalog | undefined, runtime: string): { catalogue: AutomationModelOption[]; added: AutomationModelOption[] } {
-  if (!catalog) return { catalogue: [], added: [] }
-  const added = runtime === 'pi' ? catalog.settingsModels.filter((m) => m.runtime === runtime).map((m) => ({ value: `${m.provider}/${m.id}`, label: `${m.name} (added in Settings)` })) : []
-  const addedValues = new Set(added.map((o) => o.value))
-  const catalogue = catalog.providers.flatMap((p) => p.models.map((m) => ({ value: `${p.id}/${m.id}`, label: m.name }))).filter((o) => !addedValues.has(o.value))
-  return { catalogue, added }
 }
 
 /** heldText is the Health line of a held automation (Automation.heldModelId): the model its runs would name, why it is not active, and that nothing is struck. */

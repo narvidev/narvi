@@ -664,6 +664,14 @@ resurrect an abandoned upload, only to mint a new one.
 {"name": "Get the model catalog", "route": "GET /api/models"}
 ```
 
+`providers` is the catalogue of the deployment's default runtime. On pi it
+always holds `anthropic`, `google` and `openai`; another provider while the
+deployment, a repository or an environment stores a key for it (a person's
+own key lists none); and `openai-codex` for a caller whose ChatGPT account is
+linked. A model with no known price is left out. The list only helps choose:
+a model it leaves out still runs when named, if the session's runtime runs
+it, and one it cannot run is refused, naming why.
+
 **Models added in Settings.** An administrator adds a pi model beside the
 generated catalogue, never inside it: the provider (one a deployment stores
 a key for, but fireworks and openrouter, whose models pi serves through two
@@ -1468,7 +1476,9 @@ one at resolution time, never the other way around.
 refused (`400`): a key copied with the end of its line authenticates
 nothing. A sandbox secret cannot take the name of a provider's key variable
 (`HF_TOKEN`, `GROQ_API_KEY`); one stored under it before stays listed, but no
-session is given it, and the session's `AGENTS.md` says so.
+session is given it, and the session's `AGENTS.md` says so. A pull request's
+review session is given no sandbox secret at all, since a review reads the code
+and runs none of it, and its `AGENTS.md` says that too.
 A provider credential's or a sandbox secret's own value is
 **write-only** once saved — every GET above returns a masked placeholder
 proving a value is configured, never a partial or full reveal of the

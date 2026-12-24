@@ -426,6 +426,7 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 	envelope := slot.Envelope(resolution.Prompt)
 	prompt := envelope.Around(attempt.Prompt)
 	moves := owed.ContextMoves
+	mode := string(turn.ReviewModeOf(owed.IsReviewAttempt, true))
 	created, err := a.stores.turn.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:               a.sessionID,
 		Status:                  sqlcgen.TurnStatusPending,
@@ -441,6 +442,7 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 		ReviewVerdictContext:    attempt.VerdictContext,
 		ReviewGivenFindings:     attempt.GivenFindings,
 		IsReviewAttempt:         owed.IsReviewAttempt,
+		ReviewMode:              &mode,
 		CorrelationID:           correlationID,
 		RequestTrigger:          &trigger,
 		RequestedBy:             owed.RequestedBy,

@@ -2829,6 +2829,7 @@ type Turn struct {
 	CounterReviewerModel      *string               `json:"counter_reviewer_model"`
 	CounterReviewGen          *int32                `json:"counter_review_gen"`
 	ReviewPromptFacts         []byte                `json:"review_prompt_facts"`
+	ReviewMode                *string               `json:"review_mode"`
 }
 
 type TurnRequestSegment struct {
