@@ -52,7 +52,8 @@ import { isAttachmentInFlight, putFileToStorage, readyAttachmentIds, runUpload }
 import { canSubmitComposer, shouldSubmitOnKeyDown } from './canSubmit'
 import { composerStatusLine } from './composerStatus'
 import { COMPOSER_FIELD_ID } from './statePanelModel'
-import { modelWireId, selectableModel, settingsModelsFor } from './composerModels'
+import { selectableModel } from './composerModels'
+import { EffortSelect, ModelOptions } from './ModelOptions'
 import { useSendTurn } from './useSessionActions'
 
 let attachmentSeq = 0
@@ -118,8 +119,6 @@ export function Composer({
   const catalogQuery = useQuery({ queryKey: modelCatalogQueryKeys.all(), queryFn: ({ signal }) => getModelCatalog(signal) })
 
   const selectedModel = useMemo(() => selectableModel(catalogQuery.data, sessionRuntime, modelId), [modelId, catalogQuery.data, sessionRuntime])
-  const addedModels = settingsModelsFor(catalogQuery.data, sessionRuntime)
-  const addedWireIds = new Set(addedModels.map((m) => modelWireId(m.provider, m.id)))
 
   // Sent through the one path every action on the session takes: marked,
   // then read back (useSendTurn, useSessionReads).
@@ -219,39 +218,9 @@ export function Composer({
       <div className="comp-row">
         <select className="sel-select" aria-label="Model" value={modelId ?? ''} onChange={(e) => { setModelId(e.target.value === '' ? null : e.target.value); setEffort(null) }}>
           <option value="">Default model</option>
-          {catalogQuery.data?.providers.map((provider) =>
-            provider.models
-              .filter((model) => !addedWireIds.has(modelWireId(provider.id, model.id)))
-              .map((model) => (
-                <option key={modelWireId(provider.id, model.id)} value={modelWireId(provider.id, model.id)}>
-                  {model.name}
-                </option>
-              )),
-          )}
-          {addedModels.length > 0 && (
-            <optgroup label="Added in Settings">
-              {addedModels.map((model) => (
-                <option key={`added:${modelWireId(model.provider, model.id)}`} value={modelWireId(model.provider, model.id)}>
-                  {`${model.name} (added in Settings)`}
-                </option>
-              ))}
-            </optgroup>
-          )}
+          <ModelOptions catalog={catalogQuery.data} runtime={sessionRuntime} value={modelId ?? ''} />
         </select>
-        <select
-          className="sel-select"
-          aria-label="Reasoning effort"
-          value={effort ?? ''}
-          disabled={!selectedModel?.reasoning}
-          onChange={(e) => setEffort(e.target.value === '' ? null : e.target.value)}
-        >
-          <option value="">{selectedModel?.reasoning ? (selectedModel.defaultEffort !== null ? `Default effort (${selectedModel.defaultEffort})` : 'Default effort') : 'Effort · default'}</option>
-          {selectedModel?.variants.map((v) => (
-            <option key={v} value={v}>
-              {v}
-            </option>
-          ))}
-        </select>
+        <EffortSelect model={selectedModel} value={effort} onChange={setEffort} />
         <button type="button" role="switch" aria-checked={planMode} className="toggle" onClick={() => setPlanMode((v) => !v)}>
           <span className={`tk${planMode ? ' on' : ''}`} />
           Plan mode

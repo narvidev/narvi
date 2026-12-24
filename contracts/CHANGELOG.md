@@ -10,6 +10,17 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
 `make contracts-compat` enforces on every PR that touches a schema,
 `manifest.json`, or `controlplane/testdata/routes.golden`.
 
+## [1.76.2]
+
+### rest/v1/dtos.schema.json
+
+- Changed, descriptions only (PATCH, row 35): `ModelCatalog.providers` is the
+  catalogue of the deployment's default runtime, pi's generated one when that
+  is pi, and which providers and models it then holds. `ModelCatalogProvider.id`
+  and `ModelCatalogModel`'s `toolCall`, `reasoning` and `variants` say the
+  same of either runtime. A deployment whose default is OpenCode is answered
+  as before.
+
 ## [1.76.1]
 
 ### manifest.json

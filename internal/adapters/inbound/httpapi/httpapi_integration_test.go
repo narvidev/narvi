@@ -800,7 +800,10 @@ func newTestRig(t *testing.T, mutate ...func(*testRig)) testRig {
 	// mounted exactly like cmd/control-plane/main.go's own wiring.
 	router.Route("/api/models", func(r chi.Router) {
 		r.Use(auth.Middleware(rig.userSessions, rig.users))
-		r.Get("/", httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{Added: narvipg.NewAddedModelStore(rig.pool), Resolver: rig.sessions.ModelResolver()}))
+		r.Get("/", httpapi.GetModelCatalog(httpapi.ModelCatalogDeps{
+			DefaultRuntime: rig.sessions.RuntimeOffer().Default(), Credentials: rig.providerCredentials,
+			Added: narvipg.NewAddedModelStore(rig.pool), Resolver: rig.sessions.ModelResolver(),
+		}))
 	})
 	// /api/admin/shadow-compare ("shadow-comparison tooling for
 	// review", §9.4/§18.5) -- mounted exactly like cmd/control-plane/

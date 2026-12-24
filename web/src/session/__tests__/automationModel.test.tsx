@@ -19,7 +19,8 @@ import * as endpoints from '../../api/endpoints'
 import { ApiError } from '../../api/http'
 import { automationQueryKeys, modelCatalogQueryKeys } from '../../api/queryKeys'
 import { AutomationModelEditor, AutomationRow, NewAutomationForm } from '../AutomationsView'
-import { automationModelOptions, heldText, newAutomationRequest, nextRunSummary } from '../automationFormat'
+import { modelGroups } from '../composerModels'
+import { heldText, newAutomationRequest, nextRunSummary } from '../automationFormat'
 
 // Links render as anchors naming their target and search, as a static render has no router.
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -115,8 +116,8 @@ describe('the new-automation form -- a Model selector beside Runtime', () => {
   it('never offers a model added in Settings for an OpenCode automation', () => {
     const html = render(<NewAutomationForm onDone={() => undefined} />, (c) => c.setQueryData(automationQueryKeys.agentRuntimes(), runtimes('opencode', ['opencode', 'pi'])))
     expect(html).not.toContain('added in Settings')
-    expect(automationModelOptions(CATALOG, 'opencode').added).toEqual([])
-    expect(automationModelOptions(CATALOG, 'pi').added).toEqual([{ value: 'anthropic/claude-next-1', label: 'Claude Next (added in Settings)' }])
+    expect(modelGroups(CATALOG, 'opencode').map((g) => g.label)).toEqual(['anthropic'])
+    expect(modelGroups(CATALOG, 'pi').at(-1)).toEqual({ label: 'Added in Settings', options: [{ value: 'anthropic/claude-next-1', label: 'Claude Next (added in Settings)' }] })
   })
 
   it("names the model on create only when one is chosen, the runtime's default otherwise", () => {
@@ -148,6 +149,18 @@ describe("an existing automation's model -- PUT /api/automations/{id}/model", ()
   it("offers the models of the automation's own runtime: those added in Settings on pi, never on OpenCode", () => {
     expect(render(<AutomationModelEditor automation={automation({ runtime: 'opencode', modelId: null })} />)).not.toContain('added in Settings')
     expect(render(<AutomationModelEditor automation={automation({ runtime: 'pi', modelId: null })} />)).toContain('Claude Next (added in Settings)')
+  })
+
+  it('keeps showing the model it names when the list no longer has it, and saves nothing by itself', () => {
+    const put = vi.spyOn(endpoints, 'setAutomationModel')
+    for (const runtime of ['pi', 'opencode']) {
+      const html = render(<AutomationModelEditor automation={automation({ runtime, modelId: 'openai/gpt-4.1' })} />)
+      expect(html).toContain('<option value="openai/gpt-4.1" selected="">openai/gpt-4.1 (not listed)</option>')
+      expect(html).toContain('<option value="">the runtime’s default</option>')
+      expect(html).toContain('<option value="anthropic/claude-sonnet-5">Claude Sonnet 5</option>')
+      expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Save model<\/button>/)
+    }
+    expect(put).not.toHaveBeenCalled()
   })
 
   it("is offered in a manager's expanded row only, the model named as a chip beside the runtime", () => {
