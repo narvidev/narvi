@@ -2672,9 +2672,12 @@ type Timeouts struct {
 	// GitHubConventionsTimeout bounds reading a repository's conventions
 	// files for a review (internal/app/reviewattempt.ReadConventions): the
 	// default branch's commit when it is not already known, then the files,
-	// at once. Standalone. Not specified in the plan; 10s, GitHubGetPRTimeout's
-	// figure for a lightweight GET: the reads are small and, past it, the
-	// review runs without its bundle, never late.
+	// at once. They are read while the diff is, so they cost a review time
+	// only when they outlast it, and then no more than this: past it the
+	// review runs without its bundle. Short because a webhook delivery reads
+	// them before its turn exists, and GitHub closes the connection of one
+	// that takes about 10s. Standalone. Not specified in the plan; 3s for up
+	// to three small reads in a row.
 	GitHubConventionsTimeout time.Duration
 
 	// --- §15 standalone addition ("release PR review", §15.2): no
@@ -4915,6 +4918,40 @@ type Timeouts struct {
 	// ever count as in flight, and MinTimeoutMargin below TurnDeadline, how
 	// long an attempt's tokens last.
 	ModelRelayCallTimeout time.Duration
+	// ModelRelayIdleTimeout is how long the relay waits for the provider
+	// before it ends the call: for its answer to begin, once it has the
+	// request, then for each next byte, and for the whole of an error's body.
+	// 5 minutes: a long thinking is told by the provider's own pings, and
+	// what says nothing for that long is not coming back. Validate keeps it
+	// positive and MinTimeoutMargin below ModelRelayCallTimeout.
+	ModelRelayIdleTimeout time.Duration
+	// ModelRelayPingInterval is how long a connection to the provider may be
+	// silent before the relay asks, by an HTTP/2 ping, whether it is still
+	// there, and ModelRelayPingTimeout how long it has to say so before it is
+	// closed. 15 seconds each. Calls share a connection: without them, a
+	// dead one takes every call after it, each charged its reservation, until
+	// the system gives it up. Validate keeps both positive, a zero being no
+	// ping at all, and their sum MinTimeoutMargin below
+	// ModelRelayIdleTimeout, or a call would be given up before its
+	// connection is.
+	ModelRelayPingInterval time.Duration
+	ModelRelayPingTimeout  time.Duration
+	// ModelRelayKeepAliveInterval is how often the relay writes to a host it
+	// has had nothing to send, so no proxy in between takes the call for
+	// dead. 15 seconds, well under the 60 seconds of silence a common proxy
+	// allows. Validate keeps it positive, a ticker's need, and
+	// MinTimeoutMargin below ModelRelayIdleTimeout.
+	ModelRelayKeepAliveInterval time.Duration
+	// ModelRelaySettleTimeout bounds the write of a call's cost, made even
+	// when the host has gone. 5 seconds, for a write of milliseconds that can
+	// wait for its attempt's lock. Validate keeps it positive.
+	ModelRelaySettleTimeout time.Duration
+	// ModelRelayDrainGrace is how long the calls in progress have to finish
+	// once this process shuts down, before the relay ends them itself and
+	// records them. 3 seconds. Validate keeps it positive, and its sum with
+	// ModelRelaySettleTimeout below ShutdownGracePeriod: a call cut later
+	// would stay open in the ledger and hold its attempt's place.
+	ModelRelayDrainGrace time.Duration
 }
 
 // PreEvidenceAgentBootCeiling is the longest one repo's boot can run in a
@@ -5330,7 +5367,7 @@ func DefaultTimeouts() Timeouts {
 
 		GitHubActorNoticeTTL: 24 * time.Hour, // batch fix/deny-unlinked-github-actors; not specified, chosen -- see field doc comment for why this is a DISTINCT constant from IdentityLinkPromptTTL despite sharing its value
 
-		GitHubConventionsTimeout: 10 * time.Second, // §26.4, not specified; chosen, see its doc comment
+		GitHubConventionsTimeout: 3 * time.Second, // §26.4, not specified; chosen, see its doc comment
 
 		GitHubPRDiffTimeout: 20 * time.Second, // not specified (this value postdates the plan); chosen, double GitHubGetPRTimeout's own 10s -- generous for a real, possibly-large diff transfer
 
@@ -5538,7 +5575,13 @@ func DefaultTimeouts() Timeouts {
 		RequestSegmentSendBudget:  time.Second,         // §52.4; chosen
 		PiSpoolRemovalTimeout:     2 * time.Second,     // §52.4; chosen
 
-		ModelRelayCallTimeout: 15 * time.Minute, // §45.5; chosen
+		ModelRelayCallTimeout:       15 * time.Minute, // §45.5; chosen
+		ModelRelayIdleTimeout:       5 * time.Minute,  // §45.5; chosen
+		ModelRelayPingInterval:      15 * time.Second, // §45.5; chosen
+		ModelRelayPingTimeout:       15 * time.Second, // §45.5; chosen
+		ModelRelayKeepAliveInterval: 15 * time.Second, // §45.5; chosen, under a common proxy's 60 s
+		ModelRelaySettleTimeout:     5 * time.Second,  // §45.5; chosen
+		ModelRelayDrainGrace:        3 * time.Second,  // §45.5; chosen, under ShutdownGracePeriod with the settle
 	}
 }
 
@@ -5832,6 +5875,27 @@ func (t Timeouts) Validate() error {
 	mustBePositive("ModelRelayCallTimeout", t.ModelRelayCallTimeout)
 	check("TurnDeadline > ModelRelayCallTimeout",
 		"TurnDeadline", t.TurnDeadline, "ModelRelayCallTimeout", t.ModelRelayCallTimeout)
+	mustBePositive("ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	check("ModelRelayCallTimeout > ModelRelayIdleTimeout",
+		"ModelRelayCallTimeout", t.ModelRelayCallTimeout, "ModelRelayIdleTimeout", t.ModelRelayIdleTimeout)
+	mustBePositive("ModelRelayPingInterval", t.ModelRelayPingInterval)
+	mustBePositive("ModelRelayPingTimeout", t.ModelRelayPingTimeout)
+	check("ModelRelayIdleTimeout > ModelRelayPingInterval + ModelRelayPingTimeout",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayPingInterval + ModelRelayPingTimeout", t.ModelRelayPingInterval+t.ModelRelayPingTimeout)
+	mustBePositive("ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	check("ModelRelayIdleTimeout > ModelRelayKeepAliveInterval",
+		"ModelRelayIdleTimeout", t.ModelRelayIdleTimeout, "ModelRelayKeepAliveInterval", t.ModelRelayKeepAliveInterval)
+	mustBePositive("ModelRelaySettleTimeout", t.ModelRelaySettleTimeout)
+	mustBePositive("ModelRelayDrainGrace", t.ModelRelayDrainGrace)
+	if t.ModelRelayDrainGrace+t.ModelRelaySettleTimeout >= t.ShutdownGracePeriod {
+		errs = append(errs, &TimeoutInvariantError{
+			Chain:        "ShutdownGracePeriod > ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserField:  "ModelRelayDrainGrace + ModelRelaySettleTimeout",
+			LesserValue:  t.ModelRelayDrainGrace + t.ModelRelaySettleTimeout,
+			GreaterField: "ShutdownGracePeriod",
+			GreaterValue: t.ShutdownGracePeriod,
+		})
+	}
 
 	// §3.3's prompt receipts: a zero window re-sends nothing, ever; one at or
 	// past TurnDeadline would re-send a prompt with no budget left before its

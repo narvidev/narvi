@@ -166,8 +166,8 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 	}
 	var attempt reviewattempt.Attempt
 	if allowed {
-		reviewCtx := a.fetchAutoRetriggerReviewContext(ctx, owed.repoFullName, owed.prNumber)
-		if reviewCtx.HeadSHA == "" {
+		pr := a.fetchAutoRetriggerReviewContext(ctx, owed.repoFullName, owed.prNumber)
+		if pr.Context.HeadSHA == "" {
 			a.logger.Warn("sessionactor: owed_review_request: could not read the pull request's live head; the request is kept and asked again later",
 				"owed_id", owed.row.ID.String(), "repo_full_name", owed.repoFullName, "pr_number", owed.prNumber)
 			return a.backOffOwedReviewRequest(ctx, owed.row)
@@ -176,7 +176,7 @@ func (a *Actor) handleOwedReviewRequestTimer(ctx context.Context) error {
 		if owed.row.RequestText != nil && *owed.row.RequestText != "" {
 			baseText = *owed.row.RequestText
 		}
-		attempt = a.composeReviewAttempt(ctx, owed.repoFullName, owed.prNumber, reviewCtx, baseText)
+		attempt = a.composeReviewAttempt(ctx, owed.repoFullName, owed.prNumber, pr, owed.row.Trigger, baseText)
 	}
 
 	var inserted bool
@@ -420,9 +420,11 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 	// same step resolves; with none running, a new run starts and tracks
 	// the re-run, as it would a person's fresh request.
 	workflows := a.stores.workflow.WithTx(tx)
-	resolution := workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, attempt.Prompt, attempt.ModelID, attempt.Effort)
+	slot := reviewattempt.NewSlot()
+	resolution := workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, string(slot), attempt.ModelID, attempt.Effort)
 	trigger := owed.Trigger
-	prompt := resolution.Prompt
+	envelope := slot.Envelope(resolution.Prompt)
+	prompt := envelope.Around(attempt.Prompt)
 	moves := owed.ContextMoves
 	created, err := a.stores.turn.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 		SessionID:               a.sessionID,
@@ -447,6 +449,11 @@ func (a *Actor) insertOwedReviewRequestTurn(ctx context.Context, tx pgx.Tx, sess
 	}, admission)
 	if err != nil {
 		return sqlcgen.Turn{}, fmt.Errorf("sessionactor: insert the owed review request's re-run: %w", err)
+	}
+	if owed.IsReviewAttempt {
+		if err := attempt.Store(ctx, tx, a.runtimeOffer, sessionRow, created, envelope); err != nil {
+			return sqlcgen.Turn{}, fmt.Errorf("sessionactor: an owed review request's re-run: %w", err)
+		}
 	}
 	if resolution.Tracked {
 		workflowengine.AttachTurn(ctx, workflows, resolution, created.ID)

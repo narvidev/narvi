@@ -1,4 +1,6 @@
 {
+  "path": "/v1/messages?beta=true",
+  "anthropic-version": "2023-06-01",
   "anthropic-beta": null,
   "body": {
     "model": "claude-haiku-4-5",

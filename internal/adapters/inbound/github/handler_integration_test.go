@@ -1426,3 +1426,8 @@ func TestGitHubIntegration_AwaitingPlanBlocksReuseTurn_HonestReplyNoRelease(t *t
 		t.Errorf("posted comment body = %q, want it to mention the plan is awaiting approval", got.body)
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (*fakeReviewContextFetcher) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

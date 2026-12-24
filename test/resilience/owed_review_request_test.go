@@ -226,3 +226,8 @@ func TestOwedReviewRequest_ARestartBetweenTheMoveAndTheReRunLosesNothing(t *test
 		t.Fatal("the owed timer outlived the request B re-ran")
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (movedPR) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

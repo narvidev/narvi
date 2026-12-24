@@ -318,3 +318,14 @@ func (d *Decorator) GetPullRequest(ctx context.Context, owner, repo string, numb
 	}
 	return f.GetPullRequest(ctx, owner, repo, number, token)
 }
+
+// GetTextFile is a read and is forwarded unchanged.
+func (d *Decorator) GetTextFile(ctx context.Context, owner, repo, path, ref, token string, maxBytes int) (githubapi.TextFile, bool, error) {
+	f, ok := d.live.(interface {
+		GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error)
+	})
+	if !ok {
+		return githubapi.TextFile{}, false, errors.New("shadowscm: the wrapped source control does not read text files")
+	}
+	return f.GetTextFile(ctx, owner, repo, path, ref, token, maxBytes)
+}

@@ -104,7 +104,7 @@ func showsRebuttal(f reviewpost.ReconciledFinding) bool {
 // working tree.
 func RenderBundle(b restdtos.ReviewEngineBundle) string {
 	a := Attempt{
-		Request: Request{Text: b.Request.Text, Read: true},
+		Request: Request{Text: b.Request.Text, PullRequest: PullRequest{Read: true}},
 		Context: review.PreFetchedContext{
 			Title: b.PullRequest.Title, Body: b.PullRequest.Body,
 			DeepPath:            reviewtriage.ReviewDepth(b.Depth) == reviewtriage.DepthDeep,

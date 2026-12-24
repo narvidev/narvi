@@ -749,8 +749,9 @@ func textOf(p *string) string {
 	return *p
 }
 
-// updateManifests rewrites testdata/step_manifests.jsonl from the adapter.
-var updateManifests = flag.Bool("update-manifests", false, "rewrite testdata/step_manifests.jsonl from the adapter's manifests")
+// updateManifests rewrites testdata/step_manifests.jsonl, and the lane the
+// influence measure's tests read, from the adapter.
+var updateManifests = flag.Bool("update-manifests", false, "rewrite testdata/step_manifests.jsonl and internal/domain/influence/testdata/lane.jsonl from the adapter's manifests")
 
 // TestTrace_GoldenManifests: the step_manifest events the adapter sends
 // for a fixed turn (a read of an ADR, a command, a step whose capture is
@@ -808,5 +809,97 @@ func TestTrace_GoldenManifests(t *testing.T) {
 	}
 	if got != string(want) {
 		t.Errorf("the adapter's manifests differ from %s (run with -update-manifests if the change is meant):\n%s", golden, got)
+	}
+}
+
+// TestTrace_LaneForTheInfluenceMeasure: the manifests this adapter sends for
+// testdata/traced_lane.jsonl, six requests cut by Narvi's own extension
+// (piruntime/extensiontest holds its entries to it), are
+// internal/domain/influence/testdata/lane.jsonl, byte for byte. That package
+// ties each unit to its bytes in the request (technical plan §52.5), and its
+// tests read that file, so what they walk is what the extension and this
+// adapter write: a file read twice, two files read by one command, a skill
+// read through a link, a failed read, a sub-agent's answer, a message
+// holding thinking alone, a section pi updated and a compaction.
+func TestTrace_LaneForTheInfluenceMeasure(t *testing.T) {
+	ws, skill := workspace(t)
+	calls := [][]toolCall{
+		{{id: "toolu_a", tool: "read", args: map[string]any{"path": "repo/AGENTS.md"}}},
+		{
+			{id: "toolu_b", tool: "bash", args: map[string]any{"command": "cat repo/docs/adr/0001-x.md repo/src/main.go"}},
+			{id: "toolu_c", tool: "read", args: map[string]any{"path": "repo/skill-link/SKILL.md"}},
+			{id: "toolu_d", tool: "read", args: map[string]any{"path": "repo/missing.md"}},
+		},
+		{
+			{id: "toolu_e", tool: "narvi_task", args: map[string]any{"type": "explore", "prompt": "look around"}},
+			{id: "toolu_f", tool: "bash", args: map[string]any{"command": "go test ./..."}},
+		},
+		{{id: "toolu_g", tool: "read", args: map[string]any{"path": "repo/AGENTS.md", "offset": 1}}},
+		{{id: "toolu_h", tool: "edit", args: map[string]any{"path": "repo/src/main.go", "edits": []any{map[string]any{"oldText": "a", "newText": "b"}}}}},
+		nil,
+	}
+	file, err := os.ReadFile(filepath.Join("testdata", "traced_lane.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(file)), "\n")
+	if len(lines) != len(calls) {
+		t.Fatalf("%d requests, want %d", len(lines), len(calls))
+	}
+	type request struct {
+		Entry json.RawMessage `json:"entry"`
+		Body  json.RawMessage `json:"body"`
+	}
+	requests := make([]request, len(lines))
+	ts, c := tracedTurn(ws, skill)
+	for i, line := range lines {
+		if err := json.Unmarshal([]byte(line), &requests[i]); err != nil {
+			t.Fatal(err)
+		}
+		records := []string{entryRecordLine(t, requests[i].Entry), msgStart, msgEnd(t, calls[i]...)}
+		for _, call := range calls[i] {
+			records = append(records, toolRun(t, call, call.id == "toolu_d")...)
+		}
+		feed(t, ts, records...)
+	}
+	ms := manifests(c.payloads())
+	if len(ms) != len(requests) {
+		t.Fatalf("%d manifests, want %d", len(ms), len(requests))
+	}
+	var b strings.Builder
+	out := json.NewEncoder(&b)
+	out.SetEscapeHTML(false) // the request keeps its bytes
+	for i, m := range ms {
+		var entry traceEntry
+		if err := json.Unmarshal(requests[i].Entry, &entry); err != nil {
+			t.Fatal(err)
+		}
+		if entry.SHA256 != digestOf(string(requests[i].Body)) {
+			t.Fatalf("request %d is not the one its entry describes", i+1)
+		}
+		spans := make([]decisiontrace.RequestSpan, len(entry.Spans))
+		for j, sp := range entry.Spans {
+			spans[j] = decisiontrace.RequestSpan{Kind: sp.Kind, Ref: sp.Ref, Start: sp.Start, End: sp.End}
+		}
+		d := manifestFromEvent(m)
+		if err := out.Encode(map[string]any{
+			"sha256": entry.SHA256, "body": requests[i].Body, "spans": spans, "decision": d.Decision,
+			"delta": decisiontrace.Delta{Index: d.Index, Rebased: d.Rebased, Entered: d.Entered, Left: d.Left},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	golden := filepath.Join("..", "..", "..", "domain", "influence", "testdata", "lane.jsonl")
+	if *updateManifests {
+		if err := os.WriteFile(golden, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.String() != string(want) {
+		t.Errorf("the lane differs from %s (run with -update-manifests if the change is meant)", golden)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/platformswitch"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	domainplatformswitch "github.com/narvidev/narvi/internal/domain/platformswitch"
 	"github.com/narvidev/narvi/internal/domain/review"
 	"github.com/narvidev/narvi/internal/platform"
@@ -45,6 +46,12 @@ func (h *tripwireCodeHost) ResolveBranchSHA(context.Context, ports.ResolveBranch
 	h.calls++
 	h.t.Error("ResolveBranchSHA called with GitHub outbound off")
 	return "", "", nil
+}
+
+func (h *tripwireCodeHost) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	h.calls++
+	h.t.Error("GetTextFile called with GitHub outbound off")
+	return githubapi.TextFile{}, false, nil
 }
 
 func (h *tripwireCodeHost) CreatePR(context.Context, ports.CreatePRSpec) (ports.PRRef, error) {
@@ -115,7 +122,7 @@ func TestFetchAutoRetriggerReviewContext_OutboundOff_NoCall(t *testing.T) {
 
 			got := a.fetchAutoRetriggerReviewContext(context.Background(), "acme/widgets", 7)
 
-			if want := (review.PreFetchedContext{InputRead: review.InputReadNotFetched}); !reflect.DeepEqual(got, want) {
+			if want := (reviewattempt.PullRequest{Context: review.PreFetchedContext{InputRead: review.InputReadNotFetched}}); !reflect.DeepEqual(got, want) {
 				t.Errorf("fetchAutoRetriggerReviewContext() = %+v, want %+v", got, want)
 			}
 			if host.calls != 0 {

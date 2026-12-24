@@ -9366,8 +9366,7 @@ func (j *ModelCatalog) UnmarshalJSON(value []byte) error {
 // its parameters. Readable by every role that reads the analytics
 // (authz.ActionViewAnalytics); changing the trigger, saving a version and
 // activating one are admin only (authz.ActionManageModelRouter), from an
-// interactive session, never through an agent-held credential. Until enforcing
-// exists the trigger cannot be set to enforcing (409).
+// interactive session, never through an agent-held credential.
 type ModelRouter struct {
 	// The id of the active version, one of versions. Null while no version is active:
 	// the router then records that it has no parameters and calls nothing.
@@ -9438,6 +9437,112 @@ func (j *ModelRouterCalibration) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = ModelRouterCalibration(plain)
+	return nil
+}
+
+// One model a version of the model router's parameters may name (technical plan
+// §50.2).
+type ModelRouterChoice struct {
+	// Whether an administrator added it in Settings (GET /api/models/added), rather
+	// than pi's generated catalogue listing it.
+	AddedInSettings bool `json:"addedInSettings" yaml:"addedInSettings" mapstructure:"addedInSettings"`
+
+	// The effort a turn on it runs at when it names none, one of efforts; null when
+	// it serves none.
+	DefaultEffort ModelRouterChoiceDefaultEffort `json:"defaultEffort" yaml:"defaultEffort" mapstructure:"defaultEffort"`
+
+	// The efforts it serves, in pi's order (off, minimal, low, medium, high, xhigh,
+	// max): what a level's effort and the ends of its range may be. Empty for a model
+	// that serves none: it may be a fallback, never a level's model.
+	Efforts []string `json:"efforts" yaml:"efforts" mapstructure:"efforts"`
+
+	// The name a version gives it, "provider/model".
+	Model string `json:"model" yaml:"model" mapstructure:"model"`
+
+	// Its display name: the catalogue's, or the one the administrator who added it
+	// gave it, its id when none.
+	Name string `json:"name" yaml:"name" mapstructure:"name"`
+}
+
+// The effort a turn on it runs at when it names none, one of efforts; null when it
+// serves none.
+type ModelRouterChoiceDefaultEffort *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelRouterChoice) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["addedInSettings"]; raw != nil && !ok {
+		return fmt.Errorf("field addedInSettings in ModelRouterChoice: required")
+	}
+	if _, ok := raw["defaultEffort"]; raw != nil && !ok {
+		return fmt.Errorf("field defaultEffort in ModelRouterChoice: required")
+	}
+	if _, ok := raw["efforts"]; raw != nil && !ok {
+		return fmt.Errorf("field efforts in ModelRouterChoice: required")
+	}
+	if _, ok := raw["model"]; raw != nil && !ok {
+		return fmt.Errorf("field model in ModelRouterChoice: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in ModelRouterChoice: required")
+	}
+	type Plain ModelRouterChoice
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ModelRouterChoice(plain)
+	return nil
+}
+
+// GET /api/model-router/choices's response body (technical plan §50.2, §50.4):
+// what a new version of the model router's parameters may name at the answering
+// replica's pin. Readable by every role that reads the analytics
+// (authz.ActionViewAnalytics), as GET /api/model-router is. It names no
+// credential: whether a session can pick a model also depends on the credentials
+// it resolves, read when it picks.
+type ModelRouterChoices struct {
+	// The rater's instruction a first version starts from: the five levels, and what
+	// is rated. Offered, never applied: a version holds the instruction it was saved
+	// with.
+	DefaultInstruction string `json:"defaultInstruction" yaml:"defaultInstruction" mapstructure:"defaultInstruction"`
+
+	// Every model a level or its fallback may name, by name: the models pi's
+	// generated catalogue lists with a price and pi can run, and the models added in
+	// Settings and active. POST /api/model-router/parameters judges a version's
+	// models by the same check, again, when it is saved: a model may stop being
+	// active in between.
+	Models []ModelRouterChoice `json:"models" yaml:"models" mapstructure:"models"`
+
+	// The providers the control plane's model port runs, e.g. "anthropic": the
+	// rater's model must name one of them.
+	RaterProviders []string `json:"raterProviders" yaml:"raterProviders" mapstructure:"raterProviders"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ModelRouterChoices) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["defaultInstruction"]; raw != nil && !ok {
+		return fmt.Errorf("field defaultInstruction in ModelRouterChoices: required")
+	}
+	if _, ok := raw["models"]; raw != nil && !ok {
+		return fmt.Errorf("field models in ModelRouterChoices: required")
+	}
+	if _, ok := raw["raterProviders"]; raw != nil && !ok {
+		return fmt.Errorf("field raterProviders in ModelRouterChoices: required")
+	}
+	type Plain ModelRouterChoices
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ModelRouterChoices(plain)
 	return nil
 }
 
@@ -26840,14 +26945,14 @@ type SessionOutcomeReviewVerdict_0 = SessionOutcomeVerdict
 
 type SessionOutcomeReviewSupersededVerdict_0 = SessionOutcomeVerdict
 
-type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
-
 type ModelRouterParametersCalibration_0 = ModelRouterCalibration
 
-type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
+type ModelRouterReadoutCompare_0 = ModelRouterReadoutReplay
 
-type ModelRouterModeChange_0 = ModelRouterLastChange
+type ReviewReadoutFindingCouldNotRead_0 = FindingCouldNotRead
 
 type ReviewEngineBundleStack_0 = ReviewEngineStack
 
 type SessionTurnRouter_0 = TurnRouterRecord
+
+type ModelRouterModeChange_0 = ModelRouterLastChange

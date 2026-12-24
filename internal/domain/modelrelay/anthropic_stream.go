@@ -21,6 +21,18 @@ var (
 	ErrStreamEventTooLarge = errors.New("model relay: answer event too large")
 )
 
+// StreamError is the fault of an answer the provider ended with an error of
+// its own. Feed holds that event back: its message is the provider's, about
+// the deployment's account or its call, and is for no host.
+type StreamError struct {
+	// Type is the error's type, "" when the provider does not document it.
+	Type string
+}
+
+func (e *StreamError) Error() string {
+	return "model relay: the provider ended its answer with an error: " + e.Type
+}
+
 // AnthropicStream reads the server-sent events of a Messages answer, in
 // pieces of any size, for the usage they report. The zero value is ready.
 //
@@ -28,8 +40,9 @@ var (
 // or more message_delta whose usage counts are cumulative, and message_stop.
 // Only message_stop makes the usage final: an answer cut before it, or one
 // that holds an error event, has none. Feed gives back every complete event
-// but message_stop, which Final alone returns, so the caller can record the
-// cost before the host sees the call finished.
+// but the two that end an answer: message_stop, which Final alone returns, so
+// the caller can record the cost before the host sees the call finished, and
+// an error, which is a *StreamError.
 type AnthropicStream struct {
 	buf  []byte // the current event, up to what was read of it
 	line int    // where its current line starts
@@ -37,7 +50,6 @@ type AnthropicStream struct {
 	usage          Usage
 	started, input bool // message_start was read; it counted the input
 	output         bool // a message_delta counted the output
-	errored        bool // the provider sent an error event
 	last           []byte
 	err            error
 }
@@ -153,9 +165,10 @@ func (s *AnthropicStream) event(raw []byte) (stop bool, err error) {
 			s.output = s.output || e.Usage.OutputTokens != nil
 		}
 	case "error":
-		s.errored = true
+		kind, _ := ReadAnthropicError(data)
+		return false, &StreamError{Type: kind}
 	case "message_stop":
-		if !s.input || !s.output || s.errored {
+		if !s.input || !s.output {
 			return false, ErrStreamMalformed
 		}
 		return true, nil
