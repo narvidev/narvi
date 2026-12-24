@@ -467,11 +467,16 @@ func (c *SessionCoalescer) CreateOrJoin(ctx context.Context, repoFullName string
 	// sessionactor's owedreviewrequest.go). A mention records none, so it is
 	// never owed: one that queues a review attempt behind another turn
 	// starts it unchecked, and a verdict on a head the pull request has left
-	// stands for nothing at the live one.
+	// stands for nothing at the live one. One that asks for a whole review
+	// records its words, which its prompt leaves out
+	// (reviewcontext.MentionReviewPromptText).
 	var requestTrigger, requestText *string
-	if isLabelRetrigger {
+	switch {
+	case isLabelRetrigger:
 		label := domainturn.RequestTriggerLabel
 		requestTrigger, requestText = &label, &classifyText
+	case asksWholeReview:
+		requestText = &classifyText
 	}
 
 	// Resolved BEFORE any transaction opens -- see this function's own

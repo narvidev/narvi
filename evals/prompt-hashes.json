@@ -12,8 +12,9 @@
     "rereview-automatic": "sha256:3e2604cc384737d8533950be8a31dd6a3f0f4769075cdb333beba72241ceed11",
     "rereview-label": "sha256:efe0578141bd42b54cda123da14dea01a2f6f260ce3a6b8a14228533bb81fe0a",
     "rereview-manual": "sha256:3ebca7a1b85c65c96d2d1dce1f0c0b6f6791cc734b99bad088c593de3f1bd23b",
+    "review-mention": "sha256:d9f1b366693f5f6d3b8d1bc747acb1c4086c92af40cb010ebc03fa8478d670a9",
     "subagents": "sha256:e1abc112cabc860f393ca52af23bc7ba02d7588e58d0493063b1d0b6de4a5278",
     "subagents-default-counter-reviewer": "sha256:9aa4c3124807eabb33628e27aa69852c2d05acd531be74c214a191000031e034"
   },
-  "combined": "sha256:d8b6238dee0501bfc4034ca3f209ec205ac89bd20c20dd4f80411ff7fd8ae422"
+  "combined": "sha256:a6b323c9aaddfed964a8033676301b4b2a565ee2703f72eb1283af024772ee78"
 }

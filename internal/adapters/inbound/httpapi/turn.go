@@ -477,7 +477,9 @@ type CreateTurnOptions struct {
 	// meets a moved context when it is dispatched after waiting is owed to
 	// that requester and re-run, from this text, for the head the pull
 	// request has then (internal/app/sessionactor's owedreviewrequest.go).
-	// nil for every other caller, which records none of the three.
+	// nil for every other caller, which records none of the three, but a
+	// mention that asks for a whole review: it records its text alone,
+	// which its prompt leaves out.
 	RequestTrigger *string
 	RequestText    *string
 

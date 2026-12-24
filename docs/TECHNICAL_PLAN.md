@@ -1527,6 +1527,9 @@ syncs no label and runs no autofix; a delta one is only recorded (§24.8). A fol
 review attempt only when its text after the handle, ignoring case, whitespace, trailing punctuation
 and quoted reply lines, is `review`, the re-run command a verdict itself recommends, never by a
 model's reading; anything else is narrowed, and its answer says so and renders the re-run guidance.
+What such a comment says before the command never reaches the review's prompt, which opens with the
+lane's own sentence, as a label's does: it could narrow a review that stands for the whole. Its words
+stay on the turn (`turns.request_text`).
 The mention that opens a review session is always a whole review whatever its text: the requester's
 words are carried as an untrusted question answered beside the standard review, never as a scope
 (Step 212).

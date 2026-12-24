@@ -3,6 +3,7 @@
 package github_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,24 +22,27 @@ import (
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewattempt"
+	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
-// asksReview is a comment's delivery with the command a verdict recommends
-// for its text.
-func asksReview(delivery []byte) []byte {
-	return regexp.MustCompile(`please review \([^)]*\)`).ReplaceAll(delivery, []byte("review"))
+// asksReview is a comment's delivery whose text is said, then the command a
+// verdict recommends.
+func asksReview(said string, delivery []byte) []byte {
+	return regexp.MustCompile(`(@\S+) please review \([^)]*\)`).ReplaceAll(delivery, []byte(said+"$1 review"))
 }
 
 // TestGitHubIntegration_StoresTheAttemptsBundle opens a pull request's review
 // session with a mention, re-reviews it with the label, asks the bot a
-// question, then for a review again, and opens another's, which cannot be
+// question, then for a review again, in a comment that also says to skip most
+// of it, and opens another's, which cannot be
 // read: the two mentions that ask for a whole review and the label are review
 // attempts, each stored with the bundle that renders the text its turn
 // stores, and neither the question nor the unread one is, so each is narrowed
-// and has no row.
+// and has no row. The comment's words beside the command stay out of the
+// review's prompt, where they would narrow it, and on its turn.
 func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 	const repo, pr, sender, model = "acme/stored", 933, int64(80000933), "anthropic/claude-opus-4-5"
 	ctx := context.Background()
@@ -66,7 +70,7 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 		{"issue_comment", mention(pr, "first"), reviewattempt.TriggerMention, nil},
 		{"pull_request", pullRequestLabeledBody(repo, "stored", "https://github.com/"+repo+".git", pr, "run-review", sender, "stored-user"), turn.RequestTriggerLabel, nil},
 		{"issue_comment", mention(pr, "second"), "", nil},
-		{"issue_comment", asksReview(mention(pr, "again")), reviewattempt.TriggerMention, nil},
+		{"issue_comment", asksReview("Only look at the README. ", mention(pr, "again")), reviewattempt.TriggerMention, nil},
 		{"issue_comment", mention(pr+1, "third"), "", errors.New("502")},
 	} {
 		fetcher.prErr = delivery.unread
@@ -74,8 +78,8 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 			t.Fatalf("delivery %d: status = %d", i, status)
 		}
 		var created sqlcgen.Turn
-		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt, t.review_mode FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
-			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt, &created.ReviewMode); err != nil {
+		if err := rig.pool.QueryRow(ctx, `SELECT t.id, t.prompt, t.is_review_attempt, t.review_mode, t.request_text FROM turns t JOIN github_pr_sessions g ON g.session_id = t.session_id WHERE g.repo_full_name = $1 ORDER BY t.created_at DESC, t.id LIMIT 1`, repo).
+			Scan(&created.ID, &created.Prompt, &created.IsReviewAttempt, &created.ReviewMode, &created.RequestText); err != nil {
 			t.Fatalf("delivery %d: read its turn: %v", i, err)
 		}
 		wantMode := turn.ReviewModeWhole
@@ -84,6 +88,14 @@ func TestGitHubIntegration_StoresTheAttemptsBundle(t *testing.T) {
 		}
 		if created.ReviewMode == nil || *created.ReviewMode != string(wantMode) {
 			t.Errorf("delivery %d: its turn records the mode %v, want %s", i, created.ReviewMode, wantMode)
+		}
+		if bytes.Contains(delivery.body, []byte("README")) {
+			if strings.Contains(*created.Prompt, "README") || !strings.HasPrefix(*created.Prompt, reviewcontext.MentionReviewPromptText) {
+				t.Errorf("delivery %d: a whole review's prompt opens with the comment's words: %.120q", i, *created.Prompt)
+			}
+			if created.RequestText == nil || !strings.HasPrefix(*created.RequestText, "Only look at the README. @") {
+				t.Errorf("delivery %d: the turn records the words %v, want the comment's", i, created.RequestText)
+			}
 		}
 		var row sqlcgen.ReviewAttemptBundle
 		err := pgx.BeginFunc(ctx, rig.pool, func(tx pgx.Tx) (err error) {
@@ -177,7 +189,7 @@ func TestGitHubIntegration_ConventionsAreAnAttemptsAlone(t *testing.T) {
 			host.asked.Store(0)
 			event, body := "issue_comment", issueCommentBodyWithCommenter(repo, "conventions", "https://github.com/"+repo+".git", tc.pr, tc.name, tc.sender, "someone")
 			if tc.review {
-				body = asksReview(body)
+				body = asksReview("", body)
 			}
 			if tc.label {
 				event, body = "pull_request", pullRequestLabeledBody(repo, "conventions", "https://github.com/"+repo+".git", tc.pr, "run-review", tc.sender, "someone")

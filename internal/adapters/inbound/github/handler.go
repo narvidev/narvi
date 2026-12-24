@@ -819,14 +819,17 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// session too, which changes nothing there: a pull request no session
 		// ever claimed has no earlier verdict to floor at.
 		pr := reviewattempt.Read(ctx, logger, cfg.DiffFetcher, cfg.Timeouts, m.RepoFullName, m.PRNumber, botToken, m.Stack, coalescer.asksForReview(ctx, logger, m, actor))
-		trigger := reviewattempt.TriggerMention
-		if m.IsLabelRetrigger {
+		trigger, text := reviewattempt.TriggerMention, m.CommentBody
+		switch {
+		case m.IsLabelRetrigger:
 			trigger = domainturn.RequestTriggerLabel
+		case m.AsksWholeReview:
+			text = reviewcontext.MentionReviewPromptText
 		}
 		attempt := reviewattempt.Composer{
 			Findings: cfg.ReviewFindings, Patterns: cfg.FalsePositivePatterns, Decisions: cfg.ArchDecisions, Ranker: cfg.KnowledgeRanker,
 			Triage: coalescer.ReviewTriage, DeepModel: coalescer.ReviewModelDeep, Timeouts: cfg.Timeouts,
-		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: m.RepoFullName, PRNumber: m.PRNumber, Trigger: trigger, Text: m.CommentBody, PullRequest: pr})
+		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: m.RepoFullName, PRNumber: m.PRNumber, Trigger: trigger, Text: text, PullRequest: pr})
 		m.CommentBody = attempt.Prompt
 
 		req := restdtos.CreateSessionRequest{
