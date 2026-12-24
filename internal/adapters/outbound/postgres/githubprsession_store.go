@@ -7,7 +7,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -23,9 +22,10 @@ type GitHubPRSessionStore struct {
 	q *sqlcgen.Queries
 }
 
-// NewGitHubPRSessionStore builds a GitHubPRSessionStore backed by pool.
-func NewGitHubPRSessionStore(pool *pgxpool.Pool) *GitHubPRSessionStore {
-	return &GitHubPRSessionStore{q: sqlcgen.New(pool)}
+// NewGitHubPRSessionStore builds a GitHubPRSessionStore backed by db, the
+// pool or a transaction.
+func NewGitHubPRSessionStore(db sqlcgen.DBTX) *GitHubPRSessionStore {
+	return &GitHubPRSessionStore{q: sqlcgen.New(db)}
 }
 
 // WithTx returns a GitHubPRSessionStore whose queries run on tx instead of

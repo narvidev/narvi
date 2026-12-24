@@ -748,8 +748,13 @@ it. A version names the rater's model and instruction, how much of a
 session's first prompt the rater is shown, the calibration factors (or none),
 the thresholds, the level taken without a usable rating, and for each level a
 model, an effort, an effort range and a fallback. It is checked against the
-catalogue when it is saved and again when it is activated. No screen changes
-them yet: the trigger and the versions are written through these routes.
+catalogue when it is saved and again when it is activated.
+
+Settings → Models → Model router is their page: the trigger, with a question
+before `enforcing`; the active version and every other; a new version started
+from one of them, where a refused field shows the server's words; and what
+the router decided, read as a sentence and a drawing per question, with a
+second version to compare. Every role reads it; an administrator changes it.
 
 In the Session view, a chip closes the header of a session the router
 routed, for every reader: at `enforcing`, `Routed · M` and the model and
@@ -760,6 +765,16 @@ chip opens why this level, the chance of each, what was picked and what ran.
 ```json narvi-command
 {"name": "Read the model router", "route": "GET /api/model-router"}
 ```
+
+```json narvi-command
+{"name": "Read what a version of the model router's parameters may name", "route": "GET /api/model-router/choices"}
+```
+
+It lists every model a level or its fallback may name now, with the efforts
+each serves: the models pi's generated catalogue lists with a price and pi
+can run, and the models added in Settings and active, by the check saving a
+version makes. It also gives the providers the rater may run on, and the
+instruction a first version starts from.
 
 ```json narvi-command
 {"name": "Set the model router's trigger", "route": "PUT /api/model-router/mode"}

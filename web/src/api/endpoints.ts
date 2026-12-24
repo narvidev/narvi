@@ -38,6 +38,7 @@ import type {
   CreateAddedModelRequest,
   CreateAutomationRequest,
   CreateMCPClientRequest,
+  CreateModelRouterVersionRequest,
   CreateAutomationResponse,
   CreateCloudIdentityBindingRequest,
   CreateProviderCredentialRequest,
@@ -80,6 +81,9 @@ import type {
   MintUploadResponse,
   ModelCatalog,
   ModelRouter,
+  ModelRouterChoices,
+  ModelRouterReadout,
+  ModelRouterVersion,
   OpenCodeConfig,
   PlanActionResponse,
   PreviewIntentTemplateRequest,
@@ -107,6 +111,7 @@ import type {
   Session,
   SetAddedModelDefaultRequest,
   SetAutomationModelRequest,
+  SetModelRouterModeRequest,
   SessionActivity,
   SessionOutcome,
   SessionRoutingDecision,
@@ -351,6 +356,33 @@ export function restoreAddedModel(addedModelId: string, signal?: AbortSignal): P
 /** getModelRouter calls GET /api/model-router (technical plan §50.7) -- the model router's trigger and every version of its parameters. Readable by every signed-in role (authz.ActionViewAnalytics): the Session view's chip reads a version's limits from it. */
 export function getModelRouter(signal?: AbortSignal): Promise<ModelRouter> {
   return request<ModelRouter>('/api/model-router', { signal })
+}
+
+/** getModelRouterChoices calls GET /api/model-router/choices (technical plan §50.2) -- what a version of the parameters may name now: every model with the efforts it serves, the providers the rater may run on, and the instruction a first version starts from. Readable by every signed-in role (authz.ActionViewAnalytics). */
+export function getModelRouterChoices(signal?: AbortSignal): Promise<ModelRouterChoices> {
+  return request<ModelRouterChoices>('/api/model-router/choices', { signal })
+}
+
+/** setModelRouterMode calls PUT /api/model-router/mode (technical plan §50.1) -- the deployment's trigger, with a required reason; answers the router. Admin only server-side (authz.ActionManageModelRouter); 409 for the mode it already has. It applies with no restart. */
+export function setModelRouterMode(body: SetModelRouterModeRequest, signal?: AbortSignal): Promise<ModelRouter> {
+  return request<ModelRouter>('/api/model-router/mode', { method: 'PUT', body, signal })
+}
+
+/** createModelRouterVersion calls POST /api/model-router/parameters (technical plan §50.2) -- saves a version, never active until it is activated. Admin only server-side; 422 naming the first field it refuses, 409 naming the version that already holds the same content. */
+export function createModelRouterVersion(body: CreateModelRouterVersionRequest, signal?: AbortSignal): Promise<ModelRouterVersion> {
+  return request<ModelRouterVersion>('/api/model-router/parameters', { method: 'POST', body, signal })
+}
+
+/** activateModelRouterVersion calls POST /api/model-router/parameters/:id/activate (technical plan §50.2) -- makes a saved version the one sessions are decided under; answers the router. Admin only server-side; 422 when a model it names can no longer be picked, 409 when it is already the active one. */
+export function activateModelRouterVersion(versionId: string, signal?: AbortSignal): Promise<ModelRouter> {
+  return request<ModelRouter>(`/api/model-router/parameters/${encodeURIComponent(versionId)}/activate`, { method: 'POST', signal })
+}
+
+/** getModelRouterReadout calls GET /api/model-router/readout (technical plan §50.6) -- what the router recorded under one version (the active one when none is named) since an instant, or over the whole window, and another version replayed over the same sessions when compare names one. Counts only, no content. Readable by every signed-in role; 404 when none is named and none is active. */
+export function getModelRouterReadout(query: { parameters?: string; compare?: string; since?: string }, signal?: AbortSignal): Promise<ModelRouterReadout> {
+  const params = new URLSearchParams(Object.entries(query).filter((e): e is [string, string] => e[1] !== undefined))
+  const search = params.toString()
+  return request<ModelRouterReadout>(`/api/model-router/readout${search === '' ? '' : `?${search}`}`, { signal })
 }
 
 /** labelModelRouterSession calls PUT /api/model-router/sessions/:id/label (technical plan §50.6) -- an administrator's say on how hard a rated session's work truly was; answers the session's routing decision with its label. Admin only server-side (authz.ActionManageModelRouter); 409 for a session whose rater stated nothing to label. It changes no turn. */

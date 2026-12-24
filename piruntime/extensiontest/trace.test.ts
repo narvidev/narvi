@@ -400,3 +400,21 @@ describe("sections", () => {
 		assert.equal(parts?.map(([, text]) => text).join(""), skills);
 	});
 });
+
+// The lane the Go tests walk (internal/adapters/outbound/pi,
+// TestTrace_LaneForTheInfluenceMeasure): its entries are what this file's
+// capture gives for its bodies, so those tests read real ranges. With
+// UPDATE_TRACED_LANE set, the entries are written again.
+test("the traced lane's entries are this capture's", () => {
+	const path = new URL("../../internal/adapters/outbound/pi/testdata/traced_lane.jsonl", import.meta.url);
+	const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+	const again = lines.map((line, i) => {
+		const { body } = JSON.parse(line) as { body: unknown };
+		return JSON.stringify({ entry: capture("anthropic-messages", body, i + 1), body });
+	});
+	if (process.env.UPDATE_TRACED_LANE !== undefined) {
+		writeFileSync(path, `${again.join("\n")}\n`);
+		return;
+	}
+	assert.deepEqual(lines, again);
+});

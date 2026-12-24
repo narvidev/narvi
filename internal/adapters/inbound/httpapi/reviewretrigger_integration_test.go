@@ -979,3 +979,8 @@ func TestRetriggerReview_SizePatternsReachTheDecision(t *testing.T) {
 		t.Errorf("review_depth = %v, record = %s, want light with changedLines 640 and sourceLines 40", reviewDepth, recordJSON)
 	}
 }
+
+// GetTextFile answers that the repository has no conventions file.
+func (*fakeReviewContextFetcher) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	return githubapi.TextFile{}, false, nil
+}

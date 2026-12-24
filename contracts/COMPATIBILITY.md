@@ -113,7 +113,10 @@ changing the code and this file together, in one PR.
   needed, the owner must decide how a `rest/v2` schema maps onto the HTTP
   surface (a new URL prefix? a header? content negotiation?) before this
   policy's versioned-sibling procedure can be followed for REST — this
-  document intentionally does not answer that yet.
+  document intentionally does not answer that yet. Removing a route or a
+  definition nothing replaces under the same name needs no address, and is
+  decided: in place, once an earlier PR has listed it ("Retiring a route or
+  a definition" below).
 
 ## Direction vocabulary
 
@@ -259,7 +262,7 @@ compatible only if compatible under **both** columns.
 | 28 | `oneOf`/`anyOf` DISCRIMINATED variant added (shape A: a member that is a `$ref` to a pure object def carrying its own `properties.type.const`, distinct from every other member's -- keyword already present both sides; a variant whose discriminator value reuses one BASE already assigned is row 46 instead, not this row) | MINOR | MINOR |
 | 29 | `oneOf`/`anyOf` DISCRIMINATED variant removed (same scope as row 28) | MAJOR | MAJOR |
 | 30 | `oneOf`/`anyOf` variant changed (paired by the `$ref` target's own NAME under shape A, or shape B's single object slot when its `$ref` name is unchanged; anything not matching a permitted shape at all is FAIL-CLOSED, never paired) | recurse | recurse |
-| 31 | `$defs` entry removed or renamed | MAJOR | MAJOR |
+| 31 | `$defs` entry removed or renamed | MAJOR, unless the entry is listed in the MERGE-BASE manifest's `retiredDefs` (then MINOR, and forces a MAJOR version bump) | MAJOR, with the same exception |
 | 32 | `$defs` entry added | MINOR | MINOR |
 | 33 | `default` added/changed/removed | MAJOR | MAJOR |
 | 34 | root `title` or root `$id` changed | MAJOR | MAJOR |
@@ -268,7 +271,7 @@ compatible only if compatible under **both** columns.
 | 37 | schema file removed/renamed, unless the BASE manifest already marks it `retired` | MAJOR (also forces a MAJOR version bump, §4) | same |
 | 38 | schema file added under a new manifest row | MINOR (also forces a MAJOR version bump, §4 — a new vN sibling is how a breaking change is made) | same |
 | 39 | `items` changed; `items` presence itself added/removed | recurse; presence change is MAJOR | same |
-| 40 | route removed/renamed (a path-parameter rename included), or method changed, on any row of `routes.golden`, under `/api/` or not ("Routes" below) | MAJOR | n/a |
+| 40 | route removed/renamed (a path-parameter rename included), or method changed, on any row of `routes.golden`, under `/api/` or not ("Routes" below) | MAJOR, unless the row is listed in the MERGE-BASE manifest's `retiredRoutes` (then MINOR, and forces a MAJOR version bump) | n/a |
 | 41 | route added, on any row of `routes.golden`, under `/api/` or not | MINOR | n/a |
 | 42 | `additionalProperties` schema→`true`/absent (permissive) — distinct from row 23's `false`→anything "unlock" | MAJOR | MINOR |
 | 43 | `oneOf`/`anyOf` keyword itself added or removed (not a member of an already-existing union — that's rows 28/29) | MAJOR | MAJOR |
@@ -287,7 +290,8 @@ still apply normally to a required name that DOES have a matching
 property, even one only declared via an unchanged `$ref` target); a
 `routes.golden` line, on either side of the diff, that is not exactly
 `METHOD /path` or that repeats another line (`fc-routes-line`, "Routes"
-below); and any
+below); an entry of one of the head manifest's four lists that names nothing
+the head tree holds (`fc-list-entry`, "Relaxations" below); and any
 keyword — anywhere in the closed allowlist — present at a schema node
 that no rule handler above actually consumed (the checker's own internal
 exhaustiveness assertion; this should never fire in practice, since every
@@ -328,11 +332,13 @@ not ("What is covered" above says why):
   which changes nothing on the wire, but at this line grain the checker
   cannot tell one from a real rename.
 - Like any MAJOR finding, a removed or changed route fails the check
-  whatever the VERSION bump. There is no sanctioned path for one yet: the
-  versioned-sibling procedure below is for schema files, and REST
-  addressing for a breaking change is still an open decision ("Who this
-  governs"). Removing or changing a route needs an owner decision, and a
-  checker change, first.
+  whatever the VERSION bump, unless the merge-base manifest's
+  `retiredRoutes` lists that very line: it may then leave under a MAJOR
+  bump ("Retiring a route or a definition" below). Changing a route any
+  other way has no sanctioned path yet: the versioned-sibling procedure
+  below is for schema files, and REST addressing for a breaking change is
+  still an open decision ("Who this governs"). It needs an owner decision,
+  and a checker change, first.
 - Every line must be exactly `METHOD /path`: an upper-case method
   (`A`–`Z` only), one ASCII space, and a path starting with `/` with no
   whitespace of any kind in it — no tab, vertical tab, no-break space,
@@ -354,7 +360,7 @@ removed or re-methoded with no VERSION bump and no CHANGELOG entry.
 CHANGELOG entries up to 1.4.1 that call such a route "not graded"
 describe that old behaviour, not this policy.
 
-## Relaxations: `openEnums`, `openPatterns` and `status: retired`
+## Relaxations: `openEnums`, `openPatterns`, `retiredRoutes`, `retiredDefs` and `status: retired`
 
 Every relaxation is read from the **merge-base** copy of
 `contracts/manifest.json`, never from the head (PR) copy:
@@ -410,6 +416,27 @@ Every relaxation is read from the **merge-base** copy of
   schema file be deleted without the removal being MAJOR (rule 37) — and
   it, too, has to already say `retired` in the PR's OWN base, meaning the
   retirement itself landed in an earlier PR.
+- **`retiredRoutes`** and **`retiredDefs`** list what a later PR may remove
+  in place: a `routes.golden` line exactly as it stands there (`"GET
+  /api/things"`), and a root `$defs` entry as `"<surface path>#/$defs/
+  <name>"`. The removal of one is MINOR (rows 40 and 31) and forces a MAJOR
+  version bump. A PR that both lists an element and removes it is graded as
+  if it were not listed (MAJOR). A listing allows that removal and nothing
+  else: a changed method or path is allowed for the listed line alone, and
+  what still used the definition (a property, a union member, a `$ref`
+  retargeted from it) keeps its own row's grade.
+
+In the PR's own (head) copy, every entry of the four lists (`openEnums`,
+`openPatterns`, `retiredRoutes`, `retiredDefs`) must name what the tree still
+holds, exactly as it is written there, or the check fails closed
+(`fc-list-entry`): a node with an `enum`, a node with a `pattern`, a line of
+`routes.golden`, a root `$defs` entry. A typo is refused by the PR that writes
+it, and the PR that removes an element takes every entry that names it out,
+those that opened an enum or a pattern inside a removed definition included:
+an entry left behind would open, or let go, a later element of the same name
+that nobody listed. An entry the merge-base does not hold is reported, one
+line each (`list-entry-added`, a PATCH), with what it allows later: no later
+PR asks again, so that is the line to review.
 
 An opening grades a later change; it does not teach a decoder already
 deployed. The generated Go decoders refuse a value outside the enum or the
@@ -441,14 +468,14 @@ system's own two halves, never a third party.
 
 ### Genesis mode: the first PR to add `contracts/manifest.json`
 
-`openEnums`, `openPatterns` and `status: retired` are read from the merge-base manifest
-precisely so a PR can never grade its own relaxation — but the very first
-PR to add `contracts/manifest.json` (and any later PR whose merge-base
-still predates that landing on `main`) has no merge-base manifest at all.
+Every relaxation above is read from the merge-base manifest precisely so a
+PR can never grade its own relaxation — but the very first PR to add
+`contracts/manifest.json` (and any later PR whose merge-base still predates
+that landing on `main`) has no merge-base manifest at all.
 `tools/contractscompat` calls this **genesis mode**: it substitutes
 HEAD's own manifest as a stand-in base so the surface set still lines up,
-but neutralizes `openEnums`, `openPatterns` and `retired` outright: no
-relaxation is honored in genesis mode, full stop.
+but neutralizes `openEnums`, `openPatterns`, `retiredRoutes`, `retiredDefs`
+and `retired` outright: no relaxation is honored in genesis mode, full stop.
 
 Per-surface **direction** (`by-suffix` / `platform-to-client` /
 `client-to-platform` / `both`) is a different case: unlike the
@@ -468,7 +495,9 @@ instead of assuming the tool already did.
 
 ## Versioned siblings (the only way to make a breaking REST/protocol change)
 
-A MAJOR change is never made in place on an existing `vN` file. Instead:
+A MAJOR change is never made in place on an existing `vN` file, a removal
+an earlier PR listed aside ("Retiring a route or a definition" below).
+Instead:
 
 1. Add `contracts/<surface>/v(N+1)/<file>.schema.json` as a new file,
    alongside the old one (which keeps serving old clients/sandboxes).
@@ -491,6 +520,34 @@ A MAJOR change is never made in place on an existing `vN` file. Instead:
    lets `tools/contractscompat` accept the deletion as something other
    than a MAJOR row-37 violation.
 
+### Retiring a route or a definition (two PRs)
+
+For a route or a root `$defs` entry that goes away, not one that changes:
+
+1. PR A: add it to `retiredRoutes` or `retiredDefs`, and name it in the
+   CHANGELOG with what replaces it. Nothing stops being served: a PATCH.
+2. PR B: remove it from the code and from the schema, regenerate
+   `routes.golden` and the types, take out every manifest entry that names
+   it, and bump VERSION's major component (`feat(contracts)!: ...`).
+
+**List a definition only when every route that carries it is listed too, or
+already gone.** The checker cannot tell: no `$ref` ties a route to the
+definition of its body, so a listed definition can leave, and another take its
+place under another name and shape, while the route's line stays the same. The
+review of PR A is what holds this. A use the schemas do show is checked: a
+definition that a remaining one still points at cannot leave, since removing
+that use is a MAJOR change of its own.
+
+**Group the removals: a MAJOR has a price.** A snapshot is restored only by a
+control plane of the same MAJOR as the agent that took it
+(`internal/domain/sandbox/provenance.go`), so the first deployment of a new
+MAJOR refuses every snapshot that records an agent of the one before, and
+each of those sessions starts again from a fresh clone, without its
+workspace. Every PR B forces a MAJOR of its own,
+whatever VERSION already is. So list elements as they fall out of use, and
+remove everything listed in one PR B, under one MAJOR, rather than spend a
+MAJOR on one unused route.
+
 ## VERSION / CHANGELOG discipline (enforced by the checker itself)
 
 If anything under `/contracts` or `controlplane/testdata/routes.golden`
@@ -510,9 +567,10 @@ path: any byte of it changing — a route under `/api/` or outside it, or
 no route at all — needs a `### controlplane/testdata/routes.golden`
 subsection, and a bump at least as large as the route grades demand
 (MINOR for an added route; a removed or changed one is MAJOR and fails
-the check regardless, "Routes" above).
+the check regardless, unless it was listed as retired, "Routes" above).
 
-A schema file being added (row 38) or removed (row 37) always requires
+A schema file being added (row 38) or removed (row 37), and a listed route
+(row 40) or `$defs` entry (row 31) being removed, always requires
 **at least a MAJOR bump**, regardless of that row's own graded
 compatibility severity (row 38 is MINOR — a new file's mere existence
 breaks nobody) — the MAJOR requirement here is the versioned-sibling/

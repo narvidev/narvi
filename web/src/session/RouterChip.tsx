@@ -146,6 +146,7 @@ function SessionLabel({ sessionId, routing }: { sessionId: string; routing: Sess
     onSuccess: async (decision) => {
       await queryClient.cancelQueries({ queryKey: detailKey, exact: true })
       queryClient.setQueryData<Session>(detailKey, (session) => (session === undefined ? session : { ...session, routing: decision }))
+      void queryClient.invalidateQueries({ queryKey: modelRouterQueryKeys.readouts() })
     },
     // A request with no answer may have been written: the session says.
     onError: () => void queryClient.invalidateQueries({ queryKey: detailKey, exact: true }),

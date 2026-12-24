@@ -11,6 +11,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/platform"
@@ -114,60 +115,31 @@ func CreateSessionForBot(ctx context.Context, pool *pgxpool.Pool, sessions *post
 // own doc comment, turn.go, for why this is required rather than bundled
 // into a variadic options slot).
 //
-// reviewHeadSHA is non-nil ONLY
-// for github/coalesce.go's own REUSE-path caller (an @mention or label
-// re-trigger enqueuing a new turn on an ALREADY-EXISTING review session)
-// -- the commit SHA THIS turn's own pre-fetched review diff was anchored
-// to, threaded through to createTurnLocked's own CreateTurnOptions and
-// stored on THIS turn's own row (turns.review_head_sha) at creation, per
-// that field's own doc comment (turn.go). A REQUIRED parameter (not
-// bundled into a variadic options slot the way CreateTurnCore's own
-// StorageConfigured/Effort are) since this function's ONE real caller
-// always has a real value (or an honest nil) to supply -- there is no
-// "every other caller safely ignores this" population the way those two
-// REST-only fields have.
+// attempt is what the mention or label was composed into (internal/app/
+// reviewattempt), whose records the turn carries (CreateTurnOptions.carrying):
+// always set by this function's one real caller, github/coalesce.go's REUSE
+// path, for a follow-up mention too; nil is a turn that is no review's.
 //
-// classifyText (F1, §23 follow-up fix, review Finding 1) mirrors
-// reviewHeadSHA's own "this function's one real caller always has a real
-// value to supply" shape -- github/coalesce.go's REUSE-path caller always
-// has its own already-captured, raw, un-enriched mention text in scope
-// (that function's own classifyText parameter, the SAME raw text its
-// WINNER-path ClassifyAndRecord call already uses) to pass through here.
+// classifyText (F1, §23 follow-up fix, review Finding 1): github/coalesce.go's
+// REUSE-path caller always has its own already-captured, raw, un-enriched
+// mention text in scope (that function's own classifyText parameter, the
+// SAME raw text its WINNER-path ClassifyAndRecord call already uses) to pass through here.
 // Threaded into createTurnLocked's own CreateTurnOptions.ClassifyText --
 // see that field's own doc comment (turn.go) for the full "why": prompt
 // itself, by the time it reaches this function, already carries
 // review.RenderTurnPrompt's own folded-in diff/stack/verdict-tool text,
 // which must never reach the plan_followup classifier.
-// effort/reviewDepth/reviewDepthDecision (§26.3) mirror
-// reviewHeadSHA's own identical "non-nil ONLY for github/coalesce.go's
-// own REUSE-path caller" shape, one field further -- see
-// CreateTurnOptions.Effort/ReviewDepth/ReviewDepthDecision's own doc
-// comments (turn.go).
-//
-// reviewKnowledgeMode/reviewKnowledgeDecision (§31.2/§31.6) mirror
-// reviewDepth/reviewDepthDecision's own identical shape one field
-// further -- see CreateTurnOptions.ReviewKnowledgeMode/
-// ReviewKnowledgeDecision's own doc comment (turn.go).
-// reviewVerdictContextJSON (§21.1's amendment) mirrors reviewDepth/
-// reviewDepthDecision's own identical "non-nil ONLY for github/
-// coalesce.go's own REUSE-path caller" shape, one field further -- see
-// CreateTurnOptions.ReviewVerdictContext's own doc comment (turn.go).
-// reviewGivenFindings (§22.1.2's amendment) is the identities the turn's
-// already-answered block lists, from the same caller -- see
-// CreateTurnOptions.ReviewGivenFindings' own doc comment (turn.go).
 //
 // isReviewAttempt (migrations/000133_turns_is_review_attempt.up.sql,
-// finding A4) is REQUIRED, not bundled into reviewHeadSHA's own
-// "non-nil only for a review turn" shape -- unlike every other
-// review-*-flavored parameter above, this function's ONE caller
-// (github/coalesce.go's REUSE branch) does NOT always mean "yes" when it
-// has a real value to supply: an ordinary follow-up @mention and a
+// finding A4) is REQUIRED, not read off attempt: this function's ONE caller
+// (github/coalesce.go's REUSE branch) always has one, and it is not always
+// a review's: an ordinary follow-up @mention and a
 // "review:*" label re-trigger both reach this exact call site, and only
 // the label re-trigger is a genuine review attempt (that caller's own
 // isLabelRetrigger, already computed to pick between ActionPromptSession
 // and ActionRetriggerReview). See CreateTurnOptions.IsReviewAttempt's own
 // doc comment (turn.go) for why this must never be inferred from
-// reviewHeadSHA's own presence.
+// a head's own presence.
 //
 // guard is the session guard (technical plan §40.1), which createTurnLocked
 // asks before it inserts: a session that has spent its cap refuses this
@@ -181,8 +153,8 @@ func CreateSessionForBot(ctx context.Context, pool *pgxpool.Pool, sessions *post
 // and the lane's own text --
 // see CreateTurnOptions.RequestTrigger/RequestText's own doc comment
 // (turn.go); with them the turn records actorUserID as its requester.
-func CreateTurnForBot(ctx context.Context, pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, intentSvc *intentclassifier.Service, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, sessionID pgtype.UUID, prompt string, modelID *string, planMode bool, epistemicCheckDefault bool, actorUserID pgtype.UUID, reviewHeadSHA *string, classifyText *string, effort *string, reviewDepth *string, reviewDepthDecision []byte, reviewKnowledgeMode *string, reviewKnowledgeDecision []byte, reviewVerdictContextJSON []byte, reviewGivenFindings []string, isReviewAttempt bool, requestTrigger *string, requestText *string) (sqlcgen.Turn, error) {
-	created, _, cerr := createTurnLocked(ctx, pool, sessions, turns, plans, intentSvc, auditLog, registry, guard, sessionID, prompt, modelID, planMode, epistemicCheckDefault, actorUserID, AlwaysQueue, CreateTurnOptions{ReviewHeadSHA: reviewHeadSHA, ClassifyText: classifyText, Effort: effort, ReviewDepth: reviewDepth, ReviewDepthDecision: reviewDepthDecision, ReviewKnowledgeMode: reviewKnowledgeMode, ReviewKnowledgeDecision: reviewKnowledgeDecision, ReviewVerdictContext: reviewVerdictContextJSON, ReviewGivenFindings: reviewGivenFindings, IsReviewAttempt: isReviewAttempt, RequestTrigger: requestTrigger, RequestText: requestText})
+func CreateTurnForBot(ctx context.Context, pool *pgxpool.Pool, sessions *postgres.SessionStore, turns *postgres.TurnStore, plans *postgres.PlanStore, intentSvc *intentclassifier.Service, auditLog *postgres.AuditLogStore, registry *sessionactor.Registry, guard *turnguard.Guard, sessionID pgtype.UUID, prompt string, modelID *string, planMode bool, epistemicCheckDefault bool, actorUserID pgtype.UUID, classifyText *string, attempt *reviewattempt.Attempt, isReviewAttempt bool, requestTrigger *string, requestText *string) (sqlcgen.Turn, error) {
+	created, _, cerr := createTurnLocked(ctx, pool, sessions, turns, plans, intentSvc, auditLog, registry, guard, sessionID, prompt, modelID, planMode, epistemicCheckDefault, actorUserID, AlwaysQueue, CreateTurnOptions{ClassifyText: classifyText, IsReviewAttempt: isReviewAttempt, RequestTrigger: requestTrigger, RequestText: requestText}.carrying(attempt))
 	if cerr != nil {
 		// %w, NOT %s (a follow-up fix, Finding 1): cerr's own
 		// Error() method returns exactly cerr.Message, so this produces the

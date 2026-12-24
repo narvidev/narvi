@@ -381,3 +381,63 @@ describe("the model router's decisions in the demo", () => {
     expect(await statusOf(() => endpoints.labelModelRouterSession(SESSION_IDS.routedInShadow, { level: 'M' }))).toBe(403)
   })
 })
+
+describe("the model router's page in the demo", () => {
+  const active = async () => {
+    const version = (await endpoints.getModelRouter()).versions.find((v) => v.active)
+    if (!version) throw new Error('no active version')
+    return version
+  }
+
+  it.each<DemoRole>(['maintainer', 'member', 'viewer'])('a %s reads it and is refused every write', async (persona) => {
+    open(persona)
+    const { parameters, id } = await active()
+    expect((await endpoints.getModelRouterReadout({})).version.id).toBe(id)
+    expect((await endpoints.getModelRouterChoices()).models.length).toBeGreaterThan(0)
+    expect(await statusOf(() => endpoints.setModelRouterMode({ mode: 'off', reason: 'x' }))).toBe(403)
+    expect(await statusOf(() => endpoints.createModelRouterVersion({ parameters }))).toBe(403)
+    expect(await statusOf(() => endpoints.activateModelRouterVersion(id))).toBe(403)
+  })
+
+  it('refuses in the server’s words, and writes nothing', async () => {
+    open('admin')
+    const { parameters, version, id } = await active()
+    const m = parameters.levels.M
+    if (m === undefined) throw new Error('no level M')
+    const levels = (pick: Partial<typeof m>) => ({ parameters: { ...parameters, levels: { ...parameters.levels, M: { ...m, ...pick } } } })
+    await expect(endpoints.createModelRouterVersion({ parameters: { ...parameters } })).rejects.toThrow(`these parameters are already saved as version ${version}`)
+    await expect(endpoints.createModelRouterVersion(levels({ effortMin: 'low', effortMax: 'low' }))).rejects.toThrow("parameters.levels.M.effortMax: must not be below the effort, in pi's order")
+    await expect(endpoints.createModelRouterVersion(levels({ model: 'nobody/knows' }))).rejects.toThrow("parameters.levels.M.model: nobody/knows is neither in pi's generated catalogue nor added in Settings")
+    await expect(endpoints.activateModelRouterVersion(id)).rejects.toMatchObject({ status: 409 })
+    await expect(endpoints.setModelRouterMode({ mode: 'enforcing', reason: 'again' })).rejects.toMatchObject({ status: 409 })
+    expect((await endpoints.getModelRouter()).versions).toHaveLength(3)
+  })
+
+  it('saves a version that activates nothing, then activates it, each audited', async () => {
+    open('admin')
+    const before = await active()
+    const saved = await endpoints.createModelRouterVersion({ parameters: { ...before.parameters, noRatingLevel: 'M' }, note: ' try M ' })
+    expect([saved.active, saved.note, (await active()).id]).toEqual([false, 'try M', before.id])
+    await endpoints.activateModelRouterVersion(saved.id)
+    expect((await active()).id).toBe(saved.id)
+    expect((await endpoints.getModelRouterReadout({})).sessions.total).toBe(0)
+    const actions = (await endpoints.listAuditLog({ limit: 50, offset: 0 })).entries.map((e) => e.action).filter((a) => a.startsWith('model_router.'))
+    expect(actions.sort()).toEqual(['model_router.parameters_activated', 'model_router.parameters_created'])
+  })
+
+  // The page adds these up: a readout that does not would show it.
+  it('gives a readout whose counts agree with each other', async () => {
+    open('viewer')
+    const versions = (await endpoints.getModelRouter()).versions
+    const read = await endpoints.getModelRouterReadout({ compare: versions.find((v) => v.parameters.calibration === null)?.id })
+    const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0)
+    const routed = sum(read.sessions.byReason.filter((r) => r.reason.startsWith('rat')).map((r) => r.count))
+    expect(sum(read.sessions.byReason.map((r) => r.count)) + read.sessions.undecided).toBe(read.sessions.total)
+    expect(sum(read.picks.map((p) => p.count))).toBe(routed)
+    expect(sum(Object.values(read.ratedByLevel))).toBe(read.sessions.byReason.find((r) => r.reason === 'rated')?.count)
+    expect(sum(read.labels.byLevel.map((c) => c.count))).toBe(read.labels.count)
+    expect(sum(Object.values(read.suggestion.labelsByLevel))).toBe(read.suggestion.labels)
+    // A version with no factors takes every session at its no-rating level.
+    expect([read.compare?.sessions, read.compare?.levels.L, sum(read.compare?.picks.map((p) => p.count) ?? [])]).toEqual([routed, routed, routed])
+  })
+})

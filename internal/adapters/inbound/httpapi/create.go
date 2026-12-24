@@ -16,6 +16,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
 	"github.com/narvidev/narvi/internal/app/ports"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/domain/authz"
 	"github.com/narvidev/narvi/internal/domain/environment"
@@ -133,6 +134,12 @@ type ChildSessionOptions struct {
 	// lists, set by github/coalesce.go's WINNER branch, nil for every other
 	// caller.
 	ReviewGivenFindings []string
+
+	// ReviewAttempt mirrors CreateTurnOptions.ReviewAttempt (turn.go) for a
+	// new review session's first turn, set by github/coalesce.go's WINNER
+	// branch. Its bundle is stored when the turn is an attempt, which a turn
+	// with no ReviewHeadSHA is not.
+	ReviewAttempt *reviewattempt.Attempt
 
 	// RequestTrigger and RequestText (technical plan §24.9) mirror
 	// CreateTurnOptions.RequestTrigger/RequestText (turn.go) for a new
@@ -1227,7 +1234,17 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 		// a caller opting in via req.EpistemicCheckEnabled on this exact
 		// request sees it take effect on this exact first turn. req.PlanMode
 		// excludes per §20.3 exactly like every other caller.
-		firstTurnPrompt := turn.MaybeInjectEpistemicPreamble(epistemicCheckDefault, created.EpistemicCheckEnabled, req.PlanMode, *req.Prompt)
+		// A review attempt's text is assembled around a slot, as
+		// createTurnLocked assembles it (reviewattempt.Slot).
+		attempt := opts.ReviewAttempt
+		if opts.ReviewHeadSHA == nil {
+			attempt = nil
+		}
+		firstTurnPrompt, slot := string(*req.Prompt), reviewattempt.NewSlot()
+		if attempt != nil {
+			firstTurnPrompt = string(slot)
+		}
+		firstTurnPrompt = turn.MaybeInjectEpistemicPreamble(epistemicCheckDefault, created.EpistemicCheckEnabled, req.PlanMode, firstTurnPrompt)
 		// §12.2 item 3's own structured-plan-document instruction -- see
 		// turn.go's own identical call site (CreateTurnCore) for the full
 		// "mirrors the epistemic preamble, opposite condition, unconditional
@@ -1236,6 +1253,10 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 		// own first turn, here, vs. every subsequent turn including a
 		// revise, there).
 		firstTurnPrompt = plandomain.MaybeInjectStructureInstruction(req.PlanMode, firstTurnPrompt)
+		envelope := slot.Envelope(firstTurnPrompt)
+		if attempt != nil {
+			firstTurnPrompt = envelope.Around(string(*req.Prompt))
+		}
 		// correlationID (§12.2 item 1's own session-rail gap, migrations/
 		// 000121_turns_correlation_id.up.sql): this request's own id, when
 		// the ingress that created it minted one.
@@ -1243,7 +1264,7 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 		if id, ok := platform.CorrelationIDFromContext(ctx); ok && id != "" {
 			correlationID = &id
 		}
-		if _, err := turns.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
+		firstTurn, err := turns.WithTx(tx).CreateAndArmDispatch(ctx, sqlcgen.CreateTurnParams{
 			SessionID:               created.ID,
 			Status:                  sqlcgen.TurnStatusPending,
 			Prompt:                  &firstTurnPrompt,
@@ -1280,9 +1301,16 @@ func CreateSessionOnTx(ctx context.Context, tx pgx.Tx, sessions *postgres.Sessio
 			// above zero -- can refuse it. This is the one place
 			// sessionguard.AdmitNewSession is called
 			// (TestAdmitNewSessionOnlyInCreateSessionOnTx).
-		}, sessionguard.AdmitNewSession(created.ID.Bytes)); err != nil {
+		}, sessionguard.AdmitNewSession(created.ID.Bytes))
+		if err != nil {
 			logger.Error("httpapi: create turn failed", "error", err)
 			return sqlcgen.Session{}, false, &CreateSessionError{Status: http.StatusInternalServerError, Message: "internal error"}
+		}
+		if attempt != nil {
+			if err := attempt.Store(ctx, tx, sessions.RuntimeOffer(), created, firstTurn, envelope); err != nil {
+				logger.Error("httpapi: store the review attempt's bundle failed", "error", err)
+				return sqlcgen.Session{}, false, &CreateSessionError{Status: http.StatusInternalServerError, Message: "internal error"}
+			}
 		}
 	}
 

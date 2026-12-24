@@ -53,6 +53,12 @@ func (f *tripwireReviewFetcher) ResolveBranchSHA(context.Context, ports.ResolveB
 	return "", "", nil
 }
 
+func (f *tripwireReviewFetcher) GetTextFile(context.Context, string, string, string, string, string, int) (githubapi.TextFile, bool, error) {
+	f.calls.Add(1)
+	f.t.Error("GetTextFile called with GitHub outbound off")
+	return githubapi.TextFile{}, false, nil
+}
+
 // TestGetReviewReadout_GitHubOutboundOff_NoLiveRead: the readout answers
 // 200 with its live part "not available" (no title, no visual-QA status)
 // and never calls the code host -- neither for the pull request nor for

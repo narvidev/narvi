@@ -2672,9 +2672,12 @@ type Timeouts struct {
 	// GitHubConventionsTimeout bounds reading a repository's conventions
 	// files for a review (internal/app/reviewattempt.ReadConventions): the
 	// default branch's commit when it is not already known, then the files,
-	// at once. Standalone. Not specified in the plan; 10s, GitHubGetPRTimeout's
-	// figure for a lightweight GET: the reads are small and, past it, the
-	// review runs without its bundle, never late.
+	// at once. They are read while the diff is, so they cost a review time
+	// only when they outlast it, and then no more than this: past it the
+	// review runs without its bundle. Short because a webhook delivery reads
+	// them before its turn exists, and GitHub closes the connection of one
+	// that takes about 10s. Standalone. Not specified in the plan; 3s for up
+	// to three small reads in a row.
 	GitHubConventionsTimeout time.Duration
 
 	// --- §15 standalone addition ("release PR review", §15.2): no
@@ -5381,7 +5384,7 @@ func DefaultTimeouts() Timeouts {
 
 		GitHubActorNoticeTTL: 24 * time.Hour, // batch fix/deny-unlinked-github-actors; not specified, chosen -- see field doc comment for why this is a DISTINCT constant from IdentityLinkPromptTTL despite sharing its value
 
-		GitHubConventionsTimeout: 10 * time.Second, // §26.4, not specified; chosen, see its doc comment
+		GitHubConventionsTimeout: 3 * time.Second, // §26.4, not specified; chosen, see its doc comment
 
 		GitHubPRDiffTimeout: 20 * time.Second, // not specified (this value postdates the plan); chosen, double GitHubGetPRTimeout's own 10s -- generous for a real, possibly-large diff transfer
 

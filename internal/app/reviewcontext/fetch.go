@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/domain/autoapproval"
@@ -120,7 +122,13 @@ type Fetcher interface {
 // caller already handed over is this function's own established
 // convention; both sources report the identical fact for the same PR
 // either way, so this is a preference, never a correctness difference.
-func Fetch(ctx context.Context, logger *slog.Logger, fetcher Fetcher, timeouts platform.Timeouts, owner, repo string, number int32, token string, knownStack *review.StackContext) review.PreFetchedContext {
+//
+// beside are other reads of the same review, each run while the diff is
+// fetched and ended before Fetch returns: a read shorter than the diff's
+// costs the review no time. Each is given what is known by then: the head,
+// the base branch and its commit, and the default branch. None runs when the
+// pull request could not be read.
+func Fetch(ctx context.Context, logger *slog.Logger, fetcher Fetcher, timeouts platform.Timeouts, owner, repo string, number int32, token string, knownStack *review.StackContext, beside ...func(context.Context, review.PreFetchedContext)) review.PreFetchedContext {
 	prCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubGetPRTimeout)
 	pr, err := fetcher.GetPullRequest(prCtx, owner, repo, number, token)
 	cancel()
@@ -276,9 +284,17 @@ func Fetch(ctx context.Context, logger *slog.Logger, fetcher Fetcher, timeouts p
 	if baseSHA != "" {
 		diffBase = baseSHA
 	}
+	var others errgroup.Group
+	for _, read := range beside {
+		others.Go(func() error {
+			read(ctx, review.PreFetchedContext{HeadSHA: pr.HeadSHA, BaseRef: pr.BaseRef, BaseSHA: baseSHA, DefaultBranch: pr.DefaultBranch})
+			return nil
+		})
+	}
 	diffCtx, cancel := context.WithTimeout(ctx, timeouts.GitHubPRDiffTimeout)
 	diff, truncated, err := fetcher.GetCompareDiff(diffCtx, owner, repo, diffBase, pr.HeadSHA, token)
 	cancel()
+	_ = others.Wait() // each keeps its own error
 	diffFailed := err != nil
 	if diffFailed {
 		logger.Warn("reviewcontext: fetch compare diff failed, review turn will carry no pre-fetched diff",

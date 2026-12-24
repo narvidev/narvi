@@ -23,7 +23,7 @@ import (
 	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/repoaccess"
 	"github.com/narvidev/narvi/internal/app/requeststore"
-	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/agentruntime"
 	"github.com/narvidev/narvi/internal/domain/decisiontrace"
@@ -436,7 +436,7 @@ type Registry struct {
 	// "no diff fetcher configured", logging and declining to enqueue a
 	// turn it could not honestly anchor to a real head sha, never a
 	// panic.
-	reviewDiffFetcher reviewcontext.Fetcher
+	reviewDiffFetcher reviewattempt.Host
 
 	// reviewLiveReader is technical plan §24.9's addition, threaded through
 	// to every Actor this Registry hydrates exactly like reviewDiffFetcher
@@ -753,7 +753,7 @@ type RegistryOptions struct {
 	GitHubBotHandle string
 	// ReviewDiffFetcher is §24's own addition -- see Registry.
 	// reviewDiffFetcher's own doc comment.
-	ReviewDiffFetcher reviewcontext.Fetcher
+	ReviewDiffFetcher reviewattempt.Host
 	// ReviewLiveReader is technical plan §24.9's addition -- see Registry.
 	// reviewLiveReader's own doc comment.
 	ReviewLiveReader ReviewLiveReader

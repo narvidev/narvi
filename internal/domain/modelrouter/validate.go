@@ -202,6 +202,15 @@ func validatePick(field string, pick LevelPick, facts map[string]CandidateFacts)
 	return err
 }
 
+// MayBeNamed reports whether a version may name model, as a level's or as a
+// fallback, given what the catalogue and the runtime say of it: the
+// judgement ValidateParameters makes of each model a version names, so a
+// model offered for a version is never one saving it would refuse.
+func MayBeNamed(model string, f CandidateFacts) bool {
+	_, err := candidate("", model, map[string]CandidateFacts{model: f})
+	return err == nil
+}
+
 // candidate refuses a model a session may not be routed to: malformed,
 // found nowhere, inactive, unpriced, or one pi cannot run.
 func candidate(field, model string, facts map[string]CandidateFacts) (CandidateFacts, error) {

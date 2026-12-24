@@ -2384,9 +2384,10 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 		r.Post("/{addedModelID}/restore", httpapi.RestoreAddedModel(addedModelsDeps))
 	})
 
-	// /api/model-router[/mode|/parameters[/{versionID}/activate]]
+	// /api/model-router[/choices|/mode|/parameters[/{versionID}/activate]]
 	// (technical plan §50.1, §50.2): the model router's trigger and its
-	// parameter versions -- see httpapi/modelrouter.go's own doc comment.
+	// parameter versions, and what a new one may name -- see
+	// httpapi/modelrouter.go's own doc comment.
 	// /api/model-router/readout and
 	// /api/model-router/sessions/{sessionID}/label (§50.6): its readout,
 	// read-only, and an administrator's calibration label on a rated
@@ -2420,6 +2421,7 @@ func Build(ctx context.Context, cfg *platform.Config, pool *pgxpool.Pool, module
 	router.Route("/api/model-router", func(r chi.Router) {
 		r.Use(auth.Middleware(userSessionStore, userStore))
 		r.Get("/", httpapi.GetModelRouter(modelRouterDeps))
+		r.Get("/choices", httpapi.GetModelRouterChoices(modelRouterDeps))
 		r.Put("/mode", httpapi.PutModelRouterMode(modelRouterDeps))
 		r.Post("/parameters", httpapi.CreateModelRouterVersion(modelRouterDeps))
 		r.Post("/parameters/{versionID}/activate", httpapi.ActivateModelRouterVersion(modelRouterDeps))

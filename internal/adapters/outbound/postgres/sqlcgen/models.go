@@ -2372,6 +2372,16 @@ type RepoSetting struct {
 	RequestStoreEnabled        bool               `json:"request_store_enabled"`
 }
 
+type ReviewAttemptBundle struct {
+	TurnID    pgtype.UUID        `json:"turn_id"`
+	Refused   *string            `json:"refused"`
+	Cuts      []byte             `json:"cuts"`
+	Envelope  []string           `json:"envelope"`
+	Bundle    []byte             `json:"bundle"`
+	Sha256    *string            `json:"sha256"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type ReviewCheckRun struct {
 	RepoFullName     string             `json:"repo_full_name"`
 	PrNumber         int32              `json:"pr_number"`

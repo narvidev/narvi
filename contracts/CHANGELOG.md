@@ -25,6 +25,44 @@ what counts as a breaking (MAJOR), additive (MINOR), or annotation-only
   Messages API's own, not a schema of this bundle.
 - Added: `GET /model-relay/usage`, answering `ModelRelayUsage`.
 
+## [1.76.1]
+
+### manifest.json
+
+- Added: `retiredRoutes` and `retiredDefs`, the routes and root `$defs`
+  entries a later version may remove in place, read from the merge-base
+  manifest as `openEnums` is ("Relaxations"): the removal of one is MINOR
+  (rows 40 and 31) and needs a new MAJOR version. Nothing is removed here,
+  and no row of the rule table grades an entry, so the bump is a PATCH.
+- Changed: an entry of any of the four lists, `openEnums` and `openPatterns`
+  included, names what the tree still holds, or the check fails
+  (`fc-list-entry`), and each entry a change adds is reported
+  (`list-entry-added`). No entry of today is refused.
+- Retired, to be removed in 2.0.0: `GET`, `PUT` and `DELETE
+  /api/opencode-config` and `/api/environments/{environmentID}/opencode-config`,
+  `POST /sessions/{sessionID}/opencode-config`, and the definitions
+  `OpenCodeConfig` and `PutOpenCodeConfigRequest`. The same routes under
+  `agent-config`, with `AgentConfig` and `PutAgentConfigRequest`, carry what
+  any runtime reads: MCP servers and instructions.
+
+## [1.76.0]
+
+### rest/v1/dtos.schema.json
+
+- Added (technical plan §50.2, §50.4): `ModelRouterChoices` and
+  `ModelRouterChoice`, what a new version of the model router's parameters
+  may name: every model a level or a fallback may name, with the efforts it
+  serves, the providers the rater may run on, and the default instruction.
+- Changed: `ModelRouter`'s description no longer says the trigger cannot be
+  set to `enforcing`, which it can since 1.67.0. No shape changes: PATCH
+  (row 35).
+- Two `$defs` entries added, reached by no request: MINOR (row 32).
+
+### controlplane/testdata/routes.golden
+
+- Added: `GET /api/model-router/choices`. One route added: MINOR
+  (row 41).
+
 ## [1.75.2]
 
 ### rest/v1/dtos.schema.json

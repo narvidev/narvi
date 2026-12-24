@@ -247,6 +247,91 @@ func TestCLINonAPIRouteChangeNeedsVersionBump(t *testing.T) {
 	}
 }
 
+// TestCLIRetiredRemoval: the two pull requests that take a route and a
+// definition out, through the command. The first lists them and is told what
+// it lists. The second removes them: under the next MAJOR it passes, under a
+// MINOR or with nothing listed at its merge-base it does not.
+func TestCLIRetiredRemoval(t *testing.T) {
+	const route, def = "GET /api/old", "t/v1/x.schema.json#/$defs/Old"
+	str := map[string]any{"type": "string"}
+	// tree writes one side's contracts directory and routes.golden.
+	tree := func(version string, removed, listed bool) (dir, routes string) {
+		t.Helper()
+		changelog := "## [1.0.0]\n"
+		if version != "1.0.0" {
+			changelog = "## [" + version + "]\n### t/v1/x.schema.json\n### controlplane/testdata/routes.golden\n\n" + changelog
+		}
+		defs, served := map[string]any{"New": str, "Old": str}, "GET /api/new\n"+route+"\n"
+		if removed {
+			defs, served = map[string]any{"New": str}, "GET /api/new\n"
+		}
+		dir = writeContractsDir(t, version, changelog, defs).dir
+		if listed {
+			manifest := filepath.Join(dir, "manifest.json")
+			raw, err := os.ReadFile(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["retiredRoutes"], doc["retiredDefs"] = []string{route}, []string{def}
+			if raw, err = json.Marshal(doc); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(manifest, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		routes = filepath.Join(t.TempDir(), "routes.golden")
+		if err := os.WriteFile(routes, []byte(served), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir, routes
+	}
+
+	for _, tt := range []struct {
+		name                              string
+		baseListed, headRemoved, headList bool
+		version                           string
+		wantCode                          int
+		want                              []string // each in stdout
+	}{
+		{name: "the first pull request lists them", headList: true, version: "1.0.1", want: []string{
+			`[PATCH] rule list-entry-added  #/retiredRoutes: "` + route + `" is now listed`,
+			`[PATCH] rule list-entry-added  #/retiredDefs: "` + def + `" is now listed`,
+		}},
+		{name: "the second removes them in 2.0.0", baseListed: true, headRemoved: true, version: "2.0.0", want: []string{
+			"[MINOR] rule 40 controlplane/testdata/routes.golden " + route,
+			"[MINOR] rule 31 t/v1/x.schema.json #/$defs/Old",
+		}},
+		{name: "the second removes them in 1.1.0", baseListed: true, headRemoved: true, version: "1.1.0", wantCode: 1, want: []string{
+			"[MAJOR] rule version-changelog",
+		}},
+		{name: "removed in 2.0.0, never listed", headRemoved: true, version: "2.0.0", wantCode: 1, want: []string{
+			"[MAJOR] rule 40 controlplane/testdata/routes.golden " + route,
+			"[MAJOR] rule 31 t/v1/x.schema.json #/$defs/Old",
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			baseDir, baseRoutes := tree("1.0.0", false, tt.baseListed)
+			headDir, headRoutes := tree(tt.version, tt.headRemoved, tt.headList)
+			code, stdout, stderr := runCLI(t, []string{
+				"--base", baseDir, "--head", headDir, "--routes-base", baseRoutes, "--routes-head", headRoutes,
+			})
+			if code != tt.wantCode {
+				t.Errorf("exit %d, want %d; stdout=%q stderr=%q", code, tt.wantCode, stdout, stderr)
+			}
+			for _, want := range tt.want {
+				if !bytes.Contains([]byte(stdout), []byte(want)) {
+					t.Errorf("want %q in stdout, got %q", want, stdout)
+				}
+			}
+		})
+	}
+}
+
 // TestCLIExitNonZeroOnReadError pins the "genuine tool failure" half: a
 // BASE directory that does not exist at all must not be treated as the
 // genesis case (that only covers a MISSING manifest.json specifically,

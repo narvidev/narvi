@@ -30,7 +30,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/githubapi"
 	narvipg "github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
-	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/sessionactivity"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/platform"
@@ -59,7 +59,7 @@ func newRetriggerStatusFixture(ctx context.Context, t *testing.T, optedIn bool) 
 
 // newRetriggerStatusFixtureWith is newRetriggerStatusFixture with the
 // session registry's re-review fetching the pull request from fetcher.
-func newRetriggerStatusFixtureWith(ctx context.Context, t *testing.T, optedIn bool, fetcher reviewcontext.Fetcher) retriggerStatusFixture {
+func newRetriggerStatusFixtureWith(ctx context.Context, t *testing.T, optedIn bool, fetcher reviewattempt.Host) retriggerStatusFixture {
 	t.Helper()
 	pool := newTestPool(t)
 	timers := narvipg.NewTimerStore(pool)
