@@ -20,6 +20,7 @@ import (
 	appreviewverdict "github.com/narvidev/narvi/internal/app/reviewverdict"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/domain/sessionguard"
+	domainturn "github.com/narvidev/narvi/internal/domain/turn"
 	"github.com/narvidev/narvi/internal/platform"
 )
 
@@ -40,8 +41,7 @@ const githubDeliveryProvider = "github"
 const signatureHeaderPrefix = "sha256="
 
 // diffFetcher is Config.DiffFetcher's own declared type -- the union of
-// reviewcontext.Fetcher (review-turn-context assembly
-// C2's own narrower interface) and prDiffFetcher (pullrequestevent.go's
+// reviewattempt.Host (what a review attempt reads) and prDiffFetcher (pullrequestevent.go's
 // sentinel-fix merge-gate, a genuinely different consumer of the SAME
 // underlying *githubapi.Adapter) -- see Config.DiffFetcher's own doc
 // comment for why this ONE config field serves both. *githubapi.Adapter
@@ -50,7 +50,7 @@ const signatureHeaderPrefix = "sha256="
 // package's own tests only needs to implement whichever subset the test
 // actually exercises, plus stub the rest.
 type diffFetcher interface {
-	reviewcontext.Fetcher
+	reviewattempt.Host
 	prDiffFetcher
 }
 
@@ -775,26 +775,6 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 		// classifyText parameter for the full "why".
 		mentionText := m.CommentBody
 
-		// §8.2: the pull request is read and the attempt composed here, before
-		// coalescer.CreateOrJoin, so a new session and an existing one get the
-		// same turn, and no transaction is open during the reads. The head is
-		// the one read now, never the webhook's (m.HeadSHA): the diff is
-		// pinned to it (reviewcontext.Fetch). The depth is floored for a new
-		// session too, which changes nothing there: a pull request no session
-		// ever claimed has no earlier verdict to floor at.
-		prCtx, read := reviewattempt.Read(ctx, logger, cfg.DiffFetcher, cfg.Timeouts, m.RepoFullName, m.PRNumber, botToken, m.Stack)
-		attempt := reviewattempt.Composer{
-			Findings: cfg.ReviewFindings, Patterns: cfg.FalsePositivePatterns, Decisions: cfg.ArchDecisions, Ranker: cfg.KnowledgeRanker,
-			Triage: coalescer.ReviewTriage, DeepModel: coalescer.ReviewModelDeep, Timeouts: cfg.Timeouts,
-		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: m.RepoFullName, PRNumber: m.PRNumber, Text: m.CommentBody, Context: prCtx, Read: read})
-		m.CommentBody = attempt.Prompt
-
-		req := restdtos.CreateSessionRequest{
-			SpawnSource: restdtos.CreateSessionRequestSpawnSourceGithub,
-			Prompt:      restdtos.CreateSessionRequestPrompt(&m.CommentBody),
-			Repos:       []restdtos.CreateSessionRequestReposElem{reviewSessionRepo(m)},
-		}
-
 		// Batch fix/audit-github-actor-rbac's own addition (the H4 audit
 		// finding this closes, see identity.go's own top doc comment):
 		// resolve the real commenter behind m.CommenterID to a Narvi
@@ -831,12 +811,36 @@ func NewHandler(coalescer *SessionCoalescer, deliveries *postgres.WebhookDeliver
 			return
 		}
 
+		// §8.2: the pull request is read and the attempt composed here, before
+		// coalescer.CreateOrJoin, so a new session and an existing one get the
+		// same turn, and no transaction is open during the reads. The head is
+		// the one read now, never the webhook's (m.HeadSHA): the diff is
+		// pinned to it (reviewcontext.Fetch). The depth is floored for a new
+		// session too, which changes nothing there: a pull request no session
+		// ever claimed has no earlier verdict to floor at.
+		pr := reviewattempt.Read(ctx, logger, cfg.DiffFetcher, cfg.Timeouts, m.RepoFullName, m.PRNumber, botToken, m.Stack, coalescer.asksForReview(ctx, logger, m, actor))
+		trigger := reviewattempt.TriggerMention
+		if m.IsLabelRetrigger {
+			trigger = domainturn.RequestTriggerLabel
+		}
+		attempt := reviewattempt.Composer{
+			Findings: cfg.ReviewFindings, Patterns: cfg.FalsePositivePatterns, Decisions: cfg.ArchDecisions, Ranker: cfg.KnowledgeRanker,
+			Triage: coalescer.ReviewTriage, DeepModel: coalescer.ReviewModelDeep, Timeouts: cfg.Timeouts,
+		}.Compose(ctx, logger, reviewattempt.Request{RepoFullName: m.RepoFullName, PRNumber: m.PRNumber, Trigger: trigger, Text: m.CommentBody, PullRequest: pr})
+		m.CommentBody = attempt.Prompt
+
+		req := restdtos.CreateSessionRequest{
+			SpawnSource: restdtos.CreateSessionRequestSpawnSourceGithub,
+			Prompt:      restdtos.CreateSessionRequestPrompt(&m.CommentBody),
+			Repos:       []restdtos.CreateSessionRequestReposElem{reviewSessionRepo(m)},
+		}
+
 		// Answered on this pull request (technical plan §40.1): a refusal of
 		// the review session is told here (sessionguardreply.go), and the
 		// crossing's notice, held meanwhile, is withdrawn once that reply
 		// lands -- delivered instead if it does not.
 		answerCtx := turnguard.AnsweredOnChannel(ctx, sqlcgen.SessionSpawnSourceGithub)
-		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, mentionText, attempt.Context.HeadSHA, &attempt.Depth, attempt.ModelID, attempt.Effort, attempt.DepthDecision, &attempt.KnowledgeMode, attempt.KnowledgeDecision, attempt.VerdictContext, attempt.GivenFindings)
+		session, turn, isNew, err := coalescer.CreateOrJoin(answerCtx, m.RepoFullName, m.PRNumber, headInBaseRecord(m), m.HeadBranch, req, actor, m.IsLabelRetrigger, mentionText, attempt)
 		if err != nil {
 			if errors.Is(err, ErrActorNotAuthorized) {
 				// ErrActorNotAuthorized fires for TWO distinct reasons

@@ -3038,8 +3038,9 @@ and the verdict reminder carry it) and records, on every publication, the rubric
 publishing turn's prompt carried (`review.PromptSeverityRubricVersion`, which counts the
 rubric only as the block opening the prompt's last verdict-posting block, which nothing untrusted
 follows, so no base text, prepended block, title, body or diff quoting it can fake it; for a
-follow-up, the lower of its prompt's and the reminded review's; read off the stored prompt, or for a
-turn that stores none off what its dispatch recorded, `turns.review_prompt_facts`, 0 with neither) in
+follow-up, the lower of its prompt's and the reminded review's; read off the stored prompt, or, for a
+turn sent a prompt rendered from its bundle and for one that stores none, off what its dispatch
+recorded, `turns.review_prompt_facts`, 0 with neither) in
 `review_findings.severity_rubric`, and ORs into `review_findings.rubric_blocking`
 whether that publication rated the finding above low under the rubric (migration `000204`). From
 then on a low finding published under the rubric and never rated higher under it is optional,
@@ -3590,6 +3591,23 @@ attempt's head, the engine digest it expects and the relay's `RelayLedger` (Step
 three slots the trace fills today, so `BuildVerdict` is unchanged; the host checks its record first
 with `verdictwire.PreflightRunRecord`, which reads neither the digest nor the ledger.
 
+A review attempt's bundle is stored with its turn, in the transaction that creates it
+(`review_attempt_bundles`, `000229`, Step 277): the bytes `encoding/json` wrote and their sha256,
+and the text the turn has around the attempt's prompt, split where that prompt goes (a workflow
+step's template and outcome block, the plan instruction). Its models are fixed there, the first place
+the turn's own is known: the primary is the turn's, or pi's default (`NARVI_PI_DEFAULT_MODEL`), and a
+deep review's counter-reviewer is resolved for this attempt on the credentials its session resolves.
+Every send of the turn, the first, one to a later gen and one after a missing receipt
+(`reviewattempt.Text`), renders its prompt from those bytes, checked against their sha256. An
+attempt that has no bundle records why (`refused`: `no_head`, `conventions_unreadable`,
+`model_unknown`, `invalid`) and is sent the text its turn stores, as is one whose stored bundle
+cannot be used; `review_bundle_total` counts each outcome. A follow-up mention is no attempt and has
+no row. The repository's conventions files are read while the diff is, within 3 s, for an attempt
+alone: a code host that does not answer for them costs the review its bundle, never the review.
+Nothing purges a bundle: it lives as long as its turn, and takes about 162 KB, 58 KB once Postgres
+has compressed it (120 pull requests of this repository, 2026-12-23), so about 2.1 GB a year at 100
+reviews a day.
+
 ### 26.5 Measuring the readout (Step 69, on Step 62's instrument)
 
 - **Per-section digest feedback** extends the finding-outcome read model (§21.1): **contest only,
@@ -3809,7 +3827,8 @@ As shipped:
   `review.FindingSourceFieldMarker`, which the renderer builds them from and
   `review.PromptInstructsFindingSource` looks for, so a later prompt edit cannot desynchronise
   the two (each dispatch also records this fact and the two versions §26.1 reads off the prompt,
-  `turns.review_prompt_facts`, read for a turn that stores no prompt); and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
+  `turns.review_prompt_facts`, read for a turn sent a prompt rendered from its bundle and for one
+  that stores no prompt); and `additionsFactCheck`, which only the current prompt names, marks a current-prompt
   payload on its own. From any other turn an absent source is refused with `400`, like a garbled
   one: an addition its reviewer forgot to label is never published as an ordinary finding. A
   `counter_review` source, or a
@@ -14162,7 +14181,8 @@ line and never what the agent wrote (§49.4). Adopted by the owner on 2026-12-15
 
 Words used in this section:
 
-- **The stored prompt**: `turns.prompt` (migration `000018`), what the agent is sent.
+- **The stored prompt**: `turns.prompt` (migration `000018`), what the agent is sent; a review
+  attempt with a bundle is sent the same text, rendered from that bundle (§26.4).
 - **The request**: the words a person wrote, or the control a person used, that caused a turn,
   before the control plane added anything.
 - **A producer**: a code path that inserts a turn. Every one goes through

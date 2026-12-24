@@ -1428,26 +1428,28 @@ func defectClassVersionColumn(v int) *int32 {
 }
 
 // turnPromptFacts is what t's prompt asked of the findings a verdict posts
-// (§26.1, §26.6): read off its stored prompt, or, when the turn stores none,
-// the facts the dispatch that sent it recorded (turns.review_prompt_facts).
-// The text comes first because it is the source: during a rollout, a binary
-// that does not know the version a newer one rendered records 0 for it. A
-// turn with neither asked for nothing: no source, no class, and severities
-// under no rubric.
+// (§26.1, §26.6): what the dispatch that sent it recorded
+// (turns.review_prompt_facts) when it rendered the prompt from the attempt's
+// bundle, since the text t stores may then be an earlier binary's; else read
+// off that text, or, when t stores none, off the record all the same.
+//
+// The text comes before any other record because it is the source: during a
+// rollout the previous binary sends the text itself, and records 0 for a
+// version it does not know. A turn with neither asked for nothing: no source,
+// no class, and severities under no rubric.
 func turnPromptFacts(logger *slog.Logger, t sqlcgen.Turn) review.PromptFacts {
-	if t.Prompt != nil {
+	var recorded review.PromptFacts
+	if t.ReviewPromptFacts != nil {
+		if err := json.Unmarshal(t.ReviewPromptFacts, &recorded); err != nil {
+			logger.Error("httpapi: review-verdict: the turn's recorded prompt facts do not decode, reading its stored text, or the verdict as one whose prompt asked for nothing",
+				"error", err, "turn_id", t.ID.String())
+			recorded = review.PromptFacts{}
+		}
+	}
+	if t.Prompt != nil && !recorded.FromBundle {
 		return review.ReadPromptFacts(*t.Prompt)
 	}
-	var facts review.PromptFacts
-	if t.ReviewPromptFacts == nil {
-		return facts
-	}
-	if err := json.Unmarshal(t.ReviewPromptFacts, &facts); err != nil {
-		logger.Error("httpapi: review-verdict: the turn's recorded prompt facts do not decode, reading the verdict as one whose prompt asked for nothing",
-			"error", err, "turn_id", t.ID.String())
-		return review.PromptFacts{}
-	}
-	return facts
+	return recorded
 }
 
 type subTaskStartPayload struct {

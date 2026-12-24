@@ -1247,6 +1247,10 @@ func (a *Actor) tryPlanReenqueue(
 		a.logger.Warn("sessionactor: reenqueue decision would proceed but no SandboxCommander is configured; skipping")
 		return nil, nil
 	}
+	target, rendered, err := a.withSentText(ctx, tx, target)
+	if err != nil {
+		return nil, err
+	}
 
 	if err := a.armTimer(ctx, tx, TimerTurnDeadline, deadline); err != nil {
 		return nil, err
@@ -1308,7 +1312,7 @@ func (a *Actor) tryPlanReenqueue(
 	}
 	// Technical plan §26.4: what this gen was told of its counter-reviewer,
 	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
-	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target, rendered); err != nil {
 		return nil, err
 	}
 	// Technical plan §3.3's prompt receipts: this new dispatch, to a new
@@ -2841,6 +2845,10 @@ func (a *Actor) tryPlanDispatch(
 	if !ok {
 		return nil, fmt.Errorf("sessionactor: dispatch turn: turn %s not found among loaded turns", turnID.String())
 	}
+	target, rendered, err := a.withSentText(ctx, tx, target)
+	if err != nil {
+		return nil, err
+	}
 
 	toDispatched, err := turn.Transition(turn.StatePending, turn.TriggerDispatch)
 	if err != nil {
@@ -2896,7 +2904,7 @@ func (a *Actor) tryPlanDispatch(
 	}
 	// Technical plan §26.4: what this gen was told of its counter-reviewer,
 	// and what the prompt asks of a verdict (reviewdispatchrecord.go).
-	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target); err != nil {
+	if err := a.recordReviewDispatch(ctx, tx, sessionRow, sandboxRow, target, rendered); err != nil {
 		return nil, err
 	}
 	// Technical plan §50.6: the model router's record of this turn, at its

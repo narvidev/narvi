@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 )
@@ -25,9 +24,9 @@ type ProviderCredentialStore struct {
 }
 
 // NewProviderCredentialStore builds a ProviderCredentialStore backed by
-// pool.
-func NewProviderCredentialStore(pool *pgxpool.Pool) *ProviderCredentialStore {
-	return &ProviderCredentialStore{q: sqlcgen.New(pool)}
+// db, the pool or a transaction.
+func NewProviderCredentialStore(db sqlcgen.DBTX) *ProviderCredentialStore {
+	return &ProviderCredentialStore{q: sqlcgen.New(db)}
 }
 
 // Create inserts a new provider_credentials row. scopeTargetID is nil for

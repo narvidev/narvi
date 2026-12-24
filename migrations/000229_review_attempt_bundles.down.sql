@@ -1,0 +1,11 @@
+-- Reverses the review_attempt_bundles up: with the table go the stored
+-- bundles and the reasons an attempt has none. The turns stay, and so does
+-- the text each one stores, which is what a turn with no bundle is sent.
+--
+-- RUN IT WITH THE CONTROL PLANE SCALED TO ZERO, then deploy a binary without
+-- this version. Do not run it against live pods of a binary that carries it:
+-- creating and dispatching a review attempt read and write the table, so
+-- each fails with SQLSTATE 42P01 until the older binary replaces the pod;
+-- and a pod that restarts first applies this version again at boot. Guarded:
+-- IF EXISTS, so it also runs when the table is already gone.
+DROP TABLE IF EXISTS review_attempt_bundles;

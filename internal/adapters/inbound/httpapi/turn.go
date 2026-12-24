@@ -14,6 +14,7 @@ import (
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres"
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/intentclassifier"
+	"github.com/narvidev/narvi/internal/app/reviewattempt"
 	"github.com/narvidev/narvi/internal/app/sessionactor"
 	"github.com/narvidev/narvi/internal/app/turnguard"
 	"github.com/narvidev/narvi/internal/app/workflowengine"
@@ -441,6 +442,12 @@ type CreateTurnOptions struct {
 	// endpoint matches the outcomes this turn's verdict states against it.
 	ReviewGivenFindings []string
 
+	// ReviewAttempt is the composed attempt this turn carries, whose bundle
+	// is stored with it (reviewattempt.Attempt.Store). Set by the lanes that
+	// compose one, and read only with IsReviewAttempt: a follow-up mention is
+	// composed as a review is and is none.
+	ReviewAttempt *reviewattempt.Attempt
+
 	// IsReviewAttempt (migrations/000133_turns_is_review_attempt.up.sql,
 	// finding A4) is DELIBERATELY narrower than "ReviewHeadSHA != nil":
 	// every GitHub-origin turn this core ever creates carries a
@@ -532,6 +539,21 @@ type CreateTurnOptions struct {
 	// (possibly enriched) prompt this turn will actually dispatch with --
 	// *ClassifyText, not prompt, is what gets classified.
 	ClassifyText *string
+}
+
+// carrying is opts for the turn of attempt: everything that turn records of
+// it. nil leaves opts as they are.
+func (opts CreateTurnOptions) carrying(attempt *reviewattempt.Attempt) CreateTurnOptions {
+	if attempt == nil {
+		return opts
+	}
+	opts.ReviewAttempt = attempt
+	opts.ReviewHeadSHA = attempt.HeadSHA()
+	opts.Effort = attempt.Effort
+	opts.ReviewDepth, opts.ReviewDepthDecision = &attempt.Depth, attempt.DepthDecision
+	opts.ReviewKnowledgeMode, opts.ReviewKnowledgeDecision = &attempt.KnowledgeMode, attempt.KnowledgeDecision
+	opts.ReviewVerdictContext, opts.ReviewGivenFindings = attempt.VerdictContext, attempt.GivenFindings
+	return opts
 }
 
 // CreateTurnCore is everything CreateTurn's own doc comment above
@@ -721,6 +743,7 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	var reviewVerdictContext []byte
 	var reviewGivenFindings []string
 	var isReviewAttempt bool
+	var reviewAttempt *reviewattempt.Attempt
 	var requestTrigger, requestText *string
 	var checkSessionRuntime bool
 	if len(opts) > 0 {
@@ -736,6 +759,9 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		reviewVerdictContext = opts[0].ReviewVerdictContext
 		reviewGivenFindings = opts[0].ReviewGivenFindings
 		isReviewAttempt = opts[0].IsReviewAttempt
+		if isReviewAttempt {
+			reviewAttempt = opts[0].ReviewAttempt
+		}
 		requestTrigger = opts[0].RequestTrigger
 		requestText = opts[0].RequestText
 		checkSessionRuntime = opts[0].CheckSessionRuntime
@@ -1004,7 +1030,13 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 		}
 	}
 
-	effectivePrompt, effectiveModelID, effectiveEffort := prompt, modelID, effort
+	// A review attempt's text is assembled around a slot, which its prompt
+	// then takes: its bundle keeps what is around it (reviewattempt.Slot).
+	assembled, slot := prompt, reviewattempt.NewSlot()
+	if reviewAttempt != nil {
+		assembled = string(slot)
+	}
+	effectivePrompt, effectiveModelID, effectiveEffort := assembled, modelID, effort
 	// epistemicCheckOverride/epistemicCheckSessionKnown (
 	// §20.2/§20.4): epistemicCheckSessionKnown starts false -- the same
 	// safe, off-by-default fallback the sessErr != nil branch below already
@@ -1017,10 +1049,11 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	epistemicCheckSessionKnown := false
 	workflows := postgres.NewWorkflowStore(pool).WithTx(tx)
 	var resolution workflowengine.Resolution
-	if sessionRow, sessErr := sessions.WithTx(tx).Get(ctx, sessionID); sessErr != nil {
+	sessionRow, sessErr := sessions.WithTx(tx).Get(ctx, sessionID)
+	if sessErr != nil {
 		logger.Warn("httpapi: get session row for workflow engine resolution failed; dispatching unchanged", "error", sessErr)
 	} else {
-		resolution = workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, prompt, modelID, effort)
+		resolution = workflowengine.ResolveStepForNewTurn(ctx, workflows, sessionRow, assembled, modelID, effort)
 		effectivePrompt, effectiveModelID, effectiveEffort = resolution.Prompt, resolution.ModelID, resolution.Effort
 		epistemicCheckOverride = sessionRow.EpistemicCheckEnabled
 		epistemicCheckSessionKnown = true
@@ -1147,6 +1180,10 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	// prompt bytes -- it is placed here purely to read as "one paragraph of
 	// prompt-shaping calls", not scattered across the function.
 	effectivePrompt = plandomain.MaybeInjectStructureInstruction(planMode, effectivePrompt)
+	envelope := slot.Envelope(effectivePrompt)
+	if reviewAttempt != nil {
+		effectivePrompt = envelope.Around(prompt)
+	}
 
 	// correlationID (§12.2 item 1's own session-rail gap, migrations/
 	// 000121_turns_correlation_id.up.sql): this request's own id, when the
@@ -1186,6 +1223,12 @@ func createTurnLocked(ctx context.Context, pool *pgxpool.Pool, sessions *postgre
 	if err != nil {
 		logger.Error("httpapi: create turn failed", "error", err)
 		return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusInternalServerError, Message: "internal error"}
+	}
+	if reviewAttempt != nil {
+		if err := reviewAttempt.Store(ctx, tx, sessions.RuntimeOffer(), sessionRow, created, envelope); err != nil {
+			logger.Error("httpapi: store the review attempt's bundle failed", "error", err)
+			return sqlcgen.Turn{}, false, &CreateTurnError{Status: http.StatusInternalServerError, Message: "internal error"}
+		}
 	}
 	// AttachTurn is a no-op unless ResolveStepForNewTurn actually created a
 	// new workflow_step_runs attempt above (Resolution.Tracked) -- see that
