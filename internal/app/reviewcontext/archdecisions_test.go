@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/narvidev/narvi/internal/app/ports"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
 	"github.com/narvidev/narvi/internal/domain/knowledge"
 	"github.com/narvidev/narvi/internal/platform"
@@ -48,6 +49,13 @@ func (f *fakeArchDecisionsFetcher) ListRecentArchDecisions(_ context.Context, _ 
 		return nil, f.recentErr
 	}
 	return f.recent, nil
+}
+
+// priorDecisionsBlock is the block the decisions fetched render to, and
+// their record.
+func priorDecisionsBlock(ctx context.Context, logger *slog.Logger, fetcher reviewcontext.ArchDecisionsFetcher, ranker ports.KnowledgeRanker, timeouts platform.Timeouts, q knowledge.Query) (string, knowledge.InjectedRecord) {
+	decisions, rec := reviewcontext.FetchPriorArchDecisions(ctx, logger, fetcher, ranker, timeouts, q)
+	return knowledge.RenderPriorDecisionsBlock(decisions), rec
 }
 
 // fakeRanker is a test-only ports.KnowledgeRanker.
@@ -99,7 +107,7 @@ func mkCand(id string, createdAt time.Time) knowledge.Candidate {
 func TestFetchPriorArchDecisions_NilFetcher_ReturnsEmpty(t *testing.T) {
 	t.Parallel()
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), nil, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), nil, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 	if block != "" {
 		t.Errorf("block = %q, want empty for a nil fetcher", block)
 	}
@@ -114,7 +122,7 @@ func TestFetchPriorArchDecisions_GateHit_RendersAndRecordsPathOverlap(t *testing
 	fetcher := &fakeArchDecisionsFetcher{gated: []knowledge.Candidate{mkCand("v1:0", time.Now())}}
 	ranker := &fakeRanker{name: "recency"}
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets", Tags: []string{"database"}})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets", Tags: []string{"database"}})
 
 	if !strings.Contains(block, "decision-v1:0") {
 		t.Errorf("block = %q, want the gated candidate's own decision text", block)
@@ -147,7 +155,7 @@ func TestFetchPriorArchDecisions_EmptyOverlap_FallsBackToRecency(t *testing.T) {
 		recent: []knowledge.Candidate{mkCand("v2:0", time.Now())},
 	}
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if !strings.Contains(block, "decision-v2:0") {
 		t.Errorf("block = %q, want the fallback candidate's own decision text", block)
@@ -164,7 +172,7 @@ func TestFetchPriorArchDecisions_BothEmpty_NoHistoryNoDegradation(t *testing.T) 
 	t.Parallel()
 
 	fetcher := &fakeArchDecisionsFetcher{}
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block != "" {
 		t.Errorf("block = %q, want empty when the repo genuinely has no gated or recent history", block)
@@ -181,7 +189,7 @@ func TestFetchPriorArchDecisions_GateFetchError_DegradesToEmptyBlock(t *testing.
 	t.Parallel()
 
 	fetcher := &fakeArchDecisionsFetcher{gatedErr: errors.New("db exploded")}
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block != "" {
 		t.Errorf("block = %q, want empty on a gate fetch error", block)
@@ -198,7 +206,7 @@ func TestFetchPriorArchDecisions_FallbackFetchError_DegradesToEmptyBlock(t *test
 	t.Parallel()
 
 	fetcher := &fakeArchDecisionsFetcher{recentErr: errors.New("db exploded")}
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, &fakeRanker{}, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block != "" {
 		t.Errorf("block = %q, want empty on a fallback fetch error", block)
@@ -218,7 +226,7 @@ func TestFetchPriorArchDecisions_RankerError_KeepsGateOrderAndRecordsDegradation
 	fetcher := &fakeArchDecisionsFetcher{gated: []knowledge.Candidate{mkCand("v1:0", now), mkCand("v2:0", now.Add(-time.Hour))}}
 	ranker := &fakeRanker{err: errors.New("ranker blew up")}
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block == "" {
 		t.Fatal("block is empty, want the gate's own candidates still rendered despite the ranker error")
@@ -242,7 +250,7 @@ func TestFetchPriorArchDecisions_RankerTimeout_KeepsGateOrderAndRecordsTimeout(t
 	ranker := &fakeRanker{block: true}
 	timeouts := platform.Timeouts{KnowledgeRankerTimeout: 20 * time.Millisecond}
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, ranker, timeouts, knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, ranker, timeouts, knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block == "" {
 		t.Fatal("block is empty, want the gate's own candidates still rendered despite the ranker timeout")
@@ -261,7 +269,7 @@ func TestFetchPriorArchDecisions_InvalidScores_KeepsGateOrderAndRecordsDegradati
 	fetcher := &fakeArchDecisionsFetcher{gated: []knowledge.Candidate{mkCand("v1:0", time.Now()), mkCand("v2:0", time.Now())}}
 	ranker := &fakeRanker{scores: []float64{1, math.NaN()}} // NaN -> ErrInvalidScores
 
-	block, rec := reviewcontext.FetchPriorArchDecisions(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
+	block, rec := priorDecisionsBlock(context.Background(), discardLogger(), fetcher, ranker, fastTimeouts(), knowledge.Query{RepoFullName: "acme/widgets"})
 
 	if block == "" {
 		t.Fatal("block is empty, want the gate's own candidates still rendered despite invalid scores")

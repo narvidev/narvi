@@ -63,6 +63,7 @@ var adapterOperations = map[string][]string{
 	"GetPRBody":                          {"get_pull_request"},
 	"GetPullRequest":                     {"get_pull_request"},
 	"GetPullRequestDiff":                 {"get_pull_request"},
+	"GetTextFile":                        {"get_contents"},
 	"IsAncestor":                         {"compare_commits"},
 	"ListCheckRunsForRef":                {"list_check_runs"},
 	"ListLabels":                         {"list_labels"},
@@ -103,7 +104,7 @@ var adapterOperations = map[string][]string{
 
 // helperMethods is the method each of the adapter's request helpers sends.
 var helperMethods = map[string]string{
-	"doGet": http.MethodGet, "doPost": http.MethodPost, "doPut": http.MethodPut, "doPatch": http.MethodPatch,
+	"doGet": http.MethodGet, "doGetAs": http.MethodGet, "doPost": http.MethodPost, "doPut": http.MethodPut, "doPatch": http.MethodPatch,
 }
 
 var (

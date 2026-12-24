@@ -1684,6 +1684,11 @@ func TestDefaultTimeouts_Step173StandaloneField(t *testing.T) {
 		t.Errorf("GitHubResolveBaseBranchSHATimeout = %v, want %v", to.GitHubResolveBaseBranchSHATimeout, 10*time.Second)
 	}
 
+	// The conventions files a review's bundle carries (§26.4), standalone too.
+	if to.GitHubConventionsTimeout != 10*time.Second {
+		t.Errorf("GitHubConventionsTimeout = %v, want %v", to.GitHubConventionsTimeout, 10*time.Second)
+	}
+
 	if to.DecisionInboxResolveBranchSHATimeout <= 0 {
 		t.Errorf("DecisionInboxResolveBranchSHATimeout = %v, want > 0", to.DecisionInboxResolveBranchSHATimeout)
 	}

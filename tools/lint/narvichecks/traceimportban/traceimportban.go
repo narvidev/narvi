@@ -13,7 +13,10 @@
 // system, and the request store (§52.4). The request store,
 // internal/app/requeststore, may be imported by the composition root, the
 // HTTP adapter that turns it on and off and serves a step's request, and
-// the session actor that writes what a turn sends. Any other importer -- a
+// the session actor that writes what a turn sends. The influence measure's
+// package, internal/domain/influence (technical plan §52.5), holds what a
+// measure found on one step's decision; nothing imports it yet. Any other
+// importer -- a
 // projection, a feed, an exporter, the MCP bridge -- is reported, so a new
 // path out of the system is a reviewed change to these lists, never a
 // quiet import.
@@ -32,14 +35,14 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-const doc = `report an import of the decision trace's domain package or of the
-request store outside the packages allowed to hold a step's manifest or its
-stored request
+const doc = `report an import of the decision trace's domain package, of the
+request store or of the influence measure outside the packages allowed to hold
+a step's manifest, its stored request or what a measure found on it
 
 Technical plan §52.9: a step's manifest names paths and carries HMACs of
-content, and a stored request holds a step's provider request; both are
-read by a session's reader through their own routes and are never
-projected, exported or fed out (§46.5). Importing
+content, a stored request holds a step's provider request, and a measure says
+what weighed on a step's decision; all are read by a session's reader through
+their own routes and are never projected, exported or fed out (§46.5). Importing
 github.com/narvidev/narvi/internal/domain/decisiontrace is allowed only
 in controlplane, internal/adapters/outbound/postgres,
 internal/app/sessionactor, internal/adapters/inbound/httpapi,
@@ -47,8 +50,10 @@ internal/adapters/outbound/pi (which builds the manifest it sends),
 internal/app/requeststore and the package itself; importing
 github.com/narvidev/narvi/internal/app/requeststore only in controlplane,
 internal/adapters/inbound/httpapi, internal/app/sessionactor and the
-package itself; both in _test.go files. A new consumer is added to an
-allow-list by a reviewed change, never by an import.`
+package itself; importing
+github.com/narvidev/narvi/internal/domain/influence only in the package
+itself; all in _test.go files. A new consumer is added to an allow-list by a
+reviewed change, never by an import.`
 
 // Analyzer reports any import of a banned package from a package outside
 // its allow-list.
@@ -59,8 +64,9 @@ var Analyzer = &analysis.Analyzer{
 }
 
 const (
-	tracePath = "github.com/narvidev/narvi/internal/domain/decisiontrace"
-	storePath = "github.com/narvidev/narvi/internal/app/requeststore"
+	tracePath     = "github.com/narvidev/narvi/internal/domain/decisiontrace"
+	storePath     = "github.com/narvidev/narvi/internal/app/requeststore"
+	influencePath = "github.com/narvidev/narvi/internal/domain/influence"
 )
 
 // allowedImporters are, for each banned package, the only packages that
@@ -81,6 +87,7 @@ var allowedImporters = map[string]map[string]bool{
 		"github.com/narvidev/narvi/internal/app/sessionactor":         true,
 		storePath: true,
 	},
+	influencePath: {influencePath: true},
 }
 
 func run(pass *analysis.Pass) (any, error) {
@@ -102,7 +109,7 @@ func run(pass *analysis.Pass) (any, error) {
 			if !banned || allowed[pass.Pkg.Path()] {
 				continue
 			}
-			pass.Reportf(imp.Pos(), "importing %q is allowed only in the packages that record and serve a step's manifest or its stored request (technical plan §52.9): neither is ever projected, exported or fed out (§46.5); add a reviewed entry to traceimportban's allow-list instead", path)
+			pass.Reportf(imp.Pos(), "importing %q is allowed only in the packages that record, serve or measure a step's manifest or its stored request (technical plan §52.9): none of it is ever projected, exported or fed out (§46.5); add a reviewed entry to traceimportban's allow-list instead", path)
 		}
 	}
 	return nil, nil
