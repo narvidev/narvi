@@ -111,7 +111,7 @@ export class DemoBackend {
   readonly addedModels = new Map<string, StoredModel>()
   readonly uploads = new Map<string, UploadRecord>()
   /** The model router's trigger and versions, and what it decided for the sessions it considered, by id (./router.ts). */
-  readonly router: ModelRouter
+  router: ModelRouter
   readonly routing = demoDecisions()
   private readonly records = new Map<string, SessionRecord>()
   private readonly listeners = new Map<string, Set<BroadcastListener>>()

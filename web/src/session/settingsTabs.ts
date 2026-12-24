@@ -16,6 +16,14 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'image-builds', label: 'Image builds' },
 ]
 
+/** The second page of a tab that has one: Models → Model router (mockups decision 84). A tab's first page has no name. */
+export type SettingsPage = 'router'
+
+/** isSettingsPage reports whether value names a second page of tab. */
+export function isSettingsPage(tab: SettingsTab | undefined, value: unknown): value is SettingsPage {
+  return tab === 'models' && value === 'router'
+}
+
 /** isSettingsTab reports whether value names one of the tabs. */
 export function isSettingsTab(value: unknown): value is SettingsTab {
   return typeof value === 'string' && SETTINGS_TABS.some((t) => t.id === value)
