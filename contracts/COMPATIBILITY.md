@@ -53,7 +53,7 @@ changing the code and this file together, in one PR.
     sandbox-agent callbacks, authenticated by the sandbox's bearer token
     and called by whichever sandbox-agent is running, an older one
     included during a rolling deploy.
-  - `/model-relay/*` — a review engine's host, authenticated by the relay
+  - `/model-relay/*`: a review engine's host, authenticated by the relay
     tokens of its attempt. The engine a repository pinned in its CI can be
     older than the control plane, so a row or a field of `ModelRelayUsage`
     is graded as for a third party. The bodies of
