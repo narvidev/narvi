@@ -432,8 +432,8 @@ type CreateTurnOptions struct {
 
 	// ReviewGivenFindings (§22.1.2's amendment) is the identity hashes the
 	// turn's already-answered block lists, in its order
-	// (reviewcontext.FetchAlreadyAnswered's second result, an empty slice
-	// when the block lists none): set by the review lanes that compose the
+	// (reviewattempt.Attempt.GivenFindings, an empty slice when the block
+	// lists none): set by the review lanes that compose the
 	// block into the prompt (reviewretrigger.go's button, the GitHub
 	// mention and label through CreateTurnForBot), nil for every other
 	// caller. Stored verbatim onto turns.review_given_findings

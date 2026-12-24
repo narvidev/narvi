@@ -205,7 +205,7 @@ type CreateTurnParams struct {
 // review_given_findings (migrations/000213, technical plan §22.1.2) is the
 // identity hashes the turn's already-answered block listed, in its order:
 // set by every lane that composes a review turn's prompt with that block
-// (reviewcontext.FetchAlreadyAnswered's second result), an empty array when
+// (reviewattempt.Attempt.GivenFindings), an empty array when
 // it listed none; nil (NULL) for every other call site, the reminder's
 // included. The verdict endpoint matches a posted outcome against it.
 func (q *Queries) CreateTurn(ctx context.Context, arg CreateTurnParams) (Turn, error) {

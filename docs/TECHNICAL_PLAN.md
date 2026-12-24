@@ -7148,7 +7148,7 @@ admissible input §21.2 already names for the auto-approval engine — never fro
 posts. `prCtx.ChangedPaths` is computed for every review attempt by the same adversarially
 hardened deterministic parser (`internal/app/reviewcontext/fetch.go`'s `Fetch`, via
 `reviewtriage.ExtractChangedPaths`); path-scoped injection over it is an already-shipped idiom
-(`FetchAlreadyAnswered` takes `ChangedPaths` too). Selector v1 = one sqlc query:
+(`reviewpost.MarkRetired` takes `ChangedPaths` too). Selector v1 = one sqlc query:
 decisions from verdicts whose **tags/directory-roots — stamped at INSERT time from
 `ClassifyChangedPaths(prCtx.ChangedPaths)`, never from the posted `blast_radius` column** —
 overlap the current PR's own freshly computed tags/roots (the 000083 write-time precedent;

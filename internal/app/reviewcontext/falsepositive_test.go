@@ -10,6 +10,7 @@ import (
 
 	"github.com/narvidev/narvi/internal/adapters/outbound/postgres/sqlcgen"
 	"github.com/narvidev/narvi/internal/app/reviewcontext"
+	"github.com/narvidev/narvi/internal/domain/falsepositive"
 )
 
 // fakeFalsePositiveFetcher is a test-only
@@ -48,7 +49,7 @@ func uuidFrom(b byte) pgtype.UUID {
 func TestFetchFalsePositivePatterns_NilFetcher_ReturnsEmpty(t *testing.T) {
 	t.Parallel()
 
-	got := reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), nil, "acme/widgets")
+	got := falsepositive.RenderAdvisoryBlock(reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), nil, "acme/widgets"))
 	if got != "" {
 		t.Errorf("FetchFalsePositivePatterns() = %q, want empty for a nil fetcher", got)
 	}
@@ -58,7 +59,7 @@ func TestFetchFalsePositivePatterns_FetchErrorDegradesToEmpty(t *testing.T) {
 	t.Parallel()
 
 	fetcher := &fakeFalsePositiveFetcher{listErr: errors.New("db exploded")}
-	got := reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets")
+	got := falsepositive.RenderAdvisoryBlock(reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets"))
 	if got != "" {
 		t.Errorf("FetchFalsePositivePatterns() = %q, want empty on a fetch error (§22.4: a failed pattern read yields NO injected block)", got)
 	}
@@ -71,7 +72,7 @@ func TestFetchFalsePositivePatterns_NoActivePatterns_ReturnsEmpty(t *testing.T) 
 	t.Parallel()
 
 	fetcher := &fakeFalsePositiveFetcher{rows: nil}
-	got := reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets")
+	got := falsepositive.RenderAdvisoryBlock(reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets"))
 	if got != "" {
 		t.Errorf("FetchFalsePositivePatterns() = %q, want empty when this repo has no active patterns", got)
 	}
@@ -87,7 +88,7 @@ func TestFetchFalsePositivePatterns_RendersEveryActivePattern(t *testing.T) {
 		},
 	}
 
-	got := reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets")
+	got := falsepositive.RenderAdvisoryBlock(reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets"))
 	for _, want := range []string{"unchecked error on this logger call is intentional", "TODOs are tracked separately here"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("FetchFalsePositivePatterns() missing %q; got:\n%s", want, got)
@@ -128,7 +129,7 @@ func TestFetchFalsePositivePatterns_IncrementFailureStillReturnsRenderedBlock(t 
 		incrementErr: errors.New("db exploded on the bookkeeping write"),
 	}
 
-	got := reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets")
+	got := falsepositive.RenderAdvisoryBlock(reviewcontext.FetchFalsePositivePatterns(context.Background(), discardLogger(), fetcher, "acme/widgets"))
 	if !strings.Contains(got, "reason one") {
 		t.Errorf("FetchFalsePositivePatterns() = %q, want the rendered block even though the hit-count increment failed", got)
 	}

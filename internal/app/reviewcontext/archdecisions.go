@@ -19,7 +19,8 @@ import (
 // FetchPriorArchDecisions is this package's OWN impure fetch, exact
 // sibling of FetchFalsePositivePatterns/FetchAlreadyAnswered: "impure
 // fetch here, pure render in a sibling domain package" (knowledge.
-// RenderPriorDecisionsBlock is the pure render half this function calls).
+// RenderPriorDecisionsBlock is the pure render half, which the composer
+// calls, internal/app/reviewattempt).
 
 // gateCandidatePoolSize is the SQL gate's own LIMIT k (§31.6: "Selector
 // v1 = one sqlc query: ... ORDER BY created_at DESC LIMIT k") -- a WIDER
@@ -74,7 +75,7 @@ const (
 )
 
 // FetchPriorArchDecisions is §31.6 item 1's own gate -> rank -> order ->
-// take top N -> render -> record sequence. Best-effort, exactly like
+// take top N -> record sequence. Best-effort, exactly like
 // FetchFalsePositivePatterns/FetchAlreadyAnswered: never returns an error
 // of its own -- a fetch failure degrades to an empty block (logged),
 // with rec.Degradation set to DegradationFetchError so the caller's own
@@ -89,24 +90,20 @@ const (
 // error, timeout, or an OrderByScores rejection (ErrInvalidScores), the
 // GATE's own order is kept -- never empty -- and the degradation is
 // recorded; knowledge.OrderByScores; knowledge.TakeTop(MaxInjected),
-// applied AFTER ordering so a ranker can never raise the cap;
-// knowledge.RenderPriorDecisionsBlock last.
+// applied AFTER ordering so a ranker can never raise the cap. The caller
+// renders them (knowledge.RenderPriorDecisionsBlock).
 //
 // ranker == nil (a caller/test that never wires one) degrades to
 // knowledge.RecencyRanker{} -- the SAME public default the composition
 // root wires when no module is composed -- rather than panicking on a
 // nil interface's Name()/Score() call.
 //
-// The caller is responsible for PREPENDING this function's own returned
-// block to basePrompt BEFORE calling review.RenderTurnPrompt, exactly
-// like FetchFalsePositivePatterns/FetchAlreadyAnswered's own identical
-// division of responsibility, AND for persisting rec verbatim onto the
-// creating turn's own turns.review_knowledge_decision (§31.6's own
-// durable-record requirement) -- this function itself never touches
-// Postgres beyond fetcher/ranker, and never touches basePrompt.
-func FetchPriorArchDecisions(ctx context.Context, logger *slog.Logger, fetcher ArchDecisionsFetcher, ranker ports.KnowledgeRanker, timeouts platform.Timeouts, q knowledge.Query) (string, knowledge.InjectedRecord) {
+// The caller persists rec verbatim onto the creating turn's own
+// turns.review_knowledge_decision (§31.6's own durable-record requirement):
+// this function never touches Postgres beyond fetcher/ranker.
+func FetchPriorArchDecisions(ctx context.Context, logger *slog.Logger, fetcher ArchDecisionsFetcher, ranker ports.KnowledgeRanker, timeouts platform.Timeouts, q knowledge.Query) ([]knowledge.Candidate, knowledge.InjectedRecord) {
 	if fetcher == nil {
-		return "", knowledge.InjectedRecord{}
+		return nil, knowledge.InjectedRecord{}
 	}
 	if ranker == nil {
 		ranker = knowledge.RecencyRanker{}
@@ -116,7 +113,7 @@ func FetchPriorArchDecisions(ctx context.Context, logger *slog.Logger, fetcher A
 	if err != nil {
 		logger.Warn("reviewcontext: fetch gated arch decisions failed, review turn will carry no prior-decisions block",
 			"error", err, "repo_full_name", q.RepoFullName)
-		return "", knowledge.InjectedRecord{Degradation: DegradationFetchError}
+		return nil, knowledge.InjectedRecord{Degradation: DegradationFetchError}
 	}
 
 	selector := SelectorPathOverlap
@@ -126,19 +123,19 @@ func FetchPriorArchDecisions(ctx context.Context, logger *slog.Logger, fetcher A
 		if err != nil {
 			logger.Warn("reviewcontext: fetch recent arch decisions (recency fallback) failed, review turn will carry no prior-decisions block",
 				"error", err, "repo_full_name", q.RepoFullName)
-			return "", knowledge.InjectedRecord{Degradation: DegradationFetchError}
+			return nil, knowledge.InjectedRecord{Degradation: DegradationFetchError}
 		}
 	}
 
 	if len(cands) == 0 {
 		// Nothing gated, nothing recent -- an honestly empty repository
-		// history, not a degradation: rendering "" is the correct block
+		// history, not a degradation: listing none is the right answer
 		// for "no history exists yet", mirroring FetchFalsePositivePatterns'
 		// own identical empty-repo posture. Selector/Ranker are still
 		// recorded (informational: which branch was tried), but
 		// InjectedRecord.Empty() is true, so knowledge_influenced stays
 		// false for this turn.
-		return "", knowledge.InjectedRecord{Selector: selector, Ranker: ranker.Name()}
+		return nil, knowledge.InjectedRecord{Selector: selector, Ranker: ranker.Name()}
 	}
 
 	ordered := cands
@@ -183,5 +180,5 @@ func FetchPriorArchDecisions(ctx context.Context, logger *slog.Logger, fetcher A
 		Ranker:        ranker.Name(),
 		Degradation:   degradation,
 	}
-	return knowledge.RenderPriorDecisionsBlock(top), rec
+	return top, rec
 }
